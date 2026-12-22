@@ -68,3 +68,22 @@ def test_fails_closed_on_missing_version_or_unknown_host(tmp_path: Path) -> None
         text=True,
     )
     assert unknown.returncode != 0
+
+
+def test_rejects_follow_main_bypass_on_production_host(tmp_path: Path) -> None:
+    import yaml
+
+    facts = yaml.safe_load((ROOT / "facts.yaml").read_text(encoding="utf-8"))
+    facts["machines"]["prod00"]["follow"] = "main"
+    (tmp_path / "facts.yaml").write_text(yaml.safe_dump(facts), encoding="utf-8")
+    (tmp_path / "production.json").write_text(
+        json.dumps({"iac": "1111111", "hosts": "8b1d7e0", "apps": {}}),
+        encoding="utf-8",
+    )
+    res = subprocess.run(
+        ["bash", str(SCRIPT), "--resolve-only", "--source-dir", str(tmp_path), "--host", "prod00"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode != 0
+    assert "not allowed to follow main" in res.stderr

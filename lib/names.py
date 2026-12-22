@@ -33,10 +33,12 @@ def _env_suffix(env: str) -> str:
     raise ValueError(f"unsupported env: {env!r}")
 
 
-def _s3_host_for(env: str, facts: dict[str, Any]) -> str:
+def _s3_host_for(app: str, env: str, facts: dict[str, Any]) -> str:
     rustfs = facts["apps"]["rustfs"]
     label = rustfs.get("internal_label") or rustfs["label"]
     internal_domain = facts["internal_domain"]
+    if env == "preview":
+        return f"{app.replace('_', '-')}-s3-preview.{internal_domain}"
     return (
         f"{label}.{internal_domain}"
         if env == "production"
@@ -83,7 +85,7 @@ def encode(app: str, env: str, facts: dict[str, Any]) -> dict[str, Any]:
 
     s3_target = None
     if spec.get("bucket"):
-        s3_target = f"{_s3_host_for(env, facts)}/{spec['bucket']}"
+        s3_target = f"{_s3_host_for(app, env, facts)}/{spec['bucket']}"
 
     backup_dir = f"/srv/backup/services/{app}/{env}" if env != "preview" else None
 
@@ -138,18 +140,24 @@ def build_names_table(facts: dict[str, Any]) -> dict[str, Any]:
                 _register(reverse, cname, app, env, f"vault_agent:{owner}")
             for owner, spath in entry["secret_paths"].items():
                 _register(reverse, spath, app, env, f"secret_path:{owner}")
+            if entry["s3_target"]:
+                _register(reverse, entry["s3_target"], app, env, "s3_target")
             if entry["backup_dir"]:
                 _register(reverse, entry["backup_dir"], app, env, "backup_dir")
 
-    shared = {
-        name: {
+    shared = {}
+    for name, spec in facts.get("shared", {}).items():
+        if spec["internal_host"] in reverse:
+            raise ValueError(
+                f"shared service {name!r} internal_host {spec['internal_host']!r} "
+                f"collides with {reverse[spec['internal_host']]}"
+            )
+        shared[name] = {
             "at": spec["at"],
             "port": spec["port"],
             "internal_host": spec["internal_host"],
             "public_label": spec.get("public_label"),
         }
-        for name, spec in facts.get("shared", {}).items()
-    }
     return {
         "meta": {
             "generated_by": "python3 -m lib.names --generate",

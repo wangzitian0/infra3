@@ -10,6 +10,13 @@
   tasks:
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
+    - name: Install runner00 pre-job hook dependency (jq)
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+        name:
+          - jq
+        state: present
     - name: Install runner00 pre-job gate script
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../../scripts/runner_job_started_hook.sh"

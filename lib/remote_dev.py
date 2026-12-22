@@ -110,7 +110,18 @@ def main(argv: list[str] | None = None) -> int:
 
     script = build_probe_script(facts)
     proc = subprocess.run(
-        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", args.ssh_host, "bash", "-s"],
+        [
+            "ssh",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ForwardAgent=no",
+            "-o",
+            "ConnectTimeout=5",
+            args.ssh_host,
+            "bash",
+            "-s",
+        ],
         input=script,
         text=True,
     )

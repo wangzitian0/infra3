@@ -5,7 +5,6 @@
   vars:
     dev_user: zitian
     remove_temporary_tailscale: false
-    opentofu_version: "1.11.0"
   handlers:
     - name: Restart journald
       ansible.builtin.systemd:
@@ -38,11 +37,13 @@
           - fd-find
           - fzf
           - git
+          - gnupg
           - jq
           - lsof
           - mosh
           - nodejs
           - npm
+          - openssh-server
           - python3
           - python3-venv
           - python3-yaml
@@ -55,15 +56,19 @@
           - zsh
         state: present
 
-    - name: Configure sshd for key-only Remote-SSH development
+    - name: Configure sshd for key-only Remote-SSH development (precedes 50-cloud-init.conf)
       ansible.builtin.copy:
-        dest: /etc/ssh/sshd_config.d/50-infra3-remote-dev.conf
+        dest: /etc/ssh/sshd_config.d/00-infra3-remote-dev.conf
         mode: "0644"
-        validate: /usr/sbin/sshd -t -f /etc/ssh/sshd_config
+        validate: >-
+          /bin/sh -c 'tmp=$(mktemp); trap "rm -f $tmp" EXIT;
+          { printf "Include %s\n" "$1"; cat /etc/ssh/sshd_config; } > "$tmp";
+          /usr/sbin/sshd -t -f "$tmp"' _ %s
         content: |
           PasswordAuthentication no
           PermitRootLogin no
           PubkeyAuthentication yes
+          AllowAgentForwarding no
           AllowTcpForwarding yes
           AllowStreamLocalForwarding yes
           ClientAliveInterval 30
@@ -84,11 +89,10 @@
     - name: Install GitHub CLI repository key and source
       ansible.builtin.shell: |
         set -euo pipefail
-        if [ ! -f /etc/apt/keyrings/githubcli-archive-keyring.gpg ]; then
-          curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-            | tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null
-          chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
-        fi
+        tmp="$(mktemp)"
+        trap 'rm -f "$tmp"' EXIT
+        curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "$tmp"
+        install -m 0644 "$tmp" /etc/apt/keyrings/githubcli-archive-keyring.gpg
         echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
           > /etc/apt/sources.list.d/github-cli.list
       args:
@@ -97,15 +101,15 @@
     - name: Install OpenTofu repository key and source
       ansible.builtin.shell: |
         set -euo pipefail
-        if [ ! -f /etc/apt/keyrings/opentofu.gpg ]; then
-          curl -fsSL https://get.opentofu.org/opentofu.gpg | tee /etc/apt/keyrings/opentofu.gpg >/dev/null
-          chmod go+r /etc/apt/keyrings/opentofu.gpg
-        fi
-        if [ ! -f /etc/apt/keyrings/opentofu-repo.gpg ]; then
-          curl -fsSL https://packages.opentofu.org/opentofu/tofu/gpgkey \
-            | gpg --no-tty --batch --dearmor -o /etc/apt/keyrings/opentofu-repo.gpg
-          chmod go+r /etc/apt/keyrings/opentofu-repo.gpg
-        fi
+        tmp1="$(mktemp)"
+        tmp2="$(mktemp)"
+        tmp2_gpg="$(mktemp)"
+        trap 'rm -f "$tmp1" "$tmp2" "$tmp2_gpg"' EXIT
+        curl -fsSL https://get.opentofu.org/opentofu.gpg -o "$tmp1"
+        install -m 0644 "$tmp1" /etc/apt/keyrings/opentofu.gpg
+        curl -fsSL https://packages.opentofu.org/opentofu/tofu/gpgkey -o "$tmp2"
+        gpg --no-tty --batch --yes --dearmor -o "$tmp2_gpg" "$tmp2"
+        install -m 0644 "$tmp2_gpg" /etc/apt/keyrings/opentofu-repo.gpg
         echo "deb [signed-by=/etc/apt/keyrings/opentofu.gpg,/etc/apt/keyrings/opentofu-repo.gpg] https://packages.opentofu.org/opentofu/tofu/any/ any main" \
           > /etc/apt/sources.list.d/opentofu.list
       args:
@@ -114,11 +118,13 @@
     - name: Install 1Password CLI repository key and source
       ansible.builtin.shell: |
         set -euo pipefail
-        if [ ! -f /usr/share/keyrings/1password-archive-keyring.gpg ]; then
-          curl -fsSL https://downloads.1password.com/linux/keys/1password.asc \
-            | gpg --dearmor --output /usr/share/keyrings/1password-archive-keyring.gpg
-        fi
-        echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/1password-archive-keyring.gpg] https://downloads.1password.com/linux/debian/$(dpkg --print-architecture) stable main" \
+        tmp="$(mktemp)"
+        tmp_gpg="$(mktemp)"
+        trap 'rm -f "$tmp" "$tmp_gpg"' EXIT
+        curl -fsSL https://downloads.1password.com/linux/keys/1password.asc -o "$tmp"
+        gpg --no-tty --batch --yes --dearmor -o "$tmp_gpg" "$tmp"
+        install -m 0644 "$tmp_gpg" /etc/apt/keyrings/1password-archive-keyring.gpg
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/1password-archive-keyring.gpg] https://downloads.1password.com/linux/debian/$(dpkg --print-architecture) stable main" \
           > /etc/apt/sources.list.d/1password.list
       args:
         creates: /etc/apt/sources.list.d/1password.list
@@ -126,13 +132,14 @@
     - name: Install gh, tofu (>= 1.11), and 1Password CLI
       ansible.builtin.apt:
         update_cache: true
+        cache_valid_time: 3600
         name:
           - gh
           - tofu
           - 1password-cli
         state: present
 
-    - name: Ensure uv is installed for developer user
+    - name: Install uv for developer user
       become_user: "{{ dev_user }}"
       ansible.builtin.shell: curl -LsSf https://astral.sh/uv/install.sh | sh
       args:

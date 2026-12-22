@@ -1,3 +1,13 @@
+- name: Install baseline packages required by ansible-pull wrapper
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+    name:
+      - git
+      - python3
+      - python3-yaml
+    state: present
+
 - name: Enable fstrim.timer for thin-pool space reclamation
   ansible.builtin.systemd:
     name: fstrim.timer

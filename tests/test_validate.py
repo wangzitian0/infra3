@@ -27,40 +27,54 @@ def test_capacity_catches_ram_and_disk_overflow() -> None:
     assert any("Disk allocation" in e for e in validate_capacity(facts2))
 
 
-def test_capacity_requires_keep_and_ipfilter_invariants() -> None:
+def test_capacity_requires_keep_ipfilter_and_prod_pin_invariants() -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
     facts["machines"]["ubuntu102"]["keep"] = False
     facts["machines"]["gateway00"]["ipfilter"] = True
+    facts["machines"]["prod00"]["follow"] = "main"
     errors = validate_capacity(facts)
     assert any("ubuntu102" in e and "keep" in e for e in errors)
     assert any("gateway00" in e and "ipfilter" in e for e in errors)
+    assert any("prod00" in e and "follow" in e for e in errors)
 
 
 def test_flows_reject_isolation_violations() -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
     facts["flows"].append({"from": "ubuntu102", "to": "prod00", "ports": [5432]})
     facts["flows"].append({"from": "ubuntu100", "to": "data00", "ports": [9000]})
+    facts["flows"].append({"from": "all_vms", "to": "prod00", "ports": [443]})
     facts["flows"].append({"from": "vps00", "to": "runner00", "ports": [22]})
+    facts["flows"].append(
+        {"from": "vps00", "to": "dokploy00", "ports": [3000], "phase": "m3_8_canary"}
+    )
+    facts["flows"].append({"from": "ubuntu100", "to": "data00", "ports": ["9000"]})
     facts["flows"].append({"from": "prod00", "to": "192.168.1.200", "ports": [8006]})
     errors = validate_flows(facts)
     assert any("ubuntu102" in e and "prod00" in e for e in errors)
     assert any("ubuntu100" in e and "9000" in e for e in errors)
-    assert any("vps00" in e and "runner00" in e for e in errors)
+    assert any("all_vms" in e and "prod00" in e for e in errors)
+    assert any("vps00" in e for e in errors)
+    assert any("dokploy00" in e and "allowlist" in e for e in errors)
+    assert any("ports must be a non-empty list of valid integer ports" in e for e in errors)
     assert any("192.168.1.200" in e for e in errors)
 
 
 def test_public_hygiene_catches_leaks(tmp_path: Path) -> None:
     (tmp_path / "secret.tfstate").write_text("{}", encoding="utf-8")
+    (tmp_path / ".env").write_text("FOO=bar\n", encoding="utf-8")
     fake_email = "alice" + "@" + "example.com"
     fake_rescue = "pve" + ".zitian.party"
+    fake_home = "/Users" + "/someone/secret"
     (tmp_path / "notes.md").write_text(
-        f"contact {fake_email} or http://{fake_rescue} or 10.73.1.40\n",
+        f"contact {fake_email} or http://{fake_rescue} or {fake_home} or 10.73.1.40\n",
         encoding="utf-8",
     )
     errors = validate_public_hygiene(tmp_path)
-    assert any("forbidden file extension" in e for e in errors)
+    assert any("secret.tfstate" in e for e in errors)
+    assert any(".env" in e for e in errors)
     assert any("email_address" in e for e in errors)
     assert any("rescue_host" in e for e in errors)
+    assert any("local_home_path" in e for e in errors)
     assert any("10.73.1.40" in e for e in errors)
 
 

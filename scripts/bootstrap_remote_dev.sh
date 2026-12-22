@@ -59,6 +59,7 @@ if [ "$WITH_APPS" = "1" ]; then
   fi
 fi
 
+export PATH="$HOME/.local/bin:$PATH"
 token_file="$WS_ROOT/.ws/secrets/op-service-account.token"
 if [ -f "$token_file" ]; then
   run_cmd chmod 600 "$token_file"
