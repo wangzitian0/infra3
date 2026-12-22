@@ -1,6 +1,7 @@
 # Infra3 Runbook (Non-Rescue Procedures)
 
 > L1 rescue domains, credentials, and rescue procedures are intentionally excluded from this public repository and stored in 1Password.
+> Record every manual L0/L1 host, BIOS, router, rescue-surface, or drill operation outside IaC in the Google Drive `Infra3 / 10 装机与现场记录` operations log (with timestamp, change summary, and verification output; never include secrets or rescue domains).
 
 ## 1. GitHub repository locks (before registering `runner00`, M2-1)
 

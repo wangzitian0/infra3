@@ -28,6 +28,7 @@ All non-production changes (feature and scaffolding code, `facts.yaml`, `lib/`, 
 4. **Public-repo security (`Q39`):** This repository is public (Apache-2.0). Never commit secrets, `.tfstate`, private emails, VPS public IPs, local paths, or L1 rescue domains and procedures. PR `tofu plan` comments show resource counts and names only.
 5. **Self-hosted runner locks:** Before registering `runner00`, keep collaborator-only PRs and fork workflow approval enabled, and enforce `scripts/runner_job_started_hook.sh` via `ACTIONS_RUNNER_HOOK_JOB_STARTED`.
 6. **Remote development (`ubuntu102`):** `ubuntu102` (`follow: main`, `keep: true`) is the remote development VM. Never enable SSH `ForwardAgent` to it so operator SSH keys stay isolated from remote agent sessions.
+7. **Manual L0/L1 operation persistence:** Persist every manual host, BIOS, router, rescue-surface, or drill operation outside IaC to the Google Drive `Infra3 / 10 装机与现场记录` operations log with timestamp, change summary, and verification output; keep secret values and rescue domains/procedures exclusively in 1Password.
 
 ## Merge gate
 
