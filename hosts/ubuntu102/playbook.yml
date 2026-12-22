@@ -62,7 +62,7 @@
         mode: "0644"
         validate: >-
           /bin/sh -c 'tmp=$(mktemp); trap "rm -f $tmp" EXIT;
-          { printf "Include %s\n" "$1"; cat /etc/ssh/sshd_config; } > "$tmp";
+          { echo "Include $1"; cat /etc/ssh/sshd_config; } > "$tmp";
           /usr/sbin/sshd -t -f "$tmp"' _ %s
         content: |
           PasswordAuthentication no
