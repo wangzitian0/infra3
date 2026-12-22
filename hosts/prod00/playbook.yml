@@ -1,0 +1,13 @@
+- name: Configure prod00 baseline
+  hosts: localhost
+  connection: local
+  become: true
+  handlers:
+    - name: Restart journald
+      ansible.builtin.systemd:
+        name: systemd-journald
+        state: restarted
+  tasks:
+    - name: Apply common Infra3 host baseline
+      ansible.builtin.import_tasks: ../common/tasks.yml
+    # M2-6 adds pinned Docker/Swarm (internal IP), container restart timer, and daily backup timer.

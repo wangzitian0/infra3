@@ -1,1 +1,34 @@
 # infra3
+
+Declarative home-centric infrastructure, SSOT naming, and remote development harness.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| [`facts.yaml`](facts.yaml) | Single human-edited source of machines, networks, envs, shared services, apps, and flows |
+| [`lib/names.py`](lib/names.py) | Bidirectional coordinate/name codec generating `names.json` |
+| [`names.json`](names.json) | Generated forward and reverse name lookup tables (`DO NOT EDIT`) |
+| [`production.json`](production.json) | Version pins for `iac` compose commit, `hosts` OS config commit, and production app digests |
+| [`lib/validate.py`](lib/validate.py) | Fail-closed checks for capacity, isolation, public-repo hygiene, and skill mirrors |
+| [`lib/remote_dev.py`](lib/remote_dev.py) | SSH config generator and non-mutating probe for `ubuntu102` |
+| [`hosts/`](hosts/README.md) | Version-pinned `ansible-pull` playbooks (including `ubuntu102` remote dev) |
+| [`scripts/`](scripts/ansible_pull_run.sh) | `runner00` pre-job gate, `ansible-pull` wrapper, and `ubuntu102` user bootstrap |
+| [`stacks/`](stacks/README.md) | OpenTofu stack boundaries and Cloudflare R2 backend template |
+| [`modules/stack/`](modules/stack/README.md) | Single Dokploy provider module contract |
+| [`services/`](services/README.md) | Service compose directories |
+| [`RUNBOOK.md`](RUNBOOK.md) | Numbered non-rescue manual procedures |
+
+## Quick local verification
+
+```bash
+uv run --extra dev ruff check .
+uv run --extra dev python -m lib.names --check
+uv run --extra dev python -m lib.validate
+bash -n scripts/*.sh
+uv run --extra dev pytest -q
+```
+
+## Public-repository boundary
+
+This repository is public (Apache-2.0). Never commit secrets, `.tfstate`, private emails, VPS public IPs, or L1 rescue domains and procedures. See [`AGENTS.md`](AGENTS.md) for full invariants and production boundaries.

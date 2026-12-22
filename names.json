@@ -1,0 +1,1007 @@
+{
+  "meta": {
+    "generated_by": "python3 -m lib.names --generate",
+    "do_not_edit": true
+  },
+  "shared": {
+    "bao": {
+      "at": "dokploy00",
+      "port": 8200,
+      "internal_host": "bao.in.zitian.party",
+      "public_label": null
+    },
+    "otlp": {
+      "at": "data00",
+      "port": 4318,
+      "internal_host": "otlp.in.zitian.party",
+      "public_label": "signoz"
+    },
+    "analytics": {
+      "at": "data00",
+      "port": 3000,
+      "internal_host": "analytics.in.zitian.party",
+      "public_label": "openpanel"
+    }
+  },
+  "instances": {
+    "finance_report:preview": {
+      "app": "finance_report",
+      "env": "preview",
+      "machine": "ubuntu100",
+      "domain": "report-preview.zitian.party",
+      "internal_host": null,
+      "container": "finance_report-app-preview",
+      "store_containers": {},
+      "part_containers": {
+        "prefect": "finance_report-prefect-preview"
+      },
+      "vault_agents": {
+        "app": "finance_report-app-vault-agent-preview",
+        "prefect": "finance_report-prefect-vault-agent-preview"
+      },
+      "secret_paths": {
+        "app": "finance_report/preview/app",
+        "prefect": "finance_report/preview/prefect"
+      },
+      "s3_target": "s3-staging.in.zitian.party/statements",
+      "backup_dir": null
+    },
+    "finance_report:staging": {
+      "app": "finance_report",
+      "env": "staging",
+      "machine": "ubuntu100",
+      "domain": "report-staging.zitian.party",
+      "internal_host": null,
+      "container": "finance_report-app-staging",
+      "store_containers": {
+        "postgres": "finance_report-postgres-staging",
+        "redis": "finance_report-redis-staging"
+      },
+      "part_containers": {
+        "prefect": "finance_report-prefect-staging"
+      },
+      "vault_agents": {
+        "app": "finance_report-app-vault-agent-staging",
+        "postgres": "finance_report-postgres-vault-agent-staging",
+        "redis": "finance_report-redis-vault-agent-staging",
+        "prefect": "finance_report-prefect-vault-agent-staging"
+      },
+      "secret_paths": {
+        "app": "finance_report/staging/app",
+        "postgres": "finance_report/staging/postgres",
+        "redis": "finance_report/staging/redis",
+        "prefect": "finance_report/staging/prefect"
+      },
+      "s3_target": "s3-staging.in.zitian.party/statements",
+      "backup_dir": "/srv/backup/services/finance_report/staging"
+    },
+    "finance_report:production": {
+      "app": "finance_report",
+      "env": "production",
+      "machine": "prod00",
+      "domain": "report.zitian.party",
+      "internal_host": null,
+      "container": "finance_report-app",
+      "store_containers": {
+        "postgres": "finance_report-postgres",
+        "redis": "finance_report-redis"
+      },
+      "part_containers": {
+        "prefect": "finance_report-prefect"
+      },
+      "vault_agents": {
+        "app": "finance_report-app-vault-agent",
+        "postgres": "finance_report-postgres-vault-agent",
+        "redis": "finance_report-redis-vault-agent",
+        "prefect": "finance_report-prefect-vault-agent"
+      },
+      "secret_paths": {
+        "app": "finance_report/production/app",
+        "postgres": "finance_report/production/postgres",
+        "redis": "finance_report/production/redis",
+        "prefect": "finance_report/production/prefect"
+      },
+      "s3_target": "s3.in.zitian.party/statements",
+      "backup_dir": "/srv/backup/services/finance_report/production"
+    },
+    "truealpha:preview": {
+      "app": "truealpha",
+      "env": "preview",
+      "machine": "ubuntu100",
+      "domain": "truealpha-preview.truealpha.club",
+      "internal_host": null,
+      "container": "truealpha-app-preview",
+      "store_containers": {},
+      "part_containers": {
+        "data_engine": "truealpha-data_engine-preview"
+      },
+      "vault_agents": {
+        "app": "truealpha-app-vault-agent-preview",
+        "data_engine": "truealpha-data_engine-vault-agent-preview"
+      },
+      "secret_paths": {
+        "app": "truealpha/preview/app",
+        "data_engine": "truealpha/preview/data_engine"
+      },
+      "s3_target": "s3-staging.in.zitian.party/truealpha-raw",
+      "backup_dir": null
+    },
+    "truealpha:staging": {
+      "app": "truealpha",
+      "env": "staging",
+      "machine": "ubuntu100",
+      "domain": "truealpha-staging.truealpha.club",
+      "internal_host": null,
+      "container": "truealpha-app-staging",
+      "store_containers": {
+        "postgres": "truealpha-postgres-staging"
+      },
+      "part_containers": {
+        "data_engine": "truealpha-data_engine-staging"
+      },
+      "vault_agents": {
+        "app": "truealpha-app-vault-agent-staging",
+        "postgres": "truealpha-postgres-vault-agent-staging",
+        "data_engine": "truealpha-data_engine-vault-agent-staging"
+      },
+      "secret_paths": {
+        "app": "truealpha/staging/app",
+        "postgres": "truealpha/staging/postgres",
+        "data_engine": "truealpha/staging/data_engine"
+      },
+      "s3_target": "s3-staging.in.zitian.party/truealpha-raw",
+      "backup_dir": "/srv/backup/services/truealpha/staging"
+    },
+    "truealpha:production": {
+      "app": "truealpha",
+      "env": "production",
+      "machine": "prod00",
+      "domain": "truealpha.club",
+      "internal_host": null,
+      "container": "truealpha-app",
+      "store_containers": {
+        "postgres": "truealpha-postgres"
+      },
+      "part_containers": {
+        "data_engine": "truealpha-data_engine"
+      },
+      "vault_agents": {
+        "app": "truealpha-app-vault-agent",
+        "postgres": "truealpha-postgres-vault-agent",
+        "data_engine": "truealpha-data_engine-vault-agent"
+      },
+      "secret_paths": {
+        "app": "truealpha/production/app",
+        "postgres": "truealpha/production/postgres",
+        "data_engine": "truealpha/production/data_engine"
+      },
+      "s3_target": "s3.in.zitian.party/truealpha-raw",
+      "backup_dir": "/srv/backup/services/truealpha/production"
+    },
+    "canary:preview": {
+      "app": "canary",
+      "env": "preview",
+      "machine": "ubuntu100",
+      "domain": "todo-preview.zitian.party",
+      "internal_host": null,
+      "container": "canary-app-preview",
+      "store_containers": {},
+      "part_containers": {},
+      "vault_agents": {
+        "app": "canary-app-vault-agent-preview"
+      },
+      "secret_paths": {
+        "app": "canary/preview/app"
+      },
+      "s3_target": "s3-staging.in.zitian.party/canary-todo",
+      "backup_dir": null
+    },
+    "canary:staging": {
+      "app": "canary",
+      "env": "staging",
+      "machine": "ubuntu100",
+      "domain": "todo-staging.zitian.party",
+      "internal_host": null,
+      "container": "canary-app-staging",
+      "store_containers": {
+        "postgres": "canary-postgres-staging",
+        "redis": "canary-redis-staging"
+      },
+      "part_containers": {},
+      "vault_agents": {
+        "app": "canary-app-vault-agent-staging",
+        "postgres": "canary-postgres-vault-agent-staging",
+        "redis": "canary-redis-vault-agent-staging"
+      },
+      "secret_paths": {
+        "app": "canary/staging/app",
+        "postgres": "canary/staging/postgres",
+        "redis": "canary/staging/redis"
+      },
+      "s3_target": "s3-staging.in.zitian.party/canary-todo",
+      "backup_dir": "/srv/backup/services/canary/staging"
+    },
+    "canary:production": {
+      "app": "canary",
+      "env": "production",
+      "machine": "prod00",
+      "domain": "todo.zitian.party",
+      "internal_host": null,
+      "container": "canary-app",
+      "store_containers": {
+        "postgres": "canary-postgres",
+        "redis": "canary-redis"
+      },
+      "part_containers": {},
+      "vault_agents": {
+        "app": "canary-app-vault-agent",
+        "postgres": "canary-postgres-vault-agent",
+        "redis": "canary-redis-vault-agent"
+      },
+      "secret_paths": {
+        "app": "canary/production/app",
+        "postgres": "canary/production/postgres",
+        "redis": "canary/production/redis"
+      },
+      "s3_target": "s3.in.zitian.party/canary-todo",
+      "backup_dir": "/srv/backup/services/canary/production"
+    },
+    "canary_vps:production": {
+      "app": "canary_vps",
+      "env": "production",
+      "machine": "vps00",
+      "domain": "todo-vps.zitian.party",
+      "internal_host": null,
+      "container": "canary_vps-app",
+      "store_containers": {
+        "postgres": "canary_vps-postgres",
+        "redis": "canary_vps-redis"
+      },
+      "part_containers": {},
+      "vault_agents": {
+        "app": "canary_vps-app-vault-agent",
+        "postgres": "canary_vps-postgres-vault-agent",
+        "redis": "canary_vps-redis-vault-agent"
+      },
+      "secret_paths": {
+        "app": "canary_vps/production/app",
+        "postgres": "canary_vps/production/postgres",
+        "redis": "canary_vps/production/redis"
+      },
+      "s3_target": "s3.in.zitian.party/canary-vps",
+      "backup_dir": "/srv/backup/services/canary_vps/production"
+    },
+    "rustfs:staging": {
+      "app": "rustfs",
+      "env": "staging",
+      "machine": "ubuntu100",
+      "domain": "s3-staging.zitian.party",
+      "internal_host": "s3-staging.in.zitian.party",
+      "container": "rustfs-app-staging",
+      "store_containers": {},
+      "part_containers": {},
+      "vault_agents": {
+        "app": "rustfs-app-vault-agent-staging"
+      },
+      "secret_paths": {
+        "app": "rustfs/staging/app"
+      },
+      "s3_target": null,
+      "backup_dir": "/srv/backup/services/rustfs/staging"
+    },
+    "rustfs:production": {
+      "app": "rustfs",
+      "env": "production",
+      "machine": "data00",
+      "domain": "s3.zitian.party",
+      "internal_host": "s3.in.zitian.party",
+      "container": "rustfs-app",
+      "store_containers": {},
+      "part_containers": {},
+      "vault_agents": {
+        "app": "rustfs-app-vault-agent"
+      },
+      "secret_paths": {
+        "app": "rustfs/production/app"
+      },
+      "s3_target": null,
+      "backup_dir": "/srv/backup/services/rustfs/production"
+    },
+    "portal:staging": {
+      "app": "portal",
+      "env": "staging",
+      "machine": "ubuntu100",
+      "domain": "portal-staging.zitian.party",
+      "internal_host": null,
+      "container": "portal-app-staging",
+      "store_containers": {},
+      "part_containers": {},
+      "vault_agents": {
+        "app": "portal-app-vault-agent-staging"
+      },
+      "secret_paths": {
+        "app": "portal/staging/app"
+      },
+      "s3_target": null,
+      "backup_dir": "/srv/backup/services/portal/staging"
+    },
+    "portal:production": {
+      "app": "portal",
+      "env": "production",
+      "machine": "prod00",
+      "domain": "portal.zitian.party",
+      "internal_host": null,
+      "container": "portal-app",
+      "store_containers": {},
+      "part_containers": {},
+      "vault_agents": {
+        "app": "portal-app-vault-agent"
+      },
+      "secret_paths": {
+        "app": "portal/production/app"
+      },
+      "s3_target": null,
+      "backup_dir": "/srv/backup/services/portal/production"
+    },
+    "free:production": {
+      "app": "free",
+      "env": "production",
+      "machine": "prod00",
+      "domain": "free.zitian.party",
+      "internal_host": null,
+      "container": "free-app",
+      "store_containers": {},
+      "part_containers": {},
+      "vault_agents": {
+        "app": "free-app-vault-agent"
+      },
+      "secret_paths": {
+        "app": "free/production/app"
+      },
+      "s3_target": null,
+      "backup_dir": "/srv/backup/services/free/production"
+    }
+  },
+  "reverse": {
+    "/srv/backup/services/canary/production": {
+      "app": "canary",
+      "env": "production",
+      "kind": "backup_dir"
+    },
+    "/srv/backup/services/canary/staging": {
+      "app": "canary",
+      "env": "staging",
+      "kind": "backup_dir"
+    },
+    "/srv/backup/services/canary_vps/production": {
+      "app": "canary_vps",
+      "env": "production",
+      "kind": "backup_dir"
+    },
+    "/srv/backup/services/finance_report/production": {
+      "app": "finance_report",
+      "env": "production",
+      "kind": "backup_dir"
+    },
+    "/srv/backup/services/finance_report/staging": {
+      "app": "finance_report",
+      "env": "staging",
+      "kind": "backup_dir"
+    },
+    "/srv/backup/services/free/production": {
+      "app": "free",
+      "env": "production",
+      "kind": "backup_dir"
+    },
+    "/srv/backup/services/portal/production": {
+      "app": "portal",
+      "env": "production",
+      "kind": "backup_dir"
+    },
+    "/srv/backup/services/portal/staging": {
+      "app": "portal",
+      "env": "staging",
+      "kind": "backup_dir"
+    },
+    "/srv/backup/services/rustfs/production": {
+      "app": "rustfs",
+      "env": "production",
+      "kind": "backup_dir"
+    },
+    "/srv/backup/services/rustfs/staging": {
+      "app": "rustfs",
+      "env": "staging",
+      "kind": "backup_dir"
+    },
+    "/srv/backup/services/truealpha/production": {
+      "app": "truealpha",
+      "env": "production",
+      "kind": "backup_dir"
+    },
+    "/srv/backup/services/truealpha/staging": {
+      "app": "truealpha",
+      "env": "staging",
+      "kind": "backup_dir"
+    },
+    "canary-app": {
+      "app": "canary",
+      "env": "production",
+      "kind": "container"
+    },
+    "canary-app-preview": {
+      "app": "canary",
+      "env": "preview",
+      "kind": "container"
+    },
+    "canary-app-staging": {
+      "app": "canary",
+      "env": "staging",
+      "kind": "container"
+    },
+    "canary-app-vault-agent": {
+      "app": "canary",
+      "env": "production",
+      "kind": "vault_agent:app"
+    },
+    "canary-app-vault-agent-preview": {
+      "app": "canary",
+      "env": "preview",
+      "kind": "vault_agent:app"
+    },
+    "canary-app-vault-agent-staging": {
+      "app": "canary",
+      "env": "staging",
+      "kind": "vault_agent:app"
+    },
+    "canary-postgres": {
+      "app": "canary",
+      "env": "production",
+      "kind": "store:postgres"
+    },
+    "canary-postgres-staging": {
+      "app": "canary",
+      "env": "staging",
+      "kind": "store:postgres"
+    },
+    "canary-postgres-vault-agent": {
+      "app": "canary",
+      "env": "production",
+      "kind": "vault_agent:postgres"
+    },
+    "canary-postgres-vault-agent-staging": {
+      "app": "canary",
+      "env": "staging",
+      "kind": "vault_agent:postgres"
+    },
+    "canary-redis": {
+      "app": "canary",
+      "env": "production",
+      "kind": "store:redis"
+    },
+    "canary-redis-staging": {
+      "app": "canary",
+      "env": "staging",
+      "kind": "store:redis"
+    },
+    "canary-redis-vault-agent": {
+      "app": "canary",
+      "env": "production",
+      "kind": "vault_agent:redis"
+    },
+    "canary-redis-vault-agent-staging": {
+      "app": "canary",
+      "env": "staging",
+      "kind": "vault_agent:redis"
+    },
+    "canary/preview/app": {
+      "app": "canary",
+      "env": "preview",
+      "kind": "secret_path:app"
+    },
+    "canary/production/app": {
+      "app": "canary",
+      "env": "production",
+      "kind": "secret_path:app"
+    },
+    "canary/production/postgres": {
+      "app": "canary",
+      "env": "production",
+      "kind": "secret_path:postgres"
+    },
+    "canary/production/redis": {
+      "app": "canary",
+      "env": "production",
+      "kind": "secret_path:redis"
+    },
+    "canary/staging/app": {
+      "app": "canary",
+      "env": "staging",
+      "kind": "secret_path:app"
+    },
+    "canary/staging/postgres": {
+      "app": "canary",
+      "env": "staging",
+      "kind": "secret_path:postgres"
+    },
+    "canary/staging/redis": {
+      "app": "canary",
+      "env": "staging",
+      "kind": "secret_path:redis"
+    },
+    "canary_vps-app": {
+      "app": "canary_vps",
+      "env": "production",
+      "kind": "container"
+    },
+    "canary_vps-app-vault-agent": {
+      "app": "canary_vps",
+      "env": "production",
+      "kind": "vault_agent:app"
+    },
+    "canary_vps-postgres": {
+      "app": "canary_vps",
+      "env": "production",
+      "kind": "store:postgres"
+    },
+    "canary_vps-postgres-vault-agent": {
+      "app": "canary_vps",
+      "env": "production",
+      "kind": "vault_agent:postgres"
+    },
+    "canary_vps-redis": {
+      "app": "canary_vps",
+      "env": "production",
+      "kind": "store:redis"
+    },
+    "canary_vps-redis-vault-agent": {
+      "app": "canary_vps",
+      "env": "production",
+      "kind": "vault_agent:redis"
+    },
+    "canary_vps/production/app": {
+      "app": "canary_vps",
+      "env": "production",
+      "kind": "secret_path:app"
+    },
+    "canary_vps/production/postgres": {
+      "app": "canary_vps",
+      "env": "production",
+      "kind": "secret_path:postgres"
+    },
+    "canary_vps/production/redis": {
+      "app": "canary_vps",
+      "env": "production",
+      "kind": "secret_path:redis"
+    },
+    "finance_report-app": {
+      "app": "finance_report",
+      "env": "production",
+      "kind": "container"
+    },
+    "finance_report-app-preview": {
+      "app": "finance_report",
+      "env": "preview",
+      "kind": "container"
+    },
+    "finance_report-app-staging": {
+      "app": "finance_report",
+      "env": "staging",
+      "kind": "container"
+    },
+    "finance_report-app-vault-agent": {
+      "app": "finance_report",
+      "env": "production",
+      "kind": "vault_agent:app"
+    },
+    "finance_report-app-vault-agent-preview": {
+      "app": "finance_report",
+      "env": "preview",
+      "kind": "vault_agent:app"
+    },
+    "finance_report-app-vault-agent-staging": {
+      "app": "finance_report",
+      "env": "staging",
+      "kind": "vault_agent:app"
+    },
+    "finance_report-postgres": {
+      "app": "finance_report",
+      "env": "production",
+      "kind": "store:postgres"
+    },
+    "finance_report-postgres-staging": {
+      "app": "finance_report",
+      "env": "staging",
+      "kind": "store:postgres"
+    },
+    "finance_report-postgres-vault-agent": {
+      "app": "finance_report",
+      "env": "production",
+      "kind": "vault_agent:postgres"
+    },
+    "finance_report-postgres-vault-agent-staging": {
+      "app": "finance_report",
+      "env": "staging",
+      "kind": "vault_agent:postgres"
+    },
+    "finance_report-prefect": {
+      "app": "finance_report",
+      "env": "production",
+      "kind": "part:prefect"
+    },
+    "finance_report-prefect-preview": {
+      "app": "finance_report",
+      "env": "preview",
+      "kind": "part:prefect"
+    },
+    "finance_report-prefect-staging": {
+      "app": "finance_report",
+      "env": "staging",
+      "kind": "part:prefect"
+    },
+    "finance_report-prefect-vault-agent": {
+      "app": "finance_report",
+      "env": "production",
+      "kind": "vault_agent:prefect"
+    },
+    "finance_report-prefect-vault-agent-preview": {
+      "app": "finance_report",
+      "env": "preview",
+      "kind": "vault_agent:prefect"
+    },
+    "finance_report-prefect-vault-agent-staging": {
+      "app": "finance_report",
+      "env": "staging",
+      "kind": "vault_agent:prefect"
+    },
+    "finance_report-redis": {
+      "app": "finance_report",
+      "env": "production",
+      "kind": "store:redis"
+    },
+    "finance_report-redis-staging": {
+      "app": "finance_report",
+      "env": "staging",
+      "kind": "store:redis"
+    },
+    "finance_report-redis-vault-agent": {
+      "app": "finance_report",
+      "env": "production",
+      "kind": "vault_agent:redis"
+    },
+    "finance_report-redis-vault-agent-staging": {
+      "app": "finance_report",
+      "env": "staging",
+      "kind": "vault_agent:redis"
+    },
+    "finance_report/preview/app": {
+      "app": "finance_report",
+      "env": "preview",
+      "kind": "secret_path:app"
+    },
+    "finance_report/preview/prefect": {
+      "app": "finance_report",
+      "env": "preview",
+      "kind": "secret_path:prefect"
+    },
+    "finance_report/production/app": {
+      "app": "finance_report",
+      "env": "production",
+      "kind": "secret_path:app"
+    },
+    "finance_report/production/postgres": {
+      "app": "finance_report",
+      "env": "production",
+      "kind": "secret_path:postgres"
+    },
+    "finance_report/production/prefect": {
+      "app": "finance_report",
+      "env": "production",
+      "kind": "secret_path:prefect"
+    },
+    "finance_report/production/redis": {
+      "app": "finance_report",
+      "env": "production",
+      "kind": "secret_path:redis"
+    },
+    "finance_report/staging/app": {
+      "app": "finance_report",
+      "env": "staging",
+      "kind": "secret_path:app"
+    },
+    "finance_report/staging/postgres": {
+      "app": "finance_report",
+      "env": "staging",
+      "kind": "secret_path:postgres"
+    },
+    "finance_report/staging/prefect": {
+      "app": "finance_report",
+      "env": "staging",
+      "kind": "secret_path:prefect"
+    },
+    "finance_report/staging/redis": {
+      "app": "finance_report",
+      "env": "staging",
+      "kind": "secret_path:redis"
+    },
+    "free-app": {
+      "app": "free",
+      "env": "production",
+      "kind": "container"
+    },
+    "free-app-vault-agent": {
+      "app": "free",
+      "env": "production",
+      "kind": "vault_agent:app"
+    },
+    "free.zitian.party": {
+      "app": "free",
+      "env": "production",
+      "kind": "domain"
+    },
+    "free/production/app": {
+      "app": "free",
+      "env": "production",
+      "kind": "secret_path:app"
+    },
+    "portal-app": {
+      "app": "portal",
+      "env": "production",
+      "kind": "container"
+    },
+    "portal-app-staging": {
+      "app": "portal",
+      "env": "staging",
+      "kind": "container"
+    },
+    "portal-app-vault-agent": {
+      "app": "portal",
+      "env": "production",
+      "kind": "vault_agent:app"
+    },
+    "portal-app-vault-agent-staging": {
+      "app": "portal",
+      "env": "staging",
+      "kind": "vault_agent:app"
+    },
+    "portal-staging.zitian.party": {
+      "app": "portal",
+      "env": "staging",
+      "kind": "domain"
+    },
+    "portal.zitian.party": {
+      "app": "portal",
+      "env": "production",
+      "kind": "domain"
+    },
+    "portal/production/app": {
+      "app": "portal",
+      "env": "production",
+      "kind": "secret_path:app"
+    },
+    "portal/staging/app": {
+      "app": "portal",
+      "env": "staging",
+      "kind": "secret_path:app"
+    },
+    "report-preview.zitian.party": {
+      "app": "finance_report",
+      "env": "preview",
+      "kind": "domain"
+    },
+    "report-staging.zitian.party": {
+      "app": "finance_report",
+      "env": "staging",
+      "kind": "domain"
+    },
+    "report.zitian.party": {
+      "app": "finance_report",
+      "env": "production",
+      "kind": "domain"
+    },
+    "rustfs-app": {
+      "app": "rustfs",
+      "env": "production",
+      "kind": "container"
+    },
+    "rustfs-app-staging": {
+      "app": "rustfs",
+      "env": "staging",
+      "kind": "container"
+    },
+    "rustfs-app-vault-agent": {
+      "app": "rustfs",
+      "env": "production",
+      "kind": "vault_agent:app"
+    },
+    "rustfs-app-vault-agent-staging": {
+      "app": "rustfs",
+      "env": "staging",
+      "kind": "vault_agent:app"
+    },
+    "rustfs/production/app": {
+      "app": "rustfs",
+      "env": "production",
+      "kind": "secret_path:app"
+    },
+    "rustfs/staging/app": {
+      "app": "rustfs",
+      "env": "staging",
+      "kind": "secret_path:app"
+    },
+    "s3-staging.in.zitian.party": {
+      "app": "rustfs",
+      "env": "staging",
+      "kind": "internal_host"
+    },
+    "s3-staging.zitian.party": {
+      "app": "rustfs",
+      "env": "staging",
+      "kind": "domain"
+    },
+    "s3.in.zitian.party": {
+      "app": "rustfs",
+      "env": "production",
+      "kind": "internal_host"
+    },
+    "s3.zitian.party": {
+      "app": "rustfs",
+      "env": "production",
+      "kind": "domain"
+    },
+    "todo-preview.zitian.party": {
+      "app": "canary",
+      "env": "preview",
+      "kind": "domain"
+    },
+    "todo-staging.zitian.party": {
+      "app": "canary",
+      "env": "staging",
+      "kind": "domain"
+    },
+    "todo-vps.zitian.party": {
+      "app": "canary_vps",
+      "env": "production",
+      "kind": "domain"
+    },
+    "todo.zitian.party": {
+      "app": "canary",
+      "env": "production",
+      "kind": "domain"
+    },
+    "truealpha-app": {
+      "app": "truealpha",
+      "env": "production",
+      "kind": "container"
+    },
+    "truealpha-app-preview": {
+      "app": "truealpha",
+      "env": "preview",
+      "kind": "container"
+    },
+    "truealpha-app-staging": {
+      "app": "truealpha",
+      "env": "staging",
+      "kind": "container"
+    },
+    "truealpha-app-vault-agent": {
+      "app": "truealpha",
+      "env": "production",
+      "kind": "vault_agent:app"
+    },
+    "truealpha-app-vault-agent-preview": {
+      "app": "truealpha",
+      "env": "preview",
+      "kind": "vault_agent:app"
+    },
+    "truealpha-app-vault-agent-staging": {
+      "app": "truealpha",
+      "env": "staging",
+      "kind": "vault_agent:app"
+    },
+    "truealpha-data_engine": {
+      "app": "truealpha",
+      "env": "production",
+      "kind": "part:data_engine"
+    },
+    "truealpha-data_engine-preview": {
+      "app": "truealpha",
+      "env": "preview",
+      "kind": "part:data_engine"
+    },
+    "truealpha-data_engine-staging": {
+      "app": "truealpha",
+      "env": "staging",
+      "kind": "part:data_engine"
+    },
+    "truealpha-data_engine-vault-agent": {
+      "app": "truealpha",
+      "env": "production",
+      "kind": "vault_agent:data_engine"
+    },
+    "truealpha-data_engine-vault-agent-preview": {
+      "app": "truealpha",
+      "env": "preview",
+      "kind": "vault_agent:data_engine"
+    },
+    "truealpha-data_engine-vault-agent-staging": {
+      "app": "truealpha",
+      "env": "staging",
+      "kind": "vault_agent:data_engine"
+    },
+    "truealpha-postgres": {
+      "app": "truealpha",
+      "env": "production",
+      "kind": "store:postgres"
+    },
+    "truealpha-postgres-staging": {
+      "app": "truealpha",
+      "env": "staging",
+      "kind": "store:postgres"
+    },
+    "truealpha-postgres-vault-agent": {
+      "app": "truealpha",
+      "env": "production",
+      "kind": "vault_agent:postgres"
+    },
+    "truealpha-postgres-vault-agent-staging": {
+      "app": "truealpha",
+      "env": "staging",
+      "kind": "vault_agent:postgres"
+    },
+    "truealpha-preview.truealpha.club": {
+      "app": "truealpha",
+      "env": "preview",
+      "kind": "domain"
+    },
+    "truealpha-staging.truealpha.club": {
+      "app": "truealpha",
+      "env": "staging",
+      "kind": "domain"
+    },
+    "truealpha.club": {
+      "app": "truealpha",
+      "env": "production",
+      "kind": "domain"
+    },
+    "truealpha/preview/app": {
+      "app": "truealpha",
+      "env": "preview",
+      "kind": "secret_path:app"
+    },
+    "truealpha/preview/data_engine": {
+      "app": "truealpha",
+      "env": "preview",
+      "kind": "secret_path:data_engine"
+    },
+    "truealpha/production/app": {
+      "app": "truealpha",
+      "env": "production",
+      "kind": "secret_path:app"
+    },
+    "truealpha/production/data_engine": {
+      "app": "truealpha",
+      "env": "production",
+      "kind": "secret_path:data_engine"
+    },
+    "truealpha/production/postgres": {
+      "app": "truealpha",
+      "env": "production",
+      "kind": "secret_path:postgres"
+    },
+    "truealpha/staging/app": {
+      "app": "truealpha",
+      "env": "staging",
+      "kind": "secret_path:app"
+    },
+    "truealpha/staging/data_engine": {
+      "app": "truealpha",
+      "env": "staging",
+      "kind": "secret_path:data_engine"
+    },
+    "truealpha/staging/postgres": {
+      "app": "truealpha",
+      "env": "staging",
+      "kind": "secret_path:postgres"
+    }
+  }
+}

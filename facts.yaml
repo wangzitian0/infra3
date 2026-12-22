@@ -1,0 +1,300 @@
+schema_version: 1
+domain: zitian.party
+internal_domain: in.zitian.party
+
+capacity:
+  host_ram_gb: 4
+  total_ram_gb: 64
+  thin_pool_gib: 1645
+  thin_pool_max_ratio: 0.85
+  host_backup_disk_gib: 200
+
+networks:
+  lan:
+    cidr: 192.168.1.0/24
+    bridge: vmbr0
+    reserved:
+      pve_host: 192.168.1.200
+      gateway00: 192.168.1.201
+      router: 192.168.1.254
+  vm_internal:
+    cidr: 10.73.1.0/24
+    bridge: vmbr1
+  wireguard:
+    cidr: 10.73.254.0/24
+    gateway: 10.73.254.1
+    peers:
+      vps00: 10.73.254.11
+    reserved:
+      vps01: 10.73.254.12
+      vps02: 10.73.254.13
+  reserved_node2: 10.73.2.0/24
+  reserved_egress_vm: 10.73.1.101
+
+machines:
+  gateway00:
+    ip: 10.73.1.1
+    lan_ip: 192.168.1.201
+    wg_ip: 10.73.254.1
+    cpu: 2
+    ram_gb: 2
+    disk_gib: 16
+    weight: 400
+    keep: false
+    docker: false
+    ipfilter: false
+    boot_order: 1
+  dokploy00:
+    ip: 10.73.1.20
+    cpu: 4
+    ram_gb: 4
+    disk_gib: 60
+    swap_gib: 2
+    weight: 200
+    keep: true
+    docker: true
+    ipfilter: true
+    boot_order: 2
+  data00:
+    ip: 10.73.1.30
+    cpu: 8
+    ram_gb: 16
+    disk_gib: 200
+    extra_disks:
+      - name: rustfs
+        size_gib: 300
+    weight: 200
+    keep: true
+    docker: true
+    ipfilter: true
+    boot_order: 3
+  prod00:
+    ip: 10.73.1.40
+    cpu: 8
+    ram_gb: 14
+    disk_gib: 160
+    weight: 400
+    keep: true
+    docker: true
+    ipfilter: true
+    boot_order: 4
+  runner00:
+    ip: 10.73.1.10
+    cpu: 8
+    ram_gb: 5
+    disk_gib: 100
+    weight: 50
+    keep: false
+    follow: main
+    docker: false
+    ipfilter: true
+    boot_order: 5
+  ubuntu100:
+    ip: 10.73.1.100
+    cpu: 16
+    ram_gb: 10
+    disk_gib: 160
+    weight: 50
+    keep: false
+    follow: main
+    docker: true
+    ipfilter: true
+    boot_order: 5
+  ubuntu102:
+    ip: 10.73.1.102
+    cpu: 8
+    ram_gb: 8
+    disk_gib: 160
+    weight: 100
+    keep: true
+    follow: main
+    role: remote_dev
+    docker: false
+    podman: true
+    ipfilter: true
+    boot_order: 5
+  vps00:
+    wg_ip: 10.73.254.11
+    external: true
+    keep: true
+
+envs:
+  preview:
+    at: ubuntu100
+    version: main
+  staging:
+    at: ubuntu100
+    version: tag
+  production:
+    at: prod00
+    version: file
+
+shared:
+  bao:
+    at: dokploy00
+    port: 8200
+    internal_host: bao.in.zitian.party
+  otlp:
+    at: data00
+    port: 4318
+    internal_host: otlp.in.zitian.party
+    public_label: signoz
+  analytics:
+    at: data00
+    port: 3000
+    internal_host: analytics.in.zitian.party
+    public_label: openpanel
+
+apps:
+  finance_report:
+    repo: finance_report
+    label: report
+    bucket: statements
+    stores: [postgres, redis]
+    parts: [prefect]
+    envs: [preview, staging, production]
+  truealpha:
+    repo: truealpha
+    label: truealpha
+    domain: truealpha.club
+    bare_prod_domain: true
+    bucket: truealpha-raw
+    stores: [postgres]
+    parts: [data_engine]
+    envs: [preview, staging, production]
+  canary:
+    repo: infra2-sdk
+    label: todo
+    bucket: canary-todo
+    stores: [postgres, redis]
+    envs: [preview, staging, production]
+  canary_vps:
+    repo: infra2-sdk
+    label: todo-vps
+    bucket: canary-vps
+    stores: [postgres, redis]
+    envs: [production]
+    at:
+      production: vps00
+  rustfs:
+    label: s3
+    internal_label: s3
+    envs: [staging, production]
+    at:
+      staging: ubuntu100
+      production: data00
+  portal:
+    label: portal
+    envs: [staging, production]
+  free:
+    label: free
+    envs: [production]
+
+flows:
+  - from: dokploy00
+    to: prod00
+    ports: [22]
+    purpose: deploy
+  - from: dokploy00
+    to: data00
+    ports: [22]
+    purpose: deploy
+  - from: dokploy00
+    to: ubuntu100
+    ports: [22]
+    purpose: deploy
+  - from: dokploy00
+    to: vps00
+    ports: [22]
+    purpose: deploy
+  - from: runner00
+    to: dokploy00
+    ports: [3000, 8200, 8080]
+    purpose: ci_control_and_secrets
+  - from: runner00
+    to: data00
+    ports: [9000]
+    purpose: ci_s3_checks
+  - from: runner00
+    to: ubuntu100
+    ports: [9000, 443]
+    purpose: ci_staging_checks
+  - from: runner00
+    to: prod00
+    ports: [443]
+    purpose: ci_prod_checks
+  - from: prod00
+    to: dokploy00
+    ports: [8200]
+    purpose: secrets
+  - from: prod00
+    to: data00
+    ports: [4318, 3000, 9000]
+    purpose: telemetry_analytics_and_s3
+  - from: data00
+    to: dokploy00
+    ports: [8200]
+    purpose: secrets
+  - from: data00
+    to: data00
+    ports: [4318, 3000, 9000]
+    purpose: local_telemetry_analytics_and_s3
+  - from: ubuntu100
+    to: dokploy00
+    ports: [8200]
+    purpose: secrets
+  - from: ubuntu100
+    to: data00
+    ports: [4318, 3000]
+    purpose: telemetry_and_analytics
+  - from: ubuntu100
+    to: ubuntu100
+    ports: [9000]
+    purpose: staging_s3
+  - from: ubuntu102
+    to: dokploy00
+    ports: [8200]
+    purpose: dev_secrets
+  - from: ubuntu102
+    to: data00
+    ports: [4318, 3000]
+    purpose: telemetry_and_analytics
+  - from: ubuntu102
+    to: ubuntu100
+    ports: [9000]
+    purpose: staging_s3
+  - from: prod00
+    to: vps00
+    ports: [22]
+    purpose: m3_data_migration
+    phase: m3_migration
+    enabled: false
+  - from: data00
+    to: vps00
+    ports: [22]
+    purpose: m3_data_migration
+    phase: m3_migration
+    enabled: false
+  - from: vps00
+    to: gateway00
+    ports: [53]
+    purpose: internal_dns
+    phase: m3_8_canary
+    enabled: false
+  - from: vps00
+    to: dokploy00
+    ports: [8200]
+    purpose: canary_secrets
+    phase: m3_8_canary
+    enabled: false
+  - from: vps00
+    to: data00
+    ports: [4318, 9000]
+    purpose: canary_telemetry_and_s3
+    phase: m3_8_canary
+    enabled: false
+  - from: all_vms
+    to: internet
+    ports: [80, 443, 53, 123]
+    deny_ports: [25]
+    purpose: outbound_egress_no_smtp

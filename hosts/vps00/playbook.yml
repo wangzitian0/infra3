@@ -1,0 +1,13 @@
+- name: Configure vps00 baseline
+  hosts: localhost
+  connection: local
+  become: true
+  handlers:
+    - name: Restart journald
+      ansible.builtin.systemd:
+        name: systemd-journald
+        state: restarted
+  tasks:
+    - name: Apply common Infra3 host baseline
+      ansible.builtin.import_tasks: ../common/tasks.yml
+    # M3-0 adds WireGuard and firewall rules; M3-8 configures container DNS and canary deployment.

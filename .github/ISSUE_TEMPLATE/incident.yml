@@ -1,0 +1,108 @@
+name: "Incident — operational failure"
+description: "A failure in a running environment: outage, breakage, or data-correctness event."
+title: "[incident] "
+labels: ["incident"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this for **a failure that already happened in a running environment**.
+        Capture it while it's fresh. The two highest-value fields are the **root
+        cause (not the symptom)** and the **follow-ups that stop it recurring**.
+  - type: input
+    id: summary
+    attributes:
+      label: "One-line summary — what broke, when"
+      description: "Give each time with its zone."
+      placeholder: "prod API served 404 from <time and zone> to <time and zone>"
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: "Severity"
+      options:
+        - "P0 — outage / data loss / security"
+        - "P1 — major degradation"
+        - "P2 — partial / single-service"
+        - "P3 — minor"
+    validations:
+      required: true
+  - type: dropdown
+    id: status
+    attributes:
+      label: "Status"
+      options:
+        - "investigating"
+        - "mitigated"
+        - "resolved"
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: "Impact — what/who was affected, and for how long"
+      placeholder: |
+        Affected: env / services / users (count)
+        Window: <start> → <end>, with zone (duration)
+        Data impact: none / ... — and is the source-of-truth data intact?
+    validations:
+      required: true
+  - type: textarea
+    id: timeline
+    attributes:
+      label: "Timeline — detection → diagnosis → mitigation → resolution"
+      placeholder: |
+        - <t> detected via ... (link to the alert, log or run)
+        - <t> diagnosed: ... (command and output)
+        - <t> mitigated by ... (commit or command)
+        - <t> resolved (the probe that shows it)
+    validations:
+      required: true
+  - type: textarea
+    id: root_cause
+    attributes:
+      label: "Root cause — the actual cause, not the symptom"
+      description: "The change that triggered it (commit, config or policy change) and the probe that proves it. Start with 'Guess:' when no probe proves it."
+      placeholder: |
+        Trigger: <owner/repo>@<sha> / <config change>
+        Proof: `<command>` → <output>
+    validations:
+      required: true
+  - type: textarea
+    id: ruled_out
+    attributes:
+      label: "What it was NOT — rule-outs"
+      description: "What you confirmed was not the cause. Saves the next person the dead ends."
+    validations:
+      required: false
+  - type: textarea
+    id: remediation
+    attributes:
+      label: "Immediate remediation — how it was fixed / mitigated"
+    validations:
+      required: true
+  - type: textarea
+    id: detection_gap
+    attributes:
+      label: "Detection gap — how could we have caught it sooner?"
+      description: "What signal was missing or late? This usually becomes a follow-up."
+    validations:
+      required: false
+  - type: textarea
+    id: followups
+    attributes:
+      label: "Follow-ups / prevention (link the issues)"
+      description: "The durable fixes + detection improvements. Link or open the tracking issues."
+      placeholder: |
+        - [ ] #... durable fix
+        - [ ] #... detection / alerting
+    validations:
+      required: true
+  - type: checkboxes
+    id: hygiene
+    attributes:
+      label: "No secret, no private data"
+      options:
+        - label: "The body holds no token or password, and no real amount, balance, account number, personal name or local path."
+          required: true

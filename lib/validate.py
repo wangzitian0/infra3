@@ -1,0 +1,263 @@
+"""Fail-closed validation for capacity, isolation, public-repo hygiene, and skill parity."""
+
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+from lib.names import FACTS_PATH, NAMES_PATH, REPO_ROOT, build_names_table, load_facts
+
+PRODUCTION_PATH = REPO_ROOT / "production.json"
+REQUIRED_KEEP_MACHINES = frozenset({"dokploy00", "data00", "prod00", "ubuntu102"})
+
+_SECRET_PATTERNS = (
+    ("private_key", re.compile(r"BEGIN [A-Z0-9 ]*PRIVATE KEY")),
+    ("op_service_token", re.compile(r"\bops_[A-Za-z0-9_-]{20,}")),
+    ("rescue_host", re.compile(r"\b(?:pve|router)\.zitian\.")),
+    (
+        "email_address",
+        re.compile(r"\b[A-Za-z0-9._%+-]+@(?!users\.noreply\.github\.com\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
+    ),
+)
+_IP_PATTERN = re.compile(r"\b(?:10\.73\.\d{1,3}\.\d{1,3}|192\.168\.1\.\d{1,3})\b")
+_IP_ALLOW_FILES = frozenset({"facts.yaml", "names.json", "RUNBOOK.md", "lib/validate.py"})
+_IP_ALLOW_PREFIXES = ("hosts/", "tests/")
+_FORBIDDEN_SUFFIXES = (".tfstate", ".tfstate.backup", ".tfvars", ".pem", ".key")
+
+
+def validate_capacity(facts: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    cap = facts["capacity"]
+    machines = facts["machines"]
+
+    total_ram = cap["host_ram_gb"] + sum(
+        m.get("ram_gb", 0) for m in machines.values() if not m.get("external")
+    )
+    if total_ram > cap["total_ram_gb"]:
+        errors.append(
+            f"RAM allocation {total_ram} GB exceeds host capacity {cap['total_ram_gb']} GB"
+        )
+
+    total_disk = cap["host_backup_disk_gib"]
+    for m in machines.values():
+        if m.get("external"):
+            continue
+        total_disk += m.get("disk_gib", 0)
+        for extra in m.get("extra_disks", ()):
+            total_disk += extra.get("size_gib", 0)
+
+    max_disk = cap["thin_pool_gib"] * cap["thin_pool_max_ratio"]
+    if total_disk > max_disk:
+        errors.append(
+            f"Disk allocation {total_disk} GiB exceeds {cap['thin_pool_max_ratio'] * 100:.0f}% "
+            f"thin-pool limit ({max_disk:.2f} GiB)"
+        )
+
+    for name in sorted(REQUIRED_KEEP_MACHINES):
+        if name not in machines or not machines[name].get("keep"):
+            errors.append(f"machine {name!r} must exist and set keep: true")
+
+    for name, m in machines.items():
+        if m.get("external"):
+            continue
+        expected_ipfilter = name != "gateway00"
+        if m.get("ipfilter") is not expected_ipfilter:
+            errors.append(
+                f"machine {name!r} must set ipfilter: {str(expected_ipfilter).lower()}"
+            )
+
+    return errors
+
+
+def validate_flows(facts: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    machines = facts["machines"]
+    lan_net = ipaddress.ip_network(facts["networks"]["lan"]["cidr"])
+    reserved_lan = set(facts["networks"]["lan"]["reserved"].values())
+
+    for idx, flow in enumerate(facts.get("flows", ())):
+        src = flow.get("from")
+        dst = flow.get("to")
+        ports = flow.get("ports", ())
+        enabled = flow.get("enabled", True)
+        phase = flow.get("phase")
+
+        if src not in machines and src != "all_vms":
+            errors.append(f"flow[{idx}]: unknown source {src!r}")
+        if dst not in machines and dst != "internet":
+            errors.append(f"flow[{idx}]: unknown destination {dst!r}")
+
+        if dst in reserved_lan or dst == str(lan_net):
+            errors.append(f"flow[{idx}]: forbidden flow targeting LAN/management {dst!r}")
+
+        if dst == "runner00" and enabled:
+            errors.append(f"flow[{idx}]: inbound flow to runner00 from {src!r} is forbidden")
+
+        if src == "vps00" and enabled:
+            if dst in {"prod00", "runner00", "ubuntu100", "ubuntu102"}:
+                errors.append(f"flow[{idx}]: vps00 must never reach {dst!r}")
+            if phase != "m3_8_canary":
+                errors.append(f"flow[{idx}]: pre-wipe vps00 cannot have enabled flow to {dst!r}")
+
+        if src in {"ubuntu100", "ubuntu102"} and enabled:
+            if dst == "prod00":
+                errors.append(f"flow[{idx}]: {src} must not reach prod00 (Q9 isolation)")
+            if dst == "data00" and 9000 in ports:
+                errors.append(
+                    f"flow[{idx}]: {src} must not reach data00:9000 prod S3 (Q9 isolation)"
+                )
+
+        if src == "all_vms" and dst == "internet" and 25 not in flow.get("deny_ports", ()):
+            errors.append(f"flow[{idx}]: outbound internet flow must deny port 25")
+
+    return errors
+
+
+def validate_production_json(path: Path = PRODUCTION_PATH) -> list[str]:
+    if not path.is_file():
+        return [f"missing {path}"]
+    data = json.loads(path.read_text(encoding="utf-8"))
+    errors: list[str] = []
+    for key in ("iac", "hosts", "apps"):
+        if key not in data:
+            errors.append(f"production.json missing required key {key!r}")
+    if "apps" in data and not isinstance(data["apps"], dict):
+        errors.append("production.json 'apps' must be a JSON object")
+    for key in ("iac", "hosts"):
+        val = data.get(key)
+        if not isinstance(val, str) or not val.strip():
+            errors.append(f"production.json '{key}' must be a non-empty string")
+    return errors
+
+
+def validate_names_parity(facts: dict[str, Any], names_path: Path = NAMES_PATH) -> list[str]:
+    if not names_path.is_file():
+        return [f"missing {names_path}; run python3 -m lib.names --generate"]
+    expected = json.dumps(build_names_table(facts), indent=2, sort_keys=False) + "\n"
+    actual = names_path.read_text(encoding="utf-8")
+    if actual != expected:
+        return [f"{names_path} differs from generated output of facts.yaml"]
+    return []
+
+
+def validate_skill_mirrors(root: Path = REPO_ROOT) -> list[str]:
+    errors: list[str] = []
+    agents_dir = root / ".agents" / "skills"
+    claude_dir = root / ".claude" / "skills"
+    if not agents_dir.is_dir():
+        return errors
+
+    agent_skills = sorted(p for p in agents_dir.iterdir() if p.is_dir())
+    for sdir in agent_skills:
+        src = sdir / "SKILL.md"
+        dst = claude_dir / sdir.name / "SKILL.md"
+        if src.is_symlink():
+            errors.append(f"{src.relative_to(root)} must be a physical file, not a symlink")
+        if not src.is_file():
+            errors.append(f"missing {src.relative_to(root)}")
+            continue
+        if dst.is_symlink():
+            errors.append(f"{dst.relative_to(root)} must be a physical file, not a symlink")
+        elif not dst.is_file():
+            errors.append(f"missing mirrored skill {dst.relative_to(root)}")
+        elif dst.read_bytes() != src.read_bytes():
+            errors.append(f"skill mirror drift: {dst.relative_to(root)} != {src.relative_to(root)}")
+
+    if claude_dir.is_dir():
+        agent_names = {p.name for p in agent_skills}
+        for cdir in sorted(p for p in claude_dir.iterdir() if p.is_dir()):
+            if cdir.name not in agent_names:
+                errors.append(f"orphan skill mirror: {cdir.relative_to(root)}")
+    return errors
+
+
+def _iter_repo_files(root: Path) -> list[Path]:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return [root / line for line in proc.stdout.splitlines() if (root / line).is_file()]
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return [
+            p
+            for p in root.rglob("*")
+            if p.is_file() and ".git" not in p.parts and ".venv" not in p.parts
+        ]
+
+
+def validate_public_hygiene(root: Path = REPO_ROOT) -> list[str]:
+    errors: list[str] = []
+    for path in _iter_repo_files(root):
+        rel = path.relative_to(root).as_posix()
+        if rel.endswith(_FORBIDDEN_SUFFIXES):
+            errors.append(f"forbidden file extension in public repo: {rel}")
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+
+        for label, pat in _SECRET_PATTERNS:
+            if pat.search(text):
+                errors.append(f"public-repo hygiene violation ({label}): {rel}")
+
+        if rel not in _IP_ALLOW_FILES and not rel.startswith(_IP_ALLOW_PREFIXES):
+            if match := _IP_PATTERN.search(text):
+                errors.append(f"hardcoded internal/LAN IP {match.group(0)} outside SSOT: {rel}")
+
+    return errors
+
+
+def validate_all(
+    *,
+    root: Path = REPO_ROOT,
+    facts_path: Path = FACTS_PATH,
+    names_path: Path = NAMES_PATH,
+    production_path: Path = PRODUCTION_PATH,
+    check_hygiene: bool = True,
+) -> list[str]:
+    facts = load_facts(facts_path)
+    errors: list[str] = []
+    errors += validate_capacity(facts)
+    errors += validate_flows(facts)
+    errors += validate_production_json(production_path)
+    errors += validate_names_parity(facts, names_path)
+    errors += validate_skill_mirrors(root)
+    if check_hygiene:
+        errors += validate_public_hygiene(root)
+    return errors
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--facts", type=Path, default=FACTS_PATH)
+    parser.add_argument("--names", type=Path, default=NAMES_PATH)
+    parser.add_argument("--production", type=Path, default=PRODUCTION_PATH)
+    parser.add_argument("--no-hygiene", action="store_true")
+    args = parser.parse_args(argv)
+
+    errors = validate_all(
+        facts_path=args.facts,
+        names_path=args.names,
+        production_path=args.production,
+        check_hygiene=not args.no_hygiene,
+    )
+    if errors:
+        for err in errors:
+            print(f"ERROR: {err}", file=sys.stderr)
+        return 1
+    print("validate OK: capacity, flows, production.json, names parity, skills, and hygiene pass")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
