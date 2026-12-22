@@ -19,12 +19,16 @@
    ```bash
    ansible-pull --full --clean -U https://github.com/wangzitian0/infra3.git -C main -i localhost, hosts/ubuntu102/playbook.yml
    ```
-3. **Bootstrap user workspace (`dev_env` + `infra3`):**
+3. **Pipe agent-vault 1Password token (from trusted laptop, never paste into chat or history):**
+   ```bash
+   ssh ubuntu102 'install -m 700 -d ~/zitian/.ws/secrets && umask 077 && cat > ~/zitian/.ws/secrets/op-service-account.token' < ~/zitian/.ws/secrets/op-service-account.token
+   ```
+4. **Bootstrap user workspace (`dev_env` + `infra3` + apps):**
    ```bash
    bash ~/zitian/infra3/scripts/bootstrap_remote_dev.sh --with-apps
    ```
-   Pipe the `zitian` agent-vault 1Password service account token from a trusted laptop via SSH stdin; never paste credentials into chat or shell history.
-4. **M2-2 (cutover behind `gateway00`):** Move `ubuntu102` to `vmbr1` (`10.73.1.102`), remove its temporary Tailscale client (`-e remove_temporary_tailscale=true`), update the local SSH drop-in (`python3 -m lib.remote_dev ssh-config --write`), and run `python3 -m lib.remote_dev probe`.
+   The script clones private `dev_env` with an ephemeral `GIT_ASKPASS` script backed by `op read`, runs `init.sh` and `ws-apply`, and then clones app repositories and `dev_env_dev`.
+5. **M2-2 (cutover behind `gateway00`):** Move `ubuntu102` to `vmbr1` (`10.73.1.102`), remove its temporary Tailscale client (`-e remove_temporary_tailscale=true`), update the local SSH drop-in (`python3 -m lib.remote_dev ssh-config --write`), and run `python3 -m lib.remote_dev probe`.
 
 ## 3. Bootstrap credential injection on rebuild (M2-10)
 

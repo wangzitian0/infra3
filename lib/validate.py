@@ -27,6 +27,7 @@ _SECRET_PATTERNS = (
     ("private_key", re.compile(r"BEGIN [A-Z0-9 ]*PRIVATE KEY")),
     ("op_service_token", re.compile(r"\bops_[A-Za-z0-9_-]{20,}")),
     ("github_token", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")),
+    ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("local_home_path", re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+/")),
     ("rescue_host", re.compile(r"\b(?:pve|router)\.zitian\.")),
     (
@@ -37,6 +38,9 @@ _SECRET_PATTERNS = (
     ),
 )
 _IP_PATTERN = re.compile(r"\b(?:10\.73\.\d{1,3}\.\d{1,3}|192\.168\.1\.\d{1,3})\b")
+_IPV4_ANY_PATTERN = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_WORKFLOW_USES_PATTERN = re.compile(r"^\s*(?:-\s+)?uses:\s*['\"]?([^'\"\s#]+)['\"]?")
+_PINNED_USES_PATTERN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 _IP_ALLOW_FILES = frozenset({"facts.yaml", "names.json", "RUNBOOK.md"})
 _IP_ALLOW_PREFIXES = ("hosts/", "tests/")
 _FORBIDDEN_SUFFIXES = (".tfstate", ".tfstate.backup", ".tfvars", ".tfvars.json", ".pem", ".key")
@@ -77,6 +81,8 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
 
     vm_net = ipaddress.ip_network(facts["networks"]["vm_internal"]["cidr"])
     wg_net = ipaddress.ip_network(facts["networks"]["wireguard"]["cidr"])
+    reserved_egress_ip = facts["networks"].get("reserved_egress_vm")
+    reserved_wg_ips = set((facts["networks"]["wireguard"].get("reserved") or {}).values())
     seen_vm_ips: dict[str, str] = {}
     seen_wg_ips: dict[str, str] = {}
     for name, m in machines.items():
@@ -92,6 +98,8 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
             wg_ip = str(m["wg_ip"])
             if ipaddress.ip_address(wg_ip) not in wg_net:
                 errors.append(f"machine {name!r} wg_ip {wg_ip} outside {wg_net}")
+            if wg_ip in reserved_wg_ips:
+                errors.append(f"machine {name!r} wg_ip {wg_ip} collides with reserved WireGuard IP")
             if wg_ip in seen_wg_ips:
                 errors.append(f"duplicate wg_ip {wg_ip}: {seen_wg_ips[wg_ip]} and {name}")
             seen_wg_ips[wg_ip] = name
@@ -100,6 +108,8 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
         vm_ip = str(m["ip"])
         if ipaddress.ip_address(vm_ip) not in vm_net:
             errors.append(f"machine {name!r} ip {vm_ip} outside {vm_net}")
+        if reserved_egress_ip and vm_ip == str(reserved_egress_ip):
+            errors.append(f"machine {name!r} ip {vm_ip} collides with reserved_egress_vm")
         if vm_ip in seen_vm_ips:
             errors.append(f"duplicate ip {vm_ip}: {seen_vm_ips[vm_ip]} and {name}")
         seen_vm_ips[vm_ip] = name
@@ -267,6 +277,37 @@ def validate_public_hygiene(root: Path = REPO_ROOT) -> list[str]:
             if match := _IP_PATTERN.search(text):
                 errors.append(f"hardcoded internal/LAN IP {match.group(0)} outside SSOT: {rel}")
 
+        if not rel.startswith("tests/"):
+            for candidate in _IPV4_ANY_PATTERN.findall(text):
+                try:
+                    addr = ipaddress.IPv4Address(candidate)
+                except ValueError:
+                    continue
+                if addr.is_global:
+                    errors.append(
+                        f"public IPv4 address {candidate} not allowed in public repo (Q39): {rel}"
+                    )
+                    break
+
+    return errors
+
+
+def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
+    errors: list[str] = []
+    wf_dir = root / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return errors
+    for wf in sorted(p for p in wf_dir.iterdir() if p.suffix in {".yml", ".yaml"} and p.is_file()):
+        rel = wf.relative_to(root).as_posix()
+        for lineno, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), 1):
+            match = _WORKFLOW_USES_PATTERN.match(line)
+            if not match:
+                continue
+            ref = match.group(1)
+            if ref.startswith("./"):
+                continue
+            if not _PINNED_USES_PATTERN.match(ref):
+                errors.append(f"unpinned workflow action {ref!r} at {rel}:{lineno}")
     return errors
 
 
@@ -285,6 +326,7 @@ def validate_all(
     errors += validate_production_json(production_path)
     errors += validate_names_parity(facts, names_path)
     errors += validate_skill_mirrors(root)
+    errors += validate_workflows(root)
     if check_hygiene:
         errors += validate_public_hygiene(root)
     return errors

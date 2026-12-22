@@ -31,7 +31,23 @@ def test_probe_script_checks_isolation() -> None:
     assert "9000" in script
 
 
-def test_bootstrap_dry_run_in_temp_home(tmp_path: Path) -> None:
+def test_bootstrap_stops_without_token(tmp_path: Path) -> None:
+    env = dict(os.environ)
+    env["HOME"] = str(tmp_path)
+    env["INFRA3_WS_ROOT"] = str(tmp_path / "zitian")
+    res = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "bootstrap_remote_dev.sh")],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "NEXT: Pipe the zitian agent-vault 1Password service account token" in res.stdout
+    assert (tmp_path / "zitian" / ".ws" / "secrets").is_dir()
+    assert not (tmp_path / "dev_env").exists()
+
+
+def test_bootstrap_dry_run_orders_ws_apply_before_apps(tmp_path: Path) -> None:
     env = dict(os.environ)
     env["HOME"] = str(tmp_path)
     env["INFRA3_WS_ROOT"] = str(tmp_path / "zitian")
@@ -42,6 +58,7 @@ def test_bootstrap_dry_run_in_temp_home(tmp_path: Path) -> None:
         text=True,
         check=True,
     )
-    assert "[dry-run] git clone https://github.com/wangzitian0/dev_env.git" in res.stdout
-    assert "DEV_ENV_RELEASE=" in res.stdout
-    assert "NEXT: Pipe the zitian agent-vault 1Password service account token" in res.stdout
+    out = res.stdout
+    assert "GIT_ASKPASS=<ephemeral-op-askpass> git clone" in out
+    assert "DEV_ENV_RELEASE=" in out
+    assert out.index("ws-apply") < out.index("dev_env_dev")

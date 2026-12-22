@@ -146,17 +146,38 @@ def build_names_table(facts: dict[str, Any]) -> dict[str, Any]:
                 _register(reverse, entry["backup_dir"], app, env, "backup_dir")
 
     shared = {}
+    seen_shared_internal: dict[str, str] = {}
+    seen_shared_public: dict[str, str] = {}
+    base_domain = facts["domain"]
     for name, spec in facts.get("shared", {}).items():
-        if spec["internal_host"] in reverse:
+        ihost = spec["internal_host"]
+        if ihost in reverse:
             raise ValueError(
-                f"shared service {name!r} internal_host {spec['internal_host']!r} "
-                f"collides with {reverse[spec['internal_host']]}"
+                f"shared service {name!r} internal_host {ihost!r} collides with {reverse[ihost]}"
             )
+        if ihost in seen_shared_internal:
+            raise ValueError(
+                f"duplicate shared internal_host {ihost!r}: {seen_shared_internal[ihost]} vs {name}"
+            )
+        seen_shared_internal[ihost] = name
+        public_label = spec.get("public_label")
+        if public_label:
+            phost = f"{public_label}.{base_domain}"
+            if phost in reverse:
+                raise ValueError(
+                    f"shared service {name!r} public host {phost!r} collides with {reverse[phost]}"
+                )
+            if phost in seen_shared_public:
+                raise ValueError(
+                    f"duplicate shared public host {phost!r}: "
+                    f"{seen_shared_public[phost]} vs {name}"
+                )
+            seen_shared_public[phost] = name
         shared[name] = {
             "at": spec["at"],
             "port": spec["port"],
-            "internal_host": spec["internal_host"],
-            "public_label": spec.get("public_label"),
+            "internal_host": ihost,
+            "public_label": public_label,
         }
     return {
         "meta": {
