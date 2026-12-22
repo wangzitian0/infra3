@@ -1,0 +1,63 @@
+- name: Enable fstrim.timer for thin-pool space reclamation
+  ansible.builtin.systemd:
+    name: fstrim.timer
+    enabled: true
+    state: started
+
+- name: Ensure journald drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    mode: "0755"
+
+- name: Cap systemd journal disk usage
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/50-infra3-size.conf
+    mode: "0644"
+    content: |
+      [Journal]
+      SystemMaxUse=200M
+  notify: Restart journald
+
+- name: Install infra3 ansible-pull wrapper
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../scripts/ansible_pull_run.sh"
+    dest: /usr/local/sbin/infra3-ansible-pull
+    mode: "0755"
+
+- name: Install infra3-ansible-pull systemd service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/infra3-ansible-pull.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Infra3 version-pinned ansible-pull convergence
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/infra3-ansible-pull
+
+- name: Install infra3-ansible-pull systemd timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/infra3-ansible-pull.timer
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Run Infra3 ansible-pull periodically
+
+      [Timer]
+      OnBootSec=2min
+      OnUnitActiveSec=15min
+      RandomizedDelaySec=1min
+
+      [Install]
+      WantedBy=timers.target
+
+- name: Enable infra3-ansible-pull timer
+  ansible.builtin.systemd:
+    name: infra3-ansible-pull.timer
+    daemon_reload: true
+    enabled: true
+    state: started

@@ -1,0 +1,147 @@
+- name: Configure ubuntu102 remote development host
+  hosts: localhost
+  connection: local
+  become: true
+  vars:
+    dev_user: zitian
+    remove_temporary_tailscale: false
+    opentofu_version: "1.11.0"
+  handlers:
+    - name: Restart journald
+      ansible.builtin.systemd:
+        name: systemd-journald
+        state: restarted
+    - name: Reload sshd
+      ansible.builtin.systemd:
+        name: ssh
+        state: reloaded
+  tasks:
+    - name: Apply common Infra3 host baseline
+      ansible.builtin.import_tasks: ../common/tasks.yml
+
+    - name: Ensure developer user exists
+      ansible.builtin.user:
+        name: "{{ dev_user }}"
+        shell: /usr/bin/zsh
+        create_home: true
+        state: present
+
+    - name: Install base remote-dev and IaC packages
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+        name:
+          - ansible
+          - ca-certificates
+          - curl
+          - direnv
+          - fd-find
+          - fzf
+          - git
+          - jq
+          - lsof
+          - mosh
+          - nodejs
+          - npm
+          - python3
+          - python3-venv
+          - python3-yaml
+          - podman
+          - rclone
+          - ripgrep
+          - shellcheck
+          - tmux
+          - wireguard-tools
+          - zsh
+        state: present
+
+    - name: Configure sshd for key-only Remote-SSH development
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/50-infra3-remote-dev.conf
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f /etc/ssh/sshd_config
+        content: |
+          PasswordAuthentication no
+          PermitRootLogin no
+          PubkeyAuthentication yes
+          AllowTcpForwarding yes
+          AllowStreamLocalForwarding yes
+          ClientAliveInterval 30
+          ClientAliveCountMax 6
+      notify: Reload sshd
+
+    - name: Check whether uv is installed for developer user
+      ansible.builtin.stat:
+        path: "/home/{{ dev_user }}/.local/bin/uv"
+      register: uv_bin
+
+    - name: Ensure apt keyring directory exists
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Install GitHub CLI repository key and source
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ ! -f /etc/apt/keyrings/githubcli-archive-keyring.gpg ]; then
+          curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+            | tee /etc/apt/keyrings/githubcli-archive-keyring.gpg >/dev/null
+          chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
+        fi
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+          > /etc/apt/sources.list.d/github-cli.list
+      args:
+        creates: /etc/apt/sources.list.d/github-cli.list
+
+    - name: Install OpenTofu repository key and source
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ ! -f /etc/apt/keyrings/opentofu.gpg ]; then
+          curl -fsSL https://get.opentofu.org/opentofu.gpg | tee /etc/apt/keyrings/opentofu.gpg >/dev/null
+          chmod go+r /etc/apt/keyrings/opentofu.gpg
+        fi
+        if [ ! -f /etc/apt/keyrings/opentofu-repo.gpg ]; then
+          curl -fsSL https://packages.opentofu.org/opentofu/tofu/gpgkey \
+            | gpg --no-tty --batch --dearmor -o /etc/apt/keyrings/opentofu-repo.gpg
+          chmod go+r /etc/apt/keyrings/opentofu-repo.gpg
+        fi
+        echo "deb [signed-by=/etc/apt/keyrings/opentofu.gpg,/etc/apt/keyrings/opentofu-repo.gpg] https://packages.opentofu.org/opentofu/tofu/any/ any main" \
+          > /etc/apt/sources.list.d/opentofu.list
+      args:
+        creates: /etc/apt/sources.list.d/opentofu.list
+
+    - name: Install 1Password CLI repository key and source
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ ! -f /usr/share/keyrings/1password-archive-keyring.gpg ]; then
+          curl -fsSL https://downloads.1password.com/linux/keys/1password.asc \
+            | gpg --dearmor --output /usr/share/keyrings/1password-archive-keyring.gpg
+        fi
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/1password-archive-keyring.gpg] https://downloads.1password.com/linux/debian/$(dpkg --print-architecture) stable main" \
+          > /etc/apt/sources.list.d/1password.list
+      args:
+        creates: /etc/apt/sources.list.d/1password.list
+
+    - name: Install gh, tofu (>= 1.11), and 1Password CLI
+      ansible.builtin.apt:
+        update_cache: true
+        name:
+          - gh
+          - tofu
+          - 1password-cli
+        state: present
+
+    - name: Ensure uv is installed for developer user
+      become_user: "{{ dev_user }}"
+      ansible.builtin.shell: curl -LsSf https://astral.sh/uv/install.sh | sh
+      args:
+        creates: "/home/{{ dev_user }}/.local/bin/uv"
+      when: not uv_bin.stat.exists
+
+    - name: Remove temporary Tailscale client after M2-2 migration behind gateway00
+      ansible.builtin.apt:
+        name: tailscale
+        state: absent
+        purge: true
+      when: remove_temporary_tailscale | bool

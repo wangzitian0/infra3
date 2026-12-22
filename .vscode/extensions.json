@@ -1,0 +1,9 @@
+{
+  "recommendations": [
+    "ms-python.python",
+    "charliermarsh.ruff",
+    "redhat.vscode-yaml",
+    "opentofu.vscode-opentofu",
+    "redhat.ansible"
+  ]
+}
