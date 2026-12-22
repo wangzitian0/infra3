@@ -9,8 +9,8 @@ DEV_ENV_URL="${INFRA3_DEV_ENV_URL:-https://github.com/wangzitian0/dev_env.git}"
 INFRA3_URL="${INFRA3_REPO_URL:-https://github.com/wangzitian0/infra3.git}"
 WS_ROOT="${INFRA3_WS_ROOT:-$HOME/zitian}"
 DEV_ENV_DIR="$HOME/dev_env"
-# Agent vault, item GitHub, field "PAT token" (referenced by ID).
-GITHUB_TOKEN_REF="op://b6jjxbogutjxnlbepbdkrpxdbu/gftgsdk6iycpjojox5lqz6qqo4/PAT token"
+# Agent vault GitHub PAT reference (opaque IDs only, no secret value or email).
+GITHUB_TOKEN_REF="${INFRA3_GITHUB_TOKEN_REF:-op://b6jjxbogutjxnlbepbdkrpxdbu/gftgsdk6iycpjojox5lqz6qqo4/PAT token}"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -35,7 +35,8 @@ run_cmd mkdir -p "$WS_ROOT/.ws/secrets"
 run_cmd chmod 700 "$WS_ROOT/.ws/secrets"
 
 token_file="$WS_ROOT/.ws/secrets/op-service-account.token"
-if [ ! -f "$token_file" ]; then
+op_home="$WS_ROOT/.ws/secrets/op-home"
+if [ ! -s "$token_file" ]; then
   if [ "$DRY_RUN" = "0" ]; then
     cat <<'EOF'
 NEXT: Pipe the zitian agent-vault 1Password service account token from your laptop (do not paste into chat or shell history):
@@ -51,6 +52,7 @@ else
 fi
 
 askpass_dir=""
+askpass=""
 cleanup() {
   if [ -n "$askpass_dir" ] && [ -d "$askpass_dir" ]; then
     rm -rf "$askpass_dir"
@@ -58,28 +60,44 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [ ! -d "$DEV_ENV_DIR/.git" ]; then
-  if [ "$DRY_RUN" = "1" ]; then
-    printf '[dry-run] GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=<ephemeral-op-askpass> git clone %q %q\n' "$DEV_ENV_URL" "$DEV_ENV_DIR"
-  else
-    askpass_dir="$(mktemp -d)"
-    chmod 700 "$askpass_dir"
-    askpass="$askpass_dir/git-askpass.sh"
+ensure_askpass() {
+  [ -n "$askpass" ] && return 0
+  mkdir -p "$op_home"
+  chmod 700 "$op_home"
+  askpass_dir="$(mktemp -d)"
+  chmod 700 "$askpass_dir"
+  askpass="$askpass_dir/git-askpass.sh"
+  (
+    umask 077
     cat > "$askpass" <<EOF
-#!/bin/sh
+#!/bin/bash
 case "\$1" in
   Username*) printf '%s\n' 'x-access-token' ;;
   Password*)
+    unset OP_CONNECT_HOST OP_CONNECT_TOKEN
     OP_SERVICE_ACCOUNT_TOKEN="\$(tr -d '\r\n' < $(printf '%q' "$token_file"))" \
-    HOME=$(printf '%q' "$WS_ROOT/.ws/secrets/op-home") \
+    HOME=$(printf '%q' "$op_home") \
     op read $(printf '%q' "$GITHUB_TOKEN_REF")
     ;;
   *) exit 1 ;;
 esac
 EOF
-    chmod 700 "$askpass"
-    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$askpass" git clone "$DEV_ENV_URL" "$DEV_ENV_DIR"
+  )
+  chmod 700 "$askpass"
+}
+
+clone_private_repo() {
+  local url="$1" dest="$2"
+  if [ "$DRY_RUN" = "1" ]; then
+    printf '[dry-run] GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=<ephemeral-op-askpass> git clone %q %q\n' "$url" "$dest"
+  else
+    ensure_askpass
+    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$askpass" git clone "$url" "$dest"
   fi
+}
+
+if [ ! -d "$DEV_ENV_DIR/.git" ]; then
+  clone_private_repo "$DEV_ENV_URL" "$DEV_ENV_DIR"
 fi
 
 if [ "$DRY_RUN" = "1" ]; then
@@ -108,7 +126,7 @@ if [ "$WITH_APPS" = "1" ]; then
     fi
   done
   if [ ! -d "$WS_ROOT/dev_env_dev/.git" ]; then
-    run_cmd git clone "$DEV_ENV_URL" "$WS_ROOT/dev_env_dev"
+    clone_private_repo "$DEV_ENV_URL" "$WS_ROOT/dev_env_dev"
   fi
 fi
 

@@ -59,6 +59,6 @@ def test_bootstrap_dry_run_orders_ws_apply_before_apps(tmp_path: Path) -> None:
         check=True,
     )
     out = res.stdout
-    assert "GIT_ASKPASS=<ephemeral-op-askpass> git clone" in out
+    assert out.count("GIT_ASKPASS=<ephemeral-op-askpass> git clone") == 2
     assert "DEV_ENV_RELEASE=" in out
     assert out.index("ws-apply") < out.index("dev_env_dev")

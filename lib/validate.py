@@ -11,6 +11,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from lib.names import FACTS_PATH, NAMES_PATH, REPO_ROOT, build_names_table, load_facts
 
 PRODUCTION_PATH = REPO_ROOT / "production.json"
@@ -39,7 +41,6 @@ _SECRET_PATTERNS = (
 )
 _IP_PATTERN = re.compile(r"\b(?:10\.73\.\d{1,3}\.\d{1,3}|192\.168\.1\.\d{1,3})\b")
 _IPV4_ANY_PATTERN = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
-_WORKFLOW_USES_PATTERN = re.compile(r"^\s*(?:-\s+)?uses:\s*['\"]?([^'\"\s#]+)['\"]?")
 _PINNED_USES_PATTERN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 _IP_ALLOW_FILES = frozenset({"facts.yaml", "names.json", "RUNBOOK.md"})
 _IP_ALLOW_PREFIXES = ("hosts/", "tests/")
@@ -81,10 +82,16 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
 
     vm_net = ipaddress.ip_network(facts["networks"]["vm_internal"]["cidr"])
     wg_net = ipaddress.ip_network(facts["networks"]["wireguard"]["cidr"])
-    reserved_egress_ip = facts["networks"].get("reserved_egress_vm")
-    reserved_wg_ips = set((facts["networks"]["wireguard"].get("reserved") or {}).values())
-    seen_vm_ips: dict[str, str] = {}
-    seen_wg_ips: dict[str, str] = {}
+    reserved_egress_raw = facts["networks"].get("reserved_egress_vm")
+    reserved_egress_ip = (
+        ipaddress.ip_address(str(reserved_egress_raw)) if reserved_egress_raw else None
+    )
+    reserved_wg_ips = {
+        ipaddress.ip_address(str(v))
+        for v in (facts["networks"]["wireguard"].get("reserved") or {}).values()
+    }
+    seen_vm_ips: dict[Any, str] = {}
+    seen_wg_ips: dict[Any, str] = {}
     for name, m in machines.items():
         if m.get("follow") == "main" and name not in ALLOWED_FOLLOW_MAIN_MACHINES:
             errors.append(
@@ -95,8 +102,8 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
                 f"production machine {name!r} must not set 'follow' (pinned by production.json)"
             )
         if "wg_ip" in m:
-            wg_ip = str(m["wg_ip"])
-            if ipaddress.ip_address(wg_ip) not in wg_net:
+            wg_ip = ipaddress.ip_address(str(m["wg_ip"]))
+            if wg_ip not in wg_net:
                 errors.append(f"machine {name!r} wg_ip {wg_ip} outside {wg_net}")
             if wg_ip in reserved_wg_ips:
                 errors.append(f"machine {name!r} wg_ip {wg_ip} collides with reserved WireGuard IP")
@@ -105,10 +112,10 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
             seen_wg_ips[wg_ip] = name
         if m.get("external"):
             continue
-        vm_ip = str(m["ip"])
-        if ipaddress.ip_address(vm_ip) not in vm_net:
+        vm_ip = ipaddress.ip_address(str(m["ip"]))
+        if vm_ip not in vm_net:
             errors.append(f"machine {name!r} ip {vm_ip} outside {vm_net}")
-        if reserved_egress_ip and vm_ip == str(reserved_egress_ip):
+        if reserved_egress_ip and vm_ip == reserved_egress_ip:
             errors.append(f"machine {name!r} ip {vm_ip} collides with reserved_egress_vm")
         if vm_ip in seen_vm_ips:
             errors.append(f"duplicate ip {vm_ip}: {seen_vm_ips[vm_ip]} and {name}")
@@ -299,15 +306,27 @@ def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
         return errors
     for wf in sorted(p for p in wf_dir.iterdir() if p.suffix in {".yml", ".yaml"} and p.is_file()):
         rel = wf.relative_to(root).as_posix()
-        for lineno, line in enumerate(wf.read_text(encoding="utf-8").splitlines(), 1):
-            match = _WORKFLOW_USES_PATTERN.match(line)
-            if not match:
+        data = yaml.safe_load(wf.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            continue
+        jobs = data.get("jobs")
+        if not isinstance(jobs, dict):
+            continue
+        for job_id, job in jobs.items():
+            if not isinstance(job, dict):
                 continue
-            ref = match.group(1)
-            if ref.startswith("./"):
-                continue
-            if not _PINNED_USES_PATTERN.match(ref):
-                errors.append(f"unpinned workflow action {ref!r} at {rel}:{lineno}")
+            job_uses = job.get("uses")
+            if isinstance(job_uses, str) and not job_uses.startswith("./"):
+                if not _PINNED_USES_PATTERN.match(job_uses):
+                    errors.append(f"unpinned workflow action {job_uses!r} at {rel} job {job_id}")
+            for step in job.get("steps") or ():
+                if not isinstance(step, dict):
+                    continue
+                ref = step.get("uses")
+                if not isinstance(ref, str) or ref.startswith("./"):
+                    continue
+                if not _PINNED_USES_PATTERN.match(ref):
+                    errors.append(f"unpinned workflow action {ref!r} at {rel} job {job_id}")
     return errors
 
 
