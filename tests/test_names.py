@@ -58,6 +58,18 @@ def test_collision_is_rejected() -> None:
         build_names_table(facts)
 
 
+def test_shared_collisions_are_rejected() -> None:
+    facts = copy.deepcopy(load_facts(FACTS_PATH))
+    facts["shared"]["analytics"]["internal_host"] = facts["shared"]["otlp"]["internal_host"]
+    with pytest.raises(ValueError, match="duplicate shared internal_host"):
+        build_names_table(facts)
+
+    facts2 = copy.deepcopy(load_facts(FACTS_PATH))
+    facts2["shared"]["otlp"]["public_label"] = "report"
+    with pytest.raises(ValueError, match="public host.*collides"):
+        build_names_table(facts2)
+
+
 def test_names_json_matches_facts() -> None:
     import json
 

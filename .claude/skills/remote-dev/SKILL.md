@@ -22,10 +22,11 @@ Use this skill when setting up, connecting to, or verifying the `ubuntu102` remo
      `python3 -m lib.remote_dev ssh-config --host <TEMP_IP> --user <DEV_USER> --write`
    This writes `~/.config/dev_env/ssh.d/infra3.conf`, included by `dev_env`'s `.ssh/config`.
 
-2. **Bootstrap the remote VM (run on `ubuntu102`):**
+2. **Bootstrap the remote VM:**
    - Converge OS packages, SSH hardening, and `infra3-ansible-pull.timer` via `hosts/ubuntu102/playbook.yml`.
-   - Run `bash ~/zitian/infra3/scripts/bootstrap_remote_dev.sh --with-apps`.
-   - Pipe the agent-vault 1Password service account token from the laptop via `ssh` stdin if not yet installed (never paste token values into chat or shell history).
+   - Pipe the agent-vault 1Password service account token from the laptop via `ssh` stdin before cloning private `dev_env` (never paste token values into chat or shell history):
+     `ssh ubuntu102 'install -m 700 -d ~/zitian/.ws/secrets && umask 077 && cat > ~/zitian/.ws/secrets/op-service-account.token' < ~/zitian/.ws/secrets/op-service-account.token`
+   - Run `bash ~/zitian/infra3/scripts/bootstrap_remote_dev.sh --with-apps` on `ubuntu102`. It clones private `dev_env` via an ephemeral `GIT_ASKPASS` script, runs `init.sh` and `ws-apply`, and then clones app repositories and `dev_env_dev`.
 
 3. **Verify connectivity and isolation:**
    `python3 -m lib.remote_dev probe --ssh-host ubuntu102`
