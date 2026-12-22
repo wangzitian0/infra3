@@ -43,7 +43,7 @@
         "app": "finance_report/preview/app",
         "prefect": "finance_report/preview/prefect"
       },
-      "s3_target": "s3-staging.in.zitian.party/statements",
+      "s3_target": "finance-report-s3-preview.in.zitian.party/statements",
       "backup_dir": null
     },
     "finance_report:staging": {
@@ -123,7 +123,7 @@
         "app": "truealpha/preview/app",
         "data_engine": "truealpha/preview/data_engine"
       },
-      "s3_target": "s3-staging.in.zitian.party/truealpha-raw",
+      "s3_target": "truealpha-s3-preview.in.zitian.party/truealpha-raw",
       "backup_dir": null
     },
     "truealpha:staging": {
@@ -193,7 +193,7 @@
       "secret_paths": {
         "app": "canary/preview/app"
       },
-      "s3_target": "s3-staging.in.zitian.party/canary-todo",
+      "s3_target": "canary-s3-preview.in.zitian.party/canary-todo",
       "backup_dir": null
     },
     "canary:staging": {
@@ -493,6 +493,11 @@
       "env": "staging",
       "kind": "vault_agent:redis"
     },
+    "canary-s3-preview.in.zitian.party/canary-todo": {
+      "app": "canary",
+      "env": "preview",
+      "kind": "s3_target"
+    },
     "canary/preview/app": {
       "app": "canary",
       "env": "preview",
@@ -572,6 +577,11 @@
       "app": "canary_vps",
       "env": "production",
       "kind": "secret_path:redis"
+    },
+    "finance-report-s3-preview.in.zitian.party/statements": {
+      "app": "finance_report",
+      "env": "preview",
+      "kind": "s3_target"
     },
     "finance_report-app": {
       "app": "finance_report",
@@ -833,6 +843,21 @@
       "env": "staging",
       "kind": "internal_host"
     },
+    "s3-staging.in.zitian.party/canary-todo": {
+      "app": "canary",
+      "env": "staging",
+      "kind": "s3_target"
+    },
+    "s3-staging.in.zitian.party/statements": {
+      "app": "finance_report",
+      "env": "staging",
+      "kind": "s3_target"
+    },
+    "s3-staging.in.zitian.party/truealpha-raw": {
+      "app": "truealpha",
+      "env": "staging",
+      "kind": "s3_target"
+    },
     "s3-staging.zitian.party": {
       "app": "rustfs",
       "env": "staging",
@@ -842,6 +867,26 @@
       "app": "rustfs",
       "env": "production",
       "kind": "internal_host"
+    },
+    "s3.in.zitian.party/canary-todo": {
+      "app": "canary",
+      "env": "production",
+      "kind": "s3_target"
+    },
+    "s3.in.zitian.party/canary-vps": {
+      "app": "canary_vps",
+      "env": "production",
+      "kind": "s3_target"
+    },
+    "s3.in.zitian.party/statements": {
+      "app": "finance_report",
+      "env": "production",
+      "kind": "s3_target"
+    },
+    "s3.in.zitian.party/truealpha-raw": {
+      "app": "truealpha",
+      "env": "production",
+      "kind": "s3_target"
     },
     "s3.zitian.party": {
       "app": "rustfs",
@@ -952,6 +997,11 @@
       "app": "truealpha",
       "env": "preview",
       "kind": "domain"
+    },
+    "truealpha-s3-preview.in.zitian.party/truealpha-raw": {
+      "app": "truealpha",
+      "env": "preview",
+      "kind": "s3_target"
     },
     "truealpha-staging.truealpha.club": {
       "app": "truealpha",

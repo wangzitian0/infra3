@@ -12,9 +12,9 @@ SOURCE_DIR=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --resolve-only) RESOLVE_ONLY=1 ;;
-    --source-dir) SOURCE_DIR="$2"; shift ;;
-    --host) HOST="$2"; shift ;;
-    --repo-url) REPO_URL="$2"; shift ;;
+    --source-dir) [ "$#" -ge 2 ] || { echo "ERROR: missing value for $1" >&2; exit 2; }; SOURCE_DIR="$2"; shift ;;
+    --host) [ "$#" -ge 2 ] || { echo "ERROR: missing value for $1" >&2; exit 2; }; HOST="$2"; shift ;;
+    --repo-url) [ "$#" -ge 2 ] || { echo "ERROR: missing value for $1" >&2; exit 2; }; REPO_URL="$2"; shift ;;
     *) echo "ERROR: unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -54,12 +54,20 @@ host, facts_path, prod_path = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 facts = yaml.safe_load(facts_path.read_text(encoding="utf-8"))
 prod = json.loads(prod_path.read_text(encoding="utf-8"))
 
+ALLOWED_FOLLOW_MAIN = frozenset({"runner00", "ubuntu100", "ubuntu102"})
+
 machines = facts.get("machines") if isinstance(facts, dict) else None
 if not isinstance(machines, dict) or host not in machines:
     print(f"ERROR: host {host!r} not declared in facts.yaml", file=sys.stderr)
     sys.exit(1)
 
 if machines[host].get("follow") == "main":
+    if host not in ALLOWED_FOLLOW_MAIN:
+        print(
+            f"ERROR: host {host!r} is not allowed to follow main; must pin in production.json",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     print("main")
     sys.exit(0)
 

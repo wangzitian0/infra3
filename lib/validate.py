@@ -15,20 +15,32 @@ from lib.names import FACTS_PATH, NAMES_PATH, REPO_ROOT, build_names_table, load
 
 PRODUCTION_PATH = REPO_ROOT / "production.json"
 REQUIRED_KEEP_MACHINES = frozenset({"dokploy00", "data00", "prod00", "ubuntu102"})
+PRODUCTION_PINNED_MACHINES = frozenset({"gateway00", "dokploy00", "data00", "prod00", "vps00"})
+ALLOWED_FOLLOW_MAIN_MACHINES = frozenset({"runner00", "ubuntu100", "ubuntu102"})
+VPS_CANARY_ALLOWLIST = {
+    "gateway00": frozenset({53}),
+    "dokploy00": frozenset({8200}),
+    "data00": frozenset({4318, 9000}),
+}
 
 _SECRET_PATTERNS = (
     ("private_key", re.compile(r"BEGIN [A-Z0-9 ]*PRIVATE KEY")),
     ("op_service_token", re.compile(r"\bops_[A-Za-z0-9_-]{20,}")),
+    ("github_token", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")),
+    ("local_home_path", re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+/")),
     ("rescue_host", re.compile(r"\b(?:pve|router)\.zitian\.")),
     (
         "email_address",
-        re.compile(r"\b[A-Za-z0-9._%+-]+@(?!users\.noreply\.github\.com\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
+        re.compile(
+            r"\b[A-Za-z0-9._%+-]+@(?!users\.noreply\.github\.com\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+        ),
     ),
 )
 _IP_PATTERN = re.compile(r"\b(?:10\.73\.\d{1,3}\.\d{1,3}|192\.168\.1\.\d{1,3})\b")
-_IP_ALLOW_FILES = frozenset({"facts.yaml", "names.json", "RUNBOOK.md", "lib/validate.py"})
+_IP_ALLOW_FILES = frozenset({"facts.yaml", "names.json", "RUNBOOK.md"})
 _IP_ALLOW_PREFIXES = ("hosts/", "tests/")
-_FORBIDDEN_SUFFIXES = (".tfstate", ".tfstate.backup", ".tfvars", ".pem", ".key")
+_FORBIDDEN_SUFFIXES = (".tfstate", ".tfstate.backup", ".tfvars", ".tfvars.json", ".pem", ".key")
+_FORBIDDEN_BASENAMES = frozenset({".env"})
 
 
 def validate_capacity(facts: dict[str, Any]) -> list[str]:
@@ -63,9 +75,34 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
         if name not in machines or not machines[name].get("keep"):
             errors.append(f"machine {name!r} must exist and set keep: true")
 
+    vm_net = ipaddress.ip_network(facts["networks"]["vm_internal"]["cidr"])
+    wg_net = ipaddress.ip_network(facts["networks"]["wireguard"]["cidr"])
+    seen_vm_ips: dict[str, str] = {}
+    seen_wg_ips: dict[str, str] = {}
     for name, m in machines.items():
+        if m.get("follow") == "main" and name not in ALLOWED_FOLLOW_MAIN_MACHINES:
+            errors.append(
+                f"machine {name!r} cannot set follow: main (must stay pinned by production.json)"
+            )
+        if name in PRODUCTION_PINNED_MACHINES and m.get("follow") is not None:
+            errors.append(
+                f"production machine {name!r} must not set 'follow' (pinned by production.json)"
+            )
+        if "wg_ip" in m:
+            wg_ip = str(m["wg_ip"])
+            if ipaddress.ip_address(wg_ip) not in wg_net:
+                errors.append(f"machine {name!r} wg_ip {wg_ip} outside {wg_net}")
+            if wg_ip in seen_wg_ips:
+                errors.append(f"duplicate wg_ip {wg_ip}: {seen_wg_ips[wg_ip]} and {name}")
+            seen_wg_ips[wg_ip] = name
         if m.get("external"):
             continue
+        vm_ip = str(m["ip"])
+        if ipaddress.ip_address(vm_ip) not in vm_net:
+            errors.append(f"machine {name!r} ip {vm_ip} outside {vm_net}")
+        if vm_ip in seen_vm_ips:
+            errors.append(f"duplicate ip {vm_ip}: {seen_vm_ips[vm_ip]} and {name}")
+        seen_vm_ips[vm_ip] = name
         expected_ipfilter = name != "gateway00"
         if m.get("ipfilter") is not expected_ipfilter:
             errors.append(
@@ -84,9 +121,16 @@ def validate_flows(facts: dict[str, Any]) -> list[str]:
     for idx, flow in enumerate(facts.get("flows", ())):
         src = flow.get("from")
         dst = flow.get("to")
-        ports = flow.get("ports", ())
+        ports = flow.get("ports")
+        deny_ports = flow.get("deny_ports", ())
         enabled = flow.get("enabled", True)
         phase = flow.get("phase")
+
+        if not isinstance(ports, list) or not ports or not all(
+            isinstance(p, int) and not isinstance(p, bool) and 1 <= p <= 65535 for p in ports
+        ):
+            errors.append(f"flow[{idx}]: ports must be a non-empty list of valid integer ports")
+            continue
 
         if src not in machines and src != "all_vms":
             errors.append(f"flow[{idx}]: unknown source {src!r}")
@@ -100,12 +144,15 @@ def validate_flows(facts: dict[str, Any]) -> list[str]:
             errors.append(f"flow[{idx}]: inbound flow to runner00 from {src!r} is forbidden")
 
         if src == "vps00" and enabled:
-            if dst in {"prod00", "runner00", "ubuntu100", "ubuntu102"}:
-                errors.append(f"flow[{idx}]: vps00 must never reach {dst!r}")
+            allowed_ports = VPS_CANARY_ALLOWLIST.get(dst)
             if phase != "m3_8_canary":
                 errors.append(f"flow[{idx}]: pre-wipe vps00 cannot have enabled flow to {dst!r}")
+            elif allowed_ports is None or not set(ports).issubset(allowed_ports):
+                errors.append(
+                    f"flow[{idx}]: vps00 canary flow to {dst!r}:{ports} exceeds allowlist"
+                )
 
-        if src in {"ubuntu100", "ubuntu102"} and enabled:
+        if src in {"ubuntu100", "ubuntu102", "all_vms"} and enabled:
             if dst == "prod00":
                 errors.append(f"flow[{idx}]: {src} must not reach prod00 (Q9 isolation)")
             if dst == "data00" and 9000 in ports:
@@ -113,8 +160,9 @@ def validate_flows(facts: dict[str, Any]) -> list[str]:
                     f"flow[{idx}]: {src} must not reach data00:9000 prod S3 (Q9 isolation)"
                 )
 
-        if src == "all_vms" and dst == "internet" and 25 not in flow.get("deny_ports", ()):
-            errors.append(f"flow[{idx}]: outbound internet flow must deny port 25")
+        if src == "all_vms" and dst == "internet":
+            if not isinstance(deny_ports, list) or 25 not in deny_ports:
+                errors.append(f"flow[{idx}]: outbound internet flow must deny port 25")
 
     return errors
 
@@ -198,7 +246,12 @@ def validate_public_hygiene(root: Path = REPO_ROOT) -> list[str]:
     errors: list[str] = []
     for path in _iter_repo_files(root):
         rel = path.relative_to(root).as_posix()
-        if rel.endswith(_FORBIDDEN_SUFFIXES):
+        name = path.name
+        if (
+            rel.endswith(_FORBIDDEN_SUFFIXES)
+            or name in _FORBIDDEN_BASENAMES
+            or (name.startswith(".env.") and name != ".env.example")
+        ):
             errors.append(f"forbidden file extension in public repo: {rel}")
             continue
         try:
