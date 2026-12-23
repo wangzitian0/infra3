@@ -1,5 +1,6 @@
 #!/bin/bash
 # Idempotent user-level bootstrap for the ubuntu102 remote development host.
+# ON HOLD: it expects the agent-vault token, which must not reach a VM. See RUNBOOK.md section 2.
 # Usage: bash scripts/bootstrap_remote_dev.sh [--dry-run] [--with-apps]
 set -euo pipefail
 

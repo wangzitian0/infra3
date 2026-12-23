@@ -12,13 +12,13 @@
 
 ## 2. Remote development VM (`ubuntu102`)
 
-> **Do not create `ubuntu102` from this section yet.** Design v1.3 (Google Drive `Infra3`) makes it a disposable digital-worker sandbox, built in M2-2, and M1-5 now builds the operator desktop `ops00` outside the `infra3` pool. `facts.yaml`, `hosts/ubuntu102/playbook.yml`, `lib/validate.py`, and `scripts/bootstrap_remote_dev.sh` still implement the v1.2 long-lived dev VM. `ops00` has no procedure here: it carries rescue access, so its steps stay in 1Password.
+> **Do not create `ubuntu102` from this section yet.** Design v1.3 (Google Drive `Infra3`) makes it a disposable digital-worker sandbox, built in M2-2, and M1-5 now builds the operator desktop `ops00` outside the `infra3` pool. `facts.yaml`, `hosts/ubuntu102/playbook.yml`, `lib/validate.py`, and `scripts/bootstrap_remote_dev.sh` still implement the v1.2 long-lived dev VM. `ops00` has no procedure here: its steps stay in 1Password.
 
 > **Never put the agent-vault 1Password service account token on `ubuntu102`**, or copy it from the laptop to any VM of this repository. That token reaches every item in the agent vault. `ubuntu102` may only get a token limited to a restricted digital-worker vault. That vault and its bootstrap path do not exist yet.
 
 The v1.2 host converge stays usable to test the playbook:
 
-1. A fresh Ubuntu 24.04 VM has neither `ansible-pull` nor your SSH key. Inject the operator public key when you create the VM (the playbook turns password SSH off and installs no key), then install the tools:
+1. A fresh Ubuntu 24.04 VM has neither `ansible-pull` nor your SSH key. When you create the VM, make `zitian` its user with passwordless `sudo` and inject the operator public key for that user (the playbook turns password SSH off and installs no key), then install the tools:
    ```bash
    sudo apt-get update && sudo apt-get install -y ansible git
    ```
@@ -31,7 +31,7 @@ The v1.2 host converge stays usable to test the playbook:
    python3 -m lib.remote_dev ssh-config --host <TEMP_IP> --user zitian --write
    ```
 
-Workspace bootstrap (`scripts/bootstrap_remote_dev.sh`) is on hold: it needs the agent-vault token. `python3 -m lib.remote_dev probe` only tests the planned `prod00` and `data00` addresses, so its isolation checks pass trivially until those VMs exist.
+Workspace bootstrap (`scripts/bootstrap_remote_dev.sh`) is on hold: it needs the agent-vault token. `python3 -m lib.remote_dev probe` checks the CLI tools and the planned `prod00` and `data00` addresses; its isolation checks pass trivially until those VMs exist.
 
 ## 3. Bootstrap credential injection on rebuild (M2-10)
 
