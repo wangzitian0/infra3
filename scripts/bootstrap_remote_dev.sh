@@ -39,14 +39,12 @@ op_home="$WS_ROOT/.ws/secrets/op-home"
 if [ ! -s "$token_file" ]; then
   if [ "$DRY_RUN" = "0" ]; then
     cat <<'EOF'
-NEXT: Pipe the zitian agent-vault 1Password service account token from your laptop (do not paste into chat or shell history):
-  ssh ubuntu102 'install -m 700 -d ~/zitian/.ws/secrets && umask 077 && cat > ~/zitian/.ws/secrets/op-service-account.token' < ~/zitian/.ws/secrets/op-service-account.token
-Then re-run:
-  bash ~/zitian/infra3/scripts/bootstrap_remote_dev.sh --with-apps
+NEXT: this host has no 1Password service account token, so the bootstrap stops here.
+Never copy the agent-vault token to this host. See RUNBOOK.md section 2.
 EOF
     exit 0
   fi
-  echo "[dry-run] NOTE: op-service-account.token not present; real run stops here until token is piped."
+  echo "[dry-run] NOTE: op-service-account.token not present; real run stops here while no token is present."
 else
   run_cmd chmod 600 "$token_file"
 fi
