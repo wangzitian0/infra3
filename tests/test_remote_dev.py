@@ -42,7 +42,9 @@ def test_bootstrap_stops_without_token(tmp_path: Path) -> None:
         text=True,
         check=True,
     )
-    assert "NEXT: Pipe the zitian agent-vault 1Password service account token" in res.stdout
+    assert "NEXT: this host has no 1Password service account token" in res.stdout
+    assert "Never copy the agent-vault token" in res.stdout
+    assert "Pipe" not in res.stdout
     assert (tmp_path / "zitian" / ".ws" / "secrets").is_dir()
     assert not (tmp_path / "dev_env").exists()
 

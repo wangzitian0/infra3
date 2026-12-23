@@ -12,24 +12,26 @@
 
 ## 2. Remote development VM (`ubuntu102`)
 
-1. **M1-5 (temporary LAN bootstrap):** Create an Ubuntu 24.04 VM attached to `vmbr0` temporarily and generate the local SSH drop-in:
+> **Do not create `ubuntu102` from this section yet.** Design v1.3 (Google Drive `Infra3`) makes it a disposable digital-worker sandbox, built in M2-2, and M1-5 now builds the operator desktop `ops00` outside the `infra3` pool. `facts.yaml`, `hosts/ubuntu102/playbook.yml`, `lib/validate.py`, and `scripts/bootstrap_remote_dev.sh` still implement the v1.2 long-lived dev VM. `ops00` has no procedure here: its steps stay in 1Password.
+
+> **Never put the agent-vault 1Password service account token on `ubuntu102`**, or copy it from the laptop to any VM of this repository. That token reaches every item in the agent vault. `ubuntu102` may only get a token limited to a restricted digital-worker vault. That vault and its bootstrap path do not exist yet.
+
+The v1.2 host converge stays usable to test the playbook:
+
+1. A fresh Ubuntu 24.04 VM has neither `ansible-pull` nor your SSH key. When you create the VM, make `zitian` its user with passwordless `sudo` and inject the operator public key for that user (the playbook turns password SSH off and installs no key), then install the tools:
    ```bash
-   python3 -m lib.remote_dev ssh-config --host <TEMP_IP> --user zitian --write
+   sudo apt-get update && sudo apt-get install -y ansible git
    ```
-2. **Converge host packages and SSH hardening:**
+2. Converge host packages and SSH hardening:
    ```bash
    ansible-pull --full --clean -U https://github.com/wangzitian0/infra3.git -C main -i localhost, hosts/ubuntu102/playbook.yml
    ```
-3. **Pipe agent-vault 1Password token (from trusted laptop, never paste into chat or history):**
+3. Generate the local SSH drop-in:
    ```bash
-   ssh ubuntu102 'install -m 700 -d ~/zitian/.ws/secrets && umask 077 && cat > ~/zitian/.ws/secrets/op-service-account.token' < ~/zitian/.ws/secrets/op-service-account.token
+   python3 -m lib.remote_dev ssh-config --host <TEMP_IP> --user zitian --write
    ```
-4. **Bootstrap user workspace (`dev_env` + `infra3` + apps):**
-   ```bash
-   bash ~/zitian/infra3/scripts/bootstrap_remote_dev.sh --with-apps
-   ```
-   The script clones private `dev_env` with an ephemeral `GIT_ASKPASS` script backed by `op read`, runs `init.sh` and `ws-apply`, and then clones app repositories and `dev_env_dev`.
-5. **M2-2 (cutover behind `gateway00`):** Move `ubuntu102` to `vmbr1` (`10.73.1.102`), remove its temporary Tailscale client (`-e remove_temporary_tailscale=true`), update the local SSH drop-in (`python3 -m lib.remote_dev ssh-config --write`), and run `python3 -m lib.remote_dev probe`.
+
+Workspace bootstrap (`scripts/bootstrap_remote_dev.sh`) is on hold: it needs the agent-vault token. `python3 -m lib.remote_dev probe` checks the CLI tools and the planned `prod00` and `data00` addresses; its isolation checks pass trivially until those VMs exist.
 
 ## 3. Bootstrap credential injection on rebuild (M2-10)
 
@@ -38,12 +40,12 @@ When rebuilding stateless VMs or recovering from cold storage, inject only machi
 1. `gateway00`: Tunnel credentials and WireGuard private key.
 2. `dokploy00`: 1Password Connect credentials file and service token.
 3. `runner00`: Connect read token for OpenTofu plans and GitHub runner registration token.
-4. `ubuntu102`: Workspace 1Password service account token (agent vault only).
+4. `ubuntu102`: a service account token limited to the restricted digital-worker vault (never the agent-vault token), and its fixed SSH host key.
 
 ## 4. Rebuild from zero order
 
 1. Install PVE host and configure L1 rescue access (1Password runbook).
-2. Apply `stacks/00-foundation` from an operator laptop.
+2. Apply `stacks/00-foundation` from `ops00` (design v1.3).
 3. Bring up `dokploy00` and unseal OpenBao.
 4. Register `runner00` (after verifying Section 1 locks) and apply remaining stacks via CI.
 5. Restore latest verified service backups from Google Drive and verify row counts/checksums.
