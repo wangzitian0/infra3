@@ -64,11 +64,11 @@ def _build_secret_patterns(facts: dict[str, Any]) -> tuple[tuple[str, re.Pattern
     )
 
 
-_PINNED_USES_PATTERN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
-_COMMIT_SHA40_PATTERN = re.compile(r"^[0-9a-f]{40}$")
-_TRAIN_TAG_PATTERN = re.compile(r"^train-\d+\.\d+\.\d+$")
-_APP_VERSION_PATTERN = re.compile(r"^v\d+\.\d+\.\d+$")
-_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+_PINNED_USES_PATTERN = re.compile(r"^[^@\s]+@[0-9a-f]{40}\Z")
+_COMMIT_SHA40_PATTERN = re.compile(r"^[0-9a-f]{40}\Z")
+_TRAIN_TAG_PATTERN = re.compile(r"^train-\d+\.\d+\.\d+\Z")
+_APP_VERSION_PATTERN = re.compile(r"^v\d+\.\d+\.\d+\Z")
+_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 _PRODUCTION_KEYS = frozenset({"train", "iac", "apps"})
 MAX_SOURCE_FILE_LINES = 600
 _SOURCE_LINE_CHECK_PREFIXES = ("lib/", "scripts/", "tests/")
@@ -89,10 +89,22 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     machines = facts["machines"]
     ram = compute_ram_summary(facts)
-    if ram["total_max_ram_gb"] > ram["usable_ram_gb"]:
+    if ram["total_min_ram_gb"] * 3 > ram["usable_ram_gb"] * 2:
+        floor_gb = ram["usable_ram_gb"] * 2 / 3
         errors.append(
-            f"RAM allocation {ram['total_max_ram_gb']} GB exceeds host capacity "
-            f"{ram['usable_ram_gb']} GB"
+            f"Guaranteed min RAM allocation {ram['total_min_ram_gb']} GB "
+            + f"exceeds 2/3 host floor {floor_gb:.2f} GB (R-026)"
+        )
+    if ram["total_max_ram_gb"] * 3 > ram["usable_ram_gb"] * 4:
+        ceil_gb = ram["usable_ram_gb"] * 4 / 3
+        errors.append(
+            f"Overcommit max RAM allocation {ram['total_max_ram_gb']} GB "
+            + f"exceeds 4/3 host ceiling {ceil_gb:.2f} GB (R-026)"
+        )
+    if ram["max_vm_vcpu"] > ram["cluster_vcpu_limit"]:
+        errors.append(
+            f"VM vCPU allocation {ram['max_vm_vcpu']} "
+            + f"exceeds single-cluster width {ram['cluster_vcpu_limit']} (R-026)"
         )
 
     disk = compute_disk_summary(facts)
@@ -245,7 +257,10 @@ def validate_production_json(
 ) -> list[str]:
     if not path.is_file():
         return [f"missing {path}"]
-    data = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return [f"invalid JSON in {path}: {exc}"]
     if not isinstance(data, dict):
         return ["production.json must be a JSON object"]
     errors: list[str] = []
@@ -282,6 +297,16 @@ def validate_production_json(
                 )
                 if proc.returncode != 0 or proc.stdout.strip() != "commit":
                     errors.append(f"production.json 'iac' commit {val} not found in git history")
+                else:
+                    anc = subprocess.run(
+                        ["git", "-C", str(git_root), "merge-base", "--is-ancestor", val, "HEAD"],
+                        capture_output=True,
+                        text=True,
+                    )
+                    if anc.returncode != 0:
+                        errors.append(
+                            f"production.json 'iac' commit {val} is not an ancestor of HEAD"
+                        )
     apps = data.get("apps")
     if "apps" in data:
         if not isinstance(apps, dict):

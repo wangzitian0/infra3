@@ -5,6 +5,7 @@ capacity:
   host_ram_gb: 3
   ops00_ram_gb: 8
   ops00_min_ram_gb: 2
+  ops00_disk_gib: 40
   total_ram_gb: 60
   cluster_vcpu_limit: 8
   thin_pool_gib: 1630

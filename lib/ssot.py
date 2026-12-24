@@ -157,7 +157,8 @@ def compute_ram_summary(facts: dict[str, Any]) -> dict[str, int]:
 def compute_disk_summary(facts: dict[str, Any]) -> dict[str, Any]:
     """Single calculation of committed thin-pool disk usage and limit from facts.yaml."""
     cap = facts["capacity"]
-    total_disk = int(cap["host_backup_disk_gib"])
+    ops_disk = int(cap.get("ops00_disk_gib", 0))
+    total_disk = int(cap["host_backup_disk_gib"]) + ops_disk
     for spec in facts["machines"].values():
         if spec.get("external"):
             continue
@@ -167,6 +168,7 @@ def compute_disk_summary(facts: dict[str, Any]) -> dict[str, Any]:
     thin_pool = int(cap["thin_pool_gib"])
     max_ratio = float(cap.get("thin_pool_max_ratio", THIN_POOL_DEFAULT_MAX_RATIO))
     return {
+        "ops00_disk_gib": ops_disk,
         "total_disk_gib": total_disk,
         "thin_pool_gib": thin_pool,
         "thin_pool_max_ratio": max_ratio,

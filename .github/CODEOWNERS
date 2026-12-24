@@ -1,6 +1,7 @@
 /.github/CODEOWNERS @wangzitian0
 /.github/workflows/ @wangzitian0
 /laws/confirmed.yaml @wangzitian0
+/laws/priors.yaml @wangzitian0
 /laws/ratchet.yaml @wangzitian0
 /lib/formal/ @wangzitian0
 /lib/ssot.py @wangzitian0

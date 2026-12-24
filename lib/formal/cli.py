@@ -13,6 +13,7 @@ from lib.formal.engine import (
     load_proposals,
     load_ratchet,
 )
+from lib.formal.priors import load_priors
 from lib.formal.wiki import render_wiki
 from lib.formal.world import WIKI_PILOT_PATH
 from lib.ssot import FACTS_PATH, load_facts
@@ -22,18 +23,21 @@ def _cmd_check() -> int:
     laws = load_laws()
     ratchet = load_ratchet()
     facts = load_facts(FACTS_PATH)
+    priors = load_priors()
 
-    ga = check_laws(laws, facts=facts)
+    ga = check_laws(laws, facts=facts, priors=priors)
+    proven_count = sum(1 for info in ga.fault_proofs.values() if info["proven"])
     print(
         f"Gate A consistent={ga.consistent} confirmed={len(ga.redundancy)} "
-        + f"proposals={len(ga.proposal_checks)}"
+        + f"proposals={len(ga.proposal_checks)} "
+        + f"fault_theorems={proven_count}/{len(ga.fault_proofs)}"
     )
     for notice in ga.advisory_notices:
         print(f"  ADVISORY: {notice}")
     for err in ga.errors:
         print(f"  ERROR (Gate A): {err}")
 
-    gb = check_repo(facts, laws, ratchet)
+    gb = check_repo(facts, laws, ratchet, priors=priors)
     print(
         f"Gate B passed={len(gb.passed_checks)} pending_findings={len(gb.pending_findings)} "
         + f"hard_errors={len(gb.hard_errors)}"
@@ -59,7 +63,12 @@ def _cmd_simulate() -> int:
 
 
 def _cmd_render_wiki(check_only: bool) -> int:
-    rendered = render_wiki(load_confirmed_laws(), load_proposals(), load_ratchet())
+    rendered = render_wiki(
+        load_confirmed_laws(),
+        load_proposals(),
+        load_ratchet(),
+        priors=load_priors(),
+    )
     if check_only:
         if not WIKI_PILOT_PATH.is_file():
             print(f"missing {WIKI_PILOT_PATH}; run python3 -m lib.formal render-wiki")

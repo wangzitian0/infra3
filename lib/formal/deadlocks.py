@@ -13,6 +13,7 @@ from lib.formal.world import build_world, domain_axioms
 def simulate_deadlocks(
     laws: list[dict[str, Any]],
     facts: dict[str, Any] | None = None,
+    priors: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Run adversarial deadlock probes proving Z3 catches real legislative traps."""
     confirmed = [law for law in laws if law["status"] == "Confirmed"]
@@ -21,7 +22,7 @@ def simulate_deadlocks(
     # 1. Contradictory proposal: bot role reaches OpenBao/Dokploy.
     w1 = build_world("d1_")
     s1 = z3.Solver()
-    for idx, ax in enumerate(domain_axioms(w1, facts=facts)):
+    for idx, ax in enumerate(domain_axioms(w1, facts=facts, priors=priors)):
         s1.assert_and_track(ax, f"axiom_{idx}")
     for law in confirmed:
         s1.assert_and_track(PREDICATES[law["predicate"]](w1), law["id"])
@@ -36,13 +37,13 @@ def simulate_deadlocks(
     # 2. Redundant proposal: already implied by R-001 and R-011.
     w2 = build_world("d2_")
     s2 = z3.Solver()
-    for ax in domain_axioms(w2, facts=facts):
+    for ax in domain_axioms(w2, facts=facts, priors=priors):
         s2.add(ax)
     for law in confirmed:
         s2.add(PREDICATES[law["predicate"]](w2))
     redundant_prop = z3.And(
         z3.Not(w2.bot_reaches_prod_multihop),
-        z3.Not(w2.owner_creds_on_servers),
+        z3.Not(w2.owner_cred_on_any_machine),
     )
     s2.add(z3.Not(redundant_prop))
     c2 = s2.check()
@@ -54,7 +55,7 @@ def simulate_deadlocks(
     # 3. Owner self-review deadlock: require_code_owner_review without bypass.
     w3 = build_world("d3_")
     s3 = z3.Solver()
-    for idx, ax in enumerate(domain_axioms(w3, facts=facts)):
+    for idx, ax in enumerate(domain_axioms(w3, facts=facts, priors=priors)):
         s3.assert_and_track(ax, f"axiom_{idx}")
     s3.assert_and_track(PREDICATES["r001_sovereignty"](w3), "R-001")
     s3.assert_and_track(w3.ruleset_requires_codeowner, "ruleset_codeowner")
@@ -69,7 +70,7 @@ def simulate_deadlocks(
     # 4. Naive R-010 ("zero external reachability") vs R-004 dual rescue.
     w4 = build_world("d4_")
     s4 = z3.Solver()
-    for idx, ax in enumerate(domain_axioms(w4, facts=facts)):
+    for idx, ax in enumerate(domain_axioms(w4, facts=facts, priors=priors)):
         s4.assert_and_track(ax, f"axiom_{idx}")
     s4.assert_and_track(PREDICATES["r004_dual_rescue"](w4), "R-004")
     s4.assert_and_track(z3.Not(w4.gw_up), "gw_down")
@@ -82,13 +83,13 @@ def simulate_deadlocks(
         "unsat_core": sorted(str(c) for c in s4.unsat_core()) if c4 == z3.unsat else [],
     }
 
-    # 5. Missing judge lock in CODEOWNERS breaches R-017 trust root.
+    # 5. Missing trust-root lock in CODEOWNERS breaches R-017.
     w5 = build_world("d5_")
     s5 = z3.Solver()
-    for idx, ax in enumerate(domain_axioms(w5, facts=facts)):
+    for idx, ax in enumerate(domain_axioms(w5, facts=facts, priors=priors)):
         s5.assert_and_track(ax, f"axiom_{idx}")
     s5.assert_and_track(PREDICATES["r017_public_repo_trust_root"](w5), "R-017")
-    s5.assert_and_track(z3.Not(w5.codeowners_locks_judges), "unlocked_judges")
+    s5.assert_and_track(z3.Not(w5.codeowners_locks_10_trust_root), "unlocked_trust_root")
     c5 = s5.check()
     out["unlocked_judge_deadlock"] = {
         "caught": c5 == z3.unsat,
@@ -99,7 +100,7 @@ def simulate_deadlocks(
     # 6. Reading unapproved main facts.yaml lets main bypass production.json (R-018).
     w6 = build_world("d6_")
     s6 = z3.Solver()
-    for idx, ax in enumerate(domain_axioms(w6, facts=facts)):
+    for idx, ax in enumerate(domain_axioms(w6, facts=facts, priors=priors)):
         s6.assert_and_track(ax, f"axiom_{idx}")
     s6.assert_and_track(PREDICATES["r018_single_iac_promotion"](w6), "R-018")
     s6.assert_and_track(w6.unapproved_main_facts_read, "main_facts_read")
