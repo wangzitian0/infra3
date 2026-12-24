@@ -8,10 +8,12 @@ laws:
     enforced_by: [MOD-01, MOD-02, MOD-07]
     ratchet_at: V-M1-01
     predicate: r001_sovereignty
+    sources:
+      - "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners"
     clauses:
       - "`$OWNER_GITHUB` and `$OWNER_EMAIL` credentials, browser cookies, and private keys must never reside on any server, including `$HOST_NODE_NAME` and `ops00`."
       - "`$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of Cloudflare, R2, Tailscale, Google Drive cold backups, and `ops00`, isolating infrastructure risk from `$OWNER_EMAIL` personal accounts."
-      - "`$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$R2_BOT_BUCKET`, `$BOT_DOMAIN`, and non-protected GitHub branches, and must hold zero access to `$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$HOST_NODE_NAME`, or `ops00` shared Chrome (`:9222`)."
+      - "`$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$R2_BOT_BUCKET`, `$BOT_DOMAIN`, and non-protected GitHub branches, and must hold zero access to `$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$HOST_NODE_NAME`, or `ops00` shared Chrome (`:9222`)."
       - "Every pull request or escalation requiring `$OWNER_GITHUB` approval must include a concise background summary and its formal impact closure (`R_delta -> MOD_delta -> V_delta`)."
       - "Repository rulesets on `$INFRA_REPO` must grant `$OWNER_GITHUB` bypass rights so owner-authored pull requests cannot deadlock on self-review."
 
@@ -43,6 +45,8 @@ laws:
     prior_refs: [tailscale_free_plan]
     sources:
       - "https://tailscale.com/pricing"
+      - "https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/"
+      - "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/"
     clauses:
       - "`$HOST_NODE_NAME` runs two host-direct outbound rescue channels bypassing `gateway00`: `$RESCUE_TUNNEL_NAME` (5 HTTPS Access apps for `$AI_EMAIL`: `$RESCUE_PVE_URL`, `$RESCUE_OPS_URL`, `$RESCUE_ONT_URL`, `$RESCUE_AP1_URL`, `$RESCUE_AP2_URL`) and Tailscale (`$OWNER_EMAIL` and `$AI_EMAIL` to `$TS_HOST_IP` and `$TS_OPS_IP`)."
       - "When `gateway00` is down and either single rescue channel fails, `$AI_EMAIL` (via the surviving channel) and `$OWNER_EMAIL` (when Tailscale survives) must retain access to `$HOST_NODE_NAME`, `ops00`, and `$ONT_LAN_IP`/AP admin surfaces."
@@ -56,6 +60,10 @@ laws:
     enforced_by: [MOD-02, MOD-03]
     ratchet_at: V-M2-01
     predicate: r005_rescue_outside_iac
+    sources:
+      - "https://pve.proxmox.com/wiki/User_Management"
+      - "https://pve.proxmox.com/wiki/Firewall"
+      - "https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html"
     clauses:
       - "`$HOST_NODE_NAME` networking (`host.fw`), dual rescue channels, and out-of-pool `ops00` at `$OPS_LAN_IP` (`<ops00-vmid>.fw` allowing inbound `$HOST_LAN_IP` `TCP 22/8443` and `ICMP` only) stay excluded from automated IaC management."
       - "OpenTofu virtualization API tokens are scoped strictly to the `infra3` resource pool with zero permission to alter host networking or out-of-pool `ops00`."
@@ -70,6 +78,8 @@ laws:
     enforced_by: [MOD-01, MOD-03, MOD-04]
     ratchet_at: V-M2-01
     predicate: r007_no_pool_runner
+    sources:
+      - "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/"
     clauses:
       - "Persistent CI or deployment runner VMs (`runner00`) inside `$INTERNAL_LAN_CIDR` are prohibited; CI and remote deployments execute exclusively from GitHub-hosted runners via `$CF_ACCESS_TEAM` service tokens."
 
@@ -81,6 +91,8 @@ laws:
     enforced_by: [MOD-02, MOD-03]
     ratchet_at: V-M1-01
     predicate: r010_wan_boundary
+    sources:
+      - "https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt"
     clauses:
       - "Inbound public port mappings on `$ONT_LAN_IP` must equal `0` across both IPv4 and IPv6, leaving zero externally scannable open ports."
       - "`$HOST_NODE_NAME` must disable accepting public IPv6 Router Advertisements (`accept_ra = 0`)."
@@ -94,6 +106,9 @@ laws:
     enforced_by: [MOD-03, MOD-04, MOD-05]
     ratchet_at: V-M2-01
     predicate: r011_isolation
+    sources:
+      - "https://pve.proxmox.com/wiki/Firewall"
+      - "https://tailscale.com/kb/1337/policy-syntax"
     clauses:
       - "Pool VMs inside `$INTERNAL_LAN_CIDR` (single-hop, multi-hop pivot, or spoofed IP) are blocked from initiating connections to any `$HOME_LAN_CIDR` address, and household LAN devices are blocked from directly reaching `$OPS_LAN_IP`."
       - "Non-gateway pool VMs enable `ipfilter: true`; `gateway00` keeps `ipfilter: false` on internal `vmbr1` while enforcing `$GATEWAY_LAN_IP` source filtering on `vmbr0`; Tailscale ACLs deny `tag:gateway` access to `tag:pve-host` (`22`/`8006`) and `tag:ops` (`22`)."
@@ -126,6 +141,7 @@ laws:
     prior_refs: [onepassword_individual_quota]
     sources:
       - "https://developer.1password.com/docs/service-accounts/rate-limits/"
+      - "https://openbao.org/docs/agent-and-proxy/agent/"
     clauses:
       - "Four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) serve as the sole secret SSOT with strict `1:1` Service Accounts, zero Connect Server, and zero reusable Tailscale auth keys stored in 1Password."
       - "Steady-state workloads and health checks execute `0` 1Password API calls (`runtime_op_qps == 0`); API calls occur only during cold-boot unseal, secret-rotation deploys, and initial sandbox bootstrap."
@@ -141,6 +157,8 @@ laws:
     enforced_by: [MOD-01, MOD-04]
     ratchet_at: V-M2-03
     predicate: r014_no_connect_server
+    sources:
+      - "https://developer.1password.com/docs/service-accounts/rate-limits/"
     clauses:
       - "Deploying a `1password/connect` container or fifth bootstrap vault on `dokploy00` is prohibited."
 
@@ -183,6 +201,9 @@ laws:
     enforced_by: [MOD-01, MOD-04, MOD-06]
     ratchet_at: V-M1-01
     predicate: r018_single_iac_promotion
+    sources:
+      - "https://docs.ansible.com/ansible/latest/cli/ansible-pull.html"
+      - "https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment"
     clauses:
       - "Merging code, Compose files, flow tables, or playbooks to `$INFRA_REPO` `main` must never automatically mutate `production`-pinned nodes (`gateway00`, `dokploy00`, `data00`, `prod00`, `vps00`)."
       - "`production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/production.json`'s 40-char `.iac` commit SHA (an ancestor of `main`) and `sha256` image digests via `ansible-pull --full --clean` (without `-o` or `--verify-commit`)."

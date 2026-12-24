@@ -11,10 +11,11 @@ Active ratcheted gates: V-M1-01.
 ### `R-001` Separation of Powers and Anti-Self-Lockout Sovereignty (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
 Depends on: - · Enforced by: MOD-01, MOD-02, MOD-07
+Sources: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
 
 1. `$OWNER_GITHUB` and `$OWNER_EMAIL` credentials, browser cookies, and private keys must never reside on any server, including `$HOST_NODE_NAME` and `ops00`. [`live_probe @ V-M1-01`]
 2. `$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of Cloudflare, R2, Tailscale, Google Drive cold backups, and `ops00`, isolating infrastructure risk from `$OWNER_EMAIL` personal accounts. [`live_probe @ V-M1-01`]
-3. `$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$R2_BOT_BUCKET`, `$BOT_DOMAIN`, and non-protected GitHub branches, and must hold zero access to `$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$HOST_NODE_NAME`, or `ops00` shared Chrome (`:9222`). [`repo_ast @ V-M2-01`]
+3. `$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$R2_BOT_BUCKET`, `$BOT_DOMAIN`, and non-protected GitHub branches, and must hold zero access to `$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$HOST_NODE_NAME`, or `ops00` shared Chrome (`:9222`). [`repo_ast @ V-M2-01`]
 4. Every pull request or escalation requiring `$OWNER_GITHUB` approval must include a concise background summary and its formal impact closure (`R_delta -> MOD_delta -> V_delta`). [`policy_axiom`]
 5. Repository rulesets on `$INFRA_REPO` must grant `$OWNER_GITHUB` bypass rights so owner-authored pull requests cannot deadlock on self-review. [`live_probe @ V-M1-01`]
 
@@ -32,7 +33,7 @@ Sources: https://controlplane.com/blog/post/cloud-outage-tracker, https://www.to
 
 Depends on: R-001 · Enforced by: MOD-02, MOD-03
 Priors: tailscale_free_plan
-Sources: https://tailscale.com/pricing
+Sources: https://tailscale.com/pricing, https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/, https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
 
 1. `$HOST_NODE_NAME` runs two host-direct outbound rescue channels bypassing `gateway00`: `$RESCUE_TUNNEL_NAME` (5 HTTPS Access apps for `$AI_EMAIL`: `$RESCUE_PVE_URL`, `$RESCUE_OPS_URL`, `$RESCUE_ONT_URL`, `$RESCUE_AP1_URL`, `$RESCUE_AP2_URL`) and Tailscale (`$OWNER_EMAIL` and `$AI_EMAIL` to `$TS_HOST_IP` and `$TS_OPS_IP`). [`live_probe @ V-M1-01`]
 2. When `gateway00` is down and either single rescue channel fails, `$AI_EMAIL` (via the surviving channel) and `$OWNER_EMAIL` (when Tailscale survives) must retain access to `$HOST_NODE_NAME`, `ops00`, and `$ONT_LAN_IP`/AP admin surfaces. [`live_probe @ V-M1-01`]
@@ -41,6 +42,7 @@ Sources: https://tailscale.com/pricing
 ### `R-005` Rescue Base Excluded from IaC and Manual Auto-Rollback Lock (`Confirmed`, P0, `V-M2-01`: pending)
 
 Depends on: R-004 · Enforced by: MOD-02, MOD-03
+Sources: https://pve.proxmox.com/wiki/User_Management, https://pve.proxmox.com/wiki/Firewall, https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html
 
 1. `$HOST_NODE_NAME` networking (`host.fw`), dual rescue channels, and out-of-pool `ops00` at `$OPS_LAN_IP` (`<ops00-vmid>.fw` allowing inbound `$HOST_LAN_IP` `TCP 22/8443` and `ICMP` only) stay excluded from automated IaC management. [`repo_ast @ V-M2-01`]
 2. OpenTofu virtualization API tokens are scoped strictly to the `infra3` resource pool with zero permission to alter host networking or out-of-pool `ops00`. [`repo_ast @ V-M2-02`]
@@ -49,12 +51,14 @@ Depends on: R-004 · Enforced by: MOD-02, MOD-03
 ### `R-007` Prohibit Persistent In-Pool CI Deployment Runners (`Deprecated`, P0, `V-M2-01`: pending)
 
 Depends on: R-001 · Enforced by: MOD-01, MOD-03, MOD-04
+Sources: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
 
 1. Persistent CI or deployment runner VMs (`runner00`) inside `$INTERNAL_LAN_CIDR` are prohibited; CI and remote deployments execute exclusively from GitHub-hosted runners via `$CF_ACCESS_TEAM` service tokens. [`repo_ast @ V-M2-01`]
 
 ### `R-010` Zero Inbound WAN Exposure, No Public IPv6 RA, and Outbound SMTP Block (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
 Depends on: R-004 · Enforced by: MOD-02, MOD-03
+Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
 1. Inbound public port mappings on `$ONT_LAN_IP` must equal `0` across both IPv4 and IPv6, leaving zero externally scannable open ports. [`live_probe @ V-M1-01`]
 2. `$HOST_NODE_NAME` must disable accepting public IPv6 Router Advertisements (`accept_ra = 0`). [`live_probe @ V-M1-01`]
@@ -63,6 +67,7 @@ Depends on: R-004 · Enforced by: MOD-02, MOD-03
 ### `R-011` Cross-Subnet, Cross-Role, and Credential Isolation (`Confirmed`, P0, `V-M2-01`: pending)
 
 Depends on: R-001 · Enforced by: MOD-03, MOD-04, MOD-05
+Sources: https://pve.proxmox.com/wiki/Firewall, https://tailscale.com/kb/1337/policy-syntax
 
 1. Pool VMs inside `$INTERNAL_LAN_CIDR` (single-hop, multi-hop pivot, or spoofed IP) are blocked from initiating connections to any `$HOME_LAN_CIDR` address, and household LAN devices are blocked from directly reaching `$OPS_LAN_IP`. [`repo_ast @ V-M2-01`]
 2. Non-gateway pool VMs enable `ipfilter: true`; `gateway00` keeps `ipfilter: false` on internal `vmbr1` while enforcing `$GATEWAY_LAN_IP` source filtering on `vmbr0`; Tailscale ACLs deny `tag:gateway` access to `tag:pve-host` (`22`/`8006`) and `tag:ops` (`22`). [`repo_ast @ V-M2-01`]
@@ -83,7 +88,7 @@ Depends on: - · Enforced by: MOD-03, MOD-04
 
 Depends on: R-001 · Enforced by: MOD-01, MOD-04
 Priors: onepassword_individual_quota
-Sources: https://developer.1password.com/docs/service-accounts/rate-limits/
+Sources: https://developer.1password.com/docs/service-accounts/rate-limits/, https://openbao.org/docs/agent-and-proxy/agent/
 
 1. Four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) serve as the sole secret SSOT with strict `1:1` Service Accounts, zero Connect Server, and zero reusable Tailscale auth keys stored in 1Password. [`repo_ast @ V-M2-01`]
 2. Steady-state workloads and health checks execute `0` 1Password API calls (`runtime_op_qps == 0`); API calls occur only during cold-boot unseal, secret-rotation deploys, and initial sandbox bootstrap. [`live_probe @ V-M2-03`]
@@ -93,6 +98,7 @@ Sources: https://developer.1password.com/docs/service-accounts/rate-limits/
 ### `R-014` Prohibit Connect Server and Fifth Bootstrap Vault on Deploy Controller (`Deprecated`, P1, `V-M2-03`: pending)
 
 Depends on: R-013 · Enforced by: MOD-01, MOD-04
+Sources: https://developer.1password.com/docs/service-accounts/rate-limits/
 
 1. Deploying a `1password/connect` container or fifth bootstrap vault on `dokploy00` is prohibited. [`repo_ast @ V-M2-01`]
 
@@ -111,6 +117,7 @@ Sources: https://docs.github.com/en/actions/managing-workflow-runs-and-deploymen
 ### `R-018` Single Production Pointer, Tagging, and Zero Production Touch on Merge to main (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
 Depends on: R-001, R-017 · Enforced by: MOD-01, MOD-04, MOD-06
+Sources: https://docs.ansible.com/ansible/latest/cli/ansible-pull.html, https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment
 
 1. Merging code, Compose files, flow tables, or playbooks to `$INFRA_REPO` `main` must never automatically mutate `production`-pinned nodes (`gateway00`, `dokploy00`, `data00`, `prod00`, `vps00`). [`repo_ast @ V-M1-01`]
 2. `production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/production.json`'s 40-char `.iac` commit SHA (an ancestor of `main`) and `sha256` image digests via `ansible-pull --full --clean` (without `-o` or `--verify-commit`). [`repo_ast @ V-M1-01`]
@@ -138,6 +145,7 @@ Sources: https://pve.proxmox.com/wiki/Dynamic_Memory_Management, https://pve.pro
 ### `R-028` Cross-Site One-Way WireGuard Federation and Dual-Site HA (`Proposal`, P2)
 
 Depends on: R-010, R-011 · Target modules: MOD-03, MOD-04, MOD-06 · Planned ratchet: `V-M4-01`
+Sources: https://www.wireguard.com/quickstart/
 
 1. Ratification trigger: monthly availability drops below `99.50%` for `2` consecutive months due to network faults, or external paying users onboard.
 2. Uses `2` heterogeneous-vendor VPS nodes, primary/standby databases, `3`-node OpenBao, and outbound-only `$WG_SITE_CIDR` WireGuard initiated from `gateway00` (`PersistentKeepalive = 25`, `MTU = 1420`) to `$VPS_PUBLIC_IP:51820` as the sole open public port on wiped VPS hosts.
@@ -164,14 +172,14 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | --- | --- | --- | --- |
 | `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | PROVEN (UNSAT) | 5 |
 | `F-R004-EDGE-ACCESS-DELETED` | enforced | PROVEN (UNSAT) | 3 |
-| `F-R005-IAC-OR-HOST-FW-FAULT` | enforced | PROVEN (UNSAT) | 2 |
-| `F-R011-COMPROMISED-SANDBOX-LATERAL-PIVOT` | enforced | PROVEN (UNSAT) | 3 |
+| `F-R005-IAC-OR-HOST-FW-FAULT` | enforced | PROVEN (UNSAT) | 5 |
+| `F-R011-COMPROMISED-SANDBOX-LATERAL-PIVOT` | enforced | PROVEN (UNSAT) | 8 |
 | `F-R013-COLD-BOOT-OUTAGE-QUOTA` | enforced | PROVEN (UNSAT) | 10 |
 | `F-R003-PRIORS-SHOCK-AND-PRUNING` | enforced | PROVEN (UNSAT) | 3 |
-| `F-R017-R018-COMPROMISED-COLLABORATOR-MAIN-MERGE` | enforced | PROVEN (UNSAT) | 3 |
-| `F-MOD01-EXTREME-HOST-OR-AI-COMPROMISE` | enforced | PROVEN (UNSAT) | 3 |
-| `F-R026-CONCURRENT-BURST-NO-DOUBLE-PAGING` | enforced | PROVEN (UNSAT) | 2 |
-| `F-R028-COMPROMISED-EXTERNAL-VPS` | advisory | PROVEN (UNSAT) | 2 |
+| `F-R017-R018-COMPROMISED-COLLABORATOR-MAIN-MERGE` | enforced | PROVEN (UNSAT) | 5 |
+| `F-MOD01-EXTREME-HOST-OR-AI-COMPROMISE` | enforced | PROVEN (UNSAT) | 6 |
+| `F-R026-CONCURRENT-BURST-NO-DOUBLE-PAGING` | enforced | PROVEN (UNSAT) | 6 |
+| `F-R028-COMPROMISED-EXTERNAL-VPS` | advisory | PROVEN (UNSAT) | 4 |
 
 ## Three-Hop Impact Closure
 

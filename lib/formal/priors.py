@@ -167,5 +167,12 @@ def validate_priors(priors: dict[str, Any]) -> list[str]:
             for u in urls:
                 if not isinstance(u, str) or not u.startswith("https://"):
                     errors.append(f"vendor prior {vkey!r}: citation URL must start with https://")
+            for field_name, field_val in vdata.items():
+                if field_name in {"source_url", "sources", "host_measured_usable_ram_gib"}:
+                    continue
+                if not isinstance(field_val, int) or isinstance(field_val, bool) or field_val <= 0:
+                    errors.append(
+                        f"vendor prior {vkey}.{field_name} must be a positive integer"
+                    )
 
     return errors

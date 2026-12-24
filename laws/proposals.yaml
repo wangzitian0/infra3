@@ -8,6 +8,8 @@ proposals:
     enforced_by: [MOD-03, MOD-04, MOD-06]
     ratchet_at: V-M4-01
     predicate: r028_vps_one_way_wg
+    sources:
+      - "https://www.wireguard.com/quickstart/"
     clauses:
       - "Ratification trigger: monthly availability drops below `99.50%` for `2` consecutive months due to network faults, or external paying users onboard."
       - "Uses `2` heterogeneous-vendor VPS nodes, primary/standby databases, `3`-node OpenBao, and outbound-only `$WG_SITE_CIDR` WireGuard initiated from `gateway00` (`PersistentKeepalive = 25`, `MTU = 1420`) to `$VPS_PUBLIC_IP:51820` as the sole open public port on wiped VPS hosts."

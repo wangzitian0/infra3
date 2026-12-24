@@ -73,6 +73,8 @@ def render_wiki(
         lines.append(
             f"Depends on: {deps} · Target modules: {mods} · Planned ratchet: `{gate}`"
         )
+        if prop.get("sources"):
+            lines.append(f"Sources: {', '.join(prop['sources'])}")
         lines.append("")
         for idx, clause in enumerate(prop.get("clauses") or (), start=1):
             lines.append(f"{idx}. {clause}")

@@ -188,27 +188,27 @@ def _multihop_can_reach(
 
 @register_gate_b("R-004")
 def check_r004(ctx: RepoCheckContext) -> list[GateBFinding]:
-    # Universal proof: UNSAT that gateway down + at least one door up leaves no rescue path.
+    # Non-vacuous universal proof: R-004 makes rescue survival load-bearing across single faults.
     w4 = build_world("b4_")
-    s4 = z3.Solver()
-    s4.add(
+    premise = [
         *domain_axioms(w4, facts=ctx.facts, priors=ctx.priors),
         z3.Not(w4.gw_up),
         w4.inbound_wan_port_count == 0,
-        w4.host_outbound_cf,
-        w4.host_outbound_ts,
         z3.Or(w4.cf_up, w4.ts_up),
         r004_dual_rescue(w4),
-        z3.Not(w4.rescue_survives),
-    )
-    ok = s4.check() == z3.unsat
+    ]
+    sp = z3.Solver()
+    sp.add(*premise)
+    s4 = z3.Solver()
+    s4.add(*premise, z3.Not(w4.rescue_survives))
+    ok = sp.check() == z3.sat and s4.check() == z3.unsat
     return [
         GateBFinding(
             "PASS" if ok else "FAIL",
-            "universal proof: dual outbound rescue tunnels survive gateway outage "
+            "non-vacuous universal proof: dual outbound rescue tunnels survive gateway outage "
             + "and every single-door failure (UNSAT)"
             if ok
-            else "R-004 counterexample found where single-door failure loses rescue access",
+            else "R-004 counterexample or vacuous premise detected",
         )
     ]
 

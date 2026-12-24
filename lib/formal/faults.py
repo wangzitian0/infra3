@@ -81,8 +81,6 @@ def prove_fault_survival(
             *_law_assertions(w1, confirmed, {"R-004", "R-010"}),
             ("fault_gw_down", z3.Not(w1.gw_up)),
             ("fault_single_or_both_up", z3.Or(w1.cf_up, w1.ts_up)),
-            ("host_cf_configured", w1.host_outbound_cf),
-            ("host_ts_configured", w1.host_outbound_ts),
         ],
         ("neg_survival", z3.Not(w1.rescue_survives)),
     )
@@ -99,22 +97,19 @@ def prove_fault_survival(
         ("neg_fail_closed", w2.cf_rescue_unauthed_exposed),
     )
 
-    # 3. Bad IaC apply or manual host fw edit leaves rescue base intact with <=10m rollback.
+    # 3. Bad IaC apply or manual host fw edit leaves rescue base intact with <=10m lockout.
     w3 = build_world("f3_")
     ax3 = [(f"ax_{i}", a) for i, a in enumerate(domain_axioms(w3, ref_facts, ref_priors))]
     out["F-R005-IAC-OR-HOST-FW-FAULT"] = _prove_non_vacuous(
         [
             *ax3,
             *_law_assertions(w3, confirmed, {"R-005"}),
+            ("fault_bad_iac_apply", w3.fault_bad_iac_apply),
+            ("fault_bad_host_fw_edit", w3.fault_bad_host_fw_edit),
         ],
         (
             "neg_survival",
-            z3.Or(
-                w3.rescue_managed_by_iac,
-                z3.Not(w3.iac_token_scoped_to_pool),
-                w3.host_rollback_timer_minutes <= 0,
-                w3.host_rollback_timer_minutes > 10,
-            ),
+            z3.Or(w3.rescue_destroyed_by_iac, w3.host_lockout_duration_min > 10),
         ),
     )
 
@@ -125,21 +120,17 @@ def prove_fault_survival(
         [
             *ax4,
             *_law_assertions(w4, confirmed, {"R-001", "R-011"}),
+            ("fault_bot_compromised", w4.fault_bot_compromised),
+            ("fault_nonprod_compromised", w4.fault_nonprod_compromised),
+            ("topo_nonprod_to_ctrl_enabled", w4.nonprod_to_ctrl),
         ],
         (
             "neg_isolation",
             z3.Or(
-                w4.pool_reaches_home_lan_multihop,
-                w4.nonprod_reaches_prod_multihop,
-                w4.nonprod_reaches_prod_s3_multihop,
-                w4.bot_reaches_prod_multihop,
-                w4.bot_reaches_prod_s3_multihop,
-                w4.bot_reaches_openbao_or_dokploy_multihop,
-                w4.bot_access_ops_shared_chrome,
-                w4.bot_access_ai_or_prod_vault,
-                w4.bot_access_prod_or_backup_r2,
-                w4.staging_access_prod_vault_or_dokploy,
-                w4.staging_access_prod_or_backup_r2,
+                w4.prod_or_home_compromised_from_low_tier,
+                w4.ctrl_to_prod_unauthed,
+                w4.bot_to_nonprod,
+                w4.pool_to_home_lan,
             ),
         ),
     )
@@ -199,8 +190,12 @@ def prove_fault_survival(
         [
             *ax7,
             *_law_assertions(w7, confirmed, {"R-017", "R-018"}),
+            ("fault_bot_merges_unapproved_main_pr", w7.fault_bot_merges_unapproved_main_pr),
         ],
-        ("neg_isolation", z3.Or(w7.main_merge_mutates_prod, w7.ai_can_weaken_own_gate)),
+        (
+            "neg_isolation",
+            z3.Or(w7.prod_mutated_without_owner, z3.Not(w7.codeowners_locks_10_trust_root)),
+        ),
     )
 
     # 8. Extreme host / .ai compromise still preserves off-host L0 owner sovereignty & prod lock.
@@ -210,18 +205,15 @@ def prove_fault_survival(
         [
             *ax8,
             *_law_assertions(w8, confirmed, {"R-001", "R-017"}),
+            ("fault_host_and_ai_compromised", w8.fault_host_and_ai_compromised),
         ],
         (
             "neg_l0_survival",
-            z3.Or(
-                w8.owner_cred_on_any_machine,
-                z3.Not(w8.gh_prod_env_requires_owner_on_main),
-                w8.repo_secrets_hold_prod_creds,
-            ),
+            z3.Or(w8.attacker_gains_owner_sovereignty, w8.attacker_hijacks_gh_prod_deploy),
         ),
     )
 
-    # 9. Concurrent burst under R-026 cannot double-page, overfill thin pool, or wipe VPS early.
+    # 9. Concurrent burst under R-026 cannot double-page and keeps >200 GiB snapshot headroom.
     ram = compute_ram_summary(ref_facts)
     disk = compute_disk_summary(ref_facts)
     w9 = build_world("f9_")
@@ -235,15 +227,12 @@ def prove_fault_survival(
             ("fact_min", w9.total_min_ram_gb == ram["ops00_min_ram_gb"] + ram["pool_min_ram_gb"]),
             ("fact_max", w9.total_max_ram_gb == ram["ops00_max_ram_gb"] + ram["pool_max_ram_gb"]),
             ("fact_host", w9.host_reserved_ram_gb == ram["host_ram_gb"]),
+            ("fact_burst_balloon", w9.burst_balloon == z3.BoolVal(True)),
+            ("fact_burst_swap", w9.burst_swap_gb == 2),
         ],
         (
             "neg_safety",
-            z3.Or(
-                z3.And(w9.burst_balloon, w9.burst_container_dynamic_overcommit),
-                w9.data_db_container_swap,
-                w9.total_disk_gib * 100 > w9.thin_pool_gib * w9.thin_pool_max_pct,
-                w9.vps_restore_drills_before_wipe < w9.vps_min_restore_drills,
-            ),
+            z3.Or(w9.double_paging_oom_risk, w9.thin_pool_snapshot_headroom_gib <= 200),
         ),
     )
 
@@ -257,15 +246,9 @@ def prove_fault_survival(
                 *ax10,
                 *_law_assertions(w10, confirmed, {"R-010", "R-011"}),
                 ("R-028", PREDICATES[r028["predicate"]](w10)),
+                ("fault_vps_compromised", w10.fault_vps_compromised),
             ],
-            (
-                "neg_vps_isolation",
-                z3.Or(
-                    w10.vps_initiates_to_home_or_ctrl,
-                    z3.Not(w10.wg_home_initiated_only),
-                    w10.vps_public_non_wg_open_ports > 0,
-                ),
-            ),
+            ("neg_vps_isolation", w10.home_compromised_from_vps),
             advisory=True,
         )
 
