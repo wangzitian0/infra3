@@ -61,9 +61,11 @@ def _build_secret_patterns(facts: dict[str, Any]) -> tuple[tuple[str, re.Pattern
 
 
 _PINNED_USES_PATTERN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+_MAX_CJK_RATIO_PCT = 5
 _CJK_PATTERN = re.compile(
     r"[\u2e80-\u2eff\u3000-\u303f\u3400-\u4dbf"
-    + r"\u4e00-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef]"
+    + r"\u4e00-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef"
+    + r"\U00020000-\U0002ceaf]"
 )
 _IP_ALLOW_FILES = frozenset({"facts.yaml", "names.json", "RUNBOOK.md"})
 _IP_ALLOW_PREFIXES = ("hosts/", "tests/")
@@ -302,6 +304,21 @@ def _iter_repo_files(root: Path) -> list[Path]:
         ]
 
 
+def _cjk_text_stats(text: str) -> tuple[int, int]:
+    if not text or "\x00" in text:
+        return (0, 0)
+    return (len(_CJK_PATTERN.findall(text)), len(text))
+
+
+def cjk_file_stats(path: Path) -> tuple[int, int]:
+    """Return (cjk_chars, total_chars) for an editable UTF-8 text file, else (0, 0)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return (0, 0)
+    return _cjk_text_stats(text)
+
+
 def validate_public_hygiene(
     root: Path = REPO_ROOT,
     *,
@@ -339,8 +356,13 @@ def validate_public_hygiene(
             if pat.search(text):
                 errors.append(f"public-repo hygiene violation ({label}): {rel}")
 
-        if _CJK_PATTERN.search(text):
-            errors.append(f"non-English CJK character not allowed in repository file: {rel}")
+        cjk_count, total_chars = _cjk_text_stats(text)
+        if total_chars > 0 and cjk_count * 100 > total_chars * _MAX_CJK_RATIO_PCT:
+            pct = (cjk_count * 100.0) / total_chars
+            errors.append(
+                f"single-file CJK character ratio {cjk_count}/{total_chars} "
+                + f"({pct:.1f}%) must not exceed {_MAX_CJK_RATIO_PCT}%: {rel}"
+            )
 
         if rel not in _IP_ALLOW_FILES and not rel.startswith(_IP_ALLOW_PREFIXES):
             for candidate in ipv4_any.findall(text):

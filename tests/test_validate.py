@@ -5,6 +5,7 @@ from pathlib import Path
 
 from lib.names import FACTS_PATH, load_facts
 from lib.validate import (
+    cjk_file_stats,
     validate_all,
     validate_capacity,
     validate_flows,
@@ -109,8 +110,6 @@ def test_public_hygiene_catches_leaks(tmp_path: Path) -> None:
     )
     ts_file = tmp_path / "tailscale.md"
     ts_file.write_text(f"node {fake_ts_ip}\n", encoding="utf-8")
-    (tmp_path / "cjk.md").write_text("Chinese text \u4e2d\u6587 test\n", encoding="utf-8")
-    (tmp_path / "fullwidth.md").write_text("fullwidth colon\uff1a\n", encoding="utf-8")
     errors = validate_public_hygiene(tmp_path)
     assert any("secret.tfstate" in e for e in errors)
     assert any(".env" in e for e in errors)
@@ -122,18 +121,49 @@ def test_public_hygiene_catches_leaks(tmp_path: Path) -> None:
     assert any("10.73.1.40" in e for e in errors)
     assert any("public IPv4 address" in e for e in errors)
     assert any("Tailscale IPv4 address" in e for e in errors)
-    assert any(
-        "non-English CJK character not allowed in repository file: cjk.md" in e for e in errors
-    )
-    assert any(
-        "non-English CJK character not allowed in repository file: fullwidth.md" in e
-        for e in errors
-    )
 
     for host in (fake_ops_rescue, fake_cat_rescue, fake_ap_rescue):
         probe = tmp_path / f"{host}.md"
         probe.write_text(f"https://{host}\n", encoding="utf-8")
         assert any("rescue_host" in e and host in e for e in validate_public_hygiene(tmp_path))
+
+
+def test_cjk_per_file_five_percent_threshold(tmp_path: Path) -> None:
+    over = tmp_path / "over_5pct.md"
+    over.write_text("\u4e2d\u6587\u6d4b\u8bd5\uff1a\u3002" + ("a" * 94), encoding="utf-8")
+    assert cjk_file_stats(over) == (6, 100)
+
+    exact = tmp_path / "at_5pct.md"
+    exact.write_text("\u4e2d\u6587\u6d4b\u8bd5\uff1a" + ("a" * 95), encoding="utf-8")
+    assert cjk_file_stats(exact) == (5, 100)
+
+    occasional = tmp_path / "occasional.md"
+    english_prefix = "Display label note " * 6
+    occasional_text = english_prefix + "\u4e2d\u6587" + " end"
+    occasional.write_text(occasional_text, encoding="utf-8")
+    occ_cjk, occ_total = cjk_file_stats(occasional)
+    assert occ_cjk == 2
+    assert occ_total == 120
+
+    empty = tmp_path / "empty.md"
+    empty.write_text("", encoding="utf-8")
+    assert cjk_file_stats(empty) == (0, 0)
+
+    binary = tmp_path / "binary.bin"
+    binary.write_bytes(b"\x89PNG\r\n\x1a\n\xff\xfe")
+    assert cjk_file_stats(binary) == (0, 0)
+
+    nul = tmp_path / "nul.dat"
+    nul.write_bytes(b"BIN\x00" + "\u4e2d\u6587".encode("utf-8") * 20)
+    assert cjk_file_stats(nul) == (0, 0)
+
+    errors = validate_public_hygiene(tmp_path)
+    assert any(
+        "single-file CJK character ratio 6/100 (6.0%) must not exceed 5%: over_5pct.md" in e
+        for e in errors
+    )
+    for allowed in ("at_5pct.md", "occasional.md", "empty.md", "binary.bin", "nul.dat"):
+        assert not any(allowed in e for e in errors)
 
 
 def test_workflows_reject_unpinned_actions(tmp_path: Path) -> None:
