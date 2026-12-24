@@ -46,6 +46,8 @@
         set -euo pipefail
         grep -q "^{{ dev_user }}:" /etc/subuid || usermod --add-subuids 100000-165535 "{{ dev_user }}"
         grep -q "^{{ dev_user }}:" /etc/subgid || usermod --add-subgids 100000-165535 "{{ dev_user }}"
+      args:
+        executable: /bin/bash
       changed_when: false
 
     - name: Check whether /swapfile already exists
@@ -60,6 +62,7 @@
         chmod 0600 /swapfile
         mkswap /swapfile
       args:
+        executable: /bin/bash
         creates: /swapfile
       when: not swapfile_stat.stat.exists
 
@@ -74,6 +77,8 @@
       ansible.builtin.shell: |
         set -euo pipefail
         swapon --show=NAME --noheadings | grep -qx '/swapfile' || swapon /swapfile
+      args:
+        executable: /bin/bash
       changed_when: false
 
     - name: Tune vm.swappiness for bot_os workload
@@ -195,6 +200,7 @@
         echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
           > /etc/apt/sources.list.d/github-cli.list
       args:
+        executable: /bin/bash
         creates: /etc/apt/sources.list.d/github-cli.list
       register: gh_repo
 
@@ -213,6 +219,7 @@
         echo "deb [signed-by=/etc/apt/keyrings/opentofu.gpg,/etc/apt/keyrings/opentofu-repo.gpg] https://packages.opentofu.org/opentofu/tofu/any/ any main" \
           > /etc/apt/sources.list.d/opentofu.list
       args:
+        executable: /bin/bash
         creates: /etc/apt/sources.list.d/opentofu.list
       register: tofu_repo
 
@@ -228,6 +235,7 @@
         echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/1password-archive-keyring.gpg] https://downloads.1password.com/linux/debian/$(dpkg --print-architecture) stable main" \
           > /etc/apt/sources.list.d/1password.list
       args:
+        executable: /bin/bash
         creates: /etc/apt/sources.list.d/1password.list
       register: op_repo
 
@@ -243,6 +251,7 @@
         echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
           > /etc/apt/sources.list.d/google-chrome.list
       args:
+        executable: /bin/bash
         creates: /etc/apt/sources.list.d/google-chrome.list
       register: chrome_repo
       when: ansible_facts['architecture'] == 'x86_64'
@@ -278,8 +287,9 @@
 
     - name: Install uv for sandbox user
       become_user: "{{ dev_user }}"
-      ansible.builtin.shell: curl -LsSf https://astral.sh/uv/install.sh | sh
+      ansible.builtin.shell: set -euo pipefail && curl -LsSf https://astral.sh/uv/install.sh | sh
       args:
+        executable: /bin/bash
         creates: "/home/{{ dev_user }}/.local/bin/uv"
       when: not uv_bin.stat.exists
 

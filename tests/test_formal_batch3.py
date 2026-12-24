@@ -167,8 +167,8 @@ def test_batch3_fault_theorems_and_live_repo_pending_states() -> None:
     for lid in ("R-002", "R-019", "R-021", "R-023", "R-024"):
         assert any(m.startswith(f"{lid} ") for m in gb.passed_checks), f"{lid} missing PASS"
     assert any(m.startswith("R-002 [V-M2-07]:") for m in gb.pending_findings)
-    assert any(m.startswith("R-019 [V-M2-10]:") for m in gb.pending_findings)
-    assert any(m.startswith("R-021 [V-M2-02]:") for m in gb.pending_findings)
+    assert any(m.startswith("R-019 [V-M2-10]:") for m in gb.passed_checks)
+    assert any(m.startswith("R-021 [V-M2-02]:") for m in gb.passed_checks)
     assert any(m.startswith("R-021 [V-M3-03]:") for m in gb.pending_findings)
     assert any(m.startswith("R-023 [V-M2-09]:") for m in gb.pending_findings)
 
