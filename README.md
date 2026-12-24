@@ -9,11 +9,11 @@ Declarative home-centric infrastructure, SSOT naming, and remote development har
 | [`facts.yaml`](facts.yaml) | Single human-edited source of machines, networks, envs, shared services, apps, and flows |
 | [`lib/names.py`](lib/names.py) | Bidirectional coordinate/name codec generating `names.json` |
 | [`names.json`](names.json) | Generated forward and reverse name lookup tables (`DO NOT EDIT`) |
-| [`production.json`](production.json) | Version pins for `iac` compose commit, `hosts` OS config commit, and production app digests |
+| [`production.json`](production.json) | Single version pin for `iac` (compose, modules, and host OS config) and production app image digests |
 | [`lib/validate.py`](lib/validate.py) | Fail-closed checks for capacity, isolation, public-repo hygiene, and skill mirrors |
 | [`lib/remote_dev.py`](lib/remote_dev.py) | SSH config generator and non-mutating probe for `ubuntu102` |
-| [`hosts/`](hosts/README.md) | Version-pinned `ansible-pull` playbooks (including `ubuntu102` remote dev) |
-| [`scripts/`](scripts/ansible_pull_run.sh) | `runner00` pre-job gate, `ansible-pull` wrapper, and `ubuntu102` user bootstrap |
+| [`hosts/`](hosts/README.md) | Version-pinned `ansible-pull` playbooks (including `ubuntu102` `bot_os` sandbox) |
+| [`scripts/`](scripts/ansible_pull_run.sh) | `ansible-pull` wrapper and legacy `ubuntu102` bootstrap helper |
 | [`stacks/`](stacks/README.md) | OpenTofu stack boundaries and Cloudflare R2 backend template |
 | [`modules/stack/`](modules/stack/README.md) | Single Dokploy provider module contract |
 | [`services/`](services/README.md) | Service compose directories |

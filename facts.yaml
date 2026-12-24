@@ -3,9 +3,10 @@ domain: zitian.party
 internal_domain: in.zitian.party
 
 capacity:
-  host_ram_gb: 4
-  total_ram_gb: 64
-  thin_pool_gib: 1645
+  host_ram_gb: 3
+  ops00_ram_gb: 8
+  total_ram_gb: 60
+  thin_pool_gib: 1630
   thin_pool_max_ratio: 0.85
   host_backup_disk_gib: 200
 
@@ -37,7 +38,7 @@ machines:
     lan_ip: 192.168.1.201
     wg_ip: 10.73.254.1
     cpu: 2
-    ram_gb: 2
+    ram_gb: 1
     disk_gib: 16
     weight: 400
     keep: false
@@ -47,7 +48,7 @@ machines:
   dokploy00:
     ip: 10.73.1.20
     cpu: 4
-    ram_gb: 4
+    ram_gb: 3
     disk_gib: 60
     swap_gib: 2
     weight: 200
@@ -71,29 +72,19 @@ machines:
   prod00:
     ip: 10.73.1.40
     cpu: 8
-    ram_gb: 14
+    ram_gb: 12
     disk_gib: 160
     weight: 400
     keep: true
     docker: true
     ipfilter: true
     boot_order: 4
-  runner00:
-    ip: 10.73.1.10
-    cpu: 8
-    ram_gb: 5
-    disk_gib: 100
-    weight: 50
-    keep: false
-    follow: main
-    docker: false
-    ipfilter: true
-    boot_order: 5
   ubuntu100:
     ip: 10.73.1.100
-    cpu: 16
-    ram_gb: 10
+    cpu: 8
+    ram_gb: 9
     disk_gib: 160
+    swap_gib: 2
     weight: 50
     keep: false
     follow: main
@@ -103,12 +94,13 @@ machines:
   ubuntu102:
     ip: 10.73.1.102
     cpu: 8
-    ram_gb: 8
-    disk_gib: 160
+    ram_gb: 6
+    disk_gib: 80
+    swap_gib: 4
     weight: 100
-    keep: true
+    keep: false
     follow: main
-    role: remote_dev
+    role: bot_os
     docker: false
     podman: true
     ipfilter: true
@@ -207,22 +199,6 @@ flows:
     to: vps00
     ports: [22]
     purpose: deploy
-  - from: runner00
-    to: dokploy00
-    ports: [3000, 8200, 8080]
-    purpose: ci_control_and_secrets
-  - from: runner00
-    to: data00
-    ports: [9000]
-    purpose: ci_s3_checks
-  - from: runner00
-    to: ubuntu100
-    ports: [9000, 443]
-    purpose: ci_staging_checks
-  - from: runner00
-    to: prod00
-    ports: [443]
-    purpose: ci_prod_checks
   - from: prod00
     to: dokploy00
     ports: [8200]
@@ -251,10 +227,6 @@ flows:
     to: ubuntu100
     ports: [9000]
     purpose: staging_s3
-  - from: ubuntu102
-    to: dokploy00
-    ports: [8200]
-    purpose: dev_secrets
   - from: ubuntu102
     to: data00
     ports: [4318, 3000]

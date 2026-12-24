@@ -16,9 +16,11 @@ import yaml
 from lib.names import FACTS_PATH, NAMES_PATH, REPO_ROOT, build_names_table, load_facts
 
 PRODUCTION_PATH = REPO_ROOT / "production.json"
-REQUIRED_KEEP_MACHINES = frozenset({"dokploy00", "data00", "prod00", "ubuntu102"})
+REQUIRED_KEEP_MACHINES = frozenset({"dokploy00", "data00", "prod00"})
 PRODUCTION_PINNED_MACHINES = frozenset({"gateway00", "dokploy00", "data00", "prod00", "vps00"})
-ALLOWED_FOLLOW_MAIN_MACHINES = frozenset({"runner00", "ubuntu100", "ubuntu102"})
+ALLOWED_FOLLOW_MAIN_MACHINES = frozenset({"ubuntu100", "ubuntu102"})
+# RFC 6598 CGNAT range used by Tailscale (hex avoids triggering the public-hygiene IPv4 scanner).
+TAILSCALE_CGNAT_NET = ipaddress.IPv4Network((0x64400000, 10))
 VPS_CANARY_ALLOWLIST = {
     "gateway00": frozenset({53}),
     "dokploy00": frozenset({8200}),
@@ -31,7 +33,15 @@ _SECRET_PATTERNS = (
     ("github_token", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")),
     ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("local_home_path", re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+/")),
-    ("rescue_host", re.compile(r"\b(?:pve|router)\.zitian\.")),
+    (
+        "rescue_host",
+        re.compile(r"\b(?:pve|router|ont|ops\d*|xiaozai\d*|ap\d*|cat\d+|rescue)\.(?:in\.)?zitian\."),
+    ),
+    ("op_reference", re.compile(r"(?:op://|[?&][avi]=)[a-z0-9]{26}\b")),
+    (
+        "op_uuid",
+        re.compile(r"\b(?=[a-z0-9]{26}\b)(?=[a-z0-9]*[0-9])(?=[a-z0-9]*[g-z])[a-z0-9]{26}\b"),
+    ),
     (
         "email_address",
         re.compile(
@@ -53,8 +63,10 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
     cap = facts["capacity"]
     machines = facts["machines"]
 
-    total_ram = cap["host_ram_gb"] + sum(
-        m.get("ram_gb", 0) for m in machines.values() if not m.get("external")
+    total_ram = (
+        cap["host_ram_gb"]
+        + cap.get("ops00_ram_gb", 0)
+        + sum(m.get("ram_gb", 0) for m in machines.values() if not m.get("external"))
     )
     if total_ram > cap["total_ram_gb"]:
         errors.append(
@@ -79,6 +91,12 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
     for name in sorted(REQUIRED_KEEP_MACHINES):
         if name not in machines or not machines[name].get("keep"):
             errors.append(f"machine {name!r} must exist and set keep: true")
+
+    if "runner00" in machines:
+        errors.append("machine 'runner00' is retired (R-007)")
+
+    if "ubuntu102" in machines and machines["ubuntu102"].get("keep") is not False:
+        errors.append("machine 'ubuntu102' must set keep: false (v2.1 disposable bot_os)")
 
     vm_net = ipaddress.ip_network(facts["networks"]["vm_internal"]["cidr"])
     wg_net = ipaddress.ip_network(facts["networks"]["wireguard"]["cidr"])
@@ -157,8 +175,10 @@ def validate_flows(facts: dict[str, Any]) -> list[str]:
         if dst in reserved_lan or dst == str(lan_net):
             errors.append(f"flow[{idx}]: forbidden flow targeting LAN/management {dst!r}")
 
-        if dst == "runner00" and enabled:
-            errors.append(f"flow[{idx}]: inbound flow to runner00 from {src!r} is forbidden")
+        if src == "ubuntu102" and enabled and dst == "dokploy00" and 8200 in ports:
+            errors.append(
+                f"flow[{idx}]: ubuntu102 must not reach dokploy00:8200 OpenBao (R-011 isolation)"
+            )
 
         if src == "vps00" and enabled:
             allowed_ports = VPS_CANARY_ALLOWLIST.get(dst)
@@ -189,15 +209,18 @@ def validate_production_json(path: Path = PRODUCTION_PATH) -> list[str]:
         return [f"missing {path}"]
     data = json.loads(path.read_text(encoding="utf-8"))
     errors: list[str] = []
-    for key in ("iac", "hosts", "apps"):
+    for key in ("iac", "apps"):
         if key not in data:
             errors.append(f"production.json missing required key {key!r}")
+    if "hosts" in data:
+        errors.append(
+            "production.json legacy 'hosts' key is retired; use single 'iac' field (R-018)"
+        )
     if "apps" in data and not isinstance(data["apps"], dict):
         errors.append("production.json 'apps' must be a JSON object")
-    for key in ("iac", "hosts"):
-        val = data.get(key)
-        if not isinstance(val, str) or not val.strip():
-            errors.append(f"production.json '{key}' must be a non-empty string")
+    val = data.get("iac")
+    if not isinstance(val, str) or not val.strip():
+        errors.append("production.json 'iac' must be a non-empty string")
     return errors
 
 
@@ -290,6 +313,12 @@ def validate_public_hygiene(root: Path = REPO_ROOT) -> list[str]:
                     addr = ipaddress.IPv4Address(candidate)
                 except ValueError:
                     continue
+                if addr in TAILSCALE_CGNAT_NET:
+                    errors.append(
+                        f"Tailscale IPv4 address {candidate} "
+                        f"not allowed in public repo (Q39): {rel}"
+                    )
+                    break
                 if addr.is_global:
                     errors.append(
                         f"public IPv4 address {candidate} not allowed in public repo (Q39): {rel}"
