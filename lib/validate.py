@@ -33,7 +33,7 @@ TAILSCALE_CGNAT_NET = ipaddress.IPv4Network((0x64400000, 10))
 
 
 def _build_secret_patterns(facts: dict[str, Any]) -> tuple[tuple[str, re.Pattern[str]], ...]:
-    domain_re = re.escape(str(facts["domain"]))
+    domain_label = re.escape(str(facts["domain"]).split(".", 1)[0])
     return (
         ("private_key", re.compile(r"BEGIN [A-Z0-9 ]*PRIVATE KEY")),
         ("op_service_token", re.compile(r"\bops_[A-Za-z0-9_-]{20,}")),
@@ -43,7 +43,7 @@ def _build_secret_patterns(facts: dict[str, Any]) -> tuple[tuple[str, re.Pattern
         (
             "rescue_host",
             re.compile(
-                rf"\b(?:pve|router|ont|ops\d*|xiaozai\d*|ap\d*|cat\d+|rescue)\.(?:in\.)?{domain_re}\b"
+                rf"\b(?:pve|router|ont|ops\d*|xiaozai\d*|ap\d*|cat\d+|rescue)\.(?:in\.)?{domain_label}\."
             ),
         ),
         ("op_reference", re.compile(r"(?:op://|[?&][avi]=)[a-z0-9]{26}\b")),
@@ -84,9 +84,14 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
             f"{disk['thin_pool_max_pct']}% thin-pool limit ({disk['max_disk_gib']:.2f} GiB)"
         )
 
-    for name in sorted(machines_by_tier(facts, REQUIRED_KEEP_TIERS)):
-        if not machines[name].get("keep"):
-            errors.append(f"machine {name!r} must exist and set keep: true")
+    for req_tier in sorted(REQUIRED_KEEP_TIERS):
+        tier_hosts = sorted(machines_by_tier(facts, req_tier))
+        if not tier_hosts:
+            errors.append(f"tier {req_tier!r} must declare at least one machine")
+            continue
+        for name in tier_hosts:
+            if not machines[name].get("keep"):
+                errors.append(f"machine {name!r} must exist and set keep: true")
 
     for name in sorted(machines_by_tier(facts, "bot_sandbox")):
         if machines[name].get("keep") is not False:
@@ -113,8 +118,8 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
     seen_wg_ips: dict[Any, str] = {}
     for name, m in machines.items():
         tier = m.get("tier")
-        if tier is not None and tier not in VALID_TIERS:
-            errors.append(f"machine {name!r} has unknown tier {tier!r}")
+        if tier not in VALID_TIERS:
+            errors.append(f"machine {name!r} must declare a valid tier (got {tier!r})")
         if m.get("follow") == "main" and name not in allowed_follow:
             errors.append(
                 f"machine {name!r} cannot set follow: main (must stay pinned by production.json)"
@@ -300,11 +305,15 @@ def validate_public_hygiene(
 ) -> list[str]:
     ref_facts = facts if facts is not None else load_facts(FACTS_PATH)
     secret_patterns = _build_secret_patterns(ref_facts)
+    vm_net = ipaddress.ip_network(ref_facts["networks"]["vm_internal"]["cidr"])
     private_nets = [
         ipaddress.ip_network(ref_facts["networks"]["lan"]["cidr"]),
-        ipaddress.ip_network(ref_facts["networks"]["vm_internal"]["cidr"]),
+        vm_net,
+        vm_net.supernet(new_prefix=16),
         ipaddress.ip_network(ref_facts["networks"]["wireguard"]["cidr"]),
     ]
+    if ref_facts["networks"].get("reserved_node2"):
+        private_nets.append(ipaddress.ip_network(ref_facts["networks"]["reserved_node2"]))
     ipv4_any = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
     errors: list[str] = []
     for path in _iter_repo_files(root):

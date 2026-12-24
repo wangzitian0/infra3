@@ -33,7 +33,12 @@ def test_capacity_requires_keep_ipfilter_and_prod_pin_invariants() -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
     facts["machines"]["prod00"]["keep"] = False
     facts["machines"]["ubuntu102"]["keep"] = True
-    facts["machines"]["runner00"] = {"ip": "10.73.1.10", "ram_gb": 5, "disk_gib": 100}
+    facts["machines"]["runner00"] = {
+        "tier": "nonprod_app",
+        "ip": "10.73.1.10",
+        "ram_gb": 5,
+        "disk_gib": 100,
+    }
     facts["machines"]["gateway00"]["ipfilter"] = True
     facts["machines"]["prod00"]["follow"] = "main"
     facts["machines"]["ubuntu100"]["ip"] = facts["networks"]["reserved_egress_vm"]
