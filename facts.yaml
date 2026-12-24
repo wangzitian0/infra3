@@ -126,9 +126,6 @@ machines:
     keep: true
 
 envs:
-  preview:
-    at: ubuntu100
-    version: main
   staging:
     at: ubuntu100
     version: tag
@@ -159,7 +156,7 @@ apps:
     bucket: statements
     stores: [postgres, redis]
     parts: [prefect]
-    envs: [preview, staging, production]
+    envs: [staging, production]
   truealpha:
     repo: truealpha
     label: truealpha
@@ -168,13 +165,13 @@ apps:
     bucket: truealpha-raw
     stores: [postgres]
     parts: [data_engine]
-    envs: [preview, staging, production]
+    envs: [staging, production]
   canary:
     repo: infra2-sdk
     label: todo
     bucket: canary-todo
     stores: [postgres, redis]
-    envs: [preview, staging, production]
+    envs: [staging, production]
   canary_vps:
     repo: infra2-sdk
     label: todo-vps

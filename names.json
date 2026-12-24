@@ -24,28 +24,6 @@
     }
   },
   "instances": {
-    "finance_report:preview": {
-      "app": "finance_report",
-      "env": "preview",
-      "machine": "ubuntu100",
-      "domain": "report-preview.zitian.party",
-      "internal_host": null,
-      "container": "finance_report-app-preview",
-      "store_containers": {},
-      "part_containers": {
-        "prefect": "finance_report-prefect-preview"
-      },
-      "vault_agents": {
-        "app": "finance_report-app-vault-agent-preview",
-        "prefect": "finance_report-prefect-vault-agent-preview"
-      },
-      "secret_paths": {
-        "app": "finance_report/preview/app",
-        "prefect": "finance_report/preview/prefect"
-      },
-      "s3_target": "finance-report-s3-preview.in.zitian.party/statements",
-      "backup_dir": null
-    },
     "finance_report:staging": {
       "app": "finance_report",
       "env": "staging",
@@ -104,28 +82,6 @@
       "s3_target": "s3.in.zitian.party/statements",
       "backup_dir": "/srv/backup/services/finance_report/production"
     },
-    "truealpha:preview": {
-      "app": "truealpha",
-      "env": "preview",
-      "machine": "ubuntu100",
-      "domain": "truealpha-preview.truealpha.club",
-      "internal_host": null,
-      "container": "truealpha-app-preview",
-      "store_containers": {},
-      "part_containers": {
-        "data_engine": "truealpha-data_engine-preview"
-      },
-      "vault_agents": {
-        "app": "truealpha-app-vault-agent-preview",
-        "data_engine": "truealpha-data_engine-vault-agent-preview"
-      },
-      "secret_paths": {
-        "app": "truealpha/preview/app",
-        "data_engine": "truealpha/preview/data_engine"
-      },
-      "s3_target": "truealpha-s3-preview.in.zitian.party/truealpha-raw",
-      "backup_dir": null
-    },
     "truealpha:staging": {
       "app": "truealpha",
       "env": "staging",
@@ -177,24 +133,6 @@
       },
       "s3_target": "s3.in.zitian.party/truealpha-raw",
       "backup_dir": "/srv/backup/services/truealpha/production"
-    },
-    "canary:preview": {
-      "app": "canary",
-      "env": "preview",
-      "machine": "ubuntu100",
-      "domain": "todo-preview.zitian.party",
-      "internal_host": null,
-      "container": "canary-app-preview",
-      "store_containers": {},
-      "part_containers": {},
-      "vault_agents": {
-        "app": "canary-app-vault-agent-preview"
-      },
-      "secret_paths": {
-        "app": "canary/preview/app"
-      },
-      "s3_target": "canary-s3-preview.in.zitian.party/canary-todo",
-      "backup_dir": null
     },
     "canary:staging": {
       "app": "canary",
@@ -428,11 +366,6 @@
       "env": "production",
       "kind": "container"
     },
-    "canary-app-preview": {
-      "app": "canary",
-      "env": "preview",
-      "kind": "container"
-    },
     "canary-app-staging": {
       "app": "canary",
       "env": "staging",
@@ -441,11 +374,6 @@
     "canary-app-vault-agent": {
       "app": "canary",
       "env": "production",
-      "kind": "vault_agent:app"
-    },
-    "canary-app-vault-agent-preview": {
-      "app": "canary",
-      "env": "preview",
       "kind": "vault_agent:app"
     },
     "canary-app-vault-agent-staging": {
@@ -492,16 +420,6 @@
       "app": "canary",
       "env": "staging",
       "kind": "vault_agent:redis"
-    },
-    "canary-s3-preview.in.zitian.party/canary-todo": {
-      "app": "canary",
-      "env": "preview",
-      "kind": "s3_target"
-    },
-    "canary/preview/app": {
-      "app": "canary",
-      "env": "preview",
-      "kind": "secret_path:app"
     },
     "canary/production/app": {
       "app": "canary",
@@ -578,19 +496,9 @@
       "env": "production",
       "kind": "secret_path:redis"
     },
-    "finance-report-s3-preview.in.zitian.party/statements": {
-      "app": "finance_report",
-      "env": "preview",
-      "kind": "s3_target"
-    },
     "finance_report-app": {
       "app": "finance_report",
       "env": "production",
-      "kind": "container"
-    },
-    "finance_report-app-preview": {
-      "app": "finance_report",
-      "env": "preview",
       "kind": "container"
     },
     "finance_report-app-staging": {
@@ -601,11 +509,6 @@
     "finance_report-app-vault-agent": {
       "app": "finance_report",
       "env": "production",
-      "kind": "vault_agent:app"
-    },
-    "finance_report-app-vault-agent-preview": {
-      "app": "finance_report",
-      "env": "preview",
       "kind": "vault_agent:app"
     },
     "finance_report-app-vault-agent-staging": {
@@ -638,11 +541,6 @@
       "env": "production",
       "kind": "part:prefect"
     },
-    "finance_report-prefect-preview": {
-      "app": "finance_report",
-      "env": "preview",
-      "kind": "part:prefect"
-    },
     "finance_report-prefect-staging": {
       "app": "finance_report",
       "env": "staging",
@@ -651,11 +549,6 @@
     "finance_report-prefect-vault-agent": {
       "app": "finance_report",
       "env": "production",
-      "kind": "vault_agent:prefect"
-    },
-    "finance_report-prefect-vault-agent-preview": {
-      "app": "finance_report",
-      "env": "preview",
       "kind": "vault_agent:prefect"
     },
     "finance_report-prefect-vault-agent-staging": {
@@ -682,16 +575,6 @@
       "app": "finance_report",
       "env": "staging",
       "kind": "vault_agent:redis"
-    },
-    "finance_report/preview/app": {
-      "app": "finance_report",
-      "env": "preview",
-      "kind": "secret_path:app"
-    },
-    "finance_report/preview/prefect": {
-      "app": "finance_report",
-      "env": "preview",
-      "kind": "secret_path:prefect"
     },
     "finance_report/production/app": {
       "app": "finance_report",
@@ -793,11 +676,6 @@
       "env": "staging",
       "kind": "secret_path:app"
     },
-    "report-preview.zitian.party": {
-      "app": "finance_report",
-      "env": "preview",
-      "kind": "domain"
-    },
     "report-staging.zitian.party": {
       "app": "finance_report",
       "env": "staging",
@@ -893,11 +771,6 @@
       "env": "production",
       "kind": "domain"
     },
-    "todo-preview.zitian.party": {
-      "app": "canary",
-      "env": "preview",
-      "kind": "domain"
-    },
     "todo-staging.zitian.party": {
       "app": "canary",
       "env": "staging",
@@ -918,11 +791,6 @@
       "env": "production",
       "kind": "container"
     },
-    "truealpha-app-preview": {
-      "app": "truealpha",
-      "env": "preview",
-      "kind": "container"
-    },
     "truealpha-app-staging": {
       "app": "truealpha",
       "env": "staging",
@@ -931,11 +799,6 @@
     "truealpha-app-vault-agent": {
       "app": "truealpha",
       "env": "production",
-      "kind": "vault_agent:app"
-    },
-    "truealpha-app-vault-agent-preview": {
-      "app": "truealpha",
-      "env": "preview",
       "kind": "vault_agent:app"
     },
     "truealpha-app-vault-agent-staging": {
@@ -948,11 +811,6 @@
       "env": "production",
       "kind": "part:data_engine"
     },
-    "truealpha-data_engine-preview": {
-      "app": "truealpha",
-      "env": "preview",
-      "kind": "part:data_engine"
-    },
     "truealpha-data_engine-staging": {
       "app": "truealpha",
       "env": "staging",
@@ -961,11 +819,6 @@
     "truealpha-data_engine-vault-agent": {
       "app": "truealpha",
       "env": "production",
-      "kind": "vault_agent:data_engine"
-    },
-    "truealpha-data_engine-vault-agent-preview": {
-      "app": "truealpha",
-      "env": "preview",
       "kind": "vault_agent:data_engine"
     },
     "truealpha-data_engine-vault-agent-staging": {
@@ -993,16 +846,6 @@
       "env": "staging",
       "kind": "vault_agent:postgres"
     },
-    "truealpha-preview.truealpha.club": {
-      "app": "truealpha",
-      "env": "preview",
-      "kind": "domain"
-    },
-    "truealpha-s3-preview.in.zitian.party/truealpha-raw": {
-      "app": "truealpha",
-      "env": "preview",
-      "kind": "s3_target"
-    },
     "truealpha-staging.truealpha.club": {
       "app": "truealpha",
       "env": "staging",
@@ -1012,16 +855,6 @@
       "app": "truealpha",
       "env": "production",
       "kind": "domain"
-    },
-    "truealpha/preview/app": {
-      "app": "truealpha",
-      "env": "preview",
-      "kind": "secret_path:app"
-    },
-    "truealpha/preview/data_engine": {
-      "app": "truealpha",
-      "env": "preview",
-      "kind": "secret_path:data_engine"
     },
     "truealpha/production/app": {
       "app": "truealpha",

@@ -11,7 +11,7 @@ def test_counts_and_round_trip() -> None:
     facts = load_facts(FACTS_PATH)
     table = build_names_table(facts)
     assert len(facts["apps"]) == 7
-    assert len(table["instances"]) == 15
+    assert len(table["instances"]) == 12
     assert len(table["reverse"]) > 0
     for name, coord in table["reverse"].items():
         assert decode(name, table) == coord
