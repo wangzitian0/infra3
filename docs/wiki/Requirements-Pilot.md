@@ -8,126 +8,126 @@ Active ratcheted gates: V-M1-01.
 
 ## Confirmed & Deprecated Laws (`laws/confirmed.yaml`)
 
-### `R-001` 三权分立与最高权限不自锁 (`Confirmed`, P0, `V-M1-01`: ratcheted)
+### `R-001` Separation of Powers and Anti-Self-Lockout Sovereignty (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
-依赖：- · 固化模块：MOD-01, MOD-02, MOD-07
+Depends on: - · Enforced by: MOD-01, MOD-02, MOD-07
 
-1. `$OWNER_GITHUB`（及 `$OWNER_EMAIL`）的个人凭据不得存放在任何运行态机器上。
-2. `$AI_EMAIL`（及 `$AI_GITHUB`、主库 `$OP_VAULT_AI_ID`）统一托管云、网络与冷备基础设施资源。
-3. `$BOT_EMAIL` 仅持有 `$OP_VAULT_BOT_NAME` 与 `$R2_BOT_BUCKET` 权限，不得持有 `$OP_VAULT_AI_ID` 或 `$OP_VAULT_PROD_NAME` 的任何凭据。
-4. 修改 `/production.json`、`/.github/CODEOWNERS` 或 `/laws/confirmed.yaml` 必须经 `$OWNER_GITHUB` 审批。
-5. `$INFRA_REPO` 的分支保护规则必须将 `$OWNER_GITHUB` 列入 Bypass，确保其本人提交的 PR 不会被自审规则锁死。
+1. `$OWNER_GITHUB` (and `$OWNER_EMAIL`) personal credentials must never reside on any runtime machine.
+2. `$AI_EMAIL` (with `$AI_GITHUB` and primary vault `$OP_VAULT_AI_ID`) centrally hosts cloud, network, and cold-backup infrastructure resources.
+3. `$BOT_EMAIL` holds permissions only for `$OP_VAULT_BOT_NAME` and `$R2_BOT_BUCKET`, and must hold zero credentials for `$OP_VAULT_AI_ID` or `$OP_VAULT_PROD_NAME`.
+4. Changes to `/production.json`, `/.github/CODEOWNERS`, or `/laws/confirmed.yaml` require `$OWNER_GITHUB` approval.
+5. Branch protection on `$INFRA_REPO` must grant `$OWNER_GITHUB` bypass rights so owner-authored PRs cannot deadlock on self-review.
 
-### `R-003` 防停机投入减法线 (`Confirmed`, P0, `V-M2-09`: pending)
+### `R-003` Downtime Budget and Anti-Overengineering Floor (`Confirmed`, P0, `V-M2-09`: pending)
 
-依赖：- · 固化模块：MOD-02, MOD-08
+Depends on: - · Enforced by: MOD-02, MOD-08
 
-1. 系统全年允许停机预算上限为 `43.8` 小时（`99.5%` 可用率）。
-2. 任何有成本或需持续维护的防停机措施，年预期减少停机不足 `4.4` 小时则不予引入。
+1. Annual allowed system downtime is capped at `43.8` hours (`99.5%` availability).
+2. Any availability measure with recurring cost or maintenance overhead that saves less than `4.4` hours of expected downtime per year must be rejected.
 
-### `R-004` 双外拨救援门 (`Confirmed`, P0, `V-M1-01`: ratcheted)
+### `R-004` Dual Outbound Rescue Channels (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
-依赖：R-001 · 固化模块：MOD-02, MOD-03
+Depends on: R-001 · Enforced by: MOD-02, MOD-03
 
-1. `$HOST_NODE_NAME` 直接运行 `$RESCUE_TUNNEL_NAME` 与 Tailscale 两条独立外拨通道，均不经过池内网关。
-2. 当池内网关停机，且上述两条外拨通道任断其一时，`$OWNER_EMAIL` 与 `$AI_EMAIL` 仍能经另一通道访问 `$HOST_LAN_IP` 与 `$OPS_LAN_IP`。
+1. `$HOST_NODE_NAME` runs two independent outbound rescue channels (`$RESCUE_TUNNEL_NAME` and Tailscale) directly on the host without routing through the pool gateway.
+2. When the pool gateway is down and either outbound channel fails, `$OWNER_EMAIL` and `$AI_EMAIL` must remain able to reach `$HOST_LAN_IP` and `$OPS_LAN_IP` via the surviving channel.
 
-### `R-005` 救援底座免 IaC 误伤与手工变更回滚锁 (`Confirmed`, P0, `V-M2-01`: pending)
+### `R-005` Rescue Base Excluded from IaC and Manual Auto-Rollback Lock (`Confirmed`, P0, `V-M2-01`: pending)
 
-依赖：R-004 · 固化模块：MOD-02, MOD-03
+Depends on: R-004 · Enforced by: MOD-02, MOD-03
 
-1. `$HOST_NODE_NAME` 的宿主网络、双救援通道与 `$OPS_LAN_IP` 池外操作台不纳入 IaC 自动管理。
-2. IaC 所用虚拟化 API 令牌必须限制在专属资源池内，禁止拥有修改宿主网络或池外节点的权限。
-3. 手工修改 `$HOST_NODE_NAME` 网络或防火墙前，必须先挂载 `10` 分钟无确认自动回滚定时器。
+1. Host networking on `$HOST_NODE_NAME`, dual rescue channels, and the out-of-pool operator workstation at `$OPS_LAN_IP` stay excluded from automated IaC management.
+2. Virtualization API tokens used by IaC must be scoped strictly to the dedicated resource pool and hold zero permission to modify host networking or out-of-pool nodes.
+3. Before any manual network or firewall edit on `$HOST_NODE_NAME`, an unconfirmed `10`-minute automatic rollback timer must be armed first.
 
-### `R-007` 清退池内常驻部署 Runner (`Deprecated`, P0, `V-M2-01`: pending)
+### `R-007` Retire In-Pool Persistent Deployment Runner (`Deprecated`, P0, `V-M2-01`: pending)
 
-依赖：R-001 · 固化模块：MOD-01, MOD-03, MOD-04
+Depends on: R-001 · Enforced by: MOD-01, MOD-03, MOD-04
 
-1. `$INFRA_REPO` 统一由外部托管 CI 经 `$CF_ACCESS_TEAM` 服务令牌触发部署，禁止在 `$INTERNAL_LAN_CIDR` 内常驻部署 Runner 节点。
-2. 已于 `V-M2-01`（PR #13）完成清退，现转入 `Deprecated` 并由 `R-017` 承接。
+1. `$INFRA_REPO` triggers deployments exclusively from externally hosted CI via `$CF_ACCESS_TEAM` service tokens; persistent deployment runner nodes inside `$INTERNAL_LAN_CIDR` are forbidden.
+2. Retired at `V-M2-01` (PR #13); marked `Deprecated` and superseded by `R-017`.
 
-### `R-010` 零公网入站与禁出站 SMTP (`Confirmed`, P0, `V-M1-01`: ratcheted)
+### `R-010` Zero Inbound WAN Exposure and Outbound SMTP Block (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
-依赖：R-004 · 固化模块：MOD-02, MOD-03
+Depends on: R-004 · Enforced by: MOD-02, MOD-03
 
-1. `$ONT_LAN_IP` 对公网开放的入站端口映射数量恒为 `0`（含 IPv4 与 IPv6）。
-2. `$INTERNAL_LAN_CIDR` 内全部节点禁止向公网发起 `TCP 25` 出站连接。
+1. Inbound public port mappings on `$ONT_LAN_IP` must equal `0` across both IPv4 and IPv6.
+2. All nodes inside `$INTERNAL_LAN_CIDR` are forbidden from initiating outbound `TCP 25` connections to the public internet.
 
-### `R-011` 跨网段与跨角色网络/凭据隔离 (`Confirmed`, P0, `V-M2-01`: pending)
+### `R-011` Cross-Subnet and Cross-Role Network and Credential Isolation (`Confirmed`, P0, `V-M2-01`: pending)
 
-依赖：R-001 · 固化模块：MOD-03, MOD-04, MOD-05
+Depends on: R-001 · Enforced by: MOD-03, MOD-04, MOD-05
 
-1. `$INTERNAL_LAN_CIDR` 内全部池内节点（含一跳直连、多跳转发或伪造源 IP），禁止向 `$HOME_LAN_CIDR` 内任何地址发起连接。
-2. 池内所有非网关节点必须开启网卡真实 IP 过滤（`ipfilter`），网关节点必须在 `$HOME_LAN_CIDR` 外口开启 `$GATEWAY_LAN_IP` 源地址过滤。
-3. 非生产角色节点与 `$BOT_EMAIL` 沙箱角色节点（含一跳或多跳），禁止连接任何 `production` 应用角色节点及生产对象存储服务端口，仅允许单向连接共享遥测与埋点接收端口。
-4. `$BOT_EMAIL` 沙箱角色节点（含一跳或多跳），禁止连接中央密钥服务（OpenBao）与部署控制服务（Dokploy）端口。
-5. 持有 `$OP_VAULT_STAGING_NAME` 或 `$OP_VAULT_BOT_NAME` 作用域的令牌，禁止读写 `$OP_VAULT_PROD_NAME`、生产密钥路径、`$R2_STATE_PROD_BUCKET`、`$R2_BACKUPS_BUCKET` 及 `$LEGACY_R2_BUCKETS`。
+1. All pool nodes inside `$INTERNAL_LAN_CIDR` (via single-hop, multi-hop pivot, or spoofed source IP) are forbidden from initiating connections to any address in `$HOME_LAN_CIDR`.
+2. Every non-gateway pool node must enable NIC `ipfilter`, and the gateway node must enforce `$GATEWAY_LAN_IP` source-address filtering on its `$HOME_LAN_CIDR` egress interface.
+3. Non-production nodes and `$BOT_EMAIL` sandbox nodes (single-hop or multi-hop) must not connect to any `production` app node or production object-storage port, except one-way egress to shared telemetry and analytics ingestion ports.
+4. `$BOT_EMAIL` sandbox nodes (single-hop or multi-hop) must not connect to central secret-management (OpenBao) or deployment-control (Dokploy) ports.
+5. Tokens scoped to `$OP_VAULT_STAGING_NAME` or `$OP_VAULT_BOT_NAME` must hold zero read or write access to `$OP_VAULT_PROD_NAME`, production secret paths, `$R2_STATE_PROD_BUCKET`, `$R2_BACKUPS_BUCKET`, or `$LEGACY_R2_BUCKETS`.
 
-### `R-012` 单一事实源、内网私有解析与零重复拷贝 (`Confirmed`, P0, `V-M1-01`: ratcheted)
+### `R-012` Single Source of Truth, Private Internal DNS, and Zero Duplicate Copies (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
-依赖：- · 固化模块：MOD-03, MOD-04
+Depends on: - · Enforced by: MOD-03, MOD-04
 
-1. 节点、网段、环境、应用、共享端口与流表仅在 `facts.yaml` 编辑一处，代码与剧本禁止二次硬编码平行常量表。
-2. 凡需落盘多份的派生文件（含 `names.json`、镜像技能与法案文档）必须单向自动生成，CI 校验零手改差异，并通过单点扰动传播测试。
-3. 资源名由 `(应用, 环境, 版本)` 三坐标双向确定性推导，满足无重名且 `100%` 可逆。
-4. 跨节点通信统一使用 `*.$INTERNAL_DOMAIN`（即 `in.$BASE_DOMAIN`），公网 DNS 零记录，仅由池内网关本地 DNS 与 Tailscale Split DNS 私有解析。
+1. Machines, subnets, environments, apps, shared ports, and flow rules are edited exclusively in `facts.yaml`; parallel hardcoded constant tables in code or playbooks are forbidden.
+2. Derived multi-copy artifacts (`names.json`, mirrored skills, and rendered law docs) must be generated one-way, verified against manual drift in CI, and covered by single-point perturbation tests.
+3. Resource names derive deterministically and bidirectionally from `(app, env, version)` coordinates with zero collisions and `100%` invertibility.
+4. Cross-node traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with zero public DNS records, resolved privately only by pool-gateway local DNS and Tailscale Split DNS.
 
-### `R-013` 密钥四库真源、零明文落盘与 1Password 配额保护 (`Confirmed`, P0, `V-M2-03`: pending)
+### `R-013` Four-Vault Secret SSOT, Zero Plaintext Disk Storage, and 1Password Quota Guard (`Confirmed`, P0, `V-M2-03`: pending)
 
-依赖：R-001 · 固化模块：MOD-01, MOD-04
+Depends on: R-001 · Enforced by: MOD-01, MOD-04
 
-1. 密钥唯一真源为 1Password 四库（`$OP_VAULT_AI_ID`、`$OP_VAULT_PROD_NAME`、`$OP_VAULT_STAGING_NAME`、`$OP_VAULT_BOT_NAME`），不部署常驻 Connect Server。
-2. 业务运行期与定时巡检对 1Password API 的调用量恒为 `0`，仅在冷启动解封、密钥变更发版与沙箱初装时调用。
-3. 中央密钥服务（OpenBao）使用加密持久卷，开机解封须先确认外网连通再采用指数退避重试，单机调用 `<= 10` 次/小时，全系统累计 `<= 200` 次/天（若未来需求突破此配额，须废止本条免 Connect 约束）。
-4. 业务容器仅通过 `tmpfs` 内存挂载读取运行态密钥，服务器持久磁盘与代码仓中禁止存放明文业务密钥。
+1. Secrets use four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) as the single source of truth without a persistent Connect Server.
+2. Steady-state workloads and scheduled health checks must make `0` 1Password API calls; calls occur only on cold-boot unseal, secret-rotation deploys, and initial sandbox bootstrap.
+3. Central secret management (OpenBao) uses an encrypted persistent volume, verifies external connectivity before exponential-backoff unseal retries, and stays within `<= 10` calls/hour per host and `<= 200` calls/day system-wide (exceeding this quota requires repealing this Connect-free rule).
+4. Application containers read runtime secrets exclusively via `tmpfs` memory mounts; plaintext application secrets on persistent server disks or in git repositories are forbidden.
 
-### `R-014` 部署控制节点常驻 Connect Server 与第 5 引导库 (`Deprecated`, P1, `V-M2-03`: pending)
+### `R-014` Persistent Connect Server and Fifth Bootstrap Vault on Deploy Controller (`Deprecated`, P1, `V-M2-03`: pending)
 
-依赖：R-013 · 固化模块：MOD-01, MOD-04
+Depends on: R-013 · Enforced by: MOD-01, MOD-04
 
-1. 旧方案在部署控制节点常驻 Connect Server 与第 5 引导库，已被 `R-013`（加密持久卷 + 配额受控的指数退避解封）替代并正式废弃。
+1. The legacy design running a persistent Connect Server with a fifth bootstrap vault on the deployment controller is superseded by `R-013` (encrypted persistent volume plus quota-bounded exponential-backoff unseal) and formally deprecated.
 
-### `R-017` 公开仓防投毒、脱敏与最小必要人工信任根 (`Confirmed`, P0, `V-M1-01`: ratcheted)
+### `R-017` Public-Repository Anti-Poisoning, Hygiene, and Minimal Human Trust Root (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
-依赖：R-001 · 固化模块：MOD-01, MOD-04
+Depends on: R-001 · Enforced by: MOD-01, MOD-04
 
-1. `$INFRA_REPO` 保持公开，必须开启“仅协作者可提 PR”与“外部贡献者工作流须审批”。
-2. 仓库文件与公开 CI 日志禁止出现明文密钥、`.tfstate`、私有邮箱、`$VPS_PUBLIC_IP`、1Password UUID 及 `$RESCUE_*_URL` 救援标识。
-3. GitHub Actions 工作流引用的第三方 Action 必须锁定 `40` 位完整提交哈希。
-4. `CODEOWNERS` 仅锁定最小必要信任根归 `$OWNER_GITHUB` 审批：`/.github/CODEOWNERS`、`/.github/workflows/`、`/laws/confirmed.yaml`、`/laws/ratchet.yaml`、`/lib/formal.py`、`/lib/ssot.py`、`/lib/validate.py`、`/production.json` 与 `/stacks/00-foundation/`（确保 AI 无法自行修改裁判规则、SSOT 访问层、CI 入口或生产状态）。
+1. `$INFRA_REPO` stays public and must enforce collaborator-only pull requests and mandatory workflow approval for outside contributors.
+2. Repository files and public CI logs must never expose plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, 1Password UUIDs, or `$RESCUE_*_URL` identifiers.
+3. Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character commit SHAs.
+4. `CODEOWNERS` locks only the minimal human trust root under `$OWNER_GITHUB` approval: `/.github/CODEOWNERS`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/ratchet.yaml`, `/lib/formal.py`, `/lib/ssot.py`, `/lib/validate.py`, `/production.json`, and `/stacks/00-foundation/` (preventing AI from altering judge rules, the SSOT accessor layer, CI entrypoints, or production state).
 
-### `R-018` 单一生产指针与 main 合入零触达生产 (`Confirmed`, P0, `V-M1-01`: ratcheted)
+### `R-018` Single Production Pointer and Zero Production Touch on Merge to main (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
-依赖：R-001, R-017 · 固化模块：MOD-01, MOD-04, MOD-06
+Depends on: R-001, R-017 · Enforced by: MOD-01, MOD-04, MOD-06
 
-1. 合入 `$INFRA_REPO` `main` 分支的任何代码、Compose、流表或主机剧本，不得自动变更 `production` 角色节点或池内网关。
-2. 全部 `production` 角色节点与池内网关统一绑定 `/production.json` 中的单一 `.iac` 提交哈希与应用镜像 `digest`。
-3. 生产变更必须经 `$OWNER_GITHUB` 批准合并 `/production.json` 晋级 PR 并通过 GitHub `production` 环境审批后生效；回退该 PR 再批一次即原子同退。
+1. Merging code, Compose files, flow tables, or host playbooks to `$INFRA_REPO` `main` must never automatically mutate `production`-role nodes or the pool gateway.
+2. All `production`-role nodes and the pool gateway bind exclusively to the single `.iac` commit SHA and application image `digest` values in `/production.json`.
+3. Production changes take effect only after `$OWNER_GITHUB` approves and merges a `/production.json` promotion PR and approves the GitHub `production` environment deployment; reverting and re-approving that PR rolls everything back atomically.
 
-### `R-026` 单层动态超配与 60 ± 1/3 容量边界 (`Confirmed`, P1, `V-M2-01`: pending)
+### `R-026` Single-Layer Dynamic Overcommit and 60 ± 1/3 Capacity Bounds (`Confirmed`, P1, `V-M2-01`: pending)
 
-依赖：R-003 · 固化模块：MOD-02, MOD-05, MOD-06
+Depends on: R-003 · Enforced by: MOD-02, MOD-05, MOD-06
 
-1. 设宿主机可用内存常量 `HOST_USABLE_RAM_GB = 60`（单位 GB），单簇核宽常量 `HOST_CLUSTER_VCPU = 8`。
-2. 全机允许总 vCPU 超配，但任一虚拟机 `vcpu <= HOST_CLUSTER_VCPU`，且 `production` 角色 CPU 权重最高。
-3. 任一虚拟机禁止在宿主机气球驱动与内部容器 `cgroup v2` 两层同时开启内存动态超配。
-4. 网络网关角色：宿主机层锁死 `min_ram == max_ram`、关闭气球，虚拟机 `swap == 0`。
-5. 数据与部署状态角色：宿主机层锁死 `min_ram == max_ram`、关闭气球，仅允许在内部容器层做内存超配，且数据库容器禁 Swap。
-6. 预演与沙箱弹性角色：必须配置虚拟机 Swap，允许在宿主机层开启气球并按 `min_ram < max_ram` 超配。
-7. 全机内存保底红线：宿主预留加所有虚拟机 `min_ram` 之和 `<= HOST_USABLE_RAM_GB * 2 / 3`（即 `<= 40 GB`）。
-8. 全机内存超配上限：宿主预留加所有虚拟机 `max_ram` 之和 `<= HOST_USABLE_RAM_GB * 4 / 3`（即 `<= 80 GB`）。
-9. 薄池磁盘红线：全部虚拟盘加备份卷容量之和不超过薄池总量的 `85%`，且所有虚拟盘必须开启 `discard` 回收。
+1. Define host usable RAM constant `HOST_USABLE_RAM_GB = 60` (GB) and single-cluster core width constant `HOST_CLUSTER_VCPU = 8`.
+2. Total vCPU overcommit across the host is permitted, provided every VM satisfies `vcpu <= HOST_CLUSTER_VCPU` and `production` roles carry the highest CPU weight.
+3. No VM may enable dynamic memory overcommit simultaneously at both the host balloon driver layer and the guest container `cgroup v2` layer.
+4. Network gateway role: lock `min_ram == max_ram` on the host, disable ballooning, and set VM `swap == 0`.
+5. Data and deployment-state roles: lock `min_ram == max_ram` on the host, disable ballooning, allow memory overcommit only at the inner container layer, and disable swap on database containers.
+6. Non-production and elastic sandbox roles: require VM swap and allow host-layer ballooning with `min_ram < max_ram`.
+7. Host guaranteed RAM floor: host reservation plus the sum of all VM `min_ram` must satisfy `<= HOST_USABLE_RAM_GB * 2 / 3` (`<= 40 GB`).
+8. Host overcommit RAM ceiling: host reservation plus the sum of all VM `max_ram` must satisfy `<= HOST_USABLE_RAM_GB * 4 / 3` (`<= 80 GB`).
+9. Thin-pool disk limit: total virtual disks plus backup volumes must not exceed `85%` of thin-pool capacity, and every virtual disk must enable `discard`.
 
 ## Proposal Inbox (`laws/proposals.yaml`, non-blocking)
 
-### `R-028` 跨站单向 WireGuard 联邦 (`Proposal`, P2)
+### `R-028` Cross-Site One-Way WireGuard Federation (`Proposal`, P2)
 
-依赖：R-010, R-011 · 目标模块：MOD-03, MOD-04, MOD-06 · 计划棘轮：`V-M4-01`
+Depends on: R-010, R-011 · Target modules: MOD-03, MOD-04, MOD-06 · Planned ratchet: `V-M4-01`
 
-1. 当前仅登记在 `laws/proposals.yaml`，不跑真机门禁。
-2. 启用后，`$WG_SITE_CIDR` 隧道只能由家庭侧网关向 `$VPS_PUBLIC_IP` 主动发起连接。
-3. 外部 VPS 节点即使沦陷，也禁止反向主动连接 `$HOME_LAN_CIDR` 或任何控制面节点。
+1. Currently registered only in `laws/proposals.yaml` and excluded from live hardware gates.
+2. Once enabled, the `$WG_SITE_CIDR` tunnel may be initiated only outbound from the home gateway toward `$VPS_PUBLIC_IP`.
+3. Even if compromised, an external VPS node must be blocked from initiating reverse connections into `$HOME_LAN_CIDR` or any control-plane node.
 
 ## Three-Hop Impact Closure
 

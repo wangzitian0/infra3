@@ -1,7 +1,7 @@
 schema_version: 1
 proposals:
   - id: R-028
-    title: 跨站单向 WireGuard 联邦
+    title: Cross-Site One-Way WireGuard Federation
     status: Proposal
     priority: P2
     depends_on: [R-010, R-011]
@@ -9,6 +9,6 @@ proposals:
     ratchet_at: V-M4-01
     predicate: r028_vps_one_way_wg
     clauses:
-      - "当前仅登记在 `laws/proposals.yaml`，不跑真机门禁。"
-      - "启用后，`$WG_SITE_CIDR` 隧道只能由家庭侧网关向 `$VPS_PUBLIC_IP` 主动发起连接。"
-      - "外部 VPS 节点即使沦陷，也禁止反向主动连接 `$HOME_LAN_CIDR` 或任何控制面节点。"
+      - "Currently registered only in `laws/proposals.yaml` and excluded from live hardware gates."
+      - "Once enabled, the `$WG_SITE_CIDR` tunnel may be initiated only outbound from the home gateway toward `$VPS_PUBLIC_IP`."
+      - "Even if compromised, an external VPS node must be blocked from initiating reverse connections into `$HOME_LAN_CIDR` or any control-plane node."

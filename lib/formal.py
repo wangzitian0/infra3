@@ -1102,7 +1102,7 @@ def render_wiki(
             + f"(`{law['status']}`, {law['priority']}, `{gate}`: {active})"
         )
         lines.append("")
-        lines.append(f"依赖：{deps} · 固化模块：{mods}")
+        lines.append(f"Depends on: {deps} · Enforced by: {mods}")
         lines.append("")
         for idx, clause in enumerate(law.get("clauses") or (), start=1):
             lines.append(f"{idx}. {clause}")
@@ -1116,7 +1116,9 @@ def render_wiki(
         gate = str(prop.get("ratchet_at") or "-")
         lines.append(f"### `{prop['id']}` {prop['title']} (`{prop['status']}`, {prop['priority']})")
         lines.append("")
-        lines.append(f"依赖：{deps} · 目标模块：{mods} · 计划棘轮：`{gate}`")
+        lines.append(
+            f"Depends on: {deps} · Target modules: {mods} · Planned ratchet: `{gate}`"
+        )
         lines.append("")
         for idx, clause in enumerate(prop.get("clauses") or (), start=1):
             lines.append(f"{idx}. {clause}")
