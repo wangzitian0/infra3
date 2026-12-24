@@ -60,7 +60,7 @@ def test_collision_is_rejected() -> None:
 
 def test_shared_collisions_are_rejected() -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
-    facts["shared"]["analytics"]["internal_host"] = facts["shared"]["otlp"]["internal_host"]
+    facts["shared"]["analytics"]["internal_label"] = facts["shared"]["otlp"]["internal_label"]
     with pytest.raises(ValueError, match="duplicate shared internal_host"):
         build_names_table(facts)
 

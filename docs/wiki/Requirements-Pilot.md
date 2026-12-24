@@ -6,7 +6,7 @@ This page is deterministically generated from `laws/confirmed.yaml`, `laws/propo
 
 Active ratcheted gates: V-M1-01.
 
-## Confirmed & Deprecated-Pending Laws (`laws/confirmed.yaml`)
+## Confirmed & Deprecated Laws (`laws/confirmed.yaml`)
 
 ### `R-001` 三权分立与最高权限不自锁 (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
@@ -32,12 +32,20 @@ Active ratcheted gates: V-M1-01.
 1. `$HOST_NODE_NAME` 直接运行 `$RESCUE_TUNNEL_NAME` 与 Tailscale 两条独立外拨通道，均不经过池内网关。
 2. 当池内网关停机，且上述两条外拨通道任断其一时，`$OWNER_EMAIL` 与 `$AI_EMAIL` 仍能经另一通道访问 `$HOST_LAN_IP` 与 `$OPS_LAN_IP`。
 
-### `R-007` 清退池内常驻部署 Runner (`Deprecated-Pending`, P0, `V-M2-01`: pending)
+### `R-005` 救援底座免 IaC 误伤与手工变更回滚锁 (`Confirmed`, P0, `V-M2-01`: pending)
+
+依赖：R-004 · 固化模块：MOD-02, MOD-03
+
+1. `$HOST_NODE_NAME` 的宿主网络、双救援通道与 `$OPS_LAN_IP` 池外操作台不纳入 IaC 自动管理。
+2. IaC 所用虚拟化 API 令牌必须限制在专属资源池内，禁止拥有修改宿主网络或池外节点的权限。
+3. 手工修改 `$HOST_NODE_NAME` 网络或防火墙前，必须先挂载 `10` 分钟无确认自动回滚定时器。
+
+### `R-007` 清退池内常驻部署 Runner (`Deprecated`, P0, `V-M2-01`: pending)
 
 依赖：R-001 · 固化模块：MOD-01, MOD-03, MOD-04
 
 1. `$INFRA_REPO` 统一由外部托管 CI 经 `$CF_ACCESS_TEAM` 服务令牌触发部署，禁止在 `$INTERNAL_LAN_CIDR` 内常驻部署 Runner 节点。
-2. 在 `V-M2-01` 完成清退前仅输出待清理提示，清退完成后永久拦截。
+2. 已于 `V-M2-01`（PR #13）完成清退，现转入 `Deprecated` 并由 `R-017` 承接。
 
 ### `R-010` 零公网入站与禁出站 SMTP (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
@@ -55,6 +63,47 @@ Active ratcheted gates: V-M1-01.
 3. 非生产角色节点与 `$BOT_EMAIL` 沙箱角色节点（含一跳或多跳），禁止连接任何 `production` 应用角色节点及生产对象存储服务端口，仅允许单向连接共享遥测与埋点接收端口。
 4. `$BOT_EMAIL` 沙箱角色节点（含一跳或多跳），禁止连接中央密钥服务（OpenBao）与部署控制服务（Dokploy）端口。
 5. 持有 `$OP_VAULT_STAGING_NAME` 或 `$OP_VAULT_BOT_NAME` 作用域的令牌，禁止读写 `$OP_VAULT_PROD_NAME`、生产密钥路径、`$R2_STATE_PROD_BUCKET`、`$R2_BACKUPS_BUCKET` 及 `$LEGACY_R2_BUCKETS`。
+
+### `R-012` 单一事实源、内网私有解析与零重复拷贝 (`Confirmed`, P0, `V-M1-01`: ratcheted)
+
+依赖：- · 固化模块：MOD-03, MOD-04
+
+1. 节点、网段、环境、应用、共享端口与流表仅在 `facts.yaml` 编辑一处，代码与剧本禁止二次硬编码平行常量表。
+2. 凡需落盘多份的派生文件（含 `names.json`、镜像技能与法案文档）必须单向自动生成，CI 校验零手改差异，并通过单点扰动传播测试。
+3. 资源名由 `(应用, 环境, 版本)` 三坐标双向确定性推导，满足无重名且 `100%` 可逆。
+4. 跨节点通信统一使用 `*.$INTERNAL_DOMAIN`（即 `in.$BASE_DOMAIN`），公网 DNS 零记录，仅由池内网关本地 DNS 与 Tailscale Split DNS 私有解析。
+
+### `R-013` 密钥四库真源、零明文落盘与 1Password 配额保护 (`Confirmed`, P0, `V-M2-03`: pending)
+
+依赖：R-001 · 固化模块：MOD-01, MOD-04
+
+1. 密钥唯一真源为 1Password 四库（`$OP_VAULT_AI_ID`、`$OP_VAULT_PROD_NAME`、`$OP_VAULT_STAGING_NAME`、`$OP_VAULT_BOT_NAME`），不部署常驻 Connect Server。
+2. 业务运行期与定时巡检对 1Password API 的调用量恒为 `0`，仅在冷启动解封、密钥变更发版与沙箱初装时调用。
+3. 中央密钥服务（OpenBao）使用加密持久卷，开机解封须先确认外网连通再采用指数退避重试，单机调用 `<= 10` 次/小时，全系统累计 `<= 200` 次/天（若未来需求突破此配额，须废止本条免 Connect 约束）。
+4. 业务容器仅通过 `tmpfs` 内存挂载读取运行态密钥，服务器持久磁盘与代码仓中禁止存放明文业务密钥。
+
+### `R-014` 部署控制节点常驻 Connect Server 与第 5 引导库 (`Deprecated`, P1, `V-M2-03`: pending)
+
+依赖：R-013 · 固化模块：MOD-01, MOD-04
+
+1. 旧方案在部署控制节点常驻 Connect Server 与第 5 引导库，已被 `R-013`（加密持久卷 + 配额受控的指数退避解封）替代并正式废弃。
+
+### `R-017` 公开仓防投毒、脱敏与最小必要人工信任根 (`Confirmed`, P0, `V-M1-01`: ratcheted)
+
+依赖：R-001 · 固化模块：MOD-01, MOD-04
+
+1. `$INFRA_REPO` 保持公开，必须开启“仅协作者可提 PR”与“外部贡献者工作流须审批”。
+2. 仓库文件与公开 CI 日志禁止出现明文密钥、`.tfstate`、私有邮箱、`$VPS_PUBLIC_IP`、1Password UUID 及 `$RESCUE_*_URL` 救援标识。
+3. GitHub Actions 工作流引用的第三方 Action 必须锁定 `40` 位完整提交哈希。
+4. `CODEOWNERS` 仅锁定最小必要信任根归 `$OWNER_GITHUB` 审批：`/.github/CODEOWNERS`、`/.github/workflows/`、`/laws/confirmed.yaml`、`/laws/ratchet.yaml`、`/lib/formal.py`、`/lib/validate.py`、`/production.json` 与 `/stacks/00-foundation/`（确保 AI 无法自行修改裁判规则、CI 入口或生产状态）。
+
+### `R-018` 单一生产指针与 main 合入零触达生产 (`Confirmed`, P0, `V-M1-01`: ratcheted)
+
+依赖：R-001, R-017 · 固化模块：MOD-01, MOD-04, MOD-06
+
+1. 合入 `$INFRA_REPO` `main` 分支的任何代码、Compose、流表或主机剧本，不得自动变更 `production` 角色节点或池内网关。
+2. 全部 `production` 角色节点与池内网关统一绑定 `/production.json` 中的单一 `.iac` 提交哈希与应用镜像 `digest`。
+3. 生产变更必须经 `$OWNER_GITHUB` 批准合并 `/production.json` 晋级 PR 并通过 GitHub `production` 环境审批后生效；回退该 PR 再批一次即原子同退。
 
 ### `R-026` 单层动态超配与 60 ± 1/3 容量边界 (`Confirmed`, P1, `V-M2-01`: pending)
 
@@ -84,11 +133,17 @@ Active ratcheted gates: V-M1-01.
 
 | Target Law | `R_delta` | `MOD_delta` | `V_delta` |
 | --- | --- | --- | --- |
-| `R-001` | R-001, R-004, R-007, R-010, R-011, R-028 | MOD-01, MOD-02, MOD-03, MOD-04, MOD-05, MOD-06, MOD-07 | V-M1-01, V-M2-01, V-M4-01 |
+| `R-001` | R-001, R-004, R-005, R-007, R-010, R-011, R-013, R-014, R-017, R-018, R-028 | MOD-01, MOD-02, MOD-03, MOD-04, MOD-05, MOD-06, MOD-07 | V-M1-01, V-M2-01, V-M2-03, V-M4-01 |
 | `R-003` | R-003, R-026 | MOD-02, MOD-05, MOD-06, MOD-08 | V-M2-01, V-M2-09 |
-| `R-004` | R-004, R-010, R-028 | MOD-02, MOD-03, MOD-04, MOD-06 | V-M1-01, V-M4-01 |
+| `R-004` | R-004, R-005, R-010, R-028 | MOD-02, MOD-03, MOD-04, MOD-06 | V-M1-01, V-M2-01, V-M4-01 |
+| `R-005` | R-005 | MOD-02, MOD-03 | V-M2-01 |
 | `R-007` | R-007 | MOD-01, MOD-03, MOD-04 | V-M2-01 |
 | `R-010` | R-010, R-028 | MOD-02, MOD-03, MOD-04, MOD-06 | V-M1-01, V-M4-01 |
 | `R-011` | R-011, R-028 | MOD-03, MOD-04, MOD-05, MOD-06 | V-M2-01, V-M4-01 |
+| `R-012` | R-012 | MOD-03, MOD-04 | V-M1-01 |
+| `R-013` | R-013, R-014 | MOD-01, MOD-04 | V-M2-03 |
+| `R-014` | R-014 | MOD-01, MOD-04 | V-M2-03 |
+| `R-017` | R-017, R-018 | MOD-01, MOD-04, MOD-06 | V-M1-01 |
+| `R-018` | R-018 | MOD-01, MOD-04, MOD-06 | V-M1-01 |
 | `R-026` | R-026 | MOD-02, MOD-05, MOD-06 | V-M2-01 |
 | `R-028` | R-028 | MOD-03, MOD-04, MOD-06 | V-M4-01 |
