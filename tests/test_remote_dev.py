@@ -1,7 +1,24 @@
 from __future__ import annotations
 
+import os
+import subprocess
+from pathlib import Path
+
 from lib.names import FACTS_PATH, load_facts
 from lib.remote_dev import build_probe_script, render_ssh_config
+
+ROOT = Path(__file__).resolve().parents[1]
+BOOTSTRAP_SCRIPT = ROOT / "scripts" / "bootstrap_bot_os.sh"
+
+
+def _write_fake_op(bin_dir: Path, payload: str) -> None:
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    fake_op = bin_dir / "op"
+    fake_op.write_text(
+        f"#!/bin/bash\nprintf '%s\\n' '{payload}'\n",
+        encoding="utf-8",
+    )
+    fake_op.chmod(0o755)
 
 
 def test_ssh_config_disables_agent_forwarding() -> None:
@@ -24,3 +41,89 @@ def test_probe_script_checks_all_four_r011_forbidden_endpoints() -> None:
     assert '("10.73.1.30", 9000, "data00_prod_s3")' in script
     assert '("10.73.1.20", 8200, "dokploy00_openbao")' in script
     assert '("10.73.1.20", 3000, "dokploy00_dokploy")' in script
+
+
+def test_bootstrap_bot_os_stops_cleanly_without_token(tmp_path: Path) -> None:
+    env = dict(os.environ)
+    env["HOME"] = str(tmp_path)
+    env.pop("OP_VAULT_BOT_NAME", None)
+    res = subprocess.run(
+        ["bash", str(BOOTSTRAP_SCRIPT)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "NEXT: this bot_os sandbox has no 1Password service account token yet" in res.stdout
+    assert "Never copy the agent-vault token to ubuntu102" in res.stdout
+    assert (tmp_path / ".config" / "bot_os").is_dir()
+    assert (tmp_path / ".config" / "containers" / "containers.conf").is_file()
+
+
+def test_bootstrap_bot_os_dry_run_has_no_privileged_workspace_refs(tmp_path: Path) -> None:
+    env = dict(os.environ)
+    env["HOME"] = str(tmp_path)
+    res = subprocess.run(
+        ["bash", str(BOOTSTRAP_SCRIPT), "--dry-run"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "dry-run" in res.stdout
+    assert "dev_env" not in res.stdout
+
+
+def test_bootstrap_bot_os_deletes_token_on_vault_scope_violation(tmp_path: Path) -> None:
+    cfg = tmp_path / ".config" / "bot_os"
+    cfg.mkdir(parents=True)
+    token = cfg / "op-service-account.token"
+    bin_dir = tmp_path / "fakebin"
+
+    env = dict(os.environ)
+    env["HOME"] = str(tmp_path)
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    env.pop("OP_VAULT_BOT_NAME", None)
+
+    for payload in (
+        '[{"name":"bot-vault"},{"name":"other-vault"}]',
+        '[{"name":"wrong-vault"}]',
+    ):
+        token.write_text("dummy-token-value\n", encoding="utf-8")
+        _write_fake_op(bin_dir, payload)
+        res = subprocess.run(
+            ["bash", str(BOOTSTRAP_SCRIPT), "--expected-vault", "bot-vault", "--skip-clone"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 1
+        assert "SECURITY_ERROR: token scope violation" in res.stderr
+        assert not token.exists()
+
+
+def test_bootstrap_bot_os_accepts_single_matching_vault_via_bot_env(tmp_path: Path) -> None:
+    cfg = tmp_path / ".config" / "bot_os"
+    cfg.mkdir(parents=True)
+    token = cfg / "op-service-account.token"
+    token.write_text("dummy-token-value\n", encoding="utf-8")
+    (cfg / "bot.env").write_text("OP_VAULT_BOT_NAME=bot-vault\n", encoding="utf-8")
+
+    bin_dir = tmp_path / "fakebin"
+    _write_fake_op(bin_dir, '[{"name":"bot-vault"}]')
+
+    env = dict(os.environ)
+    env["HOME"] = str(tmp_path)
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    env.pop("OP_VAULT_BOT_NAME", None)
+
+    res = subprocess.run(
+        ["bash", str(BOOTSTRAP_SCRIPT), "--skip-clone"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "vault_scope=ok" in res.stdout
+    assert "bootstrap_bot_os=complete" in res.stdout
+    assert token.exists()

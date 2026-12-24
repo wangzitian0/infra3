@@ -1,4 +1,4 @@
-- name: Configure gateway00 baseline
+- name: Configure gateway00 internal router, DNS, NAT, Tunnel, and Tailscale
   hosts: localhost
   connection: local
   become: true
@@ -7,7 +7,298 @@
       ansible.builtin.systemd:
         name: systemd-journald
         state: restarted
+    - name: Reload sysctl
+      ansible.builtin.command: sysctl --system
+      changed_when: true
+    - name: Reload nftables
+      ansible.builtin.systemd:
+        name: nftables
+        state: reloaded
+    - name: Restart dnsmasq
+      ansible.builtin.systemd:
+        name: dnsmasq
+        state: restarted
+    - name: Reload systemd daemon
+      ansible.builtin.systemd:
+        daemon_reload: true
   tasks:
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
-    # M2-2 adds forwarding rules, internal DNS (*.in.zitian.party), WireGuard, and MSS clamping.
+
+    - name: Load network and DNS topology from facts.yaml and names.json
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import json, pathlib, sys, yaml
+            root = pathlib.Path(sys.argv[1]) / ".." / ".."
+            facts = yaml.safe_load((root / "facts.yaml").read_text(encoding="utf-8"))
+            names = json.loads((root / "names.json").read_text(encoding="utf-8"))
+            gw = next(m for m in facts["machines"].values() if m.get("tier") == "net_gateway")
+            domain = facts["domain"]
+            records = []
+            for mname, m in sorted(facts["machines"].items()):
+                if not m.get("external") and m.get("ip"):
+                    records.append((f"{mname}.in.{domain}", m["ip"]))
+            for _, sh in sorted(names.get("shared", {}).items()):
+                ip = facts["machines"][sh["at"]]["ip"]
+                records.append((sh["internal_host"], ip))
+            for _, inst in sorted(names.get("instances", {}).items()):
+                ih = inst.get("internal_host")
+                if ih and not facts["machines"][inst["machine"]].get("external"):
+                    ip = facts["machines"][inst["machine"]]["ip"]
+                    records.append((ih, ip))
+            dedup = sorted(dict.fromkeys(records))
+            print(json.dumps({
+                "domain": domain,
+                "gateway_int_ip": gw["ip"],
+                "gateway_lan_ip": gw["lan_ip"],
+                "lan_cidr": facts["networks"]["lan"]["cidr"],
+                "vm_internal_cidr": facts["networks"]["vm_internal"]["cidr"],
+                "dns_records": [{"host": h, "ip": i} for h, i in dedup],
+            }))
+          - "{{ playbook_dir }}"
+      register: infra3_gw_facts_raw
+      changed_when: false
+
+    - name: Parse derived gateway00 network facts
+      ansible.builtin.set_fact:
+        gw_cfg: "{{ infra3_gw_facts_raw.stdout | from_json }}"
+
+    - name: Detect internal and LAN interface names from assigned IPv4 addresses
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import json, subprocess, sys
+            int_ip, lan_ip = sys.argv[1], sys.argv[2]
+            data = json.loads(subprocess.check_output(["ip", "-j", "-4", "addr", "show"], text=True))
+            int_if = lan_if = None
+            for link in data:
+                for addr in link.get("addr_info", []):
+                    if addr.get("local") == int_ip:
+                        int_if = link["ifname"]
+                    if addr.get("local") == lan_ip:
+                        lan_if = link["ifname"]
+            if not int_if or not lan_if:
+                sys.stderr.write(f"ERROR: could not detect interfaces for {int_ip=} {lan_ip=}\n")
+                sys.exit(1)
+            print(json.dumps({"int_if": int_if, "lan_if": lan_if}))
+          - "{{ gw_cfg.gateway_int_ip }}"
+          - "{{ gw_cfg.gateway_lan_ip }}"
+      register: gw_ifaces_raw
+      changed_when: false
+
+    - name: Parse detected interface names
+      ansible.builtin.set_fact:
+        gw_ifaces: "{{ gw_ifaces_raw.stdout | from_json }}"
+
+    - name: Disable swap immediately if active (R-026)
+      ansible.builtin.command: swapoff -a
+      when: ansible_facts['swaptotal_mb'] | default(0) | int > 0
+      changed_when: true
+
+    - name: Remove swap entries from /etc/fstab (R-026)
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^\s*[^#].*\s+swap\s+'
+        state: absent
+
+    - name: Enable IPv4 forwarding and loose rp_filter for asymmetric routing safety
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/50-infra3-gateway.conf
+        mode: "0644"
+        content: |
+          net.ipv4.ip_forward = 1
+          net.ipv4.conf.all.rp_filter = 2
+          net.ipv4.conf.default.rp_filter = 2
+          net.ipv4.tcp_mtu_probing = 1
+      notify: Reload sysctl
+
+    - name: Install baseline routing, DNS, and WireGuard packages
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+        name:
+          - ca-certificates
+          - curl
+          - dnsmasq
+          - gnupg
+          - jq
+          - nftables
+          - wireguard-tools
+        state: present
+
+    - name: Ensure apt keyring directory exists
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Install Cloudflare repository key and source for cloudflared
+      ansible.builtin.shell: |
+        set -euo pipefail
+        tmp="$(mktemp)"
+        trap 'rm -f "$tmp"' EXIT
+        curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o "$tmp"
+        install -m 0644 "$tmp" /etc/apt/keyrings/cloudflare-main.gpg
+        echo "deb [signed-by=/etc/apt/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" \
+          > /etc/apt/sources.list.d/cloudflared.list
+      args:
+        creates: /etc/apt/sources.list.d/cloudflared.list
+
+    - name: Install Tailscale repository key and source (Ubuntu noble)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        tmp="$(mktemp)"
+        trap 'rm -f "$tmp"' EXIT
+        curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg -o "$tmp"
+        install -m 0644 "$tmp" /etc/apt/keyrings/tailscale-archive-keyring.gpg
+        curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.tailscale-keyring.list \
+          -o /etc/apt/sources.list.d/tailscale.list
+      args:
+        creates: /etc/apt/sources.list.d/tailscale.list
+
+    - name: Install cloudflared and tailscale packages
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+        name:
+          - cloudflared
+          - tailscale
+        state: present
+
+    - name: Configure nftables stateful firewall, MSS clamping, and dual SNAT
+      ansible.builtin.copy:
+        dest: /etc/nftables.conf
+        mode: "0755"
+        validate: nft -c -f %s
+        content: |
+          #!/usr/sbin/nft -f
+
+          flush ruleset
+
+          define INT_IF = "{{ gw_ifaces.int_if }}"
+          define LAN_IF = "{{ gw_ifaces.lan_if }}"
+          define VM_NET = {{ gw_cfg.vm_internal_cidr }}
+          define LAN_NET = {{ gw_cfg.lan_cidr }}
+
+          table inet infra3_gw {
+            chain input {
+              type filter hook input priority filter; policy drop;
+              ct state established,related accept
+              iif "lo" accept
+              ct state invalid drop
+              ip protocol icmp accept
+              iifname { $INT_IF, $LAN_IF, "tailscale0" } ip daddr {{ gw_cfg.gateway_int_ip }} udp dport 53 accept
+              iifname { $INT_IF, $LAN_IF, "tailscale0" } ip daddr {{ gw_cfg.gateway_int_ip }} tcp dport 53 accept
+              iifname { $LAN_IF, "tailscale0" } tcp dport 22 accept
+            }
+
+            chain forward {
+              type filter hook forward priority filter; policy drop;
+              tcp flags syn tcp option maxseg size set rt mtu
+              ct state established,related accept
+              ct state invalid drop
+              tcp dport 25 drop
+              iifname $INT_IF ip daddr $LAN_NET drop
+              iifname $INT_IF oifname $LAN_IF accept
+              iifname { $LAN_IF, "tailscale0" } oifname $INT_IF ip daddr $VM_NET accept
+            }
+
+            chain output {
+              type filter hook output priority filter; policy accept;
+              tcp dport 25 drop
+            }
+          }
+
+          table ip infra3_nat {
+            chain postrouting {
+              type nat hook postrouting priority srcnat; policy accept;
+              oifname $LAN_IF ip saddr $VM_NET masquerade
+              # SNAT operator LAN and Tailscale traffic onto vmbr1 so replies return via gateway00.
+              oifname $INT_IF iifname { $LAN_IF, "tailscale0" } ip daddr $VM_NET masquerade
+            }
+          }
+      notify: Reload nftables
+
+    - name: Enable and start nftables service
+      ansible.builtin.systemd:
+        name: nftables
+        enabled: true
+        state: started
+
+    - name: Keep dnsmasq off local systemd-resolved stub resolver
+      ansible.builtin.copy:
+        dest: /etc/default/dnsmasq
+        mode: "0644"
+        content: |
+          ENABLED=1
+          DNSMASQ_EXCEPT="lo"
+      notify: Restart dnsmasq
+
+    - name: Configure internal DNS records for *.in.<domain>
+      ansible.builtin.copy:
+        dest: /etc/dnsmasq.d/10-infra3-internal.conf
+        mode: "0644"
+        content: |
+          bind-interfaces
+          listen-address=127.0.0.1,{{ gw_cfg.gateway_int_ip }}
+          resolv-file=/run/systemd/resolve/resolv.conf
+          domain-needed
+          bogus-priv
+          local=/in.{{ gw_cfg.domain }}/
+          {% for rec in gw_cfg.dns_records %}
+          address=/{{ rec.host }}/{{ rec.ip }}
+          {% endfor %}
+      notify: Restart dnsmasq
+
+    - name: Enable and start dnsmasq service
+      ansible.builtin.systemd:
+        name: dnsmasq
+        enabled: true
+        state: started
+
+    - name: Ensure /etc/cloudflared directory exists with strict permissions
+      ansible.builtin.file:
+        path: /etc/cloudflared
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Install infra3-cloudflared systemd unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/infra3-cloudflared.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Infra3 Business Cloudflare Tunnel (gateway00)
+          After=network-online.target nftables.service dnsmasq.service
+          Wants=network-online.target
+          ConditionFileNotEmpty=/etc/cloudflared/tunnel.env
+
+          [Service]
+          Type=simple
+          EnvironmentFile=/etc/cloudflared/tunnel.env
+          ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate run --token ${TUNNEL_TOKEN}
+          Restart=always
+          RestartSec=5s
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Reload systemd daemon
+
+    - name: Enable infra3-cloudflared service (activates once tunnel.env is injected)
+      ansible.builtin.systemd:
+        name: infra3-cloudflared.service
+        daemon_reload: true
+        enabled: true
+
+    - name: Enable and start tailscaled service
+      ansible.builtin.systemd:
+        name: tailscaled
+        enabled: true
+        state: started

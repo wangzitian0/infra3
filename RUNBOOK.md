@@ -18,7 +18,7 @@ In-home `runner00` is retired (`R-007`); CI and deployments use GitHub-hosted ru
 
 > **Never put the agent-vault 1Password service account token on `ubuntu102`**, or copy it from a workstation to any VM of this repository. `ubuntu102` may only hold the token scoped to the restricted `infra3-bot` (`$OP_VAULT_BOT_NAME`) vault.
 
-`hosts/ubuntu102/playbook.yml` stays usable to converge the baseline host packages until `scripts/bootstrap_bot_os.sh` replaces the legacy helper in M2-2:
+`hosts/ubuntu102/playbook.yml` converges the `bot_os` sandbox packages (4 GiB swap, unconditional Tailscale purge, rootless Podman, headless browser/Xvfb dependencies, CLI tools, and SSH hardening), and `scripts/bootstrap_bot_os.sh` performs user-level setup and fail-closed single-vault token verification:
 
 1. A fresh Ubuntu 24.04 VM has neither `ansible-pull` nor your SSH key. When you create the VM, make `zitian` its user with passwordless `sudo` and inject the operator public key for that user (the playbook turns password SSH off and installs no key), then install the tools:
    ```bash
@@ -33,7 +33,7 @@ In-home `runner00` is retired (`R-007`); CI and deployments use GitHub-hosted ru
    python3 -m lib.remote_dev ssh-config --host <TEMP_IP> --user zitian --write
    ```
 
-`python3 -m lib.remote_dev probe` checks the CLI tools and all four forbidden `R-011` targets (`prod00:22`, `data00:9000`, `dokploy00:8200`, and `dokploy00:3000`); its isolation checks pass trivially until those VMs exist. The legacy `scripts/bootstrap_remote_dev.sh` helper has been removed; `scripts/bootstrap_bot_os.sh` replaces it in M2-2.
+`python3 -m lib.remote_dev probe` checks the CLI tools and all four forbidden `R-011` targets (`prod00:22`, `data00:9000`, `dokploy00:8200`, and `dokploy00:3000`); its isolation checks pass trivially until those VMs exist. Run `bash scripts/bootstrap_bot_os.sh` as `zitian` after injecting `~/.config/bot_os/bot.env` (`OP_VAULT_BOT_NAME=...`) and `~/.config/bot_os/op-service-account.token`; the script deletes the token and exits non-zero if the token sees anything other than that single vault.
 
 ## 3. Bootstrap credential injection on rebuild (M2-10)
 
