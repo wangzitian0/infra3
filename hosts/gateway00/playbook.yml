@@ -164,12 +164,12 @@
         tmp="$(mktemp)"
         trap 'rm -f "$tmp"' EXIT
         curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg -o "$tmp"
-        install -m 0644 "$tmp" /etc/apt/keyrings/tailscale-archive-keyring.gpg
+        install -m 0644 "$tmp" /usr/share/keyrings/tailscale-archive-keyring.gpg
         curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.tailscale-keyring.list \
           -o /etc/apt/sources.list.d/tailscale.list
       args:
         executable: /bin/bash
-        creates: /etc/apt/sources.list.d/tailscale.list
+        creates: /usr/share/keyrings/tailscale-archive-keyring.gpg
       register: tailscale_repo
 
     - name: Refresh apt cache after adding Cloudflare or Tailscale repository
