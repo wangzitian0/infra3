@@ -7,7 +7,7 @@ description: Promote a train-X.Y.Z release batch of the single iac commit and ap
 
 Apps publish their own self-verified `vX.Y.Z` release tags and immutable image digests autonomously after `main` post-merge CI passes. `infra3` subscribes downstream to those `vX.Y.Z` tags in `staging` and groups verified updates into production release trains identified as `train-X.Y.Z`.
 
-`production.json` pins the production train (`train`, planned in `V-M2-03` once schema checks update), `iac` (the single commit covering compose, shared modules, and host OS configuration for non-`follow: main` machines), and `apps` (per-app `vX.Y.Z` release version and image digests).
+`production.json` pins the production train (`train`, formatted `train-X.Y.Z`), `iac` (the single 40-char commit SHA covering compose, shared modules, and host OS configuration for non-`follow: main` machines), and `apps` (per-app `vX.Y.Z` release version and `sha256:` image digests).
 
 ## Rules
 

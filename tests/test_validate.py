@@ -78,16 +78,67 @@ def test_flows_reject_isolation_violations() -> None:
     assert any("192.168.1.200" in e for e in errors)
 
 
-def test_production_json_rejects_legacy_hosts_and_empty_iac(tmp_path: Path) -> None:
+def test_production_json_rejects_legacy_hosts_and_invalid_pins(tmp_path: Path) -> None:
+    fake_sha = "1" * 40
+    fake_digest = "sha256:" + ("a" * 64)
     legacy = tmp_path / "production.json"
-    legacy.write_text('{"iac": "abc1234", "hosts": "abc1234", "apps": {}}\n', encoding="utf-8")
-    errors = validate_production_json(legacy)
-    assert any("legacy 'hosts'" in e for e in errors)
+    legacy.write_text(
+        f'{{"train": "train-0.0.0", "iac": "{fake_sha}", "hosts": "abc1234", "apps": {{}}}}\n',
+        encoding="utf-8",
+    )
+    assert any("legacy 'hosts'" in e for e in validate_production_json(legacy))
 
-    empty = tmp_path / "production_empty.json"
-    empty.write_text('{"iac": "", "apps": {}}\n', encoding="utf-8")
-    errors2 = validate_production_json(empty)
-    assert any("'iac' must be a non-empty string" in e for e in errors2)
+    branch = tmp_path / "production_branch.json"
+    branch.write_text('{"train": "train-0.0.0", "iac": "main", "apps": {}}\n', encoding="utf-8")
+    assert any("40-char hex commit SHA" in e for e in validate_production_json(branch))
+
+    short = tmp_path / "production_short.json"
+    short.write_text('{"train": "train-0.0.0", "iac": "abc1234", "apps": {}}\n', encoding="utf-8")
+    assert any("40-char hex commit SHA" in e for e in validate_production_json(short))
+
+    bad_train = tmp_path / "production_train.json"
+    bad_train.write_text(
+        f'{{"train": "release-1", "iac": "{fake_sha}", "apps": {{}}}}\n',
+        encoding="utf-8",
+    )
+    assert any("train-X.Y.Z" in e for e in validate_production_json(bad_train))
+
+    extra = tmp_path / "production_extra.json"
+    extra.write_text(
+        f'{{"train": "train-0.0.0", "iac": "{fake_sha}", "apps": {{}}, "foo": 1}}\n',
+        encoding="utf-8",
+    )
+    assert any("unexpected keys" in e for e in validate_production_json(extra))
+
+    bad_app = tmp_path / "production_app.json"
+    bad_app.write_text(
+        f'{{"train": "train-0.1.0", "iac": "{fake_sha}", '
+        + '"apps": {"canary": {"version": "1.0", "images": {"app": "latest"}}}}\n',
+        encoding="utf-8",
+    )
+    app_errs = validate_production_json(bad_app)
+    assert any("vX.Y.Z" in e for e in app_errs)
+    assert any("sha256:" in e for e in app_errs)
+
+    missing_git = tmp_path / "production_missing_commit.json"
+    missing_git.write_text(
+        f'{{"train": "train-0.0.0", "iac": "{fake_sha}", "apps": {{}}}}\n',
+        encoding="utf-8",
+    )
+    repo_root = Path(__file__).resolve().parents[1]
+    assert any(
+        "not found in git history" in e
+        for e in validate_production_json(missing_git, repo_root=repo_root)
+    )
+
+    valid = tmp_path / "production_valid.json"
+    valid.write_text(
+        f'{{"train": "train-0.1.0", "iac": "{fake_sha}", '
+        + '"apps": {"canary": {"version": "v1.0.0", '
+        + f'"images": {{"app": "{fake_digest}"}}}}}}}}\n',
+        encoding="utf-8",
+    )
+    assert validate_production_json(valid) == []
 
 
 def test_public_hygiene_catches_leaks(tmp_path: Path) -> None:
@@ -158,11 +209,16 @@ def test_cjk_per_file_five_percent_threshold(tmp_path: Path) -> None:
     nul.write_bytes(b"BIN\x00" + "\u4e2d\u6587".encode("utf-8") * 20)
     assert cjk_file_stats(nul) == (0, 0)
 
+    ext_b = tmp_path / "ext_b.md"
+    ext_b.write_text("\U00020000" * 6 + ("a" * 94), encoding="utf-8")
+    assert cjk_file_stats(ext_b) == (6, 100)
+
     errors = validate_public_hygiene(tmp_path)
     assert any(
         "single-file CJK character ratio 6/100 (6.0%) must not exceed 5%: over_5pct.md" in e
         for e in errors
     )
+    assert any("ext_b.md" in e for e in errors)
     for allowed in ("at_5pct.md", "occasional.md", "empty.md", "binary.bin", "nul.dat"):
         assert not any(allowed in e for e in errors)
 

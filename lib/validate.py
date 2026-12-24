@@ -65,6 +65,11 @@ def _build_secret_patterns(facts: dict[str, Any]) -> tuple[tuple[str, re.Pattern
 
 
 _PINNED_USES_PATTERN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+_COMMIT_SHA40_PATTERN = re.compile(r"^[0-9a-f]{40}$")
+_TRAIN_TAG_PATTERN = re.compile(r"^train-\d+\.\d+\.\d+$")
+_APP_VERSION_PATTERN = re.compile(r"^v\d+\.\d+\.\d+$")
+_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+_PRODUCTION_KEYS = frozenset({"train", "iac", "apps"})
 MAX_SOURCE_FILE_LINES = 600
 _SOURCE_LINE_CHECK_PREFIXES = ("lib/", "scripts/", "tests/")
 _SOURCE_LINE_CHECK_SUFFIXES = (".py", ".sh")
@@ -72,7 +77,7 @@ _MAX_CJK_RATIO_PCT = 5
 _CJK_PATTERN = re.compile(
     r"[\u2e80-\u2eff\u3000-\u303f\u3400-\u4dbf"
     + r"\u4e00-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef"
-    + r"\U00020000-\U0002ceaf]"
+    + r"\U00020000-\U0002ceaf\U0002ceb0-\U000323af]"
 )
 _IP_ALLOW_FILES = frozenset({"facts.yaml", "names.json", "RUNBOOK.md"})
 _IP_ALLOW_PREFIXES = ("hosts/", "tests/")
@@ -233,23 +238,74 @@ def validate_flows(facts: dict[str, Any]) -> list[str]:
     return errors
 
 
-def validate_production_json(path: Path = PRODUCTION_PATH) -> list[str]:
+def validate_production_json(
+    path: Path = PRODUCTION_PATH,
+    *,
+    repo_root: Path | None = None,
+) -> list[str]:
     if not path.is_file():
         return [f"missing {path}"]
     data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        return ["production.json must be a JSON object"]
     errors: list[str] = []
-    for key in ("iac", "apps"):
-        if key not in data:
-            errors.append(f"production.json missing required key {key!r}")
     if "hosts" in data:
         errors.append(
             "production.json legacy 'hosts' key is retired; use single 'iac' field (R-018)"
         )
-    if "apps" in data and not isinstance(data["apps"], dict):
-        errors.append("production.json 'apps' must be a JSON object")
+    extra_keys = sorted(set(data) - _PRODUCTION_KEYS - {"hosts"})
+    if extra_keys:
+        errors.append(f"production.json contains unexpected keys: {extra_keys}")
+    for key in ("train", "iac", "apps"):
+        if key not in data:
+            errors.append(f"production.json missing required key {key!r}")
+    train = data.get("train")
+    if "train" in data and (not isinstance(train, str) or not _TRAIN_TAG_PATTERN.match(train)):
+        errors.append(f"production.json 'train' must match train-X.Y.Z (got {train!r})")
     val = data.get("iac")
-    if not isinstance(val, str) or not val.strip():
-        errors.append("production.json 'iac' must be a non-empty string")
+    if "iac" in data:
+        if not isinstance(val, str) or not _COMMIT_SHA40_PATTERN.match(val):
+            errors.append(
+                f"production.json 'iac' must be a 40-char hex commit SHA (got {val!r})"
+            )
+        else:
+            git_root = (
+                repo_root
+                if repo_root is not None
+                else (REPO_ROOT if path == PRODUCTION_PATH else None)
+            )
+            if git_root is not None and (git_root / ".git").exists():
+                proc = subprocess.run(
+                    ["git", "-C", str(git_root), "cat-file", "-t", val],
+                    capture_output=True,
+                    text=True,
+                )
+                if proc.returncode != 0 or proc.stdout.strip() != "commit":
+                    errors.append(f"production.json 'iac' commit {val} not found in git history")
+    apps = data.get("apps")
+    if "apps" in data:
+        if not isinstance(apps, dict):
+            errors.append("production.json 'apps' must be a JSON object")
+        else:
+            for app_name, spec in apps.items():
+                if not isinstance(spec, dict):
+                    errors.append(f"production.json apps.{app_name} must be a JSON object")
+                    continue
+                ver = spec.get("version")
+                if not isinstance(ver, str) or not _APP_VERSION_PATTERN.match(ver):
+                    errors.append(f"production.json apps.{app_name}.version must match vX.Y.Z")
+                images = spec.get("images")
+                if not isinstance(images, dict) or not images:
+                    errors.append(
+                        f"production.json apps.{app_name}.images must be a non-empty object"
+                    )
+                    continue
+                for comp, digest in images.items():
+                    if not isinstance(digest, str) or not _DIGEST_PATTERN.match(digest):
+                        errors.append(
+                            f"production.json apps.{app_name}.images.{comp} "
+                            + "must be a sha256:<64-hex> digest"
+                        )
     return errors
 
 

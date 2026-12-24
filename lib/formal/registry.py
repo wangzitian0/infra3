@@ -1,14 +1,21 @@
-"""Registration tables and shared helpers for Gate A predicates and Gate B repo checks."""
+"""Registration tables and shared helpers for clauses, Gate A predicates, and Gate B checks."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Callable
 
-from lib.formal.world import GateBCheckFn, GateBResult, PredicateFn
+from lib.formal.world import ClauseSpec, GateBCheckFn, GateBFinding, GateBResult, PredicateFn
 
+CLAUSE_SPECS: dict[str, tuple[ClauseSpec, ...]] = {}
 PREDICATES: dict[str, PredicateFn] = {}
 GATE_B_CHECKS: dict[str, GateBCheckFn] = {}
+
+
+def register_clauses(law_id: str, specs: tuple[ClauseSpec, ...]) -> None:
+    if law_id in CLAUSE_SPECS:
+        raise ValueError(f"duplicate clause specs for {law_id!r}")
+    CLAUSE_SPECS[law_id] = specs
 
 
 def register_predicate(name: str) -> Callable[[PredicateFn], PredicateFn]:
@@ -46,15 +53,18 @@ def parse_codeowners_paths(path: Path) -> set[str]:
 def record_gate_finding(
     result: GateBResult,
     ratcheted: set[str],
-    gate: str,
+    default_gate: str,
     law_id: str,
-    ok: bool,
-    detail: str,
+    finding: GateBFinding,
 ) -> None:
-    label = f"{law_id} [{gate}]: {detail}"
-    if ok:
+    gate = finding.gate or default_gate
+    label = f"{law_id} [{gate}]: {finding.detail}"
+    if finding.status == "PASS":
         result.passed_checks.append(label)
-    elif gate in ratcheted:
+    elif finding.status == "FAIL":
+        # Real violations block CI immediately regardless of ratchet milestone status.
         result.hard_errors.append(label)
+    elif gate in ratcheted:
+        result.hard_errors.append(f"{label} (ratcheted gate requires artifact)")
     else:
         result.pending_findings.append(label)

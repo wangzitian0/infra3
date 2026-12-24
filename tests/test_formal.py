@@ -21,7 +21,9 @@ from lib.formal import (
     load_ratchet,
     render_wiki,
     simulate_deadlocks,
+    validate_clause_coverage,
     validate_law_graph,
+    validate_world_coupling,
 )
 from lib.names import FACTS_PATH, build_names_table, load_facts
 from lib.remote_dev import build_probe_script
@@ -157,7 +159,7 @@ def test_three_hop_impact_closure() -> None:
     assert v_delta == ["V-M1-01", "V-M2-01", "V-M4-01"]
 
 
-def test_five_adversarial_deadlock_simulations_caught() -> None:
+def test_six_adversarial_deadlock_simulations_caught() -> None:
     sims = simulate_deadlocks(load_laws())
     assert set(sims) == {
         "contradictory_proposal",
@@ -165,6 +167,7 @@ def test_five_adversarial_deadlock_simulations_caught() -> None:
         "owner_self_review_deadlock",
         "naive_wan_vs_rescue_deadlock",
         "unlocked_judge_deadlock",
+        "unapproved_facts_follow_main_escalation",
     }
     for name, info in sims.items():
         assert info["caught"] is True, f"deadlock probe failed: {name} -> {info}"
@@ -172,6 +175,7 @@ def test_five_adversarial_deadlock_simulations_caught() -> None:
     assert "R-001" in sims["owner_self_review_deadlock"]["unsat_core"]
     assert "R-004" in sims["naive_wan_vs_rescue_deadlock"]["unsat_core"]
     assert "R-017" in sims["unlocked_judge_deadlock"]["unsat_core"]
+    assert "R-018" in sims["unapproved_facts_follow_main_escalation"]["unsat_core"]
 
 
 def test_live_repo_gate_b_passes_all_ratcheted_gates() -> None:
@@ -181,24 +185,64 @@ def test_live_repo_gate_b_passes_all_ratcheted_gates() -> None:
         "R-001",
         "R-004",
         "R-005",
+        "R-007",
         "R-010",
+        "R-011",
         "R-012",
+        "R-013",
+        "R-014",
         "R-017",
         "R-018",
-        "R-007",
-        "R-011",
         "R-026",
     ):
         assert any(msg.startswith(f"{lid} ") for msg in gb.passed_checks), f"{lid} not passing"
+    assert any(msg.startswith("R-005 [V-M2-02]:") for msg in gb.pending_findings)
+    assert any(msg.startswith("R-013 [V-M2-03]:") for msg in gb.pending_findings)
+    assert any(msg.startswith("R-026 [V-M2-02]:") for msg in gb.pending_findings)
+    assert any(msg.startswith("R-026 [V-M2-06]:") for msg in gb.pending_findings)
 
 
-def test_ratcheted_confirmed_law_without_gate_b_probe_fails_closed() -> None:
-    ratchet = {"ratcheted_gates": ["V-M1-01", "V-M2-03"], "pending_gates": []}
-    gb = check_repo(load_facts(FACTS_PATH), load_laws(), ratchet)
-    assert any(
-        "R-013 [V-M2-03]: ratcheted Confirmed law missing Gate B repo check" in e
-        for e in gb.hard_errors
+def test_tristate_fail_blocks_unratcheted_and_pending_escalates_on_ratchet(tmp_path: Path) -> None:
+    laws = load_laws()
+    facts = copy.deepcopy(load_facts(FACTS_PATH))
+    co = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
+
+    # Real FAIL on unratcheted V-M2-01 (runner00 present) must STILL be a hard error.
+    bad_facts = copy.deepcopy(facts)
+    bad_facts["machines"]["runner00"] = {"tier": "nonprod_app", "ip": "10.73.1.10", "ram_gb": 1}
+    gb_fail = check_repo(bad_facts, laws, {"ratcheted_gates": ["V-M1-01"], "pending_gates": []})
+    assert any(e.startswith("R-007 [V-M2-01]:") for e in gb_fail.hard_errors)
+
+    # Branch name "main" in production.json must fail R-018 immediately.
+    bad_prod = tmp_path / "production.json"
+    bad_prod.write_text('{"train": "train-0.0.0", "iac": "main", "apps": {}}\n', encoding="utf-8")
+    gb_prod = check_repo(
+        facts,
+        laws,
+        load_ratchet(),
+        codeowners_path=co,
+        production_path=bad_prod,
     )
+    assert any(e.startswith("R-018 [V-M1-01]:") for e in gb_prod.hard_errors)
+
+    # Ratcheting V-M2-02 or V-M2-03 escalates PENDING artifact findings into hard errors.
+    gb_m22 = check_repo(facts, laws, {"ratcheted_gates": ["V-M1-01", "V-M2-02"]})
+    assert any("R-005 [V-M2-02]:" in e for e in gb_m22.hard_errors)
+    assert any("R-026 [V-M2-02]:" in e for e in gb_m22.hard_errors)
+
+    gb_m23 = check_repo(facts, laws, {"ratcheted_gates": ["V-M1-01", "V-M2-03"]})
+    assert any("R-013 [V-M2-03]:" in e for e in gb_m23.hard_errors)
+
+
+def test_clause_coverage_and_world_coupling_invariants() -> None:
+    laws = load_laws()
+    assert validate_clause_coverage(laws) == []
+    assert validate_world_coupling() == []
+
+    bad = copy.deepcopy(laws)
+    bad[0]["clauses"].append("Unmapped extra clause.")
+    errs = validate_clause_coverage(bad)
+    assert any(bad[0]["id"] in e and "CLAUSE_SPECS" in e for e in errs)
 
 
 def test_gate_b_multihop_r011_and_r026_overcommit_bounds(tmp_path: Path) -> None:

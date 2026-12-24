@@ -1,8 +1,9 @@
-"""Law loading, dependency graph checks, Gate A solver, and fail-closed Gate B runner."""
+"""Law loading, graph/clause/coupling checks, Gate A solver, and tri-state Gate B runner."""
 
 from __future__ import annotations
 
 from collections import deque
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,7 @@ import yaml
 import z3
 
 from lib.formal.registry import (
+    CLAUSE_SPECS,
     GATE_B_CHECKS,
     PREDICATES,
     parse_codeowners_paths,
@@ -25,6 +27,7 @@ from lib.formal.world import (
     GateBResult,
     PredicateFn,
     RepoCheckContext,
+    SymbolicWorld,
     build_world,
     domain_axioms,
 )
@@ -40,6 +43,8 @@ _GATE_B_ORDER = (
     "R-005",
     "R-007",
     "R-011",
+    "R-013",
+    "R-014",
     "R-026",
 )
 
@@ -77,11 +82,72 @@ def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
     }
 
 
+def _collect_symbol_names(exprs: list[z3.ExprRef]) -> set[str]:
+    names: set[str] = set()
+    visited: set[int] = set()
+    stack = list(exprs)
+    while stack:
+        cur = stack.pop()
+        eid = cur.get_id()
+        if eid in visited:
+            continue
+        visited.add(eid)
+        if z3.is_const(cur) and cur.decl().kind() == z3.Z3_OP_UNINTERPRETED:
+            names.add(cur.decl().name())
+        else:
+            stack.extend(cur.children())
+    return names
+
+
+def validate_clause_coverage(
+    laws: list[dict[str, Any]],
+    clause_specs: dict[str, tuple[Any, ...]] | None = None,
+) -> list[str]:
+    """Verify every Confirmed/Deprecated law maps all 1..k clauses to verification surfaces."""
+    specs_map = clause_specs if clause_specs is not None else CLAUSE_SPECS
+    errors: list[str] = []
+    for law in laws:
+        if law.get("status") not in {"Confirmed", "Deprecated"}:
+            continue
+        lid = str(law.get("id", ""))
+        clauses = law.get("clauses") or ()
+        expected = set(range(1, len(clauses) + 1))
+        specs = specs_map.get(lid)
+        if specs is None:
+            errors.append(f"{lid}: missing CLAUSE_SPECS registration")
+            continue
+        actual = [s.clause for s in specs]
+        if len(actual) != len(set(actual)) or set(actual) != expected:
+            errors.append(
+                f"{lid}: CLAUSE_SPECS indices {sorted(actual)} do not match 1..{len(clauses)}"
+            )
+    return errors
+
+
+def validate_world_coupling(
+    extra_predicates: dict[str, PredicateFn] | None = None,
+) -> list[str]:
+    """Verify every SymbolicWorld symbol is referenced by at least one predicate or axiom."""
+    w = build_world()
+    all_preds = dict(PREDICATES)
+    if extra_predicates:
+        all_preds.update(extra_predicates)
+    exprs: list[z3.ExprRef] = list(domain_axioms(w))
+    for fn in all_preds.values():
+        exprs.append(fn(w))
+    referenced = _collect_symbol_names(exprs)
+    declared = {f.name for f in fields(SymbolicWorld)}
+    orphans = sorted(declared - referenced)
+    if orphans:
+        return [f"unreferenced SymbolicWorld symbols: {orphans}"]
+    return []
+
+
 def validate_law_graph(
     laws: list[dict[str, Any]],
     extra_predicates: dict[str, PredicateFn] | None = None,
 ) -> list[str]:
-    """Validate unique IDs, valid statuses, known predicates, and acyclic depends_on."""
+    """Validate IDs, statuses, predicates, acyclic depends_on, clauses, and symbol coupling."""
     known_preds = set(PREDICATES)
     if extra_predicates:
         known_preds.update(extra_predicates)
@@ -128,6 +194,8 @@ def validate_law_graph(
         if color[lid] == white:
             dfs(lid)
 
+    errors.extend(validate_clause_coverage(laws))
+    errors.extend(validate_world_coupling(extra_predicates=extra_predicates))
     return errors
 
 
@@ -215,6 +283,7 @@ def check_laws(
         w.bot_reaches_openbao_or_dokploy_multihop,
         w.daily_op_calls,
         w.ai_can_weaken_own_gate,
+        w.unapproved_main_facts_read,
         w.total_min_ram_gb,
         w.total_max_ram_gb,
     ]
@@ -300,7 +369,7 @@ def check_repo(
     production_path: Path = PRODUCTION_PATH,
     root: Path = REPO_ROOT,
 ) -> GateBResult:
-    """Gate B: verify live facts.yaml and repo artifacts with fail-closed ratchet coverage."""
+    """Gate B: run tri-state repo checks (FAIL always blocks; PENDING blocks once ratcheted)."""
     ratcheted = set(ratchet.get("ratcheted_gates") or ())
     by_id = {law["id"]: law for law in laws}
     ctx = RepoCheckContext(
@@ -320,15 +389,18 @@ def check_repo(
             ordered_ids.append(lid)
 
     for lid in ordered_ids:
-        ok, detail = GATE_B_CHECKS[lid](ctx)
-        record_gate_finding(result, ratcheted, str(by_id[lid]["ratchet_at"]), lid, ok, detail)
+        default_gate = str(by_id[lid]["ratchet_at"])
+        for finding in GATE_B_CHECKS[lid](ctx):
+            record_gate_finding(result, ratcheted, default_gate, lid, finding)
 
     for law in laws:
         if law.get("status") != "Confirmed":
             continue
-        gate = str(law.get("ratchet_at") or "")
         lid = law["id"]
-        if gate in ratcheted and lid not in GATE_B_CHECKS and not law.get("gate_b_exempt", False):
+        gate = str(law.get("ratchet_at") or "")
+        specs = CLAUSE_SPECS.get(lid) or ()
+        all_policy = bool(specs) and all(s.surface == "policy_axiom" for s in specs)
+        if gate in ratcheted and lid not in GATE_B_CHECKS and not all_policy:
             result.hard_errors.append(
                 f"{lid} [{gate}]: ratcheted Confirmed law missing Gate B repo check"
             )

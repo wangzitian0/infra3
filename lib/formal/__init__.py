@@ -11,9 +11,11 @@ from lib.formal.engine import (
     load_laws,
     load_proposals,
     load_ratchet,
+    validate_clause_coverage,
     validate_law_graph,
+    validate_world_coupling,
 )
-from lib.formal.registry import GATE_B_CHECKS, PREDICATES
+from lib.formal.registry import CLAUSE_SPECS, GATE_B_CHECKS, PREDICATES
 from lib.formal.wiki import render_wiki
 from lib.formal.world import (
     CODEOWNERS_PATH,
@@ -29,6 +31,7 @@ from lib.formal.world import (
 )
 
 __all__ = [
+    "CLAUSE_SPECS",
     "CODEOWNERS_PATH",
     "CONFIRMED_PATH",
     "GATE_B_CHECKS",
@@ -51,5 +54,7 @@ __all__ = [
     "main",
     "render_wiki",
     "simulate_deadlocks",
+    "validate_clause_coverage",
     "validate_law_graph",
+    "validate_world_coupling",
 ]

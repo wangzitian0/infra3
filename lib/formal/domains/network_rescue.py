@@ -8,14 +8,54 @@ from typing import Any
 
 import z3
 
-from lib.formal.registry import register_gate_b, register_predicate
-from lib.formal.world import RepoCheckContext, SymbolicWorld, build_world, domain_axioms
+from lib.formal.registry import register_clauses, register_gate_b, register_predicate
+from lib.formal.world import (
+    ClauseSpec,
+    GateBFinding,
+    RepoCheckContext,
+    SymbolicWorld,
+    build_world,
+    domain_axioms,
+)
 from lib.ssot import (
     FOLLOW_MAIN_TIERS,
     deploy_ctrl_endpoint,
     machines_by_tier,
     prod_s3_endpoint,
     shared_endpoint,
+)
+
+register_clauses(
+    "R-004",
+    (
+        ClauseSpec(1, "live_probe", "V-M1-01"),
+        ClauseSpec(2, "live_probe", "V-M1-01"),
+    ),
+)
+register_clauses(
+    "R-005",
+    (
+        ClauseSpec(1, "repo_ast", "V-M2-01"),
+        ClauseSpec(2, "repo_ast", "V-M2-02"),
+        ClauseSpec(3, "live_probe", "V-M2-01"),
+    ),
+)
+register_clauses(
+    "R-010",
+    (
+        ClauseSpec(1, "live_probe", "V-M1-01"),
+        ClauseSpec(2, "repo_ast", "V-M1-01"),
+    ),
+)
+register_clauses(
+    "R-011",
+    (
+        ClauseSpec(1, "repo_ast", "V-M2-01"),
+        ClauseSpec(2, "repo_ast", "V-M2-01"),
+        ClauseSpec(3, "repo_ast", "V-M2-01"),
+        ClauseSpec(4, "repo_ast", "V-M2-01"),
+        ClauseSpec(5, "live_probe", "V-M2-01"),
+    ),
 )
 
 
@@ -108,7 +148,7 @@ def _multihop_can_reach(
 
 
 @register_gate_b("R-004")
-def check_r004(ctx: RepoCheckContext) -> tuple[bool, str]:
+def check_r004(ctx: RepoCheckContext) -> list[GateBFinding]:
     w4 = build_world("b4_")
     s4 = z3.Solver()
     s4.add(
@@ -120,14 +160,17 @@ def check_r004(ctx: RepoCheckContext) -> tuple[bool, str]:
         r004_dual_rescue(w4),
     )
     ok = s4.check() == z3.sat
-    return (
-        ok,
-        "dual outbound rescue tunnels stay reachable with pool gateway down and zero inbound WAN",
-    )
+    return [
+        GateBFinding(
+            "PASS" if ok else "FAIL",
+            "dual outbound rescue tunnels stay reachable "
+            + "with pool gateway down and zero inbound WAN",
+        )
+    ]
 
 
 @register_gate_b("R-005")
-def check_r005(ctx: RepoCheckContext) -> tuple[bool, str]:
+def check_r005(ctx: RepoCheckContext) -> list[GateBFinding]:
     machines = ctx.facts["machines"]
     net_gws = set(machines_by_tier(ctx.facts, "net_gateway"))
     lan_cfg = ctx.facts.get("networks", {}).get("lan", {})
@@ -149,16 +192,45 @@ def check_r005(ctx: RepoCheckContext) -> tuple[bool, str]:
         if lan_ip is not None and str(lan_ip) in non_gw_reserved_ips:
             violations.append(f"managed VM {name!r} claims reserved host IP {lan_ip}")
     ok = not violations
-    detail = (
-        "out-of-pool rescue/operator hosts excluded from IaC-managed machines"
-        if ok
-        else f"rescue-base violations: {violations}"
-    )
-    return ok, detail
+    findings = [
+        GateBFinding(
+            "PASS" if ok else "FAIL",
+            "out-of-pool rescue/operator hosts excluded from IaC-managed machines"
+            if ok
+            else f"rescue-base violations: {violations}",
+            gate="V-M2-01",
+        )
+    ]
+
+    tf_files = sorted((ctx.root / "stacks" / "00-foundation").glob("*.tf"))
+    if not tf_files:
+        findings.append(
+            GateBFinding(
+                "PENDING",
+                "stacks/00-foundation/*.tf not yet present to verify pool-scoped PVE resources",
+                gate="V-M2-02",
+            )
+        )
+    else:
+        bad_refs: list[str] = []
+        for tf in tf_files:
+            text = tf.read_text(encoding="utf-8")
+            if "pve_host" in text or "ops00" in text:
+                bad_refs.append(tf.relative_to(ctx.root).as_posix())
+        findings.append(
+            GateBFinding(
+                "PASS" if not bad_refs else "FAIL",
+                "stacks/00-foundation/*.tf references zero out-of-pool rescue hosts"
+                if not bad_refs
+                else f"out-of-pool rescue host reference in foundation stack: {bad_refs}",
+                gate="V-M2-02",
+            )
+        )
+    return findings
 
 
 @register_gate_b("R-010")
-def check_r010(ctx: RepoCheckContext) -> tuple[bool, str]:
+def check_r010(ctx: RepoCheckContext) -> list[GateBFinding]:
     out_inet = any(
         f.get("from") == "all_vms"
         and f.get("to") == "internet"
@@ -170,11 +242,11 @@ def check_r010(ctx: RepoCheckContext) -> tuple[bool, str]:
         if out_inet
         else "outbound internet policy missing SMTP TCP 25 deny"
     )
-    return out_inet, detail
+    return [GateBFinding("PASS" if out_inet else "FAIL", detail)]
 
 
 @register_gate_b("R-011")
-def check_r011(ctx: RepoCheckContext) -> tuple[bool, str]:
+def check_r011(ctx: RepoCheckContext) -> list[GateBFinding]:
     facts = ctx.facts
     machines = facts["machines"]
     violations: list[str] = []
@@ -221,4 +293,4 @@ def check_r011(ctx: RepoCheckContext) -> tuple[bool, str]:
         if ok
         else f"isolation violations: {violations}"
     )
-    return ok, detail
+    return [GateBFinding("PASS" if ok else "FAIL", detail)]
