@@ -25,11 +25,14 @@ jobs:
           uv venv --python 3.12 .venv
           uv pip install --python .venv/bin/python -e ".[dev]"
 
-      - name: Run lint, SSOT checks, shell syntax, and tests
+      - name: Run lint, SSOT checks, formal gates, shell syntax, and tests
         run: |
           set -euo pipefail
           .venv/bin/ruff check .
           .venv/bin/python -m lib.names --check
           .venv/bin/python -m lib.validate
+          .venv/bin/python -m lib.formal --check-wiki
+          .venv/bin/python -m lib.formal check
+          .venv/bin/python -m lib.formal simulate-deadlocks
           bash -n scripts/*.sh
           .venv/bin/pytest -q

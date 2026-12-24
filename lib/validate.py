@@ -13,21 +13,25 @@ from typing import Any
 
 import yaml
 
-from lib.names import FACTS_PATH, NAMES_PATH, REPO_ROOT, build_names_table, load_facts
+from lib.names import build_names_table
 from lib.ssot import (
+    FACTS_PATH,
     FOLLOW_MAIN_TIERS,
+    NAMES_PATH,
+    PRODUCTION_PATH,
     PRODUCTION_PINNED_TIERS,
+    REPO_ROOT,
     REQUIRED_KEEP_TIERS,
     VALID_TIERS,
     compute_disk_summary,
     compute_ram_summary,
+    load_facts,
     machines_by_tier,
     prod_s3_endpoint,
     shared_endpoint,
     vps_canary_allowlist,
 )
 
-PRODUCTION_PATH = REPO_ROOT / "production.json"
 # RFC 6598 CGNAT range used by Tailscale (hex avoids triggering the public-hygiene IPv4 scanner).
 TAILSCALE_CGNAT_NET = ipaddress.IPv4Network((0x64400000, 10))
 
@@ -61,6 +65,9 @@ def _build_secret_patterns(facts: dict[str, Any]) -> tuple[tuple[str, re.Pattern
 
 
 _PINNED_USES_PATTERN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+MAX_SOURCE_FILE_LINES = 600
+_SOURCE_LINE_CHECK_PREFIXES = ("lib/", "scripts/", "tests/")
+_SOURCE_LINE_CHECK_SUFFIXES = (".py", ".sh")
 _MAX_CJK_RATIO_PCT = 5
 _CJK_PATTERN = re.compile(
     r"[\u2e80-\u2eff\u3000-\u303f\u3400-\u4dbf"
@@ -428,6 +435,30 @@ def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
     return errors
 
 
+def validate_source_line_limits(
+    root: Path = REPO_ROOT,
+    *,
+    max_lines: int = MAX_SOURCE_FILE_LINES,
+) -> list[str]:
+    errors: list[str] = []
+    for path in _iter_repo_files(root):
+        rel = path.relative_to(root).as_posix()
+        if not rel.startswith(_SOURCE_LINE_CHECK_PREFIXES):
+            continue
+        if not rel.endswith(_SOURCE_LINE_CHECK_SUFFIXES):
+            continue
+        try:
+            line_count = len(path.read_text(encoding="utf-8").splitlines())
+        except UnicodeDecodeError:
+            continue
+        if line_count > max_lines:
+            errors.append(
+                f"source file {rel} has {line_count} lines "
+                + f"(must not exceed {max_lines}-line limit)"
+            )
+    return errors
+
+
 def validate_all(
     *,
     root: Path = REPO_ROOT,
@@ -444,6 +475,7 @@ def validate_all(
     errors += validate_names_parity(facts, names_path)
     errors += validate_skill_mirrors(root)
     errors += validate_workflows(root)
+    errors += validate_source_line_limits(root)
     if check_hygiene:
         errors += validate_public_hygiene(root, facts=facts)
     return errors

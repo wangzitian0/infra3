@@ -8,21 +8,29 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import yaml
+from lib.ssot import (
+    FACTS_PATH,
+    NAMES_PATH,
+    REPO_ROOT,
+    get_internal_domain,
+    get_shared_internal_host,
+    load_facts,
+)
 
-from lib.ssot import get_internal_domain, get_shared_internal_host
+__all__ = [
+    "FACTS_PATH",
+    "NAMES_PATH",
+    "REPO_ROOT",
+    "VALID_ENVS",
+    "build_names_table",
+    "decode",
+    "encode",
+    "load_facts",
+    "main",
+    "render_json",
+]
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-FACTS_PATH = REPO_ROOT / "facts.yaml"
-NAMES_PATH = REPO_ROOT / "names.json"
 VALID_ENVS = ("preview", "staging", "production")
-
-
-def load_facts(path: Path = FACTS_PATH) -> dict[str, Any]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        raise ValueError(f"{path} must parse to a YAML mapping")
-    return data
 
 
 def _env_suffix(env: str) -> str:

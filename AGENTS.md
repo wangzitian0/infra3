@@ -16,7 +16,7 @@ The single definition of the production reservation. Other tiers, skills and gat
 
 1. Merging or modifying `production.json` to promote application digests and the single `iac` commit (compose, shared modules, and host OS config) to production machines (`gateway00`, `dokploy00`, `data00`, `prod00`, `vps00`).
 2. Running `tofu apply` in `stacks/00-foundation/` against production PVE or Cloudflare Access state, or making manual changes to the L1 production host.
-3. Changes to `.github/CODEOWNERS`, `.github/workflows/`, `stacks/00-foundation/`, and the legislative/judge trust root (`laws/confirmed.yaml`, `laws/ratchet.yaml`, `lib/formal.py`, `lib/ssot.py`, `lib/validate.py`), protected by 9-path `CODEOWNERS` review and GitHub `production` environment approvals.
+3. Changes to `.github/CODEOWNERS`, `.github/workflows/`, `stacks/00-foundation/`, and the legislative/judge trust root (`laws/confirmed.yaml`, `laws/ratchet.yaml`, `lib/formal/`, `lib/ssot.py`, `lib/validate.py`), protected by 9-path `CODEOWNERS` review and GitHub `production` environment approvals.
 
 All non-production changes (feature and scaffolding code, `facts.yaml`, `lib/`, `services/`, and `modules/` on `main` while `production.json` pins production separately, staging and preview deployments, tests, docs, skills, and CI gates after an independent read-only head-SHA direction audit) belong to the agent and merge autonomously via `ws-pr-gate`.
 

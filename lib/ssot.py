@@ -2,7 +2,23 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
+
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+FACTS_PATH = REPO_ROOT / "facts.yaml"
+NAMES_PATH = REPO_ROOT / "names.json"
+PRODUCTION_PATH = REPO_ROOT / "production.json"
+
+
+def load_facts(path: Path = FACTS_PATH) -> dict[str, Any]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must parse to a YAML mapping")
+    return data
+
 
 VALID_TIERS = frozenset(
     {
