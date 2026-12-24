@@ -123,6 +123,7 @@
           - nodejs
           - npm
           - openssh-server
+          - passt
           - podman
           - python3
           - python3-venv

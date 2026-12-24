@@ -57,7 +57,9 @@ def test_bootstrap_bot_os_stops_cleanly_without_token(tmp_path: Path) -> None:
     assert "NEXT: this bot_os sandbox has no 1Password service account token yet" in res.stdout
     assert "Never copy the agent-vault token to ubuntu102" in res.stdout
     assert (tmp_path / ".config" / "bot_os").is_dir()
-    assert (tmp_path / ".config" / "containers" / "containers.conf").is_file()
+    containers_conf = tmp_path / ".config" / "containers" / "containers.conf"
+    assert containers_conf.is_file()
+    assert 'cgroup_manager = "systemd"' in containers_conf.read_text(encoding="utf-8")
 
 
 def test_bootstrap_bot_os_dry_run_has_no_privileged_workspace_refs(tmp_path: Path) -> None:

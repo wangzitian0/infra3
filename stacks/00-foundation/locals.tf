@@ -82,11 +82,20 @@ locals {
     if lookup(flow, "enabled", true)
   ]
 
+  deploy_ctrl_name = [for name, machine in local.pool_machines : name if machine.tier == "deploy_ctrl"][0]
+  deploy_ctrl_port = local.pool_machines[local.deploy_ctrl_name].control_port
+  bao_port         = local.facts.shared.bao.port
+  otlp_http_port   = local.facts.shared.otlp.port
+  otlp_grpc_port   = local.facts.shared.otlp.port - 1
+  analytics_port   = local.facts.shared.analytics.port
+  rustfs_api_port  = local.facts.apps.rustfs.port
+  rustfs_ui_port   = local.facts.apps.rustfs.port + 1
+
   gateway_ingress_dports = {
-    deploy_ctrl = "22,${local.pool_machines["dokploy00"].control_port},${local.facts.shared.bao.port}"
-    shared_data = "22,80,443,3000,3301,4318,8080,9000,9001"
+    deploy_ctrl = "22,80,443,${local.deploy_ctrl_port},${local.bao_port}"
+    shared_data = "22,80,443,${local.analytics_port},3301,${local.otlp_grpc_port},${local.otlp_http_port},8080,${local.rustfs_api_port},${local.rustfs_ui_port}"
     prod_app    = "22,80,443"
-    nonprod_app = "22,80,443,3000,9000,9001"
+    nonprod_app = "22,80,443,${local.deploy_ctrl_port},${local.rustfs_api_port},${local.rustfs_ui_port}"
     bot_sandbox = "22"
   }
 
@@ -117,12 +126,12 @@ locals {
           type    = "in"
           action  = "ACCEPT"
           proto   = "tcp"
-          source  = "${local.pool_machines[flow.from].ip}/32"
+          source  = "${lookup(local.facts.machines[flow.from], "ip", lookup(local.facts.machines[flow.from], "wg_ip", ""))}/32"
           dest    = null
           dport   = join(",", [for p in flow.ports : tostring(p)])
           comment = "Allow ${flow.from} -> ${name} (${flow.purpose})"
         }
-        if flow.to == name && flow.from != name && contains(keys(local.pool_machines), flow.from)
+        if flow.to == name && flow.from != name && contains(keys(local.facts.machines), flow.from)
       ],
       [
         {
@@ -215,76 +224,36 @@ locals {
     )
   }
 
+  # Foundation control-plane Access applications only (all four hostnames are net-new and unused by live infra2).
+  # L4/L5 service and application Access apps belong in CI-managed stacks/10-base (R-012, V-M2-05).
   access_apps = {
     dokploy_prod = {
-      name                 = "Infra3 Dokploy Production"
-      hostname             = "dokploy.${local.domain}"
-      allow_ci_staging     = false
-      allow_ci_production  = true
-      public_path_patterns = []
+      name                = "Infra3 Dokploy Production"
+      hostname            = "dokploy.${local.domain}"
+      type                = "self_hosted"
+      allow_ci_staging    = false
+      allow_ci_production = true
     }
     dokploy_staging = {
-      name                 = "Infra3 Dokploy Staging"
-      hostname             = "dokploy-staging.${local.domain}"
-      allow_ci_staging     = true
-      allow_ci_production  = true
-      public_path_patterns = []
+      name                = "Infra3 Dokploy Staging"
+      hostname            = "dokploy-staging.${local.domain}"
+      type                = "self_hosted"
+      allow_ci_staging    = true
+      allow_ci_production = true
     }
     bao = {
-      name                 = "Infra3 OpenBao"
-      hostname             = "bao.${local.domain}"
-      allow_ci_staging     = true
-      allow_ci_production  = true
-      public_path_patterns = []
+      name                = "Infra3 OpenBao"
+      hostname            = "bao.${local.domain}"
+      type                = "self_hosted"
+      allow_ci_staging    = true
+      allow_ci_production = true
     }
     ssh_bot = {
-      name                 = "Infra3 Bot Sandbox SSH"
-      hostname             = "ssh-bot.${local.domain}"
-      allow_ci_staging     = false
-      allow_ci_production  = false
-      public_path_patterns = []
-    }
-    signoz = {
-      name                 = "Infra3 SigNoz"
-      hostname             = "${local.names.shared.otlp.public_label}.${local.domain}"
-      allow_ci_staging     = false
-      allow_ci_production  = false
-      public_path_patterns = []
-    }
-    portal_prod = {
-      name                 = "Infra3 Portal Production"
-      hostname             = local.names.instances["portal:production"].domain
-      allow_ci_staging     = false
-      allow_ci_production  = false
-      public_path_patterns = []
-    }
-    portal_staging = {
-      name                 = "Infra3 Portal Staging"
-      hostname             = local.names.instances["portal:staging"].domain
-      allow_ci_staging     = false
-      allow_ci_production  = false
-      public_path_patterns = []
-    }
-    canary_prod = {
-      name                 = "Infra3 Canary Todo Production"
-      hostname             = local.names.instances["canary:production"].domain
-      allow_ci_staging     = false
-      allow_ci_production  = true
-      public_path_patterns = ["/health", "/api/health"]
-    }
-    canary_staging = {
-      name                 = "Infra3 Canary Todo Staging"
-      hostname             = local.names.instances["canary:staging"].domain
-      allow_ci_staging     = true
-      allow_ci_production  = true
-      public_path_patterns = ["/health", "/api/health"]
-    }
-    canary_vps = {
-      name                 = "Infra3 Canary Todo VPS"
-      hostname             = local.names.instances["canary_vps:production"].domain
-      allow_ci_staging     = false
-      allow_ci_production  = true
-      public_path_patterns = ["/health", "/api/health"]
+      name                = "Infra3 Bot Sandbox SSH"
+      hostname            = "ssh-bot.${local.domain}"
+      type                = "ssh"
+      allow_ci_staging    = false
+      allow_ci_production = false
     }
   }
 }

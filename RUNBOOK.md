@@ -39,7 +39,7 @@ In-home `runner00` is retired (`R-007`); CI and deployments use GitHub-hosted ru
 
 When rebuilding stateless VMs or recovering from cold storage, inject only machine-identity bootstrap credentials from 1Password into the target host (root-readable `0600`):
 
-1. `gateway00`: Tunnel credentials and WireGuard private key (when enabled).
+1. `gateway00`: Tunnel credentials and WireGuard private key (when enabled). Join Tailscale with `tailscale up --advertise-routes=10.73.1.0/24 --accept-dns=false --accept-routes=false` (avoids Split-DNS loops), and ensure `production.json` `.iac` points to a commit containing the converged `hosts/gateway00/playbook.yml` before relying on the 15-minute `infra3-ansible-pull.timer`.
 2. `dokploy00`: `infra3-prod` 1Password service account token for automated OpenBao unseal retries (no Connect Server, `R-014`).
 3. `ubuntu102`: service account token limited to the restricted `infra3-bot` (`$OP_VAULT_BOT_NAME`) vault (never the agent-vault token), and its fixed SSH host key.
 

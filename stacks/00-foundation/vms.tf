@@ -68,6 +68,7 @@ resource "proxmox_virtual_environment_vm" "persistent" {
       interface    = "scsi${disk.key + 1}"
       datastore_id = var.pve_datastore_id
       size         = disk.value.size_gib
+      serial       = "infra3-${disk.value.name}"
       iothread     = true
       discard      = "on"
       ssd          = true
@@ -122,18 +123,19 @@ resource "proxmox_virtual_environment_vm" "persistent" {
 resource "proxmox_virtual_environment_vm" "disposable" {
   for_each = local.disposable_vms
 
-  name            = each.key
-  node_name       = var.pve_node_name
-  vm_id           = each.value.vm_id
-  pool_id         = var.pve_pool_id
-  description     = "Managed by infra3 stacks/00-foundation (${each.value.tier})"
-  tags            = ["infra3", replace(each.value.tier, "_", "-")]
-  on_boot         = true
-  started         = true
-  protection      = false
-  boot_order      = ["scsi0"]
-  scsi_hardware   = "virtio-scsi-single"
-  stop_on_destroy = true
+  name                = each.key
+  node_name           = var.pve_node_name
+  vm_id               = each.value.vm_id
+  pool_id             = var.pve_pool_id
+  description         = "Managed by infra3 stacks/00-foundation (${each.value.tier})"
+  tags                = ["infra3", replace(each.value.tier, "_", "-")]
+  on_boot             = true
+  started             = true
+  protection          = false
+  reboot_after_update = false
+  boot_order          = ["scsi0"]
+  scsi_hardware       = "virtio-scsi-single"
+  stop_on_destroy     = true
 
   clone {
     vm_id        = var.pve_template_vm_id
@@ -187,6 +189,7 @@ resource "proxmox_virtual_environment_vm" "disposable" {
       interface    = "scsi${disk.key + 1}"
       datastore_id = var.pve_datastore_id
       size         = disk.value.size_gib
+      serial       = "infra3-${disk.value.name}"
       iothread     = true
       discard      = "on"
       ssd          = true

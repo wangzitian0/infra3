@@ -8,6 +8,16 @@ output "gateway00_tunnel_id" {
   value       = cloudflare_zero_trust_tunnel_cloudflared.gateway00.id
 }
 
+output "ci_staging_service_token_id" {
+  description = "Cloudflare Access service token resource ID for infra3-ci-staging (used by stacks/10-base policies)"
+  value       = cloudflare_zero_trust_access_service_token.ci_staging.id
+}
+
+output "ci_production_service_token_id" {
+  description = "Cloudflare Access service token resource ID for infra3-ci-production (used by stacks/10-base policies)"
+  value       = cloudflare_zero_trust_access_service_token.ci_production.id
+}
+
 output "ci_staging_service_token_client_id" {
   description = "Client ID for the staging CI Cloudflare Access service token"
   value       = cloudflare_zero_trust_access_service_token.ci_staging.client_id
@@ -19,8 +29,18 @@ output "ci_production_service_token_client_id" {
 }
 
 output "access_application_domains" {
-  description = "Non-rescue hostnames protected by Cloudflare Access"
+  description = "Foundation control-plane hostnames protected by Cloudflare Access"
   value       = { for k, app in local.access_apps : k => app.hostname }
+}
+
+output "access_application_ids" {
+  description = "Cloudflare Access application IDs for foundation control-plane apps"
+  value       = { for k, app in cloudflare_zero_trust_access_application.apps : k => app.id }
+}
+
+output "access_application_auds" {
+  description = "Cloudflare Access application AUD tags for secondary JWT verification"
+  value       = { for k, app in cloudflare_zero_trust_access_application.apps : k => app.aud }
 }
 
 output "gateway00_tunnel_token" {

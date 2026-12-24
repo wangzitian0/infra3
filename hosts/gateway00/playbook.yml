@@ -18,6 +18,10 @@
       ansible.builtin.systemd:
         name: dnsmasq
         state: restarted
+    - name: Restart systemd-resolved
+      ansible.builtin.systemd:
+        name: systemd-resolved
+        state: restarted
     - name: Reload systemd daemon
       ansible.builtin.systemd:
         daemon_reload: true
@@ -56,6 +60,7 @@
                 "gateway_lan_ip": gw["lan_ip"],
                 "lan_cidr": facts["networks"]["lan"]["cidr"],
                 "vm_internal_cidr": facts["networks"]["vm_internal"]["cidr"],
+                "upstream_dns": [".".join(["1", "1", "1", "1"]), ".".join(["1", "0", "0", "1"])],
                 "dns_records": [{"host": h, "ip": i} for h, i in dedup],
             }))
           - "{{ playbook_dir }}"
@@ -219,6 +224,7 @@
 
             chain output {
               type filter hook output priority filter; policy accept;
+              tcp flags syn tcp option maxseg size set rt mtu
               ct state established,related accept
               tcp dport 25 drop
               oifname $LAN_IF ip daddr $LAN_NET drop
@@ -241,23 +247,36 @@
         enabled: true
         state: started
 
-    - name: Keep dnsmasq off local systemd-resolved stub resolver
+    - name: Configure dnsmasq defaults without disabling /etc/dnsmasq.d or loopback
       ansible.builtin.copy:
         dest: /etc/default/dnsmasq
         mode: "0644"
         content: |
           ENABLED=1
-          DNSMASQ_EXCEPT="lo"
+          CONFIG_DIR=/etc/dnsmasq.d,.dpkg-dist,.dpkg-old,.dpkg-new
+          IGNORE_RESOLVCONF=yes
+      notify: Restart dnsmasq
+
+    - name: Write static upstream DNS resolvers for dnsmasq
+      ansible.builtin.copy:
+        dest: /etc/dnsmasq-upstream.conf
+        mode: "0644"
+        content: |
+          {% for ns in gw_cfg.upstream_dns %}
+          nameserver {{ ns }}
+          {% endfor %}
       notify: Restart dnsmasq
 
     - name: Configure internal DNS records for *.in.<domain>
       ansible.builtin.copy:
         dest: /etc/dnsmasq.d/10-infra3-internal.conf
         mode: "0644"
+        validate: /usr/sbin/dnsmasq --test --conf-file=%s
         content: |
           bind-dynamic
           listen-address=127.0.0.1,{{ gw_cfg.gateway_int_ip }}
-          resolv-file=/run/systemd/resolve/resolv.conf
+          no-hosts
+          resolv-file=/etc/dnsmasq-upstream.conf
           domain-needed
           bogus-priv
           local=/in.{{ gw_cfg.domain }}/
@@ -265,6 +284,22 @@
           address=/{{ rec.host }}/{{ rec.ip }}
           {% endfor %}
       notify: Restart dnsmasq
+
+    - name: Ensure systemd-resolved drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/resolved.conf.d
+        state: directory
+        mode: "0755"
+
+    - name: Route local *.in.<domain> queries on gateway00 to dnsmasq
+      ansible.builtin.copy:
+        dest: /etc/systemd/resolved.conf.d/10-infra3-internal.conf
+        mode: "0644"
+        content: |
+          [Resolve]
+          DNS=127.0.0.1
+          Domains=~in.{{ gw_cfg.domain }}
+      notify: Restart systemd-resolved
 
     - name: Enable and start dnsmasq service
       ansible.builtin.systemd:

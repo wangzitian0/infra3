@@ -49,12 +49,11 @@ run_cmd mkdir -p "$BOT_CFG_DIR" "$OP_HOME" "$PODMAN_CONF_DIR" "$BOT_WS_ROOT"
 run_cmd chmod 700 "$BOT_CFG_DIR" "$OP_HOME"
 
 if [ "$DRY_RUN" = "1" ]; then
-  printf '[dry-run] write %q (rootless Podman cgroupfs + file events_logger)\n' "$PODMAN_CONF"
+  printf '[dry-run] write %q (rootless Podman systemd cgroup v2)\n' "$PODMAN_CONF"
 elif [ ! -f "$PODMAN_CONF" ]; then
   cat > "$PODMAN_CONF" <<'EOF'
 [engine]
-cgroup_manager = "cgroupfs"
-events_logger = "file"
+cgroup_manager = "systemd"
 EOF
   chmod 644 "$PODMAN_CONF"
 fi
@@ -119,6 +118,13 @@ fi
 
 if [ "$DRY_RUN" = "0" ]; then
   if command -v podman >/dev/null 2>&1; then
+    uid="$(id -u)"
+    if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$uid" ]; then
+      export XDG_RUNTIME_DIR="/run/user/$uid"
+    fi
+    if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "/run/user/$uid/bus" ]; then
+      export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus"
+    fi
     podman info --format '{{.Host.OS}}' >/dev/null
     echo "podman=ok"
   else

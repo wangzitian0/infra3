@@ -22,35 +22,29 @@ resource "cloudflare_zero_trust_access_service_token" "ci_production" {
   duration   = "8760h"
 }
 
-# Non-rescue Access applications only; L1 rescue Access apps and DNS records stay outside this stack.
+# Foundation control-plane Access applications only; L1 rescue Access apps and DNS records stay outside this stack.
 resource "cloudflare_zero_trust_access_application" "apps" {
   for_each = local.access_apps
 
   account_id = var.cloudflare_account_id
   name       = each.value.name
-  type       = "self_hosted"
+  type       = lookup(each.value, "type", "self_hosted")
   domain     = each.value.hostname
 
   destinations = [
     {
       type = "public"
       uri  = each.value.hostname
-      overrides = length(each.value.public_path_patterns) > 0 ? [
-        for pattern in each.value.public_path_patterns : {
-          behavior     = "public"
-          path_pattern = pattern
-        }
-      ] : null
     },
   ]
 
-  policies = [
-    {
-      name       = "${each.key}-allow"
-      decision   = "allow"
-      precedence = 1
-      include = concat(
-        [
+  policies = concat(
+    [
+      {
+        name       = "${each.key}-human-allow"
+        decision   = "allow"
+        precedence = 1
+        include = [
           {
             email = {
               email = var.owner_email
@@ -61,22 +55,31 @@ resource "cloudflare_zero_trust_access_application" "apps" {
               email = var.ai_email
             }
           },
-        ],
-        each.value.allow_ci_staging ? [
-          {
-            service_token = {
-              token_id = cloudflare_zero_trust_access_service_token.ci_staging.id
-            }
-          },
-        ] : [],
-        each.value.allow_ci_production ? [
-          {
-            service_token = {
-              token_id = cloudflare_zero_trust_access_service_token.ci_production.id
-            }
-          },
-        ] : [],
-      )
-    },
-  ]
+        ]
+      },
+    ],
+    (each.value.allow_ci_staging || each.value.allow_ci_production) ? [
+      {
+        name       = "${each.key}-ci-service-auth"
+        decision   = "non_identity"
+        precedence = 2
+        include = concat(
+          each.value.allow_ci_staging ? [
+            {
+              service_token = {
+                token_id = cloudflare_zero_trust_access_service_token.ci_staging.id
+              }
+            },
+          ] : [],
+          each.value.allow_ci_production ? [
+            {
+              service_token = {
+                token_id = cloudflare_zero_trust_access_service_token.ci_production.id
+              }
+            },
+          ] : [],
+        )
+      },
+    ] : [],
+  )
 }
