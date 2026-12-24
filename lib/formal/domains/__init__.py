@@ -3,6 +3,7 @@
 from lib.formal.domains import (
     capacity_ssot,
     network_rescue,
+    reversion_ops,
     secrets_storage,
     sovereignty,
 )
@@ -10,6 +11,7 @@ from lib.formal.domains import (
 __all__ = [
     "capacity_ssot",
     "network_rescue",
+    "reversion_ops",
     "secrets_storage",
     "sovereignty",
 ]

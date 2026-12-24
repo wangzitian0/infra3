@@ -105,3 +105,28 @@ vendor_and_platform_priors:
     sources:
       - "https://pve.proxmox.com/wiki/Dynamic_Memory_Management"
       - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
+  reversion_worm_and_circuit_breakers:
+    bot_snapshot_rollback_max_sec: 10
+    staging_reset_max_sec: 180
+    external_action_recall_window_sec: 600
+    cold_boot_drill_cycles: 3
+    cold_boot_ont_delay_drill_cycles: 1
+    prod_rpo_max_hours: 24
+    nonprod_rpo_max_hours: 168
+    cold_restore_max_hours: 24
+    worm_retention_min_days: 30
+    daily_backup_alert_max_hours: 48
+    weekly_backup_alert_max_hours: 192
+    quarterly_restore_drill_max_days: 90
+    storage_warn_pct: 75
+    storage_halt_crawl_pct: 85
+    same_error_retry_breaker_limit: 3
+    min_backup_disk_gib: 200
+    rustfs_min_major: 1
+    rustfs_min_patch: 7
+    container_oom_alert_count: 2
+    sources:
+      - "https://developers.cloudflare.com/r2/buckets/object-locks/"
+      - "https://pve.proxmox.com/pve-docs/qm.1.html"
+      - "https://opentofu.org/docs/language/meta-arguments/lifecycle/"
+      - "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"

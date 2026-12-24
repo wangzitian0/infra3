@@ -24,6 +24,7 @@ _KNOWN_VENDOR_KEYS = frozenset(
         "tailscale_free_plan",
         "github_public_repo_governance",
         "proxmox_memory_and_lvm_thin",
+        "reversion_worm_and_circuit_breakers",
     }
 )
 
@@ -217,6 +218,74 @@ def validate_priors(priors: dict[str, Any]) -> list[str]:
                     ):
                         errors.append(
                             f"measured RAM {measured} GiB outside [{base_gb}, {base_gb + 2.0}]"
+                        )
+            elif vkey == "reversion_worm_and_circuit_breakers":
+                pve = vendor.get("proxmox_memory_and_lvm_thin") or {}
+                warn = vdata.get("storage_warn_pct")
+                halt = vdata.get("storage_halt_crawl_pct")
+                pool_max = pve.get("thin_pool_max_pct")
+                if all(isinstance(x, int) and not isinstance(x, bool) for x in (warn, halt)):
+                    if not (warn < halt):
+                        errors.append(
+                            f"reversion priors storage_warn_pct ({warn}) "
+                            + f"must be < storage_halt_crawl_pct ({halt})"
+                        )
+                    if isinstance(pool_max, int) and not isinstance(pool_max, bool):
+                        if halt > pool_max:
+                            errors.append(
+                                f"reversion priors storage_halt_crawl_pct ({halt}) "
+                                + f"exceeds thin_pool_max_pct ({pool_max})"
+                            )
+                prod_rpo = vdata.get("prod_rpo_max_hours")
+                nonprod_rpo = vdata.get("nonprod_rpo_max_hours")
+                cold_res = vdata.get("cold_restore_max_hours")
+                daily_alert = vdata.get("daily_backup_alert_max_hours")
+                weekly_alert = vdata.get("weekly_backup_alert_max_hours")
+                worm_days = vdata.get("worm_retention_min_days")
+                ont_cycles = vdata.get("cold_boot_ont_delay_drill_cycles")
+                boot_cycles = vdata.get("cold_boot_drill_cycles")
+                if all(
+                    isinstance(x, int) and not isinstance(x, bool) for x in (prod_rpo, cold_res)
+                ):
+                    if prod_rpo > cold_res:
+                        errors.append(
+                            f"prod_rpo_max_hours ({prod_rpo}) "
+                            + f"must be <= cold_restore_max_hours ({cold_res})"
+                        )
+                if all(
+                    isinstance(x, int) and not isinstance(x, bool) for x in (prod_rpo, daily_alert)
+                ):
+                    if prod_rpo >= daily_alert:
+                        errors.append(
+                            f"prod_rpo_max_hours ({prod_rpo}) "
+                            + f"must be < daily_backup_alert_max_hours ({daily_alert})"
+                        )
+                if all(
+                    isinstance(x, int) and not isinstance(x, bool)
+                    for x in (nonprod_rpo, weekly_alert)
+                ):
+                    if nonprod_rpo >= weekly_alert:
+                        errors.append(
+                            f"nonprod_rpo_max_hours ({nonprod_rpo}) "
+                            + f"must be < weekly_backup_alert_max_hours ({weekly_alert})"
+                        )
+                if all(
+                    isinstance(x, int) and not isinstance(x, bool)
+                    for x in (worm_days, weekly_alert)
+                ):
+                    if worm_days * 24 <= weekly_alert:
+                        errors.append(
+                            f"worm_retention_min_days ({worm_days}d) "
+                            + f"must exceed weekly_backup_alert_max_hours ({weekly_alert}h)"
+                        )
+                if all(
+                    isinstance(x, int) and not isinstance(x, bool)
+                    for x in (ont_cycles, boot_cycles)
+                ):
+                    if ont_cycles > boot_cycles:
+                        errors.append(
+                            f"cold_boot_ont_delay_drill_cycles ({ont_cycles}) "
+                            + f"exceeds cold_boot_drill_cycles ({boot_cycles})"
                         )
 
     return errors

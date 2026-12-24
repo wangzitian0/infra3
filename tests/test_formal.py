@@ -45,7 +45,7 @@ def test_law_graph_and_gate_a_consistent_and_non_redundant() -> None:
     assert ga.consistent is True
     assert ga.errors == []
     assert ga.unsat_core == []
-    assert len(ga.fault_proofs) == 10
+    assert len(ga.fault_proofs) == 13
     assert all(info["proven"] is True for info in ga.fault_proofs.values())
     assert all(info["vacuous"] is False for info in ga.fault_proofs.values())
     assert all(info["dead_weight_laws"] == [] for info in ga.fault_proofs.values())
@@ -198,7 +198,7 @@ def test_three_hop_impact_closure() -> None:
     assert v_delta == ["V-M1-01", "V-M2-01", "V-M4-01"]
 
 
-def test_six_adversarial_deadlock_simulations_caught() -> None:
+def test_nine_adversarial_deadlock_simulations_caught() -> None:
     sims = simulate_deadlocks(load_laws())
     assert set(sims) == {
         "contradictory_proposal",
@@ -207,6 +207,9 @@ def test_six_adversarial_deadlock_simulations_caught() -> None:
         "naive_wan_vs_rescue_deadlock",
         "unlocked_judge_deadlock",
         "unapproved_facts_follow_main_escalation",
+        "pool_vm_expansion_with_tailscale_breaches_cap",
+        "bot_tailscale_or_short_recall_breaches_isolation",
+        "unlocked_r2_or_inverted_boot_order_trap",
     }
     for name, info in sims.items():
         assert info["caught"] is True, f"deadlock probe failed: {name} -> {info}"
@@ -215,6 +218,9 @@ def test_six_adversarial_deadlock_simulations_caught() -> None:
     assert "R-004" in sims["naive_wan_vs_rescue_deadlock"]["unsat_core"]
     assert "R-017" in sims["unlocked_judge_deadlock"]["unsat_core"]
     assert "R-018" in sims["unapproved_facts_follow_main_escalation"]["unsat_core"]
+    assert "R-024" in sims["pool_vm_expansion_with_tailscale_breaches_cap"]["unsat_core"]
+    assert "R-023" in sims["bot_tailscale_or_short_recall_breaches_isolation"]["unsat_core"]
+    assert "R-021" in sims["unlocked_r2_or_inverted_boot_order_trap"]["unsat_core"]
 
 
 def test_live_repo_gate_b_passes_all_ratcheted_gates() -> None:

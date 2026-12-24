@@ -17,6 +17,23 @@ laws:
       - "Every pull request or escalation requiring `$OWNER_GITHUB` approval must include a concise background summary and its formal impact closure (`R_delta -> MOD_delta -> V_delta`)."
       - "Repository rulesets on `$INFRA_REPO` must grant `$OWNER_GITHUB` bypass rights so owner-authored pull requests cannot deadlock on self-review."
 
+  - id: R-002
+    title: Full-Plane Rapid Reversion SLA
+    status: Confirmed
+    priority: P0
+    depends_on: [R-001]
+    enforced_by: [MOD-04, MOD-07, MOD-08]
+    ratchet_at: V-M2-08
+    predicate: r002_reversion_sla
+    prior_refs: [reversion_worm_and_circuit_breakers]
+    sources:
+      - "https://pve.proxmox.com/pve-docs/qm.1.html"
+    clauses:
+      - "`ubuntu102` LVM-thin golden snapshot rollback completes within `<= 10` seconds without discarding externalized memory."
+      - "Externalized agent memory (independent Git repository and versioned `$R2_BOT_BUCKET`) supports reversible history rollback independent of `ubuntu102` local disk state."
+      - "`staging-reset` restores `ubuntu100` to a clean seeded state within `<= 180` seconds (`3` minutes)."
+      - "Outbound actions to untrusted third parties enforce a `>= 600`-second (`10`-minute) recall delay window."
+
   - id: R-003
     title: Downtime Budget, Empirical Priors, and Anti-Overengineering Floor
     status: Confirmed
@@ -209,6 +226,74 @@ laws:
       - "Merging code, Compose files, flow tables, or playbooks to `$INFRA_REPO` `main` must never automatically mutate `production`-pinned nodes (`gateway00`, `dokploy00`, `data00`, `prod00`, `vps00`)."
       - "`production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/production.json`'s 40-char `.iac` commit SHA (an ancestor of `main`) and `sha256` image digests via `ansible-pull --full --clean` (without `-o` or `--verify-commit`)."
       - "Promoting or rolling back (via `git revert` into `train-X.Y.Z+1`) requires `$OWNER_GITHUB` approval of both the `/production.json` PR (tagged `train-X.Y.Z` on `main`) and the GitHub `production` environment deployment."
+
+  - id: R-019
+    title: Unattended Cold-Boot Self-Healing
+    status: Confirmed
+    priority: P1
+    depends_on: [R-013]
+    enforced_by: [MOD-02, MOD-04, MOD-08]
+    ratchet_at: V-M2-10
+    predicate: r019_cold_boot_self_healing
+    prior_refs: [reversion_worm_and_circuit_breakers]
+    sources:
+      - "https://pve.proxmox.com/pve-docs/qm.1.html"
+    clauses:
+      - "Every pool VM enables `on_boot = true` and follows monotonic `boot_order` (`gateway00 < dokploy00 < data00 < prod00 <= nonprod/bot`)."
+      - "OpenBao and dependent services retry unsealing autonomously via WAN-gated exponential backoff until network connectivity returns after power loss."
+      - "Verification gate `V-M2-10` passes `>= 3` consecutive cold-boot drills with zero manual intervention, including `>= 1` drill simulating delayed ONT power-on."
+
+  - id: R-021
+    title: Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups
+    status: Confirmed
+    priority: P0
+    depends_on: [R-003, R-013]
+    enforced_by: [MOD-04, MOD-05, MOD-08]
+    ratchet_at: V-M3-03
+    predicate: r021_worm_backup_protection
+    prior_refs: [reversion_worm_and_circuit_breakers]
+    sources:
+      - "https://developers.cloudflare.com/r2/buckets/object-locks/"
+      - "https://opentofu.org/docs/language/meta-arguments/lifecycle/"
+      - "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"
+      - "https://github.com/rustfs/rustfs/releases"
+    clauses:
+      - "Production RPO is `<= 24` hours (`1` day) and non-production RPO is `<= 168` hours (`7` days), with backup alerts firing past `48` hours (daily) and `192` hours (weekly) plus quarterly manual restore drills (`<= 90` days)."
+      - "Persistent VMs (`keep: true`) enforce dual deletion protection in both OpenTofu (`prevent_destroy = true`) and Proxmox (`protection = true`), while disposable VMs (`keep: false`) remain rebuildable from code."
+      - "Encrypted service backups reside in `$R2_BACKUPS_BUCKET` under `>= 30`-day compliance-mode object lock that rejects deletes from machine tokens."
+      - "Backup jobs verify the `/srv/backup` (`>= 200 GiB`) mount point before writing, and object storage pins RustFS `>= 1.0.7` (`strict`) on a dedicated volume without legacy `overlay` Docker storage driver."
+
+  - id: R-023
+    title: Storage Watermarks and L4 Runaway Circuit Breakers
+    status: Confirmed
+    priority: P1
+    depends_on: [R-002]
+    enforced_by: [MOD-05, MOD-07, MOD-08]
+    ratchet_at: V-M2-09
+    predicate: r023_circuit_breakers
+    prior_refs: [reversion_worm_and_circuit_breakers]
+    sources:
+      - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
+    clauses:
+      - "Thin-pool and RustFS capacity monitors emit warnings at `75%` and automatically halt crawler ingestion at `85%` (bounded by `thin_pool_max_pct`)."
+      - "Automated container restart checks (excluding ephemeral jobs) and static-address ARP conflict sweeps run continuously, with OOM alerts triggering at `>= 2` occurrences."
+      - "Digital-worker (`ubuntu102`) tasks enforce hard upstream API quotas, trip a retry circuit breaker after `<= 3` consecutive identical errors, and hold unfamiliar third-party outbound actions in a `>= 600`-second recall window."
+
+  - id: R-024
+    title: Zero-Intrusion Internal VM Expansion and Single-Layer Control
+    status: Confirmed
+    priority: P1
+    depends_on: [R-012]
+    enforced_by: [MOD-03, MOD-07, MOD-08]
+    ratchet_at: V-M2-02
+    predicate: r024_zero_intrusion_vm_expansion
+    prior_refs: [tailscale_free_plan]
+    sources:
+      - "https://tailscale.com/pricing"
+    clauses:
+      - "Adding an internal pool VM requires zero Tailscale installation and zero public DNS record changes, routing exclusively through `gateway00` and `*.$INTERNAL_DOMAIN`."
+      - "The `bot_sandbox` host (`ubuntu102`) never installs or runs `tailscale`/`tailscaled`, keeping its network path inside the pool firewall envelope."
+      - "Tailscale remains strictly restricted to the declared rescue/management node set (`<= 3` nodes) without expanding onto workload or sandbox VMs."
 
   - id: R-026
     title: Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover

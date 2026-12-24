@@ -111,4 +111,57 @@ def simulate_deadlocks(
         "unsat_core": sorted(str(c) for c in s6.unsat_core()) if c6 == z3.unsat else [],
     }
 
+    # 7. Expanding pool VMs with Tailscale installed breaches R-004 node cap and R-024.
+    w7 = build_world("d7_")
+    s7 = z3.Solver()
+    for idx, ax in enumerate(domain_axioms(w7, facts=facts, priors=priors)):
+        s7.assert_and_track(ax, f"axiom_{idx}")
+    s7.assert_and_track(PREDICATES["r004_dual_rescue"](w7), "R-004")
+    s7.assert_and_track(PREDICATES["r024_zero_intrusion_vm_expansion"](w7), "R-024")
+    s7.assert_and_track(w7.new_internal_vm_installs_tailscale, "expand_vm_with_ts")
+    s7.assert_and_track(w7.ts_node_count == 4, "ts_node_overflow")
+    c7 = s7.check()
+    out["pool_vm_expansion_with_tailscale_breaches_cap"] = {
+        "caught": c7 == z3.unsat,
+        "result": str(c7),
+        "unsat_core": sorted(str(c) for c in s7.unsat_core()) if c7 == z3.unsat else [],
+    }
+
+    # 8. Installing Tailscale in ubuntu102 or shortening recall window breaches R-002/R-023/R-024.
+    w8 = build_world("d8_")
+    s8 = z3.Solver()
+    for idx, ax in enumerate(domain_axioms(w8, facts=facts, priors=priors)):
+        s8.assert_and_track(ax, f"axiom_{idx}")
+    s8.assert_and_track(PREDICATES["r002_reversion_sla"](w8), "R-002")
+    s8.assert_and_track(PREDICATES["r023_circuit_breakers"](w8), "R-023")
+    s8.assert_and_track(PREDICATES["r024_zero_intrusion_vm_expansion"](w8), "R-024")
+    s8.assert_and_track(
+        z3.Or(w8.bot_sandbox_installs_tailscale, w8.stranger_egress_delay_sec < 600),
+        "bot_ts_or_short_recall",
+    )
+    c8 = s8.check()
+    out["bot_tailscale_or_short_recall_breaches_isolation"] = {
+        "caught": c8 == z3.unsat,
+        "result": str(c8),
+        "unsat_core": sorted(str(c) for c in s8.unsat_core()) if c8 == z3.unsat else [],
+    }
+
+    # 9. Unlocked R2 object lock or inverted cold-boot ordering breaches R-019/R-021.
+    w9 = build_world("d9_")
+    s9 = z3.Solver()
+    for idx, ax in enumerate(domain_axioms(w9, facts=facts, priors=priors)):
+        s9.assert_and_track(ax, f"axiom_{idx}")
+    s9.assert_and_track(PREDICATES["r019_cold_boot_self_healing"](w9), "R-019")
+    s9.assert_and_track(PREDICATES["r021_worm_backup_protection"](w9), "R-021")
+    s9.assert_and_track(
+        z3.Or(z3.Not(w9.worm_lock_enabled), z3.Not(w9.all_vms_onboot_and_ordered)),
+        "unlocked_r2_or_inverted_boot",
+    )
+    c9 = s9.check()
+    out["unlocked_r2_or_inverted_boot_order_trap"] = {
+        "caught": c9 == z3.unsat,
+        "result": str(c9),
+        "unsat_core": sorted(str(c) for c in s9.unsat_core()) if c9 == z3.unsat else [],
+    }
+
     return out
