@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+import tempfile
+from pathlib import Path
+
 import z3
 
 from lib.formal.registry import register_clauses, register_gate_b, register_predicate
@@ -13,8 +18,16 @@ from lib.formal.world import (
     SymbolicWorld,
     build_world,
 )
-from lib.ssot import REPO_ROOT
+from lib.ssot import REPO_ROOT, RETIRED_RUNNER_RE
 from lib.validate import validate_production_json, validate_public_hygiene, validate_workflows
+
+_BOT_FORBIDDEN_REFS = (
+    "wangzitian0/dev_env",
+    "op://infra3-worker/",
+    "op://infra3-prod/",
+    "op://infra3-staging/",
+    ":9222",
+)
 
 register_clauses(
     "R-001",
@@ -98,20 +111,21 @@ def check_r001(ctx: RepoCheckContext) -> list[GateBFinding]:
         "/.github/CODEOWNERS",
         "/laws/confirmed.yaml",
         "/laws/priors.yaml",
+        "/lib/",
     }
     missing = sorted(required - ctx.codeowners_paths)
     findings = [
         GateBFinding(
             "PASS" if not missing else "FAIL",
             "CODEOWNERS protects /production.json, /.github/CODEOWNERS, "
-            + "/laws/confirmed.yaml, and /laws/priors.yaml"
+            + "/laws/confirmed.yaml, /laws/priors.yaml, and /lib/"
             if not missing
             else f"CODEOWNERS missing R-001 locks: {missing}",
             gate="V-M1-01",
         )
     ]
     leaked: list[str] = []
-    for sub in ("hosts/ubuntu102", "scripts"):
+    for sub in ("hosts/ubuntu102", "hosts/common", "scripts"):
         base = ctx.root / sub
         if not base.exists():
             continue
@@ -122,12 +136,13 @@ def check_r001(ctx: RepoCheckContext) -> list[GateBFinding]:
                 text = p.read_text(encoding="utf-8")
             except UnicodeDecodeError:
                 continue
-            if "wangzitian0/dev_env" in text or "op://infra3-worker/" in text:
-                leaked.append(p.relative_to(ctx.root).as_posix())
+            hits = [tok for tok in _BOT_FORBIDDEN_REFS if tok in text]
+            if hits:
+                leaked.append(f"{p.relative_to(ctx.root).as_posix()}:{hits}")
     findings.append(
         GateBFinding(
             "PASS" if not leaked else "FAIL",
-            "zero agent-vault/dev_env references in ubuntu102 host config and scripts"
+            "zero agent/prod/staging/chrome-CDP references in ubuntu102, common, or scripts"
             if not leaked
             else f"forbidden bot-sandbox credential/dev_env refs: {leaked}",
             gate="V-M2-01",
@@ -139,6 +154,13 @@ def check_r001(ctx: RepoCheckContext) -> list[GateBFinding]:
 @register_gate_b("R-017")
 def check_r017(ctx: RepoCheckContext) -> list[GateBFinding]:
     req_co = set(ctx.laws_by_id["R-017"].get("required_codeowners") or ())
+    gh_gov = ctx.priors["vendor_and_platform_priors"]["github_public_repo_governance"]
+    expected_count = gh_gov["required_trust_root_codeowners_count"]
+    count_err = (
+        []
+        if len(req_co) == expected_count
+        else [f"CODEOWNERS count mismatch: law={len(req_co)} priors={expected_count}"]
+    )
     actual_owners = ctx.codeowners_owners
     actual_paths = set(actual_owners)
     missing_co = sorted(req_co - actual_paths)
@@ -151,15 +173,67 @@ def check_r017(ctx: RepoCheckContext) -> list[GateBFinding]:
     wf_errs = validate_workflows(ctx.root) if (ctx.root / ".github" / "workflows").is_dir() else []
     check_hyg = ctx.root == REPO_ROOT or (ctx.root / "facts.yaml").is_file()
     hyg_errs = validate_public_hygiene(ctx.root, facts=ctx.facts) if check_hyg else []
-    ok = not missing_co and not extra_co and not bad_owners and not wf_errs and not hyg_errs
+    ok = (
+        not count_err
+        and not missing_co
+        and not extra_co
+        and not bad_owners
+        and not wf_errs
+        and not hyg_errs
+    )
     detail = (
         f"exact {len(req_co)} trust-root CODEOWNERS paths locked to {EXPECTED_OWNER_HANDLE}, "
         + "actions SHA-pinned, hygiene clean"
         if ok
-        else f"trust-root errors: missing={missing_co} extra={extra_co} "
+        else f"trust-root errors: count={count_err} missing={missing_co} extra={extra_co} "
         + f"bad_owners={bad_owners} wf={wf_errs} hygiene={hyg_errs}"
     )
     return [GateBFinding("PASS" if ok else "FAIL", detail)]
+
+
+def _strip_shell_comments(text: str) -> str:
+    return "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+
+
+def _check_ansible_pull_behavior(
+    script: Path,
+    production_path: Path,
+    root: Path,
+) -> list[str]:
+    errs: list[str] = []
+    if not (root / "facts.yaml").is_file() or not production_path.is_file():
+        return errs
+    try:
+        prod = json.loads(production_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return errs
+    iac_sha = prod.get("iac")
+    if not isinstance(iac_sha, str):
+        return errs
+    with tempfile.TemporaryDirectory() as td:
+        tp = Path(td)
+        (tp / "facts.yaml").write_bytes((root / "facts.yaml").read_bytes())
+        (tp / "production.json").write_bytes(production_path.read_bytes())
+        if (root / "lib" / "ssot.py").is_file():
+            (tp / "lib").mkdir()
+            (tp / "lib" / "__init__.py").write_text("", encoding="utf-8")
+            (tp / "lib" / "ssot.py").write_bytes((root / "lib" / "ssot.py").read_bytes())
+        for host, exp_ref in (("prod00", iac_sha), ("ubuntu102", "main")):
+            proc = subprocess.run(
+                ["bash", str(script), "--resolve-only", "--source-dir", str(tp), "--host", host],
+                capture_output=True,
+                text=True,
+            )
+            expected = f"host={host} ref={exp_ref} playbook=hosts/{host}/playbook.yml"
+            if proc.returncode != 0 or proc.stdout.strip() != expected:
+                errs.append(
+                    f"ansible_pull_run.sh behavioral check failed for {host}: "
+                    + f"rc={proc.returncode} out={proc.stdout.strip()!r} "
+                    + f"err={proc.stderr.strip()!r}"
+                )
+    return errs
 
 
 @register_gate_b("R-018")
@@ -172,18 +246,33 @@ def check_r018(ctx: RepoCheckContext) -> list[GateBFinding]:
     if must_exist and not script.is_file():
         script_errs.append("missing required scripts/ansible_pull_run.sh")
     elif script.is_file():
-        stext = script.read_text(encoding="utf-8")
-        if "[0-9a-f]{40}" not in stext:
-            script_errs.append("ansible_pull_run.sh missing 40-char hex .iac validation")
-        if 'checkout --quiet "$iac_ref" -- facts.yaml' not in stext:
-            script_errs.append("ansible_pull_run.sh must check out facts.yaml from $iac_ref")
-        if "FOLLOW_MAIN_TIERS = frozenset" in stext:
-            script_errs.append("ansible_pull_run.sh must import FOLLOW_MAIN_TIERS from lib.ssot")
+        active = _strip_shell_comments(script.read_text(encoding="utf-8"))
+        if "[0-9a-f]{40}" not in active:
+            script_errs.append("ansible_pull_run.sh missing active 40-char hex .iac validation")
+        if 'checkout --quiet "$iac_ref" -- facts.yaml lib/__init__.py lib/ssot.py' not in active:
+            script_errs.append(
+                "ansible_pull_run.sh must check out facts.yaml, lib/__init__.py, "
+                + "and lib/ssot.py from $iac_ref"
+            )
+        exec_lines = [ln for ln in active.splitlines() if "exec ansible-pull" in ln]
+        if not exec_lines:
+            script_errs.append("ansible_pull_run.sh missing exec ansible-pull invocation")
+        else:
+            cmd = exec_lines[-1]
+            if "--full" not in cmd or "--clean" not in cmd:
+                script_errs.append("exec ansible-pull must pass --full --clean")
+            tokens = set(cmd.split())
+            if "-o" in tokens or "--only-if-changed" in tokens:
+                script_errs.append("exec ansible-pull must not pass -o/--only-if-changed")
+            if "--verify-commit" in tokens:
+                script_errs.append("exec ansible-pull must not pass --verify-commit")
+        if not prod_errs and not script_errs:
+            script_errs.extend(_check_ansible_pull_behavior(script, ctx.production_path, ctx.root))
     errs = [*prod_errs, *script_errs]
     ok = not errs
     detail = (
         "production.json pins immutable 40-char .iac ancestor SHA "
-        + "and ansible_pull_run.sh reads pinned facts"
+        + "and ansible_pull_run.sh passes static + behavioral resolution checks"
         if ok
         else f"R-018 violations: {errs}"
     )
@@ -192,14 +281,15 @@ def check_r018(ctx: RepoCheckContext) -> list[GateBFinding]:
 
 @register_gate_b("R-007")
 def check_r007(ctx: RepoCheckContext) -> list[GateBFinding]:
-    runner_present = "runner00" in ctx.facts["machines"]
+    runners = sorted(n for n in ctx.facts["machines"] if RETIRED_RUNNER_RE.match(n))
+    runner_present = bool(runners)
     w7 = build_world("b7_")
     s7 = z3.Solver()
     s7.add(w7.pool_ci_runner_present == runner_present, r007_no_pool_runner(w7))
     ok = s7.check() == z3.sat
     detail = (
-        "retired CI runner absent from facts.yaml"
+        "retired CI runners absent from facts.yaml"
         if not runner_present
-        else "retired CI runner still present in facts.yaml"
+        else f"retired CI runner(s) still present in facts.yaml: {runners}"
     )
     return [GateBFinding("PASS" if ok else "FAIL", detail)]

@@ -21,7 +21,6 @@ from lib.formal import (
     load_priors,
     load_proposals,
     load_ratchet,
-    prove_fault_survival,
     render_wiki,
     simulate_deadlocks,
     validate_clause_coverage,
@@ -49,6 +48,7 @@ def test_law_graph_and_gate_a_consistent_and_non_redundant() -> None:
     assert len(ga.fault_proofs) == 10
     assert all(info["proven"] is True for info in ga.fault_proofs.values())
     assert all(info["vacuous"] is False for info in ga.fault_proofs.values())
+    assert all(info["dead_weight_laws"] == [] for info in ga.fault_proofs.values())
 
     for lid, info in ga.redundancy.items():
         assert info["non_redundant"] is True, f"{lid} unexpectedly redundant"
@@ -100,13 +100,17 @@ def test_r013_backoff_math_and_fixed_retry_rejected() -> None:
     assert compute_backoff_11th_call_sec(5, 1, 1200) == 50
 
     laws = load_laws()
+    facts = load_facts(FACTS_PATH)
+    ratchet = load_ratchet()
     for bad_cap, bad_mult in ((300, 2), (1024, 2), (1200, 1)):
         bad_priors = copy.deepcopy(load_priors())
         op_q = bad_priors["vendor_and_platform_priors"]["onepassword_individual_quota"]
         op_q["unseal_backoff_cap_sec"] = bad_cap
         op_q["unseal_backoff_multiplier"] = bad_mult
-        proofs = prove_fault_survival(laws, priors=bad_priors)
-        assert proofs["F-R013-COLD-BOOT-OUTAGE-QUOTA"]["proven"] is False
+        gb_bad = check_repo(facts, laws, ratchet, priors=bad_priors)
+        assert any(
+            e.startswith("R-013 ") and "backoff quota breach" in e for e in gb_bad.hard_errors
+        )
 
     w = build_world("q_")
     s = z3.Solver()
@@ -175,9 +179,13 @@ def test_r012_single_point_perturbation() -> None:
     assert any("19000" in e for e in ferrs)
 
     laws = load_laws()
+    perturbed_priors = copy.deepcopy(load_priors())
+    perturbed_priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"][
+        "host_usable_ram_gb_const"
+    ] = 90
     ratchet = {"ratcheted_gates": ["V-M1-01", "V-M2-01"], "pending_gates": []}
     co_path = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
-    gb_bad = check_repo(bad, laws, ratchet, codeowners_path=co_path)
+    gb_bad = check_repo(bad, laws, ratchet, codeowners_path=co_path, priors=perturbed_priors)
     assert any("18200" in e and "19000" in e for e in gb_bad.hard_errors)
     assert not any(e.startswith("R-026 ") for e in gb_bad.hard_errors)
 
@@ -237,13 +245,13 @@ def test_live_repo_gate_b_passes_all_ratcheted_gates() -> None:
     assert any(msg.startswith("R-026 [V-M2-06]:") for msg in gb.pending_findings)
 
 
-def test_codeowners_owner_handle_and_exact_10_paths_enforced(tmp_path: Path) -> None:
+def test_codeowners_owner_handle_and_exact_11_paths_enforced(tmp_path: Path) -> None:
     laws = load_laws()
     facts = load_facts(FACTS_PATH)
     ratchet = load_ratchet()
     real_co = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
     co_lines = real_co.read_text(encoding="utf-8").splitlines()
-    assert len(co_lines) == 10
+    assert len(co_lines) == 11
 
     bad_owner = tmp_path / "CODEOWNERS_owner"
     bad_owner.write_text(

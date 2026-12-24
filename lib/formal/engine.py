@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import deque
 from dataclasses import fields
 from pathlib import Path
@@ -35,6 +36,7 @@ from lib.formal.world import (
 )
 from lib.ssot import PRODUCTION_PATH, REPO_ROOT
 
+_MOD_ID_RE = re.compile(r"^MOD-0[1-8]\Z")
 _GATE_B_ORDER = (
     "R-001",
     "R-003",
@@ -106,11 +108,11 @@ def validate_clause_coverage(
     laws: list[dict[str, Any]],
     clause_specs: dict[str, tuple[Any, ...]] | None = None,
 ) -> list[str]:
-    """Verify every Confirmed/Deprecated law maps all 1..k clauses to verification surfaces."""
+    """Verify Confirmed/Deprecated/Deprecated-Pending laws map all 1..k clauses."""
     specs_map = clause_specs if clause_specs is not None else CLAUSE_SPECS
     errors: list[str] = []
     for law in laws:
-        if law.get("status") not in {"Confirmed", "Deprecated"}:
+        if law.get("status") not in {"Confirmed", "Deprecated", "Deprecated-Pending"}:
             continue
         lid = str(law.get("id", ""))
         clauses = law.get("clauses") or ()
@@ -129,6 +131,7 @@ def validate_clause_coverage(
 
 def validate_world_coupling(
     extra_predicates: dict[str, PredicateFn] | None = None,
+    facts: dict[str, Any] | None = None,
     priors: dict[str, Any] | None = None,
 ) -> list[str]:
     """Verify every SymbolicWorld symbol is referenced by at least one predicate or axiom."""
@@ -136,7 +139,7 @@ def validate_world_coupling(
     all_preds = dict(PREDICATES)
     if extra_predicates:
         all_preds.update(extra_predicates)
-    exprs: list[z3.ExprRef] = list(domain_axioms(w, priors=priors))
+    exprs: list[z3.ExprRef] = list(domain_axioms(w, facts=facts, priors=priors))
     for fn in all_preds.values():
         exprs.append(fn(w))
     referenced = _collect_symbol_names(exprs)
@@ -150,9 +153,10 @@ def validate_world_coupling(
 def validate_law_graph(
     laws: list[dict[str, Any]],
     extra_predicates: dict[str, PredicateFn] | None = None,
+    facts: dict[str, Any] | None = None,
     priors: dict[str, Any] | None = None,
 ) -> list[str]:
-    """Validate IDs, statuses, predicates, acyclic depends_on, prior_refs, sources, and coupling."""
+    """Validate IDs, statuses, predicates, acyclic depends_on, refs, modules, and coupling."""
     ref_priors = priors if priors is not None else load_priors()
     valid_prior_refs = known_prior_refs(ref_priors)
     known_preds = set(PREDICATES)
@@ -167,6 +171,7 @@ def validate_law_graph(
             continue
         if lid in by_id:
             errors.append(f"duplicate law id {lid!r}")
+            continue
         by_id[lid] = law
         status = law.get("status")
         if status not in VALID_STATUSES:
@@ -183,11 +188,21 @@ def validate_law_graph(
         for src in law.get("sources") or ():
             if not isinstance(src, str) or not src.startswith("https://"):
                 errors.append(f"{lid}: source URL must start with https:// (got {src!r})")
+        for mod in law.get("enforced_by") or ():
+            if not isinstance(mod, str) or not _MOD_ID_RE.match(mod):
+                errors.append(f"{lid}: invalid enforced_by module id {mod!r}")
 
     for lid, law in by_id.items():
         for dep in law.get("depends_on") or ():
             if dep not in by_id:
                 errors.append(f"{lid}: dangling depends_on reference {dep!r}")
+        status = law.get("status")
+        sup = law.get("superseded_by")
+        if status in {"Deprecated", "Deprecated-Pending"}:
+            if not isinstance(sup, str) or sup not in by_id:
+                errors.append(f"{lid}: deprecated law must declare valid superseded_by ref")
+        elif sup is not None and (not isinstance(sup, str) or sup not in by_id):
+            errors.append(f"{lid}: invalid superseded_by reference {sup!r}")
 
     white, gray, black = 0, 1, 2
     color = {lid: white for lid in by_id}
@@ -208,7 +223,13 @@ def validate_law_graph(
             dfs(lid)
 
     errors.extend(validate_clause_coverage(laws))
-    errors.extend(validate_world_coupling(extra_predicates=extra_predicates, priors=ref_priors))
+    errors.extend(
+        validate_world_coupling(
+            extra_predicates=extra_predicates,
+            facts=facts,
+            priors=ref_priors,
+        )
+    )
     return errors
 
 
@@ -265,6 +286,7 @@ def check_laws(
     graph_errors = validate_law_graph(
         laws,
         extra_predicates=proposal_predicates,
+        facts=facts,
         priors=ref_priors,
     )
     if graph_errors:
@@ -274,6 +296,7 @@ def check_laws(
     axioms = domain_axioms(w, facts=facts, priors=ref_priors)
     confirmed = [law for law in laws if law["status"] == "Confirmed"]
     proposals = [law for law in laws if law["status"] == "Proposal"]
+    dep_pending = [law for law in laws if law["status"] == "Deprecated-Pending"]
 
     solver = z3.Solver()
     for idx, ax in enumerate(axioms):
@@ -292,19 +315,28 @@ def check_laws(
     result = GateAResult(consistent=True)
     probe_vars = [
         w.owner_cred_on_any_machine,
+        w.ai_holds_infra_custody,
         w.bot_access_ai_or_prod_vault,
         w.owner_can_self_merge,
         w.mitigation_saved_c_hr,
+        w.rescue_via_cf,
+        w.rescue_via_ts,
+        w.ts_node_count,
+        w.host_rollback_timer_minutes,
         w.inbound_wan_port_count,
         w.pool_outbound_tcp25_allowed,
-        w.host_outbound_cf,
-        w.host_outbound_ts,
         w.bot_reaches_openbao_or_dokploy_multihop,
+        w.names_bijective,
+        w.single_editable_facts_source,
         w.daily_op_cli_calls,
+        w.secrets_tmpfs_only,
+        w.actions_sha_pinned,
         w.ai_can_weaken_own_gate,
         w.unapproved_main_facts_read,
+        w.prod_uses_train_tag_and_dual_approval,
         w.total_min_ram_gb,
         w.total_max_ram_gb,
+        w.all_disks_discard_enabled,
     ]
 
     for law in confirmed:
@@ -329,14 +361,21 @@ def check_laws(
     result.fault_proofs = prove_fault_survival(laws, facts=facts, priors=ref_priors)
     for tid, info in result.fault_proofs.items():
         if not info["proven"]:
+            detail = (
+                f"dead_weight_laws={info['dead_weight_laws']}"
+                if info.get("dead_weight_laws")
+                else f"vacuous={info['vacuous']} counterexample={info['counterexample']}"
+            )
             if info["advisory"]:
-                result.advisory_notices.append(
-                    f"Advisory fault theorem {tid} failed: {info['counterexample']}"
-                )
+                result.advisory_notices.append(f"Advisory fault theorem {tid} failed: {detail}")
             else:
-                result.errors.append(
-                    f"Fault theorem {tid} NOT proven (counterexample={info['counterexample']})"
-                )
+                result.errors.append(f"Fault theorem {tid} NOT proven ({detail})")
+
+    for law in dep_pending:
+        result.advisory_notices.append(
+            f"Deprecated-Pending law {law['id']} awaits retirement verification "
+            + f"(superseded_by={law.get('superseded_by')})"
+        )
 
     for prop in proposals:
         pid = prop["id"]
@@ -425,7 +464,7 @@ def check_repo(
             ordered_ids.append(lid)
 
     for lid in ordered_ids:
-        default_gate = str(by_id[lid]["ratchet_at"])
+        default_gate = str(by_id[lid].get("ratchet_at") or "")
         for finding in GATE_B_CHECKS[lid](ctx):
             record_gate_finding(result, ratcheted, default_gate, lid, finding)
 

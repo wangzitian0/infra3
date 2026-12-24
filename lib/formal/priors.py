@@ -69,7 +69,7 @@ def known_prior_refs(priors: dict[str, Any]) -> set[str]:
 
 
 def validate_priors(priors: dict[str, Any]) -> list[str]:
-    """Validate priors.yaml schema, numeric types, and citation URLs/bases."""
+    """Validate priors.yaml schema, cross-field SLA math, numeric types, and citation URLs."""
     errors: list[str] = []
     if priors.get("schema_version") != 1:
         errors.append("priors.yaml must declare schema_version: 1")
@@ -78,16 +78,36 @@ def validate_priors(priors: dict[str, Any]) -> list[str]:
     if not isinstance(sla, dict):
         errors.append("priors.yaml missing 'sla' mapping")
     else:
+        sla_ints_ok = True
         for key in _SLA_INT_KEYS:
             val = sla.get(key)
             if not isinstance(val, int) or isinstance(val, bool) or val <= 0:
                 errors.append(f"priors.sla.{key} must be a positive integer")
+                sla_ints_ok = False
+        if sla_ints_ok:
+            annual = sla["annual_hours_c_hr"]
+            avail = sla["target_availability_bp"]
+            budget = sla["annual_downtime_budget_c_hr"]
+            min_saved = sla["mitigation_min_saved_c_hr"]
+            expected_budget = annual * (10000 - avail) // 10000
+            if not (0 < avail < 10000):
+                errors.append("priors.sla.target_availability_bp must be strictly in (0, 10000)")
+            elif budget != expected_budget:
+                errors.append(
+                    f"priors.sla.annual_downtime_budget_c_hr ({budget}) "
+                    + f"!= derived budget ({expected_budget})"
+                )
+            if min_saved < budget // 10 or min_saved > budget:
+                errors.append(
+                    f"priors.sla.mitigation_min_saved_c_hr ({min_saved}) "
+                    + f"must lie in [{budget // 10}, {budget}]"
+                )
         if not isinstance(sla.get("stationarity_assumption"), str) or not sla[
             "stationarity_assumption"
         ].strip():
             errors.append("priors.sla.stationarity_assumption must be non-empty text")
 
-    outage_ids: set[str] = set()
+    outage_map: dict[str, int] = {}
     outages = priors.get("outage_priors")
     if not isinstance(outages, list) or not outages:
         errors.append("priors.yaml missing non-empty 'outage_priors' list")
@@ -99,12 +119,13 @@ def validate_priors(priors: dict[str, Any]) -> list[str]:
             oid = str(item.get("id", "")).strip()
             if not oid:
                 errors.append(f"priors.outage_priors[{idx}] missing id")
-            elif oid in outage_ids:
+            elif oid in outage_map:
                 errors.append(f"duplicate outage_prior id {oid!r}")
-            outage_ids.add(oid)
             exp = item.get("expected_c_hr")
             if not isinstance(exp, int) or isinstance(exp, bool) or exp < 0:
                 errors.append(f"outage_prior {oid!r}: expected_c_hr must be non-negative int")
+            elif oid and oid not in outage_map:
+                outage_map[oid] = exp
             ovr = item.get("observed_override_c_hr")
             if ovr is not None and (not isinstance(ovr, int) or isinstance(ovr, bool) or ovr < 0):
                 errors.append(
@@ -138,10 +159,14 @@ def validate_priors(priors: dict[str, Any]) -> list[str]:
             if not isinstance(item.get("has_cost_or_maint"), bool):
                 errors.append(f"rejected_mitigation {mid!r}: has_cost_or_maint must be bool")
             target = str(item.get("target_prior", "")).strip()
-            if target not in outage_ids:
-                errors.append(
-                    f"rejected_mitigation {mid!r}: unknown target_prior {target!r}"
-                )
+            if target not in outage_map:
+                errors.append(f"rejected_mitigation {mid!r}: unknown target_prior {target!r}")
+            elif isinstance(saved, int) and not isinstance(saved, bool):
+                if saved > outage_map[target]:
+                    errors.append(
+                        f"rejected_mitigation {mid!r}: saved_c_hr ({saved}) exceeds "
+                        + f"target_prior {target!r} ({outage_map[target]})"
+                    )
 
     vendor = priors.get("vendor_and_platform_priors")
     if not isinstance(vendor, dict):
@@ -174,5 +199,24 @@ def validate_priors(priors: dict[str, Any]) -> list[str]:
                     errors.append(
                         f"vendor prior {vkey}.{field_name} must be a positive integer"
                     )
+            if vkey == "proxmox_memory_and_lvm_thin":
+                raw_gib = vdata.get("host_measured_usable_ram_gib")
+                base_gb = vdata.get("host_usable_ram_gb_const")
+                try:
+                    measured = float(str(raw_gib))
+                except ValueError:
+                    errors.append(
+                        "vendor prior proxmox_memory_and_lvm_thin."
+                        + "host_measured_usable_ram_gib must parse as float"
+                    )
+                else:
+                    if (
+                        isinstance(base_gb, int)
+                        and not isinstance(base_gb, bool)
+                        and not (base_gb <= measured <= base_gb + 2.0)
+                    ):
+                        errors.append(
+                            f"measured RAM {measured} GiB outside [{base_gb}, {base_gb + 2.0}]"
+                        )
 
     return errors

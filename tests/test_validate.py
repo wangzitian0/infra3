@@ -193,7 +193,7 @@ def test_production_json_rejects_legacy_hosts_and_invalid_pins(tmp_path: Path) -
         encoding="utf-8",
     )
     assert any(
-        "not an ancestor of HEAD" in e
+        "not an ancestor of" in e
         for e in validate_production_json(non_anc, repo_root=git_repo)
     )
 
