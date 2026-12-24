@@ -1,8 +1,10 @@
 - name: Install baseline packages required by ansible-pull wrapper
   ansible.builtin.apt:
+    lock_timeout: 300
     update_cache: true
     cache_valid_time: 3600
     name:
+      - ansible
       - git
       - python3
       - python3-yaml

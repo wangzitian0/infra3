@@ -1,67 +1,171 @@
-- name: Configure ubuntu102 remote development host
+- name: Configure ubuntu102 disposable bot_os sandbox
   hosts: localhost
   connection: local
   become: true
   vars:
     dev_user: zitian
-    remove_temporary_tailscale: false
+    swap_size_mb: 4096
   handlers:
     - name: Restart journald
       ansible.builtin.systemd:
         name: systemd-journald
         state: restarted
     - name: Reload sshd
-      ansible.builtin.systemd:
-        name: ssh
-        state: reloaded
+      ansible.builtin.command: systemctl try-reload-or-restart ssh
+      changed_when: true
+    - name: Reload sysctl
+      ansible.builtin.command: sysctl --system
+      changed_when: true
   tasks:
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
 
-    - name: Ensure developer user exists
+    - name: Ensure sandbox user exists
       ansible.builtin.user:
         name: "{{ dev_user }}"
-        shell: /usr/bin/zsh
         create_home: true
         state: present
 
-    - name: Install base remote-dev and IaC packages
+    - name: Unconditionally purge Tailscale from bot_os sandbox (R-024)
       ansible.builtin.apt:
+        lock_timeout: 300
+        name: tailscale
+        state: absent
+        purge: true
+
+    - name: Remove any residual Tailscale repo list and state directory (R-024)
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/apt/sources.list.d/tailscale.list
+        - /var/lib/tailscale
+
+    - name: Ensure subordinate UID/GID ranges exist for rootless Podman
+      ansible.builtin.shell: |
+        set -euo pipefail
+        grep -q "^{{ dev_user }}:" /etc/subuid || usermod --add-subuids 100000-165535 "{{ dev_user }}"
+        grep -q "^{{ dev_user }}:" /etc/subgid || usermod --add-subgids 100000-165535 "{{ dev_user }}"
+      changed_when: false
+
+    - name: Check whether /swapfile already exists
+      ansible.builtin.stat:
+        path: /swapfile
+      register: swapfile_stat
+
+    - name: Allocate 4 GiB swapfile for browser and Podman spikes (R-026)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        fallocate -l {{ swap_size_mb }}M /swapfile || dd if=/dev/zero of=/swapfile bs=1M count={{ swap_size_mb }}
+        chmod 0600 /swapfile
+        mkswap /swapfile
+      args:
+        creates: /swapfile
+      when: not swapfile_stat.stat.exists
+
+    - name: Ensure /swapfile is listed in /etc/fstab
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^/swapfile\s'
+        line: '/swapfile none swap sw 0 0'
+        state: present
+
+    - name: Enable /swapfile if not active
+      ansible.builtin.shell: |
+        set -euo pipefail
+        swapon --show=NAME --noheadings | grep -qx '/swapfile' || swapon /swapfile
+      changed_when: false
+
+    - name: Tune vm.swappiness for bot_os workload
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/50-infra3-bot-os.conf
+        mode: "0644"
+        content: |
+          vm.swappiness = 20
+      notify: Reload sysctl
+
+    - name: Install base CLI, rootless Podman, and headless browser dependencies
+      ansible.builtin.apt:
+        lock_timeout: 300
         update_cache: true
         cache_valid_time: 3600
         name:
           - ansible
           - ca-certificates
           - curl
+          - dbus-user-session
           - direnv
           - fd-find
+          - fonts-liberation
+          - fonts-noto-cjk
+          - fuse-overlayfs
           - fzf
           - git
           - gnupg
           - jq
+          - libasound2t64
+          - libatk-bridge2.0-0t64
+          - libatk1.0-0t64
+          - libcairo2
+          - libcups2t64
+          - libdrm2
+          - libgbm1
+          - libnspr4
+          - libnss3
+          - libpango-1.0-0
+          - libxcomposite1
+          - libxdamage1
+          - libxfixes3
+          - libxkbcommon0
+          - libxrandr2
           - lsof
           - mosh
           - nodejs
           - npm
           - openssh-server
+          - passt
+          - podman
           - python3
           - python3-venv
           - python3-yaml
-          - podman
           - rclone
           - ripgrep
           - shellcheck
+          - slirp4netns
           - tmux
+          - uidmap
           - wireguard-tools
+          - xauth
+          - xvfb
           - zsh
         state: present
 
-    - name: Configure sshd for key-only Remote-SSH development (precedes 50-cloud-init.conf)
+    - name: Set zsh as login shell for sandbox user
+      ansible.builtin.user:
+        name: "{{ dev_user }}"
+        shell: /usr/bin/zsh
+        state: present
+
+    - name: Ensure container registries drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/containers/registries.conf.d
+        state: directory
+        mode: "0755"
+
+    - name: Configure unqualified Docker Hub registry for rootless Podman
+      ansible.builtin.copy:
+        dest: /etc/containers/registries.conf.d/10-infra3-dockerhub.conf
+        mode: "0644"
+        content: |
+          unqualified-search-registries = ["docker.io"]
+
+    - name: Configure sshd for key-only access without agent forwarding (precedes 50-cloud-init.conf)
       ansible.builtin.copy:
         dest: /etc/ssh/sshd_config.d/00-infra3-remote-dev.conf
         mode: "0644"
         validate: >-
-          /bin/sh -c 'tmp=$(mktemp); trap "rm -f $tmp" EXIT;
+          /bin/sh -c 'mkdir -p -m 0755 /run/sshd;
+          tmp=$(mktemp); trap "rm -f $tmp" EXIT;
           { echo "Include $1"; cat /etc/ssh/sshd_config; } > "$tmp";
           /usr/sbin/sshd -t -f "$tmp"' _ %s
         content: |
@@ -74,11 +178,6 @@
           ClientAliveInterval 30
           ClientAliveCountMax 6
       notify: Reload sshd
-
-    - name: Check whether uv is installed for developer user
-      ansible.builtin.stat:
-        path: "/home/{{ dev_user }}/.local/bin/uv"
-      register: uv_bin
 
     - name: Ensure apt keyring directory exists
       ansible.builtin.file:
@@ -97,6 +196,7 @@
           > /etc/apt/sources.list.d/github-cli.list
       args:
         creates: /etc/apt/sources.list.d/github-cli.list
+      register: gh_repo
 
     - name: Install OpenTofu repository key and source
       ansible.builtin.shell: |
@@ -114,6 +214,7 @@
           > /etc/apt/sources.list.d/opentofu.list
       args:
         creates: /etc/apt/sources.list.d/opentofu.list
+      register: tofu_repo
 
     - name: Install 1Password CLI repository key and source
       ansible.builtin.shell: |
@@ -128,27 +229,68 @@
           > /etc/apt/sources.list.d/1password.list
       args:
         creates: /etc/apt/sources.list.d/1password.list
+      register: op_repo
+
+    - name: Install Google Chrome repository key and source on x86_64
+      ansible.builtin.shell: |
+        set -euo pipefail
+        tmp="$(mktemp)"
+        tmp_gpg="$(mktemp)"
+        trap 'rm -f "$tmp" "$tmp_gpg"' EXIT
+        curl -fsSL https://dl.google.com/linux/linux_signing_key.pub -o "$tmp"
+        gpg --no-tty --batch --yes --dearmor -o "$tmp_gpg" "$tmp"
+        install -m 0644 "$tmp_gpg" /etc/apt/keyrings/google-chrome.gpg
+        echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
+          > /etc/apt/sources.list.d/google-chrome.list
+      args:
+        creates: /etc/apt/sources.list.d/google-chrome.list
+      register: chrome_repo
+      when: ansible_facts['architecture'] == 'x86_64'
+
+    - name: Refresh apt cache after adding third-party repositories
+      ansible.builtin.apt:
+        lock_timeout: 300
+        update_cache: true
+      when: >-
+        gh_repo is changed or tofu_repo is changed or
+        op_repo is changed or chrome_repo is changed
 
     - name: Install gh, tofu (>= 1.11), and 1Password CLI
       ansible.builtin.apt:
-        update_cache: true
-        cache_valid_time: 3600
+        lock_timeout: 300
         name:
           - gh
           - tofu
           - 1password-cli
         state: present
 
-    - name: Install uv for developer user
+    - name: Install google-chrome-stable on x86_64
+      ansible.builtin.apt:
+        lock_timeout: 300
+        name: google-chrome-stable
+        state: present
+      when: ansible_facts['architecture'] == 'x86_64'
+
+    - name: Check whether uv is installed for sandbox user
+      ansible.builtin.stat:
+        path: "/home/{{ dev_user }}/.local/bin/uv"
+      register: uv_bin
+
+    - name: Install uv for sandbox user
       become_user: "{{ dev_user }}"
       ansible.builtin.shell: curl -LsSf https://astral.sh/uv/install.sh | sh
       args:
         creates: "/home/{{ dev_user }}/.local/bin/uv"
       when: not uv_bin.stat.exists
 
-    - name: Remove temporary Tailscale client after M2-2 migration behind gateway00
-      ansible.builtin.apt:
-        name: tailscale
-        state: absent
-        purge: true
-      when: remove_temporary_tailscale | bool
+    - name: Expose uv on global PATH for non-login SSH probes
+      ansible.builtin.file:
+        src: "/home/{{ dev_user }}/.local/bin/uv"
+        dest: /usr/local/bin/uv
+        state: link
+        force: true
+
+    - name: Enable systemd user lingering for rootless Podman and bot_os services
+      ansible.builtin.command: "loginctl enable-linger {{ dev_user }}"
+      args:
+        creates: "/var/lib/systemd/linger/{{ dev_user }}"

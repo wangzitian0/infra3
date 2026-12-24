@@ -249,9 +249,9 @@ def test_live_repo_gate_b_passes_all_ratcheted_gates() -> None:
         "R-026",
     ):
         assert any(msg.startswith(f"{lid} ") for msg in gb.passed_checks), f"{lid} not passing"
-    assert any(msg.startswith("R-005 [V-M2-02]:") for msg in gb.pending_findings)
+    assert any(msg.startswith("R-005 [V-M2-02]:") for msg in gb.passed_checks)
+    assert any(msg.startswith("R-026 [V-M2-02]:") for msg in gb.passed_checks)
     assert any(msg.startswith("R-013 [V-M2-03]:") for msg in gb.pending_findings)
-    assert any(msg.startswith("R-026 [V-M2-02]:") for msg in gb.pending_findings)
     assert any(msg.startswith("R-026 [V-M2-06]:") for msg in gb.pending_findings)
 
 
@@ -301,9 +301,22 @@ def test_tristate_fail_blocks_unratcheted_and_pending_escalates_on_ratchet(tmp_p
     )
     assert any(e.startswith("R-018 [V-M1-01]:") for e in gb_prod.hard_errors)
 
-    gb_m22 = check_repo(facts, laws, {"ratcheted_gates": ["V-M1-01", "V-M2-02"]})
-    assert any("R-005 [V-M2-02]:" in e for e in gb_m22.hard_errors)
-    assert any("R-026 [V-M2-02]:" in e for e in gb_m22.hard_errors)
+    # Ratcheting V-M2-02 passes on the live repo now that stacks/00-foundation/*.tf exists,
+    # while an empty root still escalates PENDING artifact findings into hard errors.
+    gb_m22_live = check_repo(facts, laws, {"ratcheted_gates": ["V-M1-01", "V-M2-02"]})
+    assert gb_m22_live.hard_errors == []
+
+    empty_root = tmp_path / "empty_repo"
+    empty_root.mkdir()
+    gb_m22_pending = check_repo(
+        facts,
+        laws,
+        {"ratcheted_gates": ["V-M1-01", "V-M2-02"]},
+        codeowners_path=co,
+        root=empty_root,
+    )
+    assert any("R-005 [V-M2-02]:" in e for e in gb_m22_pending.hard_errors)
+    assert any("R-026 [V-M2-02]:" in e for e in gb_m22_pending.hard_errors)
 
     gb_m23 = check_repo(facts, laws, {"ratcheted_gates": ["V-M1-01", "V-M2-03"]})
     assert any("R-013 [V-M2-03]:" in e for e in gb_m23.hard_errors)
