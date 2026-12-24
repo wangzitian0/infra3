@@ -178,12 +178,15 @@
         content: |
           #!/usr/sbin/nft -f
 
-          flush ruleset
-
           define INT_IF = "{{ gw_ifaces.int_if }}"
           define LAN_IF = "{{ gw_ifaces.lan_if }}"
           define VM_NET = {{ gw_cfg.vm_internal_cidr }}
           define LAN_NET = {{ gw_cfg.lan_cidr }}
+
+          table inet infra3_gw
+          delete table inet infra3_gw
+          table ip infra3_nat
+          delete table ip infra3_nat
 
           table inet infra3_gw {
             chain input {
@@ -244,7 +247,7 @@
         dest: /etc/dnsmasq.d/10-infra3-internal.conf
         mode: "0644"
         content: |
-          bind-interfaces
+          bind-dynamic
           listen-address=127.0.0.1,{{ gw_cfg.gateway_int_ip }}
           resolv-file=/run/systemd/resolve/resolv.conf
           domain-needed

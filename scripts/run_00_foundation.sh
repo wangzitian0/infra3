@@ -1,7 +1,7 @@
 #!/bin/bash
 # Safe wrapper for stacks/00-foundation on the out-of-pool L2 operator workstation.
 # Reads required fields from 1Password strictly in memory (never prints secrets or writes .tfvars).
-# Usage: bash scripts/run_00_foundation.sh <fmt-check|init|validate|plan|plan-summary|apply> [--confirm-approved-sha <40-hex>]
+# Usage: bash scripts/run_00_foundation.sh <fmt-check|init|validate|plan|plan-summary|plan-inspect|apply> [--confirm-approved-sha <40-hex>]
 set -euo pipefail
 set +x
 
@@ -32,10 +32,10 @@ case "$CMD" in
   fmt-check)
     exec tofu -chdir="$STACK_DIR" fmt -check
     ;;
-  init|validate|plan|plan-summary|apply)
+  init|validate|plan|plan-summary|plan-inspect|apply)
     ;;
   *)
-    echo "Usage: bash scripts/run_00_foundation.sh <fmt-check|init|validate|plan|plan-summary|apply> [--confirm-approved-sha <40-hex>]" >&2
+    echo "Usage: bash scripts/run_00_foundation.sh <fmt-check|init|validate|plan|plan-summary|plan-inspect|apply> [--confirm-approved-sha <40-hex>]" >&2
     exit 2
     ;;
 esac
@@ -61,8 +61,8 @@ command -v jq >/dev/null 2>&1 || { echo "ERROR: jq missing" >&2; exit 1; }
 [ -x "$OP_BIN" ] || { echo "ERROR: 1Password wrapper missing or not executable: $OP_BIN" >&2; exit 1; }
 [ -s "$OP_TOKEN_FILE" ] || { echo "ERROR: 1Password service account token file missing: $OP_TOKEN_FILE" >&2; exit 1; }
 
-VAULT_ID="$("$OP_BIN" vault list --format json | jq -r 'if type == "array" and length >= 1 then .[0].id else "" end')"
-[ -n "$VAULT_ID" ] || { echo "ERROR: could not resolve 1Password vault ID" >&2; exit 1; }
+VAULT_ID="$("$OP_BIN" vault list --format json | jq -r 'if type == "array" and length == 1 then .[0].id else "" end')"
+[ -n "$VAULT_ID" ] || { echo "ERROR: expected exactly 1 visible 1Password vault" >&2; exit 1; }
 
 ITEMS_JSON="$("$OP_BIN" item list --vault "$VAULT_ID" --format json)"
 
@@ -165,6 +165,42 @@ case "$CMD" in
           | select(.change.actions != ["no-op"])
           | "  \(.change.actions | join(",")) \(.address)")
     '
+    ;;
+  plan-inspect)
+    tmp_dir="$(mktemp -d)"
+    chmod 700 "$tmp_dir"
+    tofu -chdir="$STACK_DIR" plan -input=false -no-color -out="$tmp_dir/tfplan" >/dev/null
+    tofu -chdir="$STACK_DIR" show -json "$tmp_dir/tfplan" | python3 -c '
+import json, sys
+
+SENSITIVE_KEYS = {"email", "account_id", "keys", "password"}
+
+def redact(val, sens, key_name=""):
+    if sens is True:
+        return "<SENSITIVE>"
+    if key_name in SENSITIVE_KEYS:
+        return "<REDACTED>"
+    if isinstance(val, dict):
+        sdict = sens if isinstance(sens, dict) else {}
+        return {k: redact(v, sdict.get(k), k) for k, v in val.items() if v is not None}
+    if isinstance(val, list):
+        slist = sens if isinstance(sens, list) else []
+        return [
+            redact(v, slist[i] if i < len(slist) else False, key_name)
+            for i, v in enumerate(val)
+        ]
+    return val
+
+plan = json.load(sys.stdin)
+for rc in plan.get("resource_changes", []):
+    actions = rc["change"]["actions"]
+    if actions == ["no-op"]:
+        continue
+    after = redact(rc["change"].get("after"), rc["change"].get("after_sensitive"))
+    addr = rc["address"]
+    print(f"=== {actions} {addr} ===")
+    print(json.dumps(after, indent=2, sort_keys=True))
+'
     ;;
   apply)
     tofu -chdir="$STACK_DIR" apply -input=false -auto-approve
