@@ -1,0 +1,14 @@
+schema_version: 1
+ratcheted_gates:
+  - V-M1-01
+pending_gates:
+  - V-M2-01
+  - V-M2-02
+  - V-M2-03
+  - V-M2-04
+  - V-M2-05
+  - V-M2-06
+  - V-M2-07
+  - V-M2-08
+  - V-M2-09
+  - V-M2-10
