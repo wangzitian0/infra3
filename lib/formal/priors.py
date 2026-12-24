@@ -1,25 +1,24 @@
-"""Empirical priors loader, schema validator, and L0->L1 derivation helpers."""
+"""Empirical priors loader, Pydantic schema validator, and L0->L1 derivation helpers."""
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import yaml
+from packaging.specifiers import SpecifierSet
+from packaging.version import InvalidVersion, Version
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from lib.ssot import REPO_ROOT
 
 PRIORS_PATH = REPO_ROOT / "laws" / "priors.yaml"
 
-_SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
-_SLA_INT_KEYS = (
-    "annual_hours_c_hr",
-    "target_availability_bp",
-    "annual_downtime_budget_c_hr",
-    "mitigation_min_saved_c_hr",
-    "black_swan_fiber_cut_c_hr",
-)
+PosInt = Annotated[int, Field(strict=True, gt=0)]
+NonNegInt = Annotated[int, Field(strict=True, ge=0)]
+HttpsUrl = Annotated[str, Field(pattern=r"^https://\S+$")]
+NonEmptyStr = Annotated[str, Field(min_length=1)]
+
 _KNOWN_VENDOR_KEYS = frozenset(
     {
         "onepassword_individual_quota",
@@ -51,52 +50,27 @@ _REQUIRED_OPERATIONS = frozenset(
 )
 
 
-def _is_pos_int(val: Any) -> bool:
-    return isinstance(val, int) and not isinstance(val, bool) and val > 0
-
-
-def _is_nonneg_int(val: Any) -> bool:
-    return isinstance(val, int) and not isinstance(val, bool) and val >= 0
-
-
-def load_priors(path: Path = PRIORS_PATH) -> dict[str, Any]:
-    """Load laws/priors.yaml into a validated mapping."""
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        raise ValueError(f"{path} must parse to a YAML mapping")
-    return data
-
-
-def effective_outage_c_hr(entry: dict[str, Any]) -> int:
-    """Return observed override (hundredths of an hour) when recorded, else baseline prior."""
-    override = entry.get("observed_override_c_hr")
-    return int(override) if override is not None else int(entry["expected_c_hr"])
-
-
 def parse_strict_semver(tag: str) -> tuple[int, int, int] | None:
-    """Parse strict X.Y.Z (optional leading 'v'); reject :latest, short, and prerelease tags."""
-    m = _SEMVER_RE.match(tag.strip())
-    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+    """Parse strict X.Y.Z (optional 'v') via packaging; reject short and prerelease tags."""
+    try:
+        v = Version(tag.strip())
+    except InvalidVersion:
+        return None
+    if v.is_prerelease or v.is_devrelease or v.is_postrelease or v.epoch != 0:
+        return None
+    return v.release if len(v.release) == 3 else None
 
 
 def version_in_capability_interval(tag: str, cap: dict[str, Any]) -> bool:
     """Return True iff capability is supported and tag falls in [min_version, max_exclusive)."""
-    if cap.get("supported") is not True:
+    if cap.get("supported") is not True or parse_strict_semver(tag) is None:
         return False
-    ver = parse_strict_semver(tag)
-    if ver is None:
-        return False
-    min_raw = cap.get("min_version")
-    max_raw = cap.get("max_version_exclusive")
-    if min_raw is not None:
-        min_v = parse_strict_semver(str(min_raw))
-        if min_v is None or ver < min_v:
-            return False
-    if max_raw is not None:
-        max_v = parse_strict_semver(str(max_raw))
-        if max_v is None or ver >= max_v:
-            return False
-    return True
+    specs: list[str] = []
+    if cap.get("min_version") is not None:
+        specs.append(f">={cap['min_version']}")
+    if cap.get("max_version_exclusive") is not None:
+        specs.append(f"<{cap['max_version_exclusive']}")
+    return Version(tag.strip()) in SpecifierSet(",".join(specs))
 
 
 def derived_operation_bound_sec(op_entry: dict[str, Any]) -> int:
@@ -127,15 +101,16 @@ def derived_min_backup_disk_gib(footprint: dict[str, Any]) -> int:
     )
 
 
+def effective_outage_c_hr(entry: dict[str, Any]) -> int:
+    override = entry.get("observed_override_c_hr")
+    return int(override) if override is not None else int(entry["expected_c_hr"])
+
+
 def compute_backoff_11th_call_sec(
-    initial_sec: int,
-    multiplier: int,
-    cap_sec: int,
-    calls_before_limit: int = 10,
+    initial_sec: int, multiplier: int, cap_sec: int, calls_before_limit: int = 10
 ) -> int:
     """Return elapsed seconds from call #1 (t=0) to call #(calls_before_limit + 1)."""
-    elapsed = 0
-    delay = initial_sec
+    elapsed, delay = 0, initial_sec
     for _ in range(calls_before_limit):
         elapsed += min(delay, cap_sec)
         delay = min(delay * multiplier, cap_sec)
@@ -143,7 +118,6 @@ def compute_backoff_11th_call_sec(
 
 
 def known_prior_refs(priors: dict[str, Any]) -> set[str]:
-    """Return all valid prior section names for law prior_refs checks."""
     refs = {
         "sla",
         "outage_priors",
@@ -153,339 +127,265 @@ def known_prior_refs(priors: dict[str, Any]) -> set[str]:
         "measured_baselines",
     }
     for sec in ("vendor_and_platform_priors", "component_capabilities", "measured_baselines"):
-        data = priors.get(sec)
-        if isinstance(data, dict):
-            refs.update(str(k) for k in data)
+        if isinstance(priors.get(sec), dict):
+            refs.update(str(k) for k in priors[sec])
     return refs
 
 
-def _validate_topologies(priors: dict[str, Any]) -> list[str]:
-    errors: list[str] = []
-    topo = priors.get("replication_topologies")
-    if not isinstance(topo, dict):
-        return ["priors.yaml missing 'replication_topologies' mapping"]
-    cycles = topo.get("workload_cycles")
-    if not isinstance(cycles, dict):
-        errors.append("replication_topologies missing 'workload_cycles' mapping")
-    else:
-        diurnal = cycles.get("diurnal_settlement_hours")
-        weekly = cycles.get("weekly_nonprod_cycle_hours")
-        if not _is_pos_int(diurnal) or not _is_pos_int(weekly):
-            errors.append("replication_topologies.workload_cycles hours must be positive ints")
-        elif diurnal >= weekly:
-            errors.append(
-                f"diurnal_settlement_hours ({diurnal}) must be < "
-                + f"weekly_nonprod_cycle_hours ({weekly})"
+def load_priors(path: Path = PRIORS_PATH) -> dict[str, Any]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must parse to a YAML mapping")
+    return data
+
+
+class _Sla(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    annual_hours_c_hr: PosInt
+    target_availability_bp: Annotated[int, Field(strict=True, gt=0, lt=10000)]
+    annual_downtime_budget_c_hr: PosInt
+    mitigation_min_saved_c_hr: PosInt
+    black_swan_fiber_cut_c_hr: PosInt
+    stationarity_assumption: NonEmptyStr
+
+    @model_validator(mode="after")
+    def _check_budget(self) -> _Sla:
+        expected = self.annual_hours_c_hr * (10000 - self.target_availability_bp) // 10000
+        if self.annual_downtime_budget_c_hr != expected:
+            raise ValueError(
+                f"annual_downtime_budget_c_hr ({self.annual_downtime_budget_c_hr}) "
+                + f"!= derived budget ({expected})"
             )
-    mechs = topo.get("mechanisms")
-    if not isinstance(mechs, list) or not mechs:
-        errors.append("replication_topologies missing non-empty 'mechanisms' list")
-    else:
-        seen: set[str] = set()
-        for idx, item in enumerate(mechs):
-            if not isinstance(item, dict):
-                errors.append(f"replication_topologies.mechanisms[{idx}] must be a mapping")
-                continue
-            mid = str(item.get("id", "")).strip()
-            if not mid or mid in seen:
-                errors.append(f"invalid or duplicate replication mechanism id {mid!r}")
-            seen.add(mid)
-            for bkey in ("wan_write_coupled", "requires_standby_compute"):
-                if not isinstance(item.get(bkey), bool):
-                    errors.append(f"replication mechanism {mid!r}: {bkey} must be bool")
-            if not _is_nonneg_int(item.get("rpo_cycles")):
-                errors.append(f"replication mechanism {mid!r}: rpo_cycles must be non-negative int")
-            src = item.get("source_url")
-            if src is not None and (not isinstance(src, str) or not src.startswith("https://")):
-                errors.append(f"replication mechanism {mid!r}: source_url must start with https://")
-            if not src and (not isinstance(item.get("basis"), str) or not item["basis"].strip()):
-                errors.append(f"replication mechanism {mid!r}: must declare source_url or basis")
-        missing = sorted(_REQUIRED_MECHANISMS - seen)
+        if not (expected // 10 <= self.mitigation_min_saved_c_hr <= expected):
+            raise ValueError(
+                f"mitigation_min_saved_c_hr must lie in [{expected // 10}, {expected}]"
+            )
+        return self
+
+
+class _OutagePrior(BaseModel):
+    id: NonEmptyStr
+    expected_c_hr: NonNegInt
+    observed_override_c_hr: NonNegInt | None = None
+    source_url: HttpsUrl | None = None
+    basis: str | None = None
+
+    @model_validator(mode="after")
+    def _check_citation(self) -> _OutagePrior:
+        if not self.source_url and not (self.basis and self.basis.strip()):
+            raise ValueError(f"outage_prior {self.id!r}: must declare source_url or basis")
+        return self
+
+
+class _RejectedMitigation(BaseModel):
+    id: NonEmptyStr
+    has_cost_or_maint: Annotated[bool, Field(strict=True)]
+    saved_c_hr: NonNegInt
+    target_prior: NonEmptyStr
+
+
+class _Mechanism(BaseModel):
+    id: NonEmptyStr
+    wan_write_coupled: Annotated[bool, Field(strict=True)]
+    requires_standby_compute: Annotated[bool, Field(strict=True)]
+    rpo_cycles: NonNegInt
+    source_url: HttpsUrl | None = None
+    basis: str | None = None
+
+
+class _Topologies(BaseModel):
+    workload_cycles: dict[str, PosInt]
+    mechanisms: list[_Mechanism] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _check_cycles_and_mechs(self) -> _Topologies:
+        diurnal = self.workload_cycles.get("diurnal_settlement_hours")
+        weekly = self.workload_cycles.get("weekly_nonprod_cycle_hours")
+        if diurnal is None or weekly is None or diurnal >= weekly:
+            raise ValueError("diurnal_settlement_hours must be < weekly_nonprod_cycle_hours")
+        ids = [m.id for m in self.mechanisms]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate replication mechanism id")
+        missing = sorted(_REQUIRED_MECHANISMS - set(ids))
         if missing:
-            errors.append(f"replication_topologies.mechanisms missing required ids: {missing}")
-    return errors
+            raise ValueError(f"replication_topologies.mechanisms missing required ids: {missing}")
+        return self
 
 
-def _validate_capabilities(priors: dict[str, Any]) -> list[str]:
-    errors: list[str] = []
-    caps = priors.get("component_capabilities")
-    if not isinstance(caps, dict):
-        return ["priors.yaml missing 'component_capabilities' mapping"]
-    missing = sorted(_REQUIRED_CAPABILITIES - set(caps))
-    if missing:
-        errors.append(f"component_capabilities missing required keys: {missing}")
-    for ckey, cdata in caps.items():
-        if not isinstance(cdata, dict):
-            errors.append(f"component_capabilities.{ckey} must be a mapping")
-            continue
-        if not isinstance(cdata.get("supported"), bool):
-            errors.append(f"component_capabilities.{ckey}.supported must be bool")
-        src = cdata.get("source_url")
-        if not isinstance(src, str) or not src.startswith("https://"):
-            errors.append(f"component_capabilities.{ckey}.source_url must start with https://")
-        if not isinstance(cdata.get("basis"), str) or not cdata["basis"].strip():
-            errors.append(f"component_capabilities.{ckey}.basis must be non-empty text")
-        min_raw = cdata.get("min_version")
-        max_raw = cdata.get("max_version_exclusive")
-        min_v = parse_strict_semver(str(min_raw)) if min_raw is not None else None
-        max_v = parse_strict_semver(str(max_raw)) if max_raw is not None else None
-        if min_raw is not None and min_v is None:
-            errors.append(f"component_capabilities.{ckey}.min_version invalid semver: {min_raw!r}")
-        if max_raw is not None and max_v is None:
-            errors.append(
-                f"component_capabilities.{ckey}.max_version_exclusive invalid semver: {max_raw!r}"
+class _Capability(BaseModel):
+    component: NonEmptyStr
+    supported: Annotated[bool, Field(strict=True)]
+    min_version: str | None = None
+    max_version_exclusive: str | None = None
+    required_driver: str | None = None
+    forbidden_drivers: list[str] = Field(default_factory=list)
+    source_url: HttpsUrl
+    basis: NonEmptyStr
+
+    @model_validator(mode="after")
+    def _check_interval_and_driver(self) -> _Capability:
+        lo = parse_strict_semver(self.min_version) if self.min_version is not None else None
+        hi = (
+            parse_strict_semver(self.max_version_exclusive)
+            if self.max_version_exclusive is not None
+            else None
+        )
+        if self.min_version is not None and lo is None:
+            raise ValueError(f"invalid semver min_version: {self.min_version!r}")
+        if self.max_version_exclusive is not None and hi is None:
+            raise ValueError(
+                f"invalid semver max_version_exclusive: {self.max_version_exclusive!r}"
             )
-        if min_v is not None and max_v is not None and min_v >= max_v:
-            errors.append(
-                f"component_capabilities.{ckey}: min_version {min_v} must be < {max_v}"
+        if lo is not None and hi is not None and lo >= hi:
+            raise ValueError(f"min_version {lo} must be < max_version_exclusive {hi}")
+        if self.required_driver and self.required_driver.lower() in {
+            d.lower() for d in self.forbidden_drivers
+        }:
+            raise ValueError(f"required_driver {self.required_driver!r} in forbidden_drivers")
+        return self
+
+
+class _Operation(BaseModel):
+    measured_p50_sec: PosInt
+    observed_override_sec: PosInt | None = None
+    jitter_multiplier: PosInt
+    sync_wait_ceiling_sec: PosInt
+    source_url: HttpsUrl | None = None
+    basis: str | None = None
+
+    @model_validator(mode="after")
+    def _check_bounds(self) -> _Operation:
+        if self.jitter_multiplier < 2:
+            raise ValueError("jitter_multiplier >= 2 required")
+        if self.observed_override_sec is not None and not self.source_url:
+            raise ValueError("observed_override_sec requires https:// source_url")
+        bound = (self.observed_override_sec or self.measured_p50_sec) * self.jitter_multiplier
+        if bound > self.sync_wait_ceiling_sec:
+            raise ValueError(
+                f"derived bound {bound}s exceeds ceiling {self.sync_wait_ceiling_sec}s"
             )
-        req_drv = cdata.get("required_driver")
-        forb_drvs = [str(d).lower() for d in (cdata.get("forbidden_drivers") or ())]
-        if req_drv is not None and str(req_drv).lower() in forb_drvs:
-            errors.append(
-                f"component_capabilities.{ckey}: required_driver {req_drv!r} in forbidden_drivers"
-            )
-    return errors
+        return self
 
 
-def _validate_measured_baselines(priors: dict[str, Any], outage_map: dict[str, int]) -> list[str]:
-    errors: list[str] = []
-    mb = priors.get("measured_baselines")
-    if not isinstance(mb, dict):
-        return ["priors.yaml missing 'measured_baselines' mapping"]
+class _GlitchBreaker(BaseModel):
+    single_fault_prob_pct: Annotated[int, Field(strict=True, gt=0, lt=100)]
+    max_false_trip_per_mille: Annotated[int, Field(strict=True, ge=1, le=10)]
+    max_cost_amplification: Annotated[int, Field(strict=True, ge=1, le=5)]
+    basis: NonEmptyStr
 
-    ops = mb.get("operations")
-    if not isinstance(ops, dict):
-        errors.append("measured_baselines missing 'operations' mapping")
-    else:
-        missing_ops = sorted(_REQUIRED_OPERATIONS - set(ops))
-        if missing_ops:
-            errors.append(f"measured_baselines.operations missing required keys: {missing_ops}")
-        for okey, odata in ops.items():
-            if not isinstance(odata, dict):
-                errors.append(f"measured_baselines.operations.{okey} must be a mapping")
-                continue
-            p50 = odata.get("measured_p50_sec")
-            ovr = odata.get("observed_override_sec")
-            mult = odata.get("jitter_multiplier")
-            ceil = odata.get("sync_wait_ceiling_sec")
-            if not _is_pos_int(p50) or not _is_pos_int(mult) or mult < 2 or not _is_pos_int(ceil):
-                errors.append(
-                    f"operation {okey!r}: p50/ceiling must be pos ints and jitter_multiplier >= 2"
-                )
-                continue
-            if ovr is not None and not _is_pos_int(ovr):
-                errors.append(f"operation {okey!r}: observed_override_sec must be null or pos int")
-                continue
-            if ovr is not None and (
-                not isinstance(odata.get("source_url"), str)
-                or not odata["source_url"].startswith("https://")
+    @model_validator(mode="after")
+    def _check_k(self) -> _GlitchBreaker:
+        derive_retry_breaker_k(self.model_dump())
+        return self
+
+
+class _BackupFootprint(BaseModel):
+    estimated_full_dump_gib: PosInt
+    local_staged_copies: PosInt
+    scratch_headroom_gib: PosInt
+    source_url: HttpsUrl
+    basis: NonEmptyStr
+
+
+class _MeasuredBaselines(BaseModel):
+    operations: dict[str, _Operation]
+    statistical_breakers: dict[str, _GlitchBreaker]
+    backup_staging_footprint: _BackupFootprint
+
+    @model_validator(mode="after")
+    def _check_required(self) -> _MeasuredBaselines:
+        missing = sorted(_REQUIRED_OPERATIONS - set(self.operations))
+        if missing:
+            raise ValueError(f"measured_baselines.operations missing required keys: {missing}")
+        if "transient_api_glitch" not in self.statistical_breakers:
+            raise ValueError("statistical_breakers missing 'transient_api_glitch'")
+        return self
+
+
+class _PriorsDoc(BaseModel):
+    schema_version: Annotated[int, Field(strict=True, ge=1, le=1)]
+    sla: _Sla
+    outage_priors: list[_OutagePrior] = Field(min_length=1)
+    rejected_mitigations: list[_RejectedMitigation] = Field(min_length=1)
+    vendor_and_platform_priors: dict[str, dict[str, Any]]
+    replication_topologies: _Topologies
+    component_capabilities: dict[str, _Capability]
+    measured_baselines: _MeasuredBaselines
+
+    @model_validator(mode="after")
+    def _check_cross_refs(self) -> _PriorsDoc:
+        outage_map: dict[str, int] = {}
+        for o in self.outage_priors:
+            if o.id in outage_map:
+                raise ValueError(f"duplicate outage_prior id {o.id!r}")
+            outage_map[o.id] = o.expected_c_hr
+        seen_m: set[str] = set()
+        for m in self.rejected_mitigations:
+            if m.id in seen_m:
+                raise ValueError(f"duplicate rejected_mitigation id {m.id!r}")
+            seen_m.add(m.id)
+            if m.target_prior not in outage_map:
+                raise ValueError(f"rejected_mitigation {m.id!r}: unknown target_prior")
+            if m.saved_c_hr > outage_map[m.target_prior]:
+                raise ValueError(f"rejected_mitigation {m.id!r}: saved_c_hr exceeds target_prior")
+        missing_v = sorted(_KNOWN_VENDOR_KEYS - set(self.vendor_and_platform_priors))
+        if missing_v:
+            raise ValueError(f"vendor_and_platform_priors missing keys: {missing_v}")
+        for vk, vd in self.vendor_and_platform_priors.items():
+            urls: list[Any] = []
+            if "source_url" in vd:
+                urls.append(vd["source_url"])
+            if "sources" in vd:
+                if not isinstance(vd["sources"], list) or not vd["sources"]:
+                    raise ValueError(f"vendor prior {vk!r}: sources must be non-empty list")
+                urls.extend(vd["sources"])
+            if not urls or any(
+                not isinstance(u, str) or not u.startswith("https://") for u in urls
             ):
-                errors.append(
-                    f"operation {okey!r}: observed_override_sec requires https:// source_url"
-                )
-            bound = derived_operation_bound_sec(odata)
-            if bound > ceil:
-                errors.append(
-                    f"operation {okey!r}: derived bound {bound}s exceeds ceiling {ceil}s"
-                )
-            src = odata.get("source_url")
-            if src is not None and (not isinstance(src, str) or not src.startswith("https://")):
-                errors.append(f"operation {okey!r}: source_url must start with https://")
-            if not src and (not isinstance(odata.get("basis"), str) or not odata["basis"].strip()):
-                errors.append(f"operation {okey!r}: must declare source_url or non-empty basis")
-            if okey == "cold_host_rebuild_restore" and "nvme_ssd_failure_restore" in outage_map:
-                cold_hours = bound // 3600
-                if bound % 3600 != 0 or outage_map["nvme_ssd_failure_restore"] != cold_hours:
-                    errors.append(
-                        f"cold_host_rebuild_restore ({bound}s = {bound / 3600:.2f}h) out of sync "
-                        + "with outage_priors.nvme_ssd_failure_restore "
-                        + f"({outage_map['nvme_ssd_failure_restore']} c_hr)"
-                    )
-
-    sb = mb.get("statistical_breakers")
-    glitch = sb.get("transient_api_glitch") if isinstance(sb, dict) else None
-    if not isinstance(glitch, dict):
-        errors.append("measured_baselines.statistical_breakers missing 'transient_api_glitch'")
-    else:
-        p = glitch.get("single_fault_prob_pct")
-        pm = glitch.get("max_false_trip_per_mille")
-        amp = glitch.get("max_cost_amplification")
-        if not (
-            _is_pos_int(p)
-            and p < 100
-            and _is_pos_int(pm)
-            and pm <= 10
-            and _is_pos_int(amp)
-            and amp <= 5
+                raise ValueError(f"vendor prior {vk!r}: citation URL must start with https://")
+            for fk, fv in vd.items():
+                if fk in {"source_url", "sources", "host_measured_usable_ram_gib"}:
+                    continue
+                if isinstance(fv, bool) or not isinstance(fv, int) or fv <= 0:
+                    raise ValueError(f"vendor prior {vk}.{fk} must be a positive integer")
+        pve = self.vendor_and_platform_priors["proxmox_memory_and_lvm_thin"]
+        try:
+            measured = float(str(pve.get("host_measured_usable_ram_gib")))
+        except ValueError as exc:
+            raise ValueError("host_measured_usable_ram_gib must parse as float") from exc
+        base_gb = pve["host_usable_ram_gb_const"]
+        if not (base_gb <= measured <= base_gb + 2.0):
+            raise ValueError(f"measured RAM {measured} GiB outside [{base_gb}, {base_gb + 2.0}]")
+        missing_c = sorted(_REQUIRED_CAPABILITIES - set(self.component_capabilities))
+        if missing_c:
+            raise ValueError(f"component_capabilities missing required keys: {missing_c}")
+        cold_op = self.measured_baselines.operations["cold_host_rebuild_restore"]
+        bound = derived_operation_bound_sec(cold_op.model_dump())
+        if "nvme_ssd_failure_restore" in outage_map and (
+            bound % 3600 != 0 or outage_map["nvme_ssd_failure_restore"] != bound // 3600
         ):
-            errors.append(
-                "transient_api_glitch requires 0<p<100, 1<=per_mille<=10, 1<=max_amp<=5"
+            raise ValueError(
+                f"cold_host_rebuild_restore ({bound}s) out of sync with nvme_ssd_failure_restore"
             )
-        else:
-            try:
-                derive_retry_breaker_k(glitch)
-            except ValueError as exc:
-                errors.append(f"transient_api_glitch: {exc}")
-
-    fp = mb.get("backup_staging_footprint")
-    if not isinstance(fp, dict):
-        errors.append("measured_baselines missing 'backup_staging_footprint' mapping")
-    else:
-        for fkey in ("estimated_full_dump_gib", "local_staged_copies", "scratch_headroom_gib"):
-            if not _is_pos_int(fp.get(fkey)):
-                errors.append(f"backup_staging_footprint.{fkey} must be a positive integer")
-        src = fp.get("source_url")
-        if not isinstance(src, str) or not src.startswith("https://"):
-            errors.append("backup_staging_footprint.source_url must start with https://")
-    return errors
+        return self
 
 
 def validate_priors(priors: dict[str, Any]) -> list[str]:
-    """Validate priors.yaml schema, cross-field SLA math, capabilities, and baselines."""
+    """Validate priors.yaml via Pydantic v2 models and return formatted error strings."""
     errors: list[str] = []
-    if priors.get("schema_version") != 1:
-        errors.append("priors.yaml must declare schema_version: 1")
-
-    sla = priors.get("sla")
-    if not isinstance(sla, dict):
-        errors.append("priors.yaml missing 'sla' mapping")
-    else:
-        sla_ints_ok = all(_is_pos_int(sla.get(k)) for k in _SLA_INT_KEYS)
-        for key in _SLA_INT_KEYS:
-            if not _is_pos_int(sla.get(key)):
-                errors.append(f"priors.sla.{key} must be a positive integer")
-        if sla_ints_ok:
-            annual = sla["annual_hours_c_hr"]
-            avail = sla["target_availability_bp"]
-            budget = sla["annual_downtime_budget_c_hr"]
-            min_saved = sla["mitigation_min_saved_c_hr"]
-            expected_budget = annual * (10000 - avail) // 10000
-            if not (0 < avail < 10000):
-                errors.append("priors.sla.target_availability_bp must be strictly in (0, 10000)")
-            elif budget != expected_budget:
-                errors.append(
-                    f"priors.sla.annual_downtime_budget_c_hr ({budget}) "
-                    + f"!= derived budget ({expected_budget})"
-                )
-            if min_saved < budget // 10 or min_saved > budget:
-                errors.append(
-                    f"priors.sla.mitigation_min_saved_c_hr ({min_saved}) "
-                    + f"must lie in [{budget // 10}, {budget}]"
-                )
-        if not isinstance(sla.get("stationarity_assumption"), str) or not sla[
-            "stationarity_assumption"
-        ].strip():
-            errors.append("priors.sla.stationarity_assumption must be non-empty text")
-
-    outage_map: dict[str, int] = {}
-    outages = priors.get("outage_priors")
-    if not isinstance(outages, list) or not outages:
-        errors.append("priors.yaml missing non-empty 'outage_priors' list")
-    else:
-        for idx, item in enumerate(outages):
-            if not isinstance(item, dict):
-                errors.append(f"priors.outage_priors[{idx}] must be a mapping")
-                continue
-            oid = str(item.get("id", "")).strip()
-            if not oid:
-                errors.append(f"priors.outage_priors[{idx}] missing id")
-            elif oid in outage_map:
-                errors.append(f"duplicate outage_prior id {oid!r}")
-            exp = item.get("expected_c_hr")
-            if not _is_nonneg_int(exp):
-                errors.append(f"outage_prior {oid!r}: expected_c_hr must be non-negative int")
-            elif oid and oid not in outage_map:
-                outage_map[oid] = exp
-            ovr = item.get("observed_override_c_hr")
-            if ovr is not None and not _is_nonneg_int(ovr):
-                errors.append(
-                    f"outage_prior {oid!r}: observed_override_c_hr must be null or non-negative int"
-                )
-            src_url = item.get("source_url")
-            basis = item.get("basis")
-            if src_url is not None and (
-                not isinstance(src_url, str) or not src_url.startswith("https://")
-            ):
-                errors.append(f"outage_prior {oid!r}: source_url must start with https://")
-            if not src_url and (not isinstance(basis, str) or not basis.strip()):
-                errors.append(f"outage_prior {oid!r}: must declare source_url or non-empty basis")
-
-    mitigations = priors.get("rejected_mitigations")
-    if not isinstance(mitigations, list) or not mitigations:
-        errors.append("priors.yaml missing non-empty 'rejected_mitigations' list")
-    else:
-        seen_mits: set[str] = set()
-        for idx, item in enumerate(mitigations):
-            if not isinstance(item, dict):
-                errors.append(f"priors.rejected_mitigations[{idx}] must be a mapping")
-                continue
-            mid = str(item.get("id", "")).strip()
-            if not mid or mid in seen_mits:
-                errors.append(f"invalid or duplicate rejected_mitigation id {mid!r}")
-            seen_mits.add(mid)
-            saved = item.get("saved_c_hr")
-            if not _is_nonneg_int(saved):
-                errors.append(f"rejected_mitigation {mid!r}: saved_c_hr must be non-negative int")
-            if not isinstance(item.get("has_cost_or_maint"), bool):
-                errors.append(f"rejected_mitigation {mid!r}: has_cost_or_maint must be bool")
-            target = str(item.get("target_prior", "")).strip()
-            if target not in outage_map:
-                errors.append(f"rejected_mitigation {mid!r}: unknown target_prior {target!r}")
-            elif _is_nonneg_int(saved) and saved > outage_map[target]:
-                errors.append(
-                    f"rejected_mitigation {mid!r}: saved_c_hr ({saved}) exceeds "
-                    + f"target_prior {target!r} ({outage_map[target]})"
-                )
-
-    vendor = priors.get("vendor_and_platform_priors")
-    if not isinstance(vendor, dict):
-        errors.append("priors.yaml missing 'vendor_and_platform_priors' mapping")
-    else:
-        missing = sorted(_KNOWN_VENDOR_KEYS - set(vendor))
-        if missing:
-            errors.append(f"priors.vendor_and_platform_priors missing keys: {missing}")
-        for vkey, vdata in vendor.items():
-            if not isinstance(vdata, dict):
-                errors.append(f"vendor prior {vkey!r} must be a mapping")
-                continue
-            urls: list[Any] = []
-            if "source_url" in vdata:
-                urls.append(vdata["source_url"])
-            if "sources" in vdata:
-                if not isinstance(vdata["sources"], list) or not vdata["sources"]:
-                    errors.append(f"vendor prior {vkey!r}: sources must be non-empty list")
-                else:
-                    urls.extend(vdata["sources"])
-            if not urls:
-                errors.append(f"vendor prior {vkey!r}: must cite source_url or sources")
-            for u in urls:
-                if not isinstance(u, str) or not u.startswith("https://"):
-                    errors.append(f"vendor prior {vkey!r}: citation URL must start with https://")
-            for field_name, field_val in vdata.items():
-                if field_name in {"source_url", "sources", "host_measured_usable_ram_gib"}:
-                    continue
-                if not _is_pos_int(field_val):
-                    errors.append(
-                        f"vendor prior {vkey}.{field_name} must be a positive integer"
-                    )
-            if vkey == "proxmox_memory_and_lvm_thin":
-                raw_gib = vdata.get("host_measured_usable_ram_gib")
-                base_gb = vdata.get("host_usable_ram_gb_const")
-                try:
-                    measured = float(str(raw_gib))
-                except ValueError:
-                    errors.append(
-                        "vendor prior proxmox_memory_and_lvm_thin."
-                        + "host_measured_usable_ram_gib must parse as float"
-                    )
-                else:
-                    if _is_pos_int(base_gb) and not (base_gb <= measured <= base_gb + 2.0):
-                        errors.append(
-                            f"measured RAM {measured} GiB outside [{base_gb}, {base_gb + 2.0}]"
-                        )
-
-    errors.extend(_validate_topologies(priors))
-    errors.extend(_validate_capabilities(priors))
-    errors.extend(_validate_measured_baselines(priors, outage_map))
+    if isinstance(priors, dict):
+        vendor = priors.get("vendor_and_platform_priors")
+        pve = vendor.get("proxmox_memory_and_lvm_thin") if isinstance(vendor, dict) else None
+        if isinstance(pve, dict) and "host_measured_usable_ram_gib" in pve:
+            try:
+                float(str(pve["host_measured_usable_ram_gib"]))
+            except ValueError:
+                errors.append("host_measured_usable_ram_gib must parse as float")
+    try:
+        _PriorsDoc.model_validate(priors)
+    except ValidationError as exc:
+        for err in exc.errors():
+            msg = f"{'.'.join(str(x) for x in err['loc']) or 'priors'}: {err['msg']}"
+            if msg not in errors:
+                errors.append(msg)
     return errors

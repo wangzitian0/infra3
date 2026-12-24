@@ -9,6 +9,7 @@ from pathlib import Path
 
 import z3
 
+from lib.formal.domains._parsers import iter_shell_commands
 from lib.formal.registry import register_clauses, register_gate_b, register_predicate
 from lib.formal.world import (
     EXPECTED_OWNER_HANDLE,
@@ -191,12 +192,6 @@ def check_r017(ctx: RepoCheckContext) -> list[GateBFinding]:
     return [GateBFinding("PASS" if ok else "FAIL", detail)]
 
 
-def _strip_shell_comments(text: str) -> str:
-    return "\n".join(
-        line for line in text.splitlines() if not line.lstrip().startswith("#")
-    )
-
-
 def _check_ansible_pull_behavior(
     script: Path,
     production_path: Path,
@@ -246,22 +241,30 @@ def check_r018(ctx: RepoCheckContext) -> list[GateBFinding]:
     if must_exist and not script.is_file():
         script_errs.append("missing required scripts/ansible_pull_run.sh")
     elif script.is_file():
-        active = _strip_shell_comments(script.read_text(encoding="utf-8"))
-        if "[0-9a-f]{40}" not in active:
+        cmds = iter_shell_commands(script.read_text(encoding="utf-8"))
+        flat_cmds = [" ".join(argv) for argv in cmds]
+        if not any("[0-9a-f]{40}" in c for c in flat_cmds) and not any(
+            "[0-9a-f]{40}" in ln
+            for ln in script.read_text(encoding="utf-8").splitlines()
+            if not ln.lstrip().startswith("#")
+        ):
             script_errs.append("ansible_pull_run.sh missing active 40-char hex .iac validation")
-        if 'checkout --quiet "$iac_ref" -- facts.yaml lib/__init__.py lib/ssot.py' not in active:
+        if not any(
+            argv[0] == "git" and "checkout" in argv and "facts.yaml" in argv
+            and "lib/__init__.py" in argv and "lib/ssot.py" in argv
+            for argv in cmds
+        ):
             script_errs.append(
                 "ansible_pull_run.sh must check out facts.yaml, lib/__init__.py, "
                 + "and lib/ssot.py from $iac_ref"
             )
-        exec_lines = [ln for ln in active.splitlines() if "exec ansible-pull" in ln]
-        if not exec_lines:
+        pull_cmds = [argv for argv in cmds if argv[0] == "ansible-pull"]
+        if not pull_cmds:
             script_errs.append("ansible_pull_run.sh missing exec ansible-pull invocation")
         else:
-            cmd = exec_lines[-1]
-            if "--full" not in cmd or "--clean" not in cmd:
+            tokens = set(pull_cmds[-1])
+            if "--full" not in tokens or "--clean" not in tokens:
                 script_errs.append("exec ansible-pull must pass --full --clean")
-            tokens = set(cmd.split())
             if "-o" in tokens or "--only-if-changed" in tokens:
                 script_errs.append("exec ansible-pull must not pass -o/--only-if-changed")
             if "--verify-commit" in tokens:

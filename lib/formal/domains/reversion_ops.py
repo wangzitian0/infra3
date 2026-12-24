@@ -9,7 +9,7 @@ import z3
 
 from lib.formal.domains._parsers import (
     extract_code_and_alert_facts,
-    extract_hcl_vm_blocks,
+    extract_hcl_vm_resources,
     extract_rustfs_image_tags,
     shell_installs_tailscale,
     yaml_installs_tailscale,
@@ -251,14 +251,14 @@ def check_r019(ctx: RepoCheckContext) -> list[GateBFinding]:
         bad_onboot: list[str] = []
         found_vm = False
         for tf in tf_files:
-            blocks, dups = extract_hcl_vm_blocks(tf.read_text(encoding="utf-8"))
+            vms, dups, perr = extract_hcl_vm_resources(tf)
+            if perr:
+                bad_onboot.append(f"{tf.name}:{perr}")
             if dups:
                 bad_onboot.append(f"{tf.name}:duplicate_vm_labels:{dups}")
-            for label, body in blocks:
+            for label, body in vms:
                 found_vm = True
-                if not re.search(r"\bon_boot\s*=\s*true\b", body) or re.search(
-                    r"\bon_boot\s*=\s*false\b", body
-                ):
+                if body.get("on_boot") is not True:
                     bad_onboot.append(f"{tf.name}:{label}:invalid_on_boot")
         if not found_vm:
             bad_onboot.append("no proxmox_virtual_environment_vm resource found")
@@ -417,20 +417,20 @@ def check_r021(ctx: RepoCheckContext) -> list[GateBFinding]:
         bad_tf: list[str] = []
         found_persistent = False
         for tf in tf_files:
-            blocks, dups = extract_hcl_vm_blocks(tf.read_text(encoding="utf-8"))
+            vms, dups, perr = extract_hcl_vm_resources(tf)
+            if perr:
+                bad_tf.append(f"{tf.name}:{perr}")
             if dups:
                 bad_tf.append(f"{tf.name}:duplicate_vm_labels:{dups}")
-            for label, body in blocks:
+            for label, body in vms:
                 if label == "disposable":
                     continue
                 found_persistent = True
-                if not re.search(r"\bprotection\s*=\s*true\b", body) or re.search(
-                    r"\bprotection\s*=\s*false\b", body
-                ):
+                if body.get("protection") is not True:
                     bad_tf.append(f"{tf.name}:{label}:invalid_protection")
-                if not re.search(r"\bprevent_destroy\s*=\s*true\b", body) or re.search(
-                    r"\bprevent_destroy\s*=\s*false\b", body
-                ):
+                lc = body.get("lifecycle") or ()
+                pd_vals = [b.get("prevent_destroy") for b in lc if isinstance(b, dict)]
+                if not pd_vals or any(v is not True for v in pd_vals):
                     bad_tf.append(f"{tf.name}:{label}:invalid_prevent_destroy")
         if not found_persistent:
             bad_tf.append("missing persistent proxmox_virtual_environment_vm resource")

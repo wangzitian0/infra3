@@ -293,10 +293,11 @@ def test_workflows_reject_unpinned_actions(tmp_path: Path) -> None:
     wf = tmp_path / ".github" / "workflows" / "test.yml"
     wf.parent.mkdir(parents=True)
     wf.write_text(
-        "jobs:\n  build:\n    steps:\n      - { uses: actions/checkout@v4 }\n",
+        "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n"
+        + "    steps:\n      - uses: actions/checkout@v4\n",
         encoding="utf-8",
     )
-    assert any("unpinned workflow action" in e for e in validate_workflows(tmp_path))
+    assert any("unpinned-uses" in e for e in validate_workflows(tmp_path))
 
 
 def test_skill_mirror_catches_drift(tmp_path: Path) -> None:
