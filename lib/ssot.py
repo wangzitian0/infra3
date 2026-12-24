@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,8 @@ PRODUCTION_PINNED_TIERS = frozenset(
     {"net_gateway", "deploy_ctrl", "shared_data", "prod_app", "external_vps"}
 )
 THIN_POOL_DEFAULT_MAX_RATIO = 0.85
+OUT_OF_POOL_HOSTS = frozenset({"ops00", "pve_host", "pve", "router", "ont"})
+RETIRED_RUNNER_RE = re.compile(r"^(?:runner|ci[-_]?runner)\d*\Z", re.IGNORECASE)
 
 
 def get_internal_domain(facts: dict[str, Any]) -> str:
@@ -83,13 +86,16 @@ def prod_s3_endpoint(facts: dict[str, Any]) -> tuple[str, int]:
     return str(rustfs["at"]["production"]), int(rustfs.get("port", 9000))
 
 
-def deploy_ctrl_endpoint(facts: dict[str, Any]) -> tuple[str, int]:
-    ctrls = machines_by_tier(facts, "deploy_ctrl")
+def all_deploy_ctrl_endpoints(facts: dict[str, Any]) -> list[tuple[str, int]]:
+    """Return (host, control_port) for every declared deploy_ctrl machine."""
+    ctrls = sorted(machines_by_tier(facts, "deploy_ctrl"))
     if not ctrls:
         raise KeyError("facts.yaml defines no machine with tier 'deploy_ctrl'")
-    ctrl = ctrls[0]
-    port = int(facts["machines"][ctrl].get("control_port", 3000))
-    return ctrl, port
+    return [(ctrl, int(facts["machines"][ctrl].get("control_port", 3000))) for ctrl in ctrls]
+
+
+def deploy_ctrl_endpoint(facts: dict[str, Any]) -> tuple[str, int]:
+    return all_deploy_ctrl_endpoints(facts)[0]
 
 
 def dns_port(facts: dict[str, Any]) -> int:

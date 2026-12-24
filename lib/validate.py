@@ -1,4 +1,4 @@
-"""Fail-closed validation for capacity, isolation, public-repo hygiene, and skill parity."""
+"""Fail-closed validation for capacity, flows, production pins, workflows, and parity."""
 
 from __future__ import annotations
 
@@ -13,15 +13,23 @@ from typing import Any
 
 import yaml
 
+from lib.hygiene import (
+    TAILSCALE_CGNAT_NET,
+    _iter_repo_files,
+    cjk_file_stats,
+    validate_public_hygiene,
+)
 from lib.names import build_names_table
 from lib.ssot import (
     FACTS_PATH,
     FOLLOW_MAIN_TIERS,
     NAMES_PATH,
+    OUT_OF_POOL_HOSTS,
     PRODUCTION_PATH,
     PRODUCTION_PINNED_TIERS,
     REPO_ROOT,
     REQUIRED_KEEP_TIERS,
+    RETIRED_RUNNER_RE,
     VALID_TIERS,
     compute_disk_summary,
     compute_ram_summary,
@@ -32,37 +40,19 @@ from lib.ssot import (
     vps_canary_allowlist,
 )
 
-# RFC 6598 CGNAT range used by Tailscale (hex avoids triggering the public-hygiene IPv4 scanner).
-TAILSCALE_CGNAT_NET = ipaddress.IPv4Network((0x64400000, 10))
-
-
-def _build_secret_patterns(facts: dict[str, Any]) -> tuple[tuple[str, re.Pattern[str]], ...]:
-    domain_label = re.escape(str(facts["domain"]).split(".", 1)[0])
-    return (
-        ("private_key", re.compile(r"BEGIN [A-Z0-9 ]*PRIVATE KEY")),
-        ("op_service_token", re.compile(r"\bops_[A-Za-z0-9_-]{20,}")),
-        ("github_token", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")),
-        ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-        ("local_home_path", re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+/")),
-        (
-            "rescue_host",
-            re.compile(
-                rf"\b(?:pve|router|ont|ops\d*|xiaozai\d*|ap\d*|cat\d+|rescue)\.(?:in\.)?{domain_label}\."
-            ),
-        ),
-        ("op_reference", re.compile(r"(?:op://|[?&][avi]=)[a-z0-9]{26}\b")),
-        (
-            "op_uuid",
-            re.compile(r"\b(?=[a-z0-9]{26}\b)(?=[a-z0-9]*[0-9])(?=[a-z0-9]*[g-z])[a-z0-9]{26}\b"),
-        ),
-        (
-            "email_address",
-            re.compile(
-                r"\b[A-Za-z0-9._%+-]+@(?!users\.noreply\.github\.com\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
-            ),
-        ),
-    )
-
+__all__ = [
+    "TAILSCALE_CGNAT_NET",
+    "cjk_file_stats",
+    "validate_all",
+    "validate_capacity",
+    "validate_flows",
+    "validate_names_parity",
+    "validate_production_json",
+    "validate_public_hygiene",
+    "validate_skill_mirrors",
+    "validate_source_line_limits",
+    "validate_workflows",
+]
 
 _PINNED_USES_PATTERN = re.compile(r"^[^@\s]+@[0-9a-f]{40}\Z")
 _COMMIT_SHA40_PATTERN = re.compile(r"^[0-9a-f]{40}\Z")
@@ -70,23 +60,35 @@ _TRAIN_TAG_PATTERN = re.compile(r"^train-\d+\.\d+\.\d+\Z")
 _APP_VERSION_PATTERN = re.compile(r"^v\d+\.\d+\.\d+\Z")
 _DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 _PRODUCTION_KEYS = frozenset({"train", "iac", "apps"})
+_REQUIRED_POS_CAP_KEYS = (
+    "host_ram_gb",
+    "ops00_ram_gb",
+    "ops00_disk_gib",
+    "total_ram_gb",
+    "cluster_vcpu_limit",
+    "thin_pool_gib",
+    "host_backup_disk_gib",
+)
 MAX_SOURCE_FILE_LINES = 600
 _SOURCE_LINE_CHECK_PREFIXES = ("lib/", "scripts/", "tests/")
 _SOURCE_LINE_CHECK_SUFFIXES = (".py", ".sh")
-_MAX_CJK_RATIO_PCT = 5
-_CJK_PATTERN = re.compile(
-    r"[\u2e80-\u2eff\u3000-\u303f\u3400-\u4dbf"
-    + r"\u4e00-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef"
-    + r"\U00020000-\U0002ceaf\U0002ceb0-\U000323af]"
-)
-_IP_ALLOW_FILES = frozenset({"facts.yaml", "names.json", "RUNBOOK.md"})
-_IP_ALLOW_PREFIXES = ("hosts/", "tests/")
-_FORBIDDEN_SUFFIXES = (".tfstate", ".tfstate.backup", ".tfvars", ".tfvars.json", ".pem", ".key")
-_FORBIDDEN_BASENAMES = frozenset({".env"})
 
 
 def validate_capacity(facts: dict[str, Any]) -> list[str]:
     errors: list[str] = []
+    cap = facts.get("capacity") or {}
+    for key in _REQUIRED_POS_CAP_KEYS:
+        val = cap.get(key)
+        if not isinstance(val, int) or isinstance(val, bool) or val <= 0:
+            errors.append(f"capacity.{key} must be an explicit positive integer (got {val!r})")
+    ops_min = cap.get("ops00_min_ram_gb")
+    if ops_min is not None and (
+        not isinstance(ops_min, int) or isinstance(ops_min, bool) or ops_min < 0
+    ):
+        errors.append(f"capacity.ops00_min_ram_gb must be a non-negative integer (got {ops_min!r})")
+    if errors:
+        return errors
+
     machines = facts["machines"]
     ram = compute_ram_summary(facts)
     if ram["total_min_ram_gb"] * 3 > ram["usable_ram_gb"] * 2:
@@ -111,7 +113,7 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
     if disk["total_disk_gib"] > disk["max_disk_gib"]:
         errors.append(
             f"Disk allocation {disk['total_disk_gib']} GiB exceeds "
-            f"{disk['thin_pool_max_pct']}% thin-pool limit ({disk['max_disk_gib']:.2f} GiB)"
+            + f"{disk['thin_pool_max_pct']}% thin-pool limit ({disk['max_disk_gib']:.2f} GiB)"
         )
 
     for req_tier in sorted(REQUIRED_KEEP_TIERS):
@@ -127,8 +129,13 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
         if machines[name].get("keep") is not False:
             errors.append(f"machine {name!r} must set keep: false (v2.1 disposable bot_os)")
 
-    if "runner00" in machines:
-        errors.append("machine 'runner00' is retired (R-007)")
+    for name in sorted(machines):
+        if name in OUT_OF_POOL_HOSTS:
+            errors.append(
+                f"out-of-pool rescue/operator host {name!r} must not be in managed machines (R-005)"
+            )
+        if RETIRED_RUNNER_RE.match(name):
+            errors.append(f"machine {name!r} matches retired CI runner pattern (R-007)")
 
     allowed_follow = set(machines_by_tier(facts, FOLLOW_MAIN_TIERS))
     prod_pinned = set(machines_by_tier(facts, PRODUCTION_PINNED_TIERS))
@@ -158,6 +165,10 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
             errors.append(
                 f"production machine {name!r} must not set 'follow' (pinned by production.json)"
             )
+        if m.get("lan_ip") is not None and name not in net_gateways:
+            errors.append(
+                f"non-gateway machine {name!r} must not claim a home LAN address (R-005/R-011)"
+            )
         if "wg_ip" in m:
             wg_ip = ipaddress.ip_address(str(m["wg_ip"]))
             if wg_ip not in wg_net:
@@ -170,12 +181,12 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
         if m.get("external"):
             continue
         vm_ip = ipaddress.ip_address(str(m["ip"]))
+        if vm_ip in seen_vm_ips:
+            errors.append(f"duplicate ip {vm_ip}: {seen_vm_ips[vm_ip]} and {name}")
         if vm_ip not in vm_net:
             errors.append(f"machine {name!r} ip {vm_ip} outside {vm_net}")
         if reserved_egress_ip and vm_ip == reserved_egress_ip:
             errors.append(f"machine {name!r} ip {vm_ip} collides with reserved_egress_vm")
-        if vm_ip in seen_vm_ips:
-            errors.append(f"duplicate ip {vm_ip}: {seen_vm_ips[vm_ip]} and {name}")
         seen_vm_ips[vm_ip] = name
         expected_ipfilter = name not in net_gateways
         if m.get("ipfilter") is not expected_ipfilter:
@@ -194,9 +205,11 @@ def validate_flows(facts: dict[str, Any]) -> list[str]:
     canary_allowlist = vps_canary_allowlist(facts)
     bao_host, bao_port = shared_endpoint(facts, "bao")
     s3_host, s3_port = prod_s3_endpoint(facts)
+    net_gws = set(machines_by_tier(facts, "net_gateway"))
     bot_hosts = set(machines_by_tier(facts, "bot_sandbox"))
     nonprod_and_bot = set(machines_by_tier(facts, FOLLOW_MAIN_TIERS))
     prod_hosts = set(machines_by_tier(facts, "prod_app"))
+    data_hosts = set(machines_by_tier(facts, "shared_data"))
     vps_hosts = set(machines_by_tier(facts, "external_vps"))
 
     for idx, flow in enumerate(facts.get("flows", ())):
@@ -218,12 +231,36 @@ def validate_flows(facts: dict[str, Any]) -> list[str]:
         if dst not in machines and dst != "internet":
             errors.append(f"flow[{idx}]: unknown destination {dst!r}")
 
-        if dst in reserved_lan or dst == str(lan_net):
+        if enabled and dst in reserved_lan:
             errors.append(f"flow[{idx}]: forbidden flow targeting LAN/management {dst!r}")
+        elif enabled and isinstance(dst, str) and dst not in machines and dst != "internet":
+            try:
+                if ipaddress.ip_network(dst, strict=False).overlaps(lan_net):
+                    errors.append(f"flow[{idx}]: forbidden flow overlapping LAN {dst!r}")
+            except ValueError:
+                pass
+
+        if enabled and 25 in ports:
+            errors.append(f"flow[{idx}]: SMTP TCP 25 is forbidden on enabled flows (R-010)")
+
+        if enabled and dst in net_gws and 22 in ports:
+            errors.append(
+                f"flow[{idx}]: SSH to gateway {dst!r}:22 exposes $HOME_LAN_CIDR (R-011)"
+            )
 
         if src in bot_hosts and enabled and dst == bao_host and bao_port in ports:
             errors.append(
                 f"flow[{idx}]: {src} must not reach {bao_host}:{bao_port} OpenBao (R-011 isolation)"
+            )
+
+        if enabled and src in (prod_hosts | data_hosts) and dst in nonprod_and_bot:
+            errors.append(
+                f"flow[{idx}]: reverse flow {src}->{dst} violates one-way egress (R-011)"
+            )
+
+        if enabled and dst in bot_hosts and src != dst:
+            errors.append(
+                f"flow[{idx}]: inbound flow {src}->{dst} into bot_sandbox is forbidden (R-011)"
             )
 
         if src in vps_hosts and enabled:
@@ -248,6 +285,18 @@ def validate_flows(facts: dict[str, Any]) -> list[str]:
                 errors.append(f"flow[{idx}]: outbound internet flow must deny port 25")
 
     return errors
+
+
+def _ancestry_target_ref(git_root: Path) -> str:
+    for ref in ("refs/remotes/origin/main", "refs/heads/main", "HEAD"):
+        chk = subprocess.run(
+            ["git", "-C", str(git_root), "rev-parse", "--verify", "--quiet", ref],
+            capture_output=True,
+            text=True,
+        )
+        if chk.returncode == 0:
+            return ref
+    return "HEAD"
 
 
 def validate_production_json(
@@ -298,14 +347,23 @@ def validate_production_json(
                 if proc.returncode != 0 or proc.stdout.strip() != "commit":
                     errors.append(f"production.json 'iac' commit {val} not found in git history")
                 else:
+                    target_ref = _ancestry_target_ref(git_root)
                     anc = subprocess.run(
-                        ["git", "-C", str(git_root), "merge-base", "--is-ancestor", val, "HEAD"],
+                        [
+                            "git",
+                            "-C",
+                            str(git_root),
+                            "merge-base",
+                            "--is-ancestor",
+                            val,
+                            target_ref,
+                        ],
                         capture_output=True,
                         text=True,
                     )
                     if anc.returncode != 0:
                         errors.append(
-                            f"production.json 'iac' commit {val} is not an ancestor of HEAD"
+                            f"production.json 'iac' commit {val} is not an ancestor of {target_ref}"
                         )
     apps = data.get("apps")
     if "apps" in data:
@@ -375,144 +433,92 @@ def validate_skill_mirrors(root: Path = REPO_ROOT) -> list[str]:
     return errors
 
 
-def _iter_repo_files(root: Path) -> list[Path]:
-    try:
-        proc = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return [root / line for line in proc.stdout.splitlines() if (root / line).is_file()]
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return [
-            p
-            for p in root.rglob("*")
-            if p.is_file() and ".git" not in p.parts and ".venv" not in p.parts
-        ]
-
-
-def _cjk_text_stats(text: str) -> tuple[int, int]:
-    if not text or "\x00" in text:
-        return (0, 0)
-    return (len(_CJK_PATTERN.findall(text)), len(text))
-
-
-def cjk_file_stats(path: Path) -> tuple[int, int]:
-    """Return (cjk_chars, total_chars) for an editable UTF-8 text file, else (0, 0)."""
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return (0, 0)
-    return _cjk_text_stats(text)
-
-
-def validate_public_hygiene(
-    root: Path = REPO_ROOT,
-    *,
-    facts: dict[str, Any] | None = None,
-) -> list[str]:
-    ref_facts = facts if facts is not None else load_facts(FACTS_PATH)
-    secret_patterns = _build_secret_patterns(ref_facts)
-    vm_net = ipaddress.ip_network(ref_facts["networks"]["vm_internal"]["cidr"])
-    private_nets = [
-        ipaddress.ip_network(ref_facts["networks"]["lan"]["cidr"]),
-        vm_net,
-        vm_net.supernet(new_prefix=16),
-        ipaddress.ip_network(ref_facts["networks"]["wireguard"]["cidr"]),
-    ]
-    if ref_facts["networks"].get("reserved_node2"):
-        private_nets.append(ipaddress.ip_network(ref_facts["networks"]["reserved_node2"]))
-    ipv4_any = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+def _validate_local_action(root: Path, ref: str, owner_label: str, seen: set[Path]) -> list[str]:
     errors: list[str] = []
-    for path in _iter_repo_files(root):
-        rel = path.relative_to(root).as_posix()
-        name = path.name
-        if (
-            rel.endswith(_FORBIDDEN_SUFFIXES)
-            or name in _FORBIDDEN_BASENAMES
-            or (name.startswith(".env.") and name != ".env.example")
-        ):
-            errors.append(f"forbidden file extension in public repo: {rel}")
+    target_dir = (root / ref).resolve()
+    try:
+        target_dir.relative_to(root.resolve())
+    except ValueError:
+        return [f"local action escapes repository root: {ref!r} at {owner_label}"]
+    action_file = next(
+        (
+            target_dir / name
+            for name in ("action.yml", "action.yaml")
+            if (target_dir / name).is_file()
+        ),
+        None,
+    )
+    if action_file is None:
+        return [f"missing local action manifest for {ref!r} at {owner_label}"]
+    if action_file in seen:
+        return []
+    seen.add(action_file)
+    data = yaml.safe_load(action_file.read_text(encoding="utf-8"))
+    runs = data.get("runs") if isinstance(data, dict) else None
+    steps = runs.get("steps") if isinstance(runs, dict) else None
+    rel = action_file.relative_to(root).as_posix()
+    for step in steps or ():
+        if not isinstance(step, dict):
             continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
+        sref = step.get("uses")
+        if not isinstance(sref, str):
             continue
-
-        for label, pat in secret_patterns:
-            if pat.search(text):
-                errors.append(f"public-repo hygiene violation ({label}): {rel}")
-
-        cjk_count, total_chars = _cjk_text_stats(text)
-        if total_chars > 0 and cjk_count * 100 > total_chars * _MAX_CJK_RATIO_PCT:
-            pct = (cjk_count * 100.0) / total_chars
-            errors.append(
-                f"single-file CJK character ratio {cjk_count}/{total_chars} "
-                + f"({pct:.1f}%) must not exceed {_MAX_CJK_RATIO_PCT}%: {rel}"
-            )
-
-        if rel not in _IP_ALLOW_FILES and not rel.startswith(_IP_ALLOW_PREFIXES):
-            for candidate in ipv4_any.findall(text):
-                try:
-                    addr = ipaddress.IPv4Address(candidate)
-                except ValueError:
-                    continue
-                if any(addr in net for net in private_nets):
-                    errors.append(
-                        f"hardcoded internal/LAN IP {candidate} outside SSOT: {rel}"
-                    )
-                    break
-
-        if not rel.startswith("tests/"):
-            for candidate in ipv4_any.findall(text):
-                try:
-                    addr = ipaddress.IPv4Address(candidate)
-                except ValueError:
-                    continue
-                if addr in TAILSCALE_CGNAT_NET:
-                    errors.append(
-                        f"Tailscale IPv4 address {candidate} "
-                        f"not allowed in public repo (Q39): {rel}"
-                    )
-                    break
-                if addr.is_global:
-                    errors.append(
-                        f"public IPv4 address {candidate} not allowed in public repo (Q39): {rel}"
-                    )
-                    break
-
+        if sref.startswith("./"):
+            errors.extend(_validate_local_action(root, sref, rel, seen))
+        elif not _PINNED_USES_PATTERN.match(sref):
+            errors.append(f"unpinned composite action step {sref!r} at {rel}")
     return errors
 
 
 def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
     errors: list[str] = []
+    seen_actions: set[Path] = set()
     wf_dir = root / ".github" / "workflows"
-    if not wf_dir.is_dir():
-        return errors
-    for wf in sorted(p for p in wf_dir.iterdir() if p.suffix in {".yml", ".yaml"} and p.is_file()):
-        rel = wf.relative_to(root).as_posix()
-        data = yaml.safe_load(wf.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            continue
-        jobs = data.get("jobs")
-        if not isinstance(jobs, dict):
-            continue
-        for job_id, job in jobs.items():
-            if not isinstance(job, dict):
+    if wf_dir.is_dir():
+        for wf in sorted(
+            p for p in wf_dir.iterdir() if p.suffix in {".yml", ".yaml"} and p.is_file()
+        ):
+            rel = wf.relative_to(root).as_posix()
+            data = yaml.safe_load(wf.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
                 continue
-            job_uses = job.get("uses")
-            if isinstance(job_uses, str) and not job_uses.startswith("./"):
-                if not _PINNED_USES_PATTERN.match(job_uses):
-                    errors.append(f"unpinned workflow action {job_uses!r} at {rel} job {job_id}")
-            for step in job.get("steps") or ():
-                if not isinstance(step, dict):
+            jobs = data.get("jobs")
+            if not isinstance(jobs, dict):
+                continue
+            for job_id, job in jobs.items():
+                if not isinstance(job, dict):
                     continue
-                ref = step.get("uses")
-                if not isinstance(ref, str) or ref.startswith("./"):
-                    continue
-                if not _PINNED_USES_PATTERN.match(ref):
-                    errors.append(f"unpinned workflow action {ref!r} at {rel} job {job_id}")
+                job_uses = job.get("uses")
+                if isinstance(job_uses, str):
+                    if job_uses.startswith("./"):
+                        errors.extend(
+                            _validate_local_action(root, job_uses, f"{rel}:{job_id}", seen_actions)
+                        )
+                    elif not _PINNED_USES_PATTERN.match(job_uses):
+                        errors.append(
+                            f"unpinned workflow action {job_uses!r} at {rel} job {job_id}"
+                        )
+                for step in job.get("steps") or ():
+                    if not isinstance(step, dict):
+                        continue
+                    ref = step.get("uses")
+                    if not isinstance(ref, str):
+                        continue
+                    if ref.startswith("./"):
+                        errors.extend(
+                            _validate_local_action(root, ref, f"{rel}:{job_id}", seen_actions)
+                        )
+                    elif not _PINNED_USES_PATTERN.match(ref):
+                        errors.append(f"unpinned workflow action {ref!r} at {rel} job {job_id}")
+    actions_dir = root / ".github" / "actions"
+    if actions_dir.is_dir():
+        for af in sorted(actions_dir.rglob("*")):
+            if not af.is_file() or af.name not in {"action.yml", "action.yaml"}:
+                continue
+            if af in seen_actions:
+                continue
+            rel_dir = "./" + af.parent.relative_to(root).as_posix()
+            errors.extend(_validate_local_action(root, rel_dir, rel_dir, seen_actions))
     return errors
 
 
@@ -527,6 +533,8 @@ def validate_source_line_limits(
         if not rel.startswith(_SOURCE_LINE_CHECK_PREFIXES):
             continue
         if not rel.endswith(_SOURCE_LINE_CHECK_SUFFIXES):
+            continue
+        if not path.is_file():
             continue
         try:
             line_count = len(path.read_text(encoding="utf-8").splitlines())

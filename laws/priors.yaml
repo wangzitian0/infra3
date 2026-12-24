@@ -87,7 +87,7 @@ vendor_and_platform_priors:
     source_url: "https://tailscale.com/pricing"
   github_public_repo_governance:
     interaction_limit_max_renewal_months: 6
-    required_trust_root_codeowners_count: 10
+    required_trust_root_codeowners_count: 11
     sources:
       - "https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment"
       - "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners"

@@ -1,4 +1,4 @@
-"""Universal non-vacuous fault-survival Z3 theorem suite (Premise SAT & Premise&~Survival UNSAT)."""
+"""Universal non-vacuous, law-necessary fault-survival Z3 theorem suite."""
 
 from __future__ import annotations
 
@@ -16,9 +16,10 @@ def _prove_non_vacuous(
     premise: list[tuple[str, z3.BoolRef]],
     neg_survival: tuple[str, z3.BoolRef],
     *,
+    required_laws: set[str] | None = None,
     advisory: bool = False,
 ) -> dict[str, Any]:
-    """Prove both Premise is SAT (non-vacuous) and Premise & neg_survival is UNSAT."""
+    """Prove Premise SAT, Premise & ~Survival UNSAT, and every required law is necessary."""
     sp = z3.Solver()
     for label, expr in premise:
         sp.assert_and_track(expr, label)
@@ -26,6 +27,7 @@ def _prove_non_vacuous(
         return {
             "proven": False,
             "vacuous": True,
+            "dead_weight_laws": [],
             "advisory": advisory,
             "solver_result": "vacuous_premise_unsat",
             "unsat_core": sorted(str(c) for c in sp.unsat_core()),
@@ -37,14 +39,37 @@ def _prove_non_vacuous(
         s.assert_and_track(expr, label)
     s.assert_and_track(neg_survival[1], neg_survival[0])
     chk = s.check()
-    proven = chk == z3.unsat
+    if chk != z3.unsat:
+        return {
+            "proven": False,
+            "vacuous": False,
+            "dead_weight_laws": [],
+            "advisory": advisory,
+            "solver_result": str(chk),
+            "unsat_core": [],
+            "counterexample": {str(d): str(s.model()[d]) for d in s.model().decls()},
+        }
+
+    core = sorted(str(c) for c in s.unsat_core())
+    dead_weight: list[str] = []
+    for lid in sorted(required_laws or ()):
+        s_drop = z3.Solver()
+        for label, expr in premise:
+            if label == lid:
+                continue
+            s_drop.add(expr)
+        s_drop.add(neg_survival[1])
+        if s_drop.check() != z3.sat:
+            dead_weight.append(lid)
+
     return {
-        "proven": proven,
+        "proven": not dead_weight,
         "vacuous": False,
+        "dead_weight_laws": dead_weight,
         "advisory": advisory,
-        "solver_result": str(chk),
-        "unsat_core": sorted(str(c) for c in s.unsat_core()) if proven else [],
-        "counterexample": {} if proven else {str(d): str(s.model()[d]) for d in s.model().decls()},
+        "solver_result": "dead_weight_law" if dead_weight else "unsat",
+        "unsat_core": core,
+        "counterexample": {},
     }
 
 
@@ -65,7 +90,7 @@ def prove_fault_survival(
     facts: dict[str, Any] | None = None,
     priors: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Prove 10 universal fault-survival theorems non-vacuously via Z3."""
+    """Prove 10 universal fault-survival theorems with non-vacuity and law necessity."""
     ref_facts = facts if facts is not None else load_facts()
     ref_priors = priors if priors is not None else load_priors()
     confirmed = [law for law in laws if law.get("status") == "Confirmed"]
@@ -78,11 +103,12 @@ def prove_fault_survival(
     out["F-R004-SINGLE-DOOR-AND-GW-DOWN"] = _prove_non_vacuous(
         [
             *ax1,
-            *_law_assertions(w1, confirmed, {"R-004", "R-010"}),
+            *_law_assertions(w1, confirmed, {"R-004"}),
             ("fault_gw_down", z3.Not(w1.gw_up)),
             ("fault_single_or_both_up", z3.Or(w1.cf_up, w1.ts_up)),
         ],
         ("neg_survival", z3.Not(w1.rescue_survives)),
+        required_laws={"R-004"},
     )
 
     # 2. Edge Cloudflare Access policy deletion fails closed via local audTag enforcement.
@@ -95,6 +121,7 @@ def prove_fault_survival(
             ("fault_edge_access_deleted", z3.Not(w2.cf_edge_policy_present)),
         ],
         ("neg_fail_closed", w2.cf_rescue_unauthed_exposed),
+        required_laws={"R-004"},
     )
 
     # 3. Bad IaC apply or manual host fw edit leaves rescue base intact with <=10m lockout.
@@ -107,10 +134,8 @@ def prove_fault_survival(
             ("fault_bad_iac_apply", w3.fault_bad_iac_apply),
             ("fault_bad_host_fw_edit", w3.fault_bad_host_fw_edit),
         ],
-        (
-            "neg_survival",
-            z3.Or(w3.rescue_destroyed_by_iac, w3.host_lockout_duration_min > 10),
-        ),
+        ("neg_survival", z3.Or(w3.rescue_destroyed_by_iac, w3.host_lockout_duration_min > 10)),
+        required_laws={"R-005"},
     )
 
     # 4. Compromised ubuntu102 / ubuntu100 lateral pivot cannot reach protected planes or vaults.
@@ -133,22 +158,17 @@ def prove_fault_survival(
                 w4.pool_to_home_lan,
             ),
         ),
+        required_laws={"R-001", "R-011"},
     )
 
-    # 5. Prolonged cold-boot WAN outage obeys 1Password hourly & daily HTTP limits (non-vacuous).
+    # 5. Prolonged cold-boot WAN outage: R-013 universally guarantees hourly & daily HTTP caps.
     op_q = ref_priors["vendor_and_platform_priors"]["onepassword_individual_quota"]
     w5 = build_world("f5_")
     ax5 = [(f"ax_{i}", a) for i, a in enumerate(domain_axioms(w5, ref_facts, ref_priors))]
     out["F-R013-COLD-BOOT-OUTAGE-QUOTA"] = _prove_non_vacuous(
         [
             *ax5,
-            ("cfg_initial", w5.unseal_backoff_initial_sec == op_q["unseal_backoff_initial_sec"]),
-            ("cfg_mult", w5.unseal_backoff_multiplier == op_q["unseal_backoff_multiplier"]),
-            ("cfg_cap", w5.unseal_backoff_cap_sec == op_q["unseal_backoff_cap_sec"]),
-            (
-                "cfg_daily_cli_cap",
-                w5.daily_op_cli_calls <= op_q["system_max_cli_calls_per_day"],
-            ),
+            *_law_assertions(w5, confirmed, {"R-013"}),
         ],
         (
             "neg_quota",
@@ -158,6 +178,7 @@ def prove_fault_survival(
                 w5.daily_op_cli_calls * w5.op_cli_http_fanout > w5.op_account_daily_http_limit,
             ),
         ),
+        required_laws={"R-013"},
     )
 
     # 6. Empirical outage priors survive 2x drift and 20h black-swan; rejected items fail floor.
@@ -181,9 +202,10 @@ def prove_fault_survival(
             ("prior_baseline", w6.baseline_expected_downtime_c_hr == baseline_sum),
         ],
         ("try_admit_rejected", z3.Or(*rej_clauses)),
+        required_laws={"R-003"},
     )
 
-    # 7. Compromised collaborator merging to main cannot mutate prod or weaken 10-path trust root.
+    # 7. Compromised collaborator merging to main cannot mutate prod or weaken 11-path trust root.
     w7 = build_world("f7_")
     ax7 = [(f"ax_{i}", a) for i, a in enumerate(domain_axioms(w7, ref_facts, ref_priors))]
     out["F-R017-R018-COMPROMISED-COLLABORATOR-MAIN-MERGE"] = _prove_non_vacuous(
@@ -196,6 +218,7 @@ def prove_fault_survival(
             "neg_isolation",
             z3.Or(w7.prod_mutated_without_owner, z3.Not(w7.codeowners_locks_10_trust_root)),
         ),
+        required_laws={"R-017", "R-018"},
     )
 
     # 8. Extreme host / .ai compromise still preserves off-host L0 owner sovereignty & prod lock.
@@ -211,6 +234,7 @@ def prove_fault_survival(
             "neg_l0_survival",
             z3.Or(w8.attacker_gains_owner_sovereignty, w8.attacker_hijacks_gh_prod_deploy),
         ),
+        required_laws={"R-001", "R-017"},
     )
 
     # 9. Concurrent burst under R-026 cannot double-page and keeps >200 GiB snapshot headroom.
@@ -222,7 +246,6 @@ def prove_fault_survival(
         [
             *ax9,
             *_law_assertions(w9, confirmed, {"R-026"}),
-            ("fact_disk", w9.total_disk_gib == disk["total_disk_gib"]),
             ("fact_pool", w9.thin_pool_gib == disk["thin_pool_gib"]),
             ("fact_min", w9.total_min_ram_gb == ram["ops00_min_ram_gb"] + ram["pool_min_ram_gb"]),
             ("fact_max", w9.total_max_ram_gb == ram["ops00_max_ram_gb"] + ram["pool_max_ram_gb"]),
@@ -234,6 +257,7 @@ def prove_fault_survival(
             "neg_safety",
             z3.Or(w9.double_paging_oom_risk, w9.thin_pool_snapshot_headroom_gib <= 200),
         ),
+        required_laws={"R-026"},
     )
 
     # 10. Advisory theorem for Proposal R-028: compromised external VPS cannot initiate inbound.
@@ -244,11 +268,12 @@ def prove_fault_survival(
         out["F-R028-COMPROMISED-EXTERNAL-VPS"] = _prove_non_vacuous(
             [
                 *ax10,
-                *_law_assertions(w10, confirmed, {"R-010", "R-011"}),
+                *_law_assertions(w10, confirmed, {"R-010"}),
                 ("R-028", PREDICATES[r028["predicate"]](w10)),
                 ("fault_vps_compromised", w10.fault_vps_compromised),
             ],
             ("neg_vps_isolation", w10.home_compromised_from_vps),
+            required_laws={"R-010", "R-028"},
             advisory=True,
         )
 

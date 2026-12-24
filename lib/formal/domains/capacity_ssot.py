@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 import yaml
 import z3
@@ -26,26 +27,120 @@ from lib.ssot import (
     get_internal_domain,
     machines_by_tier,
 )
-from lib.validate import validate_names_parity
+from lib.validate import validate_capacity, validate_names_parity
 
 _DISCARD_ON_RE = re.compile(r'discard\s*=\s*"?(?:on|true)"?')
 _DISCARD_OFF_RE = re.compile(r'discard\s*=\s*"?(?:ignore|off|false)"?')
 _DISK_START_RE = re.compile(r"\bdisk\s*\{")
+_DB_IMAGE_TOKENS = (
+    "postgres",
+    "pgvector",
+    "timescale",
+    "clickhouse",
+    "redis",
+    "valkey",
+    "mysql",
+    "mariadb",
+)
+_MEM_UNIT_MULT = {
+    "": 1,
+    "b": 1,
+    "k": 1024,
+    "kb": 1024,
+    "kib": 1024,
+    "m": 1024**2,
+    "mb": 1024**2,
+    "mib": 1024**2,
+    "g": 1024**3,
+    "gb": 1024**3,
+    "gib": 1024**3,
+}
+_MEM_SIZE_RE = re.compile(r"^\s*(\d+)\s*([a-zA-Z]*)\s*\Z")
 
 
-def _extract_disk_blocks(text: str) -> list[str]:
+def _strip_hcl_comments(text: str) -> str:
+    """Strip HCL comments (#, //, /* ... */) while preserving quoted string literals."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_str = False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "#":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _extract_disk_blocks(raw_text: str) -> list[str]:
+    """Extract HCL disk { ... } bodies after stripping comments, tracking brace depth."""
+    text = _strip_hcl_comments(raw_text)
     blocks: list[str] = []
     for match in _DISK_START_RE.finditer(text):
         depth = 1
         idx = match.end()
+        in_str = False
         while idx < len(text) and depth > 0:
-            if text[idx] == "{":
-                depth += 1
-            elif text[idx] == "}":
-                depth -= 1
+            ch = text[idx]
+            if in_str:
+                if ch == "\\" and idx + 1 < len(text):
+                    idx += 2
+                    continue
+                if ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
             idx += 1
         blocks.append(text[match.end() : idx - 1] if depth == 0 else text[match.end() :])
     return blocks
+
+
+def _parse_mem_bytes(val: Any) -> int | None:
+    if isinstance(val, int) and not isinstance(val, bool):
+        return val
+    if not isinstance(val, str):
+        return None
+    m = _MEM_SIZE_RE.match(val)
+    if not m:
+        return None
+    mult = _MEM_UNIT_MULT.get(m.group(2).lower())
+    if mult is None:
+        return None
+    return int(m.group(1)) * mult
+
 
 register_clauses(
     "R-003",
@@ -212,11 +307,11 @@ def _check_compose_db_swap(compose_files: list) -> list[str]:
             if not isinstance(svc, dict):
                 continue
             image = str(svc.get("image") or "").lower()
-            is_db = any(tok in image for tok in ("postgres", "clickhouse", "redis", "mysql"))
+            is_db = any(tok in image for tok in _DB_IMAGE_TOKENS)
             if is_db:
-                mem = svc.get("mem_limit")
-                mswap = svc.get("memswap_limit")
-                if mem is None or mswap != mem:
+                mem = _parse_mem_bytes(svc.get("mem_limit"))
+                mswap = _parse_mem_bytes(svc.get("memswap_limit"))
+                if mem is None or mswap is None or mswap != mem:
                     bad.append(f"{cf.name}:{svc_name} missing memswap_limit==mem_limit")
     return bad
 
@@ -224,6 +319,15 @@ def _check_compose_db_swap(compose_files: list) -> list[str]:
 @register_gate_b("R-026")
 def check_r026(ctx: RepoCheckContext) -> list[GateBFinding]:
     facts = ctx.facts
+    cap_errs = [e for e in validate_capacity(facts) if e.startswith("capacity.")]
+    if cap_errs:
+        return [
+            GateBFinding(
+                "FAIL",
+                f"R-026 invalid capacity fields: {cap_errs}",
+                gate="V-M2-01",
+            )
+        ]
     machines = facts["machines"]
     top_weight_names = machines_by_tier(facts, {"prod_app", "net_gateway"})
     lower_weight_names = [
@@ -237,6 +341,7 @@ def check_r026(ctx: RepoCheckContext) -> list[GateBFinding]:
 
     ram = compute_ram_summary(facts)
     disk = compute_disk_summary(facts)
+    pve_p = ctx.priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"]
     net_gw_specs = [machines[n] for n in net_gws]
     data_specs = [machines[n] for n in stateful_names]
     burst_specs = [machines[n] for n in nonprod_and_bot]
@@ -246,6 +351,15 @@ def check_r026(ctx: RepoCheckContext) -> list[GateBFinding]:
     burst_swap = min((int(s.get("swap_gib", 0)) for s in burst_specs), default=0)
 
     shape_errs: list[str] = []
+    if ram["usable_ram_gb"] != pve_p["host_usable_ram_gb_const"]:
+        shape_errs.append(
+            f"usable_ram_gb={ram['usable_ram_gb']} != priors {pve_p['host_usable_ram_gb_const']}"
+        )
+    if ram["cluster_vcpu_limit"] != pve_p["host_cluster_vcpu_const"]:
+        shape_errs.append(
+            f"cluster_vcpu_limit={ram['cluster_vcpu_limit']} "
+            + f"!= priors {pve_p['host_cluster_vcpu_const']}"
+        )
     for n in sorted(net_gws) + sorted(stateful_names):
         spec = machines[n]
         m_max = int(spec.get("max_ram_gb", spec.get("ram_gb", 0)))
@@ -258,8 +372,11 @@ def check_r026(ctx: RepoCheckContext) -> list[GateBFinding]:
         m_min = int(spec.get("min_ram_gb", spec.get("ram_gb", m_max)))
         if m_min >= m_max:
             shape_errs.append(f"{n} elastic tier must satisfy min_ram<max_ram ({m_min}>={m_max})")
+        if not spec.get("balloon"):
+            shape_errs.append(f"{n} elastic tier must enable balloon: true")
+        if int(spec.get("swap_gib", 0)) < 2:
+            shape_errs.append(f"{n} elastic tier must allocate swap_gib >= 2")
 
-    pve_p = ctx.priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"]
     w26 = build_world("b26_")
     s26 = z3.Solver()
     s26.add(
@@ -271,7 +388,7 @@ def check_r026(ctx: RepoCheckContext) -> list[GateBFinding]:
         w26.net_gw_swap_gb == gw_swap,
         w26.data_ctrl_balloon == z3.BoolVal(any(bool(s.get("balloon")) for s in data_specs)),
         w26.data_db_container_swap == z3.BoolVal(False),
-        w26.burst_balloon == z3.BoolVal(any(bool(s.get("balloon")) for s in burst_specs)),
+        w26.burst_balloon == z3.BoolVal(all(bool(s.get("balloon")) for s in burst_specs)),
         w26.burst_swap_gb == burst_swap,
         w26.burst_container_dynamic_overcommit == z3.BoolVal(False),
         w26.host_reserved_ram_gb == ram["host_ram_gb"],
@@ -313,12 +430,13 @@ def check_r026(ctx: RepoCheckContext) -> list[GateBFinding]:
     else:
         bad_tf: list[str] = []
         for tf in tf_files:
-            text = tf.read_text(encoding="utf-8")
+            raw_text = tf.read_text(encoding="utf-8")
+            cleaned = _strip_hcl_comments(raw_text)
             rel = tf.relative_to(ctx.root).as_posix()
-            if _DISCARD_OFF_RE.search(text):
+            if _DISCARD_OFF_RE.search(cleaned):
                 bad_tf.append(f"{rel}:discard_off")
                 continue
-            for block in _extract_disk_blocks(text):
+            for block in _extract_disk_blocks(raw_text):
                 if not _DISCARD_ON_RE.search(block):
                     bad_tf.append(f"{rel}:missing_discard_on")
                     break
@@ -333,8 +451,8 @@ def check_r026(ctx: RepoCheckContext) -> list[GateBFinding]:
         )
 
     compose_files = sorted(
-        list((ctx.root / "services").glob("*/compose.yaml"))
-        + list((ctx.root / "services").glob("*/compose.yml"))
+        list((ctx.root / "services").rglob("compose.yaml"))
+        + list((ctx.root / "services").rglob("compose.yml"))
     )
     if not compose_files:
         findings.append(

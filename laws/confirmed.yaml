@@ -127,7 +127,7 @@ laws:
     clauses:
       - "`facts.yaml` is the sole human-edited inventory for machines, subnets, environments, apps, shared ports, and flows, prohibiting parallel hardcoded address or port constant tables in code or playbooks."
       - "Derived multi-copy artifacts (`names.json`, `.claude/skills/*` mirrors, and `docs/wiki/Requirements-Pilot.md`) are generated one-way and verified for exact parity in CI."
-      - "`lib/names.py` derives resource names bijectively from `(app, env, version)` with zero collisions and `100%` invertibility, so adding a standard app edits only `facts.yaml`, `services/<app>/`, and 1Password."
+      - "`lib/names.py` derives resource names bijectively from `(app, env)` with zero collisions and `100%` invertibility (application versions are tracked separately via Git tags and `/production.json`), so adding a standard app edits only `facts.yaml`, `services/<app>/`, and 1Password."
       - "Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with `0` public DNS records, resolved privately only by `gateway00` local DNS and Tailscale Split DNS."
 
   - id: R-013
@@ -163,7 +163,7 @@ laws:
       - "Deploying a `1password/connect` container or fifth bootstrap vault on `dokploy00` is prohibited."
 
   - id: R-017
-    title: Public-Repository Anti-Poisoning, Hygiene, and 10-Path Human Trust Root
+    title: Public-Repository Anti-Poisoning, Hygiene, and 11-Path Human Trust Root
     status: Confirmed
     priority: P0
     depends_on: [R-001]
@@ -177,21 +177,22 @@ laws:
       - "https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository"
     required_codeowners:
       - /.github/CODEOWNERS
+      - /.github/actions/
       - /.github/workflows/
       - /laws/confirmed.yaml
       - /laws/priors.yaml
       - /laws/ratchet.yaml
-      - /lib/formal/
-      - /lib/ssot.py
-      - /lib/validate.py
+      - /lib/
       - /production.json
+      - /pyproject.toml
+      - /scripts/ansible_pull_run.sh
       - /stacks/00-foundation/
     clauses:
       - "`$INFRA_REPO` stays public with mandatory workflow approval for outside contributors and 6-month-renewed collaborator-only interaction limits."
       - "The GitHub `production` environment locks deployments to `main` with `$OWNER_GITHUB` required reviewer approval, and repository-level Secrets hold zero `production` credentials."
       - "Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts."
       - "Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs."
-      - "`.github/CODEOWNERS` locks the exact 10-path human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/priors.yaml`, `/laws/ratchet.yaml`, `/lib/formal/`, `/lib/ssot.py`, `/lib/validate.py`, `/production.json`, and `/stacks/00-foundation/`."
+      - "`.github/CODEOWNERS` locks the exact 11-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/priors.yaml`, `/laws/ratchet.yaml`, `/lib/`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`."
 
   - id: R-018
     title: Single Production Pointer, Tagging, and Zero Production Touch on Merge to main

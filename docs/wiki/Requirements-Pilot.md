@@ -81,7 +81,7 @@ Depends on: - · Enforced by: MOD-03, MOD-04
 
 1. `facts.yaml` is the sole human-edited inventory for machines, subnets, environments, apps, shared ports, and flows, prohibiting parallel hardcoded address or port constant tables in code or playbooks. [`repo_ast @ V-M1-01`]
 2. Derived multi-copy artifacts (`names.json`, `.claude/skills/*` mirrors, and `docs/wiki/Requirements-Pilot.md`) are generated one-way and verified for exact parity in CI. [`repo_ast @ V-M1-01`]
-3. `lib/names.py` derives resource names bijectively from `(app, env, version)` with zero collisions and `100%` invertibility, so adding a standard app edits only `facts.yaml`, `services/<app>/`, and 1Password. [`repo_ast @ V-M1-01`]
+3. `lib/names.py` derives resource names bijectively from `(app, env)` with zero collisions and `100%` invertibility (application versions are tracked separately via Git tags and `/production.json`), so adding a standard app edits only `facts.yaml`, `services/<app>/`, and 1Password. [`repo_ast @ V-M1-01`]
 4. Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with `0` public DNS records, resolved privately only by `gateway00` local DNS and Tailscale Split DNS. [`live_probe @ V-M1-01`]
 
 ### `R-013` Four-Vault Secret SSOT, tmpfs Injection, and 1Password Backoff Quota Guard (`Confirmed`, P0, `V-M2-03`: pending)
@@ -102,7 +102,7 @@ Sources: https://developer.1password.com/docs/service-accounts/rate-limits/
 
 1. Deploying a `1password/connect` container or fifth bootstrap vault on `dokploy00` is prohibited. [`repo_ast @ V-M2-01`]
 
-### `R-017` Public-Repository Anti-Poisoning, Hygiene, and 10-Path Human Trust Root (`Confirmed`, P0, `V-M1-01`: ratcheted)
+### `R-017` Public-Repository Anti-Poisoning, Hygiene, and 11-Path Human Trust Root (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
 Depends on: R-001 · Enforced by: MOD-01, MOD-04
 Priors: github_public_repo_governance
@@ -112,7 +112,7 @@ Sources: https://docs.github.com/en/actions/managing-workflow-runs-and-deploymen
 2. The GitHub `production` environment locks deployments to `main` with `$OWNER_GITHUB` required reviewer approval, and repository-level Secrets hold zero `production` credentials. [`live_probe @ V-M1-01`]
 3. Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts. [`repo_ast @ V-M1-01`]
 4. Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs. [`repo_ast @ V-M1-01`]
-5. `.github/CODEOWNERS` locks the exact 10-path human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/priors.yaml`, `/laws/ratchet.yaml`, `/lib/formal/`, `/lib/ssot.py`, `/lib/validate.py`, `/production.json`, and `/stacks/00-foundation/`. [`repo_ast @ V-M1-01`]
+5. `.github/CODEOWNERS` locks the exact 11-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/priors.yaml`, `/laws/ratchet.yaml`, `/lib/`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`. [`repo_ast @ V-M1-01`]
 
 ### `R-018` Single Production Pointer, Tagging, and Zero Production Touch on Merge to main (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
@@ -174,7 +174,7 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `F-R004-EDGE-ACCESS-DELETED` | enforced | PROVEN (UNSAT) | 3 |
 | `F-R005-IAC-OR-HOST-FW-FAULT` | enforced | PROVEN (UNSAT) | 5 |
 | `F-R011-COMPROMISED-SANDBOX-LATERAL-PIVOT` | enforced | PROVEN (UNSAT) | 8 |
-| `F-R013-COLD-BOOT-OUTAGE-QUOTA` | enforced | PROVEN (UNSAT) | 10 |
+| `F-R013-COLD-BOOT-OUTAGE-QUOTA` | enforced | PROVEN (UNSAT) | 3 |
 | `F-R003-PRIORS-SHOCK-AND-PRUNING` | enforced | PROVEN (UNSAT) | 3 |
 | `F-R017-R018-COMPROMISED-COLLABORATOR-MAIN-MERGE` | enforced | PROVEN (UNSAT) | 5 |
 | `F-MOD01-EXTREME-HOST-OR-AI-COMPROMISE` | enforced | PROVEN (UNSAT) | 6 |
