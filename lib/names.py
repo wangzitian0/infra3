@@ -30,7 +30,7 @@ __all__ = [
     "render_json",
 ]
 
-VALID_ENVS = ("preview", "staging", "production")
+VALID_ENVS = ("staging", "production")
 
 
 def _env_suffix(env: str) -> str:
@@ -38,8 +38,6 @@ def _env_suffix(env: str) -> str:
         return ""
     if env == "staging":
         return "-staging"
-    if env == "preview":
-        return "-preview"
     raise ValueError(f"unsupported env: {env!r}")
 
 
@@ -47,8 +45,6 @@ def _s3_host_for(app: str, env: str, facts: dict[str, Any]) -> str:
     rustfs = facts["apps"]["rustfs"]
     label = rustfs.get("internal_label") or rustfs["label"]
     internal_domain = get_internal_domain(facts)
-    if env == "preview":
-        return f"{app.replace('_', '-')}-s3-preview.{internal_domain}"
     return (
         f"{label}.{internal_domain}"
         if env == "production"
@@ -78,11 +74,7 @@ def encode(app: str, env: str, facts: dict[str, Any]) -> dict[str, Any]:
     if spec.get("internal_label"):
         internal_host = f"{spec['internal_label']}{suffix}.{internal_domain}"
 
-    store_containers = (
-        {store: f"{app}-{store}{suffix}" for store in spec.get("stores", ())}
-        if env != "preview"
-        else {}
-    )
+    store_containers = {store: f"{app}-{store}{suffix}" for store in spec.get("stores", ())}
     part_containers = {part: f"{app}-{part}{suffix}" for part in spec.get("parts", ())}
     vault_agents = {"app": f"{app}-app-vault-agent{suffix}"}
     secret_paths = {"app": f"{app}/{env}/app"}
@@ -97,7 +89,7 @@ def encode(app: str, env: str, facts: dict[str, Any]) -> dict[str, Any]:
     if spec.get("bucket"):
         s3_target = f"{_s3_host_for(app, env, facts)}/{spec['bucket']}"
 
-    backup_dir = f"/srv/backup/services/{app}/{env}" if env != "preview" else None
+    backup_dir = f"/srv/backup/services/{app}/{env}"
 
     return {
         "app": app,

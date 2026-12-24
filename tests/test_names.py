@@ -51,6 +51,28 @@ def test_infra2_live_name_parity() -> None:
     assert ta_staging["secret_paths"]["app"] == "truealpha/staging/app"
 
 
+def test_canary_todo_and_two_env_contract() -> None:
+    facts = load_facts(FACTS_PATH)
+
+    with pytest.raises(ValueError, match="unknown environment"):
+        encode("canary", "preview", facts)
+
+    canary_staging = encode("canary", "staging", facts)
+    assert canary_staging["domain"] == "todo-staging.zitian.party"
+    assert canary_staging["container"] == "canary-app-staging"
+    assert canary_staging["s3_target"] == "s3-staging.in.zitian.party/canary-todo"
+
+    canary_prod = encode("canary", "production", facts)
+    assert canary_prod["domain"] == "todo.zitian.party"
+    assert canary_prod["container"] == "canary-app"
+    assert canary_prod["s3_target"] == "s3.in.zitian.party/canary-todo"
+
+    canary_vps = encode("canary_vps", "production", facts)
+    assert canary_vps["domain"] == "todo-vps.zitian.party"
+    assert canary_vps["container"] == "canary_vps-app"
+    assert canary_vps["s3_target"] == "s3.in.zitian.party/canary-vps"
+
+
 def test_collision_is_rejected() -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
     facts["apps"]["portal"]["label"] = "report"
