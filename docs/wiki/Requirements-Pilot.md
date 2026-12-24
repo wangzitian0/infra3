@@ -2,28 +2,93 @@
 
 # Requirements Pilot (`R-*` × `MOD-*` × `V-*`)
 
-This page is deterministically generated from `laws/registry.yaml` and `laws/ratchet.yaml`.
+This page is deterministically generated from `laws/confirmed.yaml`, `laws/proposals.yaml`, and `laws/ratchet.yaml`.
 
 Active ratcheted gates: V-M1-01.
 
-| ID | Status | Priority | Depends On | Modules | Ratchet Gate | Ratcheted? | Summary |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `R-001` | `Confirmed` | P0 | - | MOD-01, MOD-02, MOD-07 | `V-M1-01` | yes | Three-branch sovereignty with deadlock-free owner override |
-| `R-003` | `Confirmed` | P0 | - | MOD-02, MOD-08 | `V-M2-01` | pending | 99.5% reliability budget and host physical capacity ceiling |
-| `R-004` | `Confirmed` | P0 | R-001 | MOD-02, MOD-03 | `V-M1-01` | yes | Dual orthogonal rescue doors survive single edge or gateway failure |
-| `R-007` | `Deprecated-Pending` | P0 | R-001 | MOD-01, MOD-03, MOD-04 | `V-M2-01` | pending | Retire in-home runner00 deployment VM |
-| `R-010` | `Confirmed` | P0 | R-004 | MOD-02, MOD-03 | `V-M1-01` | yes | Zero inbound WAN port forwarding |
-| `R-011` | `Confirmed` | P0 | R-001 | MOD-03, MOD-04, MOD-05 | `V-M2-01` | pending | Three-environment network and secret-plane isolation |
-| `R-028` | `Proposal` | P2 | R-010, R-011 | MOD-03, MOD-04, MOD-06 | `V-M4-01` | pending | Untrusted cross-site VPS one-way WireGuard federation |
+## Confirmed & Deprecated-Pending Laws (`laws/confirmed.yaml`)
 
-## Three-Hop Impact Closure Preview
+### `R-001` 三权分立与最高权限不自锁 (`Confirmed`, P0, `V-M1-01`: ratcheted)
+
+依赖：- · 固化模块：MOD-01, MOD-02, MOD-07
+
+1. `$OWNER_GITHUB`（及 `$OWNER_EMAIL`）的个人凭据不得存放在任何运行态机器上。
+2. `$AI_EMAIL`（及 `$AI_GITHUB`、主库 `$OP_VAULT_AI_ID`）统一托管云、网络与冷备基础设施资源。
+3. `$BOT_EMAIL` 仅持有 `$OP_VAULT_BOT_NAME` 与 `$R2_BOT_BUCKET` 权限，不得持有 `$OP_VAULT_AI_ID` 或 `$OP_VAULT_PROD_NAME` 的任何凭据。
+4. 修改 `/production.json`、`/.github/CODEOWNERS` 或 `/laws/confirmed.yaml` 必须经 `$OWNER_GITHUB` 审批。
+5. `$INFRA_REPO` 的分支保护规则必须将 `$OWNER_GITHUB` 列入 Bypass，确保其本人提交的 PR 不会被自审规则锁死。
+
+### `R-003` 防停机投入减法线 (`Confirmed`, P0, `V-M2-09`: pending)
+
+依赖：- · 固化模块：MOD-02, MOD-08
+
+1. 系统全年允许停机预算上限为 `43.8` 小时（`99.5%` 可用率）。
+2. 任何有成本或需持续维护的防停机措施，年预期减少停机不足 `4.4` 小时则不予引入。
+
+### `R-004` 双外拨救援门 (`Confirmed`, P0, `V-M1-01`: ratcheted)
+
+依赖：R-001 · 固化模块：MOD-02, MOD-03
+
+1. `$HOST_NODE_NAME` 直接运行 `$RESCUE_TUNNEL_NAME` 与 Tailscale 两条独立外拨通道，均不经过池内网关。
+2. 当池内网关停机，且上述两条外拨通道任断其一时，`$OWNER_EMAIL` 与 `$AI_EMAIL` 仍能经另一通道访问 `$HOST_LAN_IP` 与 `$OPS_LAN_IP`。
+
+### `R-007` 清退池内常驻部署 Runner (`Deprecated-Pending`, P0, `V-M2-01`: pending)
+
+依赖：R-001 · 固化模块：MOD-01, MOD-03, MOD-04
+
+1. `$INFRA_REPO` 统一由外部托管 CI 经 `$CF_ACCESS_TEAM` 服务令牌触发部署，禁止在 `$INTERNAL_LAN_CIDR` 内常驻部署 Runner 节点。
+2. 在 `V-M2-01` 完成清退前仅输出待清理提示，清退完成后永久拦截。
+
+### `R-010` 零公网入站与禁出站 SMTP (`Confirmed`, P0, `V-M1-01`: ratcheted)
+
+依赖：R-004 · 固化模块：MOD-02, MOD-03
+
+1. `$ONT_LAN_IP` 对公网开放的入站端口映射数量恒为 `0`（含 IPv4 与 IPv6）。
+2. `$INTERNAL_LAN_CIDR` 内全部节点禁止向公网发起 `TCP 25` 出站连接。
+
+### `R-011` 跨网段与跨角色网络/凭据隔离 (`Confirmed`, P0, `V-M2-01`: pending)
+
+依赖：R-001 · 固化模块：MOD-03, MOD-04, MOD-05
+
+1. `$INTERNAL_LAN_CIDR` 内全部池内节点（含一跳直连、多跳转发或伪造源 IP），禁止向 `$HOME_LAN_CIDR` 内任何地址发起连接。
+2. 池内所有非网关节点必须开启网卡真实 IP 过滤（`ipfilter`），网关节点必须在 `$HOME_LAN_CIDR` 外口开启 `$GATEWAY_LAN_IP` 源地址过滤。
+3. 非生产角色节点与 `$BOT_EMAIL` 沙箱角色节点（含一跳或多跳），禁止连接任何 `production` 应用角色节点及生产对象存储服务端口，仅允许单向连接共享遥测与埋点接收端口。
+4. `$BOT_EMAIL` 沙箱角色节点（含一跳或多跳），禁止连接中央密钥服务（OpenBao）与部署控制服务（Dokploy）端口。
+5. 持有 `$OP_VAULT_STAGING_NAME` 或 `$OP_VAULT_BOT_NAME` 作用域的令牌，禁止读写 `$OP_VAULT_PROD_NAME`、生产密钥路径、`$R2_STATE_PROD_BUCKET`、`$R2_BACKUPS_BUCKET` 及 `$LEGACY_R2_BUCKETS`。
+
+### `R-026` 单层动态超配与 60 ± 1/3 容量边界 (`Confirmed`, P1, `V-M2-01`: pending)
+
+依赖：R-003 · 固化模块：MOD-02, MOD-05, MOD-06
+
+1. 设宿主机可用内存常量 `HOST_USABLE_RAM_GB = 60`（单位 GB），单簇核宽常量 `HOST_CLUSTER_VCPU = 8`。
+2. 全机允许总 vCPU 超配，但任一虚拟机 `vcpu <= HOST_CLUSTER_VCPU`，且 `production` 角色 CPU 权重最高。
+3. 任一虚拟机禁止在宿主机气球驱动与内部容器 `cgroup v2` 两层同时开启内存动态超配。
+4. 网络网关角色：宿主机层锁死 `min_ram == max_ram`、关闭气球，虚拟机 `swap == 0`。
+5. 数据与部署状态角色：宿主机层锁死 `min_ram == max_ram`、关闭气球，仅允许在内部容器层做内存超配，且数据库容器禁 Swap。
+6. 预演与沙箱弹性角色：必须配置虚拟机 Swap，允许在宿主机层开启气球并按 `min_ram < max_ram` 超配。
+7. 全机内存保底红线：宿主预留加所有虚拟机 `min_ram` 之和 `<= HOST_USABLE_RAM_GB * 2 / 3`（即 `<= 40 GB`）。
+8. 全机内存超配上限：宿主预留加所有虚拟机 `max_ram` 之和 `<= HOST_USABLE_RAM_GB * 4 / 3`（即 `<= 80 GB`）。
+9. 薄池磁盘红线：全部虚拟盘加备份卷容量之和不超过薄池总量的 `85%`，且所有虚拟盘必须开启 `discard` 回收。
+
+## Proposal Inbox (`laws/proposals.yaml`, non-blocking)
+
+### `R-028` 跨站单向 WireGuard 联邦 (`Proposal`, P2)
+
+依赖：R-010, R-011 · 目标模块：MOD-03, MOD-04, MOD-06 · 计划棘轮：`V-M4-01`
+
+1. 当前仅登记在 `laws/proposals.yaml`，不跑真机门禁。
+2. 启用后，`$WG_SITE_CIDR` 隧道只能由家庭侧网关向 `$VPS_PUBLIC_IP` 主动发起连接。
+3. 外部 VPS 节点即使沦陷，也禁止反向主动连接 `$HOME_LAN_CIDR` 或任何控制面节点。
+
+## Three-Hop Impact Closure
 
 | Target Law | `R_delta` | `MOD_delta` | `V_delta` |
 | --- | --- | --- | --- |
 | `R-001` | R-001, R-004, R-007, R-010, R-011, R-028 | MOD-01, MOD-02, MOD-03, MOD-04, MOD-05, MOD-06, MOD-07 | V-M1-01, V-M2-01, V-M4-01 |
-| `R-003` | R-003 | MOD-02, MOD-08 | V-M2-01 |
+| `R-003` | R-003, R-026 | MOD-02, MOD-05, MOD-06, MOD-08 | V-M2-01, V-M2-09 |
 | `R-004` | R-004, R-010, R-028 | MOD-02, MOD-03, MOD-04, MOD-06 | V-M1-01, V-M4-01 |
 | `R-007` | R-007 | MOD-01, MOD-03, MOD-04 | V-M2-01 |
 | `R-010` | R-010, R-028 | MOD-02, MOD-03, MOD-04, MOD-06 | V-M1-01, V-M4-01 |
 | `R-011` | R-011, R-028 | MOD-03, MOD-04, MOD-05, MOD-06 | V-M2-01, V-M4-01 |
+| `R-026` | R-026 | MOD-02, MOD-05, MOD-06 | V-M2-01 |
 | `R-028` | R-028 | MOD-03, MOD-04, MOD-06 | V-M4-01 |
