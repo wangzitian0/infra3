@@ -5,7 +5,6 @@ locals {
   domain             = local.facts.domain
   lan_cidr           = local.facts.networks.lan.cidr
   lan_bridge         = local.facts.networks.lan.bridge
-  lan_router_ip      = local.facts.networks.lan.reserved.router
   vm_internal_cidr   = local.facts.networks.vm_internal.cidr
   vm_internal_bridge = local.facts.networks.vm_internal.bridge
   wireguard_cidr     = local.facts.networks.wireguard.cidr
@@ -54,7 +53,7 @@ locals {
           bridge       = local.lan_bridge
           firewall     = true
           ipv4_address = "${machine.lan_ip}/24"
-          ipv4_gateway = local.lan_router_ip
+          ipv4_gateway = var.lan_gateway_ip
         },
         ] : [
         {

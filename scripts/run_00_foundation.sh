@@ -95,6 +95,7 @@ cf_item="$(item_json_by_title "infra3/ci/cloudflare-tokens")"
 cloud_item="$(item_json_by_title "infra3/env/CLOUD_SECRETS")"
 id_item="$(item_json_by_title "infra3/env/IDENTITY")"
 hw_item="$(item_json_by_title "infra3/env/HOST_ISP_HW")"
+net_item="$(item_json_by_title "infra3/env/NETWORK")"
 ssh_item="$(item_json_by_title "ops00/ssh-key")"
 
 pve_token_id="$(field_val "$pve_item" "PVE_TOKEN_ID")"
@@ -118,6 +119,15 @@ TF_VAR_pve_api_endpoint="$(field_val "$pve_item" "PVE_API_ENDPOINT")"
 TF_VAR_pve_api_token="${pve_token_id}=${pve_token_secret}"
 TF_VAR_pve_node_name="$(field_val "$hw_item" "HOST_NODE_NAME")"
 TF_VAR_operator_lan_ip="$(field_val "$hw_item" "OPS_LAN_IP")"
+TF_VAR_lan_gateway_ip="$(field_val "$net_item" "ONT_LAN_IP")"
+python3 -c '
+import pathlib, sys, yaml
+facts = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+expected = str(facts["networks"]["lan"]["reserved"]["router"])
+if sys.argv[2] != expected:
+    sys.stderr.write(f"ERROR: ONT_LAN_IP does not match facts.yaml networks.lan.reserved.router ({expected})\n")
+    sys.exit(1)
+' "$REPO_ROOT/facts.yaml" "$TF_VAR_lan_gateway_ip"
 TF_VAR_ssh_authorized_keys="$ssh_keys_json"
 TF_VAR_cloudflare_api_token="$(field_val "$cf_item" "CF_CI_API_TOKEN")"
 TF_VAR_cloudflare_account_id="$(field_val "$cloud_item" "CF_ACCOUNT_ID")"
@@ -126,11 +136,11 @@ TF_VAR_ai_email="$(field_val "$id_item" "AI_EMAIL")"
 
 export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 AWS_REGION
 export TF_VAR_pve_api_endpoint TF_VAR_pve_api_token TF_VAR_pve_node_name
-export TF_VAR_operator_lan_ip TF_VAR_ssh_authorized_keys
+export TF_VAR_operator_lan_ip TF_VAR_lan_gateway_ip TF_VAR_ssh_authorized_keys
 export TF_VAR_cloudflare_api_token TF_VAR_cloudflare_account_id
 export TF_VAR_owner_email TF_VAR_ai_email
 
-unset pve_item cf_item cloud_item id_item hw_item ssh_item infra_ssh_item
+unset pve_item cf_item cloud_item id_item hw_item net_item ssh_item infra_ssh_item
 unset pve_token_id pve_token_secret ssh_pub_primary ssh_pub_secondary ssh_keys_json ITEMS_JSON
 
 tmp_dir=""

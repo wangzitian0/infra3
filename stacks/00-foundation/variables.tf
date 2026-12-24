@@ -44,6 +44,11 @@ variable "operator_lan_ip" {
   description = "Static LAN IPv4 of the out-of-pool L2 operator workstation"
 }
 
+variable "lan_gateway_ip" {
+  type        = string
+  description = "Home LAN default gateway IPv4 for the pool gateway outer NIC"
+}
+
 variable "vm_default_user" {
   type        = string
   default     = "zitian"
