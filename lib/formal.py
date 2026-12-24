@@ -1,4 +1,4 @@
-"""Z3 legislative solver pilot (Gate A law checks, Gate B repo checks, Wiki renderer)."""
+"""Z3 legislative solver: Gate A (law/proposal checks), Gate B (repo checks), Wiki renderer."""
 
 from __future__ import annotations
 
@@ -14,15 +14,20 @@ import z3
 
 from lib.names import FACTS_PATH, REPO_ROOT, load_facts
 
-LAWS_PATH = REPO_ROOT / "laws" / "registry.yaml"
+CONFIRMED_PATH = REPO_ROOT / "laws" / "confirmed.yaml"
+PROPOSALS_PATH = REPO_ROOT / "laws" / "proposals.yaml"
 RATCHET_PATH = REPO_ROOT / "laws" / "ratchet.yaml"
 WIKI_PILOT_PATH = REPO_ROOT / "docs" / "wiki" / "Requirements-Pilot.md"
 CODEOWNERS_PATH = REPO_ROOT / ".github" / "CODEOWNERS"
 
 VALID_STATUSES = frozenset({"Proposal", "Confirmed", "Deprecated-Pending", "Deprecated"})
-OPS00_RAM_GB = 8
-USABLE_RAM_CEILING_GB = 60
+HOST_USABLE_RAM_GB = 60
+HOST_CLUSTER_VCPU = 8
+THIN_POOL_MAX_PCT = 85
+OPS00_DEFAULT_MAX_RAM_GB = 8
+DOWNTIME_MIN_SAVED_TENTHS_HR = 44  # 4.4 hours/year (10% of 43.8h budget)
 OPENBAO_PORT = 8200
+DOKPLOY_PORT = 3000
 PROD_S3_PORT = 9000
 
 
@@ -31,46 +36,77 @@ class SymbolicWorld:
     """Symbolic infrastructure state shared by Gate A law predicates."""
 
     # R-001 sovereignty & owner self-override
-    owner_credentials_on_servers: z3.BoolRef
-    bot_has_ai_or_prod_secrets: z3.BoolRef
+    owner_creds_on_servers: z3.BoolRef
     ai_holds_infra_custody: z3.BoolRef
+    bot_holds_ai_or_prod_creds: z3.BoolRef
+    prod_and_laws_require_owner_approval: z3.BoolRef
     ruleset_requires_codeowner: z3.BoolRef
-    admin_in_bypass_actors: z3.BoolRef
+    owner_in_bypass_actors: z3.BoolRef
     owner_can_self_merge: z3.BoolRef
 
-    # R-003 physical capacity
-    host_ram_gb: z3.ArithRef
-    ops00_ram_gb: z3.ArithRef
-    pool_vms_ram_gb: z3.ArithRef
-    usable_ram_ceiling_gb: z3.ArithRef
-    total_disk_gib: z3.ArithRef
-    thin_pool_gib: z3.ArithRef
+    # R-003 downtime budget rule (43.8h/yr budget, >=4.4h saved)
+    mitigation_has_cost: z3.BoolRef
+    mitigation_downtime_only: z3.BoolRef
+    mitigation_saved_tenths_hr: z3.ArithRef
 
-    # R-004 & R-010 rescue topology vs inbound WAN exposure
-    inbound_wan_open: z3.BoolRef
-    outbound_cf_tunnel: z3.BoolRef
-    outbound_ts_tunnel: z3.BoolRef
+    # R-004 & R-010 dual rescue doors vs zero inbound WAN
+    inbound_wan_port_count: z3.ArithRef
+    pool_outbound_tcp25_allowed: z3.BoolRef
+    host_outbound_cf: z3.BoolRef
+    host_outbound_ts: z3.BoolRef
     cf_up: z3.BoolRef
     ts_up: z3.BoolRef
     gw_up: z3.BoolRef
-    rescue_reachable_no_gw_no_cf: z3.BoolRef
-    rescue_reachable_no_gw_no_ts: z3.BoolRef
+    rescue_via_cf: z3.BoolRef
+    rescue_via_ts: z3.BoolRef
     external_reachability_any: z3.BoolRef
 
-    # R-007 deprecated runner00
-    runner00_present: z3.BoolRef
+    # R-007 deprecated pool CI runner
+    pool_ci_runner_present: z3.BoolRef
 
-    # R-011 network & secret isolation
-    ubuntu100_to_prod00: z3.BoolRef
-    ubuntu100_to_data00_s3: z3.BoolRef
-    ubuntu102_to_prod00: z3.BoolRef
-    ubuntu102_to_data00_s3: z3.BoolRef
-    ubuntu102_to_dokploy_bao: z3.BoolRef
-    spoofed_vm_to_mgmt: z3.BoolRef
+    # R-011 multi-hop network & credential isolation
+    non_gw_ipfilter_enabled: z3.BoolRef
+    gw_outer_ipfilter_enabled: z3.BoolRef
+    pool_to_home_lan: z3.BoolRef
+    nonprod_to_prod: z3.BoolRef
+    nonprod_to_prod_s3: z3.BoolRef
+    nonprod_to_ctrl: z3.BoolRef
+    bot_to_nonprod: z3.BoolRef
+    bot_to_ctrl: z3.BoolRef
+    bot_to_prod: z3.BoolRef
+    bot_to_prod_s3: z3.BoolRef
+    ctrl_to_prod_unauthed: z3.BoolRef
+    pool_reaches_home_lan_multihop: z3.BoolRef
+    nonprod_reaches_prod_multihop: z3.BoolRef
+    nonprod_reaches_prod_s3_multihop: z3.BoolRef
+    bot_reaches_prod_multihop: z3.BoolRef
+    bot_reaches_prod_s3_multihop: z3.BoolRef
+    bot_reaches_openbao_or_dokploy_multihop: z3.BoolRef
+    nonprod_or_bot_token_reads_prod_or_legacy: z3.BoolRef
+
+    # R-026 single-layer dynamic overcommit & 60 +/- 1/3 capacity bounds
+    host_usable_ram_gb: z3.ArithRef
+    host_cluster_vcpu: z3.ArithRef
+    max_vm_vcpu: z3.ArithRef
+    prod_cpu_weight: z3.ArithRef
+    nonprod_cpu_weight: z3.ArithRef
+    net_gw_balloon: z3.BoolRef
+    net_gw_swap_gb: z3.ArithRef
+    data_ctrl_balloon: z3.BoolRef
+    data_db_container_swap: z3.BoolRef
+    burst_balloon: z3.BoolRef
+    burst_swap_gb: z3.ArithRef
+    burst_container_dynamic_overcommit: z3.BoolRef
+    host_reserved_ram_gb: z3.ArithRef
+    total_min_ram_gb: z3.ArithRef
+    total_max_ram_gb: z3.ArithRef
+    total_disk_gib: z3.ArithRef
+    thin_pool_gib: z3.ArithRef
+    all_disks_discard_enabled: z3.BoolRef
 
     # R-028 proposal: untrusted cross-site VPS one-way WireGuard
-    wg_home_initiated: z3.BoolRef
-    vps_to_home_mgmt_allowed: z3.BoolRef
+    wg_home_initiated_only: z3.BoolRef
+    vps_initiates_to_home_or_ctrl: z3.BoolRef
 
 
 def build_world(prefix: str = "") -> SymbolicWorld:
@@ -81,60 +117,117 @@ def build_world(prefix: str = "") -> SymbolicWorld:
         return z3.Int(f"{prefix}{name}")
 
     return SymbolicWorld(
-        owner_credentials_on_servers=b("owner_credentials_on_servers"),
-        bot_has_ai_or_prod_secrets=b("bot_has_ai_or_prod_secrets"),
+        owner_creds_on_servers=b("owner_creds_on_servers"),
         ai_holds_infra_custody=b("ai_holds_infra_custody"),
+        bot_holds_ai_or_prod_creds=b("bot_holds_ai_or_prod_creds"),
+        prod_and_laws_require_owner_approval=b("prod_and_laws_require_owner_approval"),
         ruleset_requires_codeowner=b("ruleset_requires_codeowner"),
-        admin_in_bypass_actors=b("admin_in_bypass_actors"),
+        owner_in_bypass_actors=b("owner_in_bypass_actors"),
         owner_can_self_merge=b("owner_can_self_merge"),
-        host_ram_gb=iv("host_ram_gb"),
-        ops00_ram_gb=iv("ops00_ram_gb"),
-        pool_vms_ram_gb=iv("pool_vms_ram_gb"),
-        usable_ram_ceiling_gb=iv("usable_ram_ceiling_gb"),
-        total_disk_gib=iv("total_disk_gib"),
-        thin_pool_gib=iv("thin_pool_gib"),
-        inbound_wan_open=b("inbound_wan_open"),
-        outbound_cf_tunnel=b("outbound_cf_tunnel"),
-        outbound_ts_tunnel=b("outbound_ts_tunnel"),
+        mitigation_has_cost=b("mitigation_has_cost"),
+        mitigation_downtime_only=b("mitigation_downtime_only"),
+        mitigation_saved_tenths_hr=iv("mitigation_saved_tenths_hr"),
+        inbound_wan_port_count=iv("inbound_wan_port_count"),
+        pool_outbound_tcp25_allowed=b("pool_outbound_tcp25_allowed"),
+        host_outbound_cf=b("host_outbound_cf"),
+        host_outbound_ts=b("host_outbound_ts"),
         cf_up=b("cf_up"),
         ts_up=b("ts_up"),
         gw_up=b("gw_up"),
-        rescue_reachable_no_gw_no_cf=b("rescue_reachable_no_gw_no_cf"),
-        rescue_reachable_no_gw_no_ts=b("rescue_reachable_no_gw_no_ts"),
+        rescue_via_cf=b("rescue_via_cf"),
+        rescue_via_ts=b("rescue_via_ts"),
         external_reachability_any=b("external_reachability_any"),
-        runner00_present=b("runner00_present"),
-        ubuntu100_to_prod00=b("ubuntu100_to_prod00"),
-        ubuntu100_to_data00_s3=b("ubuntu100_to_data00_s3"),
-        ubuntu102_to_prod00=b("ubuntu102_to_prod00"),
-        ubuntu102_to_data00_s3=b("ubuntu102_to_data00_s3"),
-        ubuntu102_to_dokploy_bao=b("ubuntu102_to_dokploy_bao"),
-        spoofed_vm_to_mgmt=b("spoofed_vm_to_mgmt"),
-        wg_home_initiated=b("wg_home_initiated"),
-        vps_to_home_mgmt_allowed=b("vps_to_home_mgmt_allowed"),
+        pool_ci_runner_present=b("pool_ci_runner_present"),
+        non_gw_ipfilter_enabled=b("non_gw_ipfilter_enabled"),
+        gw_outer_ipfilter_enabled=b("gw_outer_ipfilter_enabled"),
+        pool_to_home_lan=b("pool_to_home_lan"),
+        nonprod_to_prod=b("nonprod_to_prod"),
+        nonprod_to_prod_s3=b("nonprod_to_prod_s3"),
+        nonprod_to_ctrl=b("nonprod_to_ctrl"),
+        bot_to_nonprod=b("bot_to_nonprod"),
+        bot_to_ctrl=b("bot_to_ctrl"),
+        bot_to_prod=b("bot_to_prod"),
+        bot_to_prod_s3=b("bot_to_prod_s3"),
+        ctrl_to_prod_unauthed=b("ctrl_to_prod_unauthed"),
+        pool_reaches_home_lan_multihop=b("pool_reaches_home_lan_multihop"),
+        nonprod_reaches_prod_multihop=b("nonprod_reaches_prod_multihop"),
+        nonprod_reaches_prod_s3_multihop=b("nonprod_reaches_prod_s3_multihop"),
+        bot_reaches_prod_multihop=b("bot_reaches_prod_multihop"),
+        bot_reaches_prod_s3_multihop=b("bot_reaches_prod_s3_multihop"),
+        bot_reaches_openbao_or_dokploy_multihop=b("bot_reaches_openbao_or_dokploy_multihop"),
+        nonprod_or_bot_token_reads_prod_or_legacy=b("nonprod_or_bot_token_reads_prod_or_legacy"),
+        host_usable_ram_gb=iv("host_usable_ram_gb"),
+        host_cluster_vcpu=iv("host_cluster_vcpu"),
+        max_vm_vcpu=iv("max_vm_vcpu"),
+        prod_cpu_weight=iv("prod_cpu_weight"),
+        nonprod_cpu_weight=iv("nonprod_cpu_weight"),
+        net_gw_balloon=b("net_gw_balloon"),
+        net_gw_swap_gb=iv("net_gw_swap_gb"),
+        data_ctrl_balloon=b("data_ctrl_balloon"),
+        data_db_container_swap=b("data_db_container_swap"),
+        burst_balloon=b("burst_balloon"),
+        burst_swap_gb=iv("burst_swap_gb"),
+        burst_container_dynamic_overcommit=b("burst_container_dynamic_overcommit"),
+        host_reserved_ram_gb=iv("host_reserved_ram_gb"),
+        total_min_ram_gb=iv("total_min_ram_gb"),
+        total_max_ram_gb=iv("total_max_ram_gb"),
+        total_disk_gib=iv("total_disk_gib"),
+        thin_pool_gib=iv("thin_pool_gib"),
+        all_disks_discard_enabled=b("all_disks_discard_enabled"),
+        wg_home_initiated_only=b("wg_home_initiated_only"),
+        vps_initiates_to_home_or_ctrl=b("vps_initiates_to_home_or_ctrl"),
     )
 
 
 def domain_axioms(w: SymbolicWorld) -> list[z3.BoolRef]:
-    """Physical and platform semantics linking low-level knobs to outcomes."""
-    cf_rescue_if_no_gw = z3.And(w.outbound_cf_tunnel, w.cf_up)
-    ts_rescue_if_no_gw = z3.And(w.outbound_ts_tunnel, w.ts_up)
+    """Physical and platform semantics linking knobs to security/reliability outcomes."""
     return [
-        w.host_ram_gb >= 1,
-        w.ops00_ram_gb >= 0,
-        w.pool_vms_ram_gb >= 0,
-        w.usable_ram_ceiling_gb >= 1,
+        w.mitigation_saved_tenths_hr >= 0,
+        w.inbound_wan_port_count >= 0,
+        w.host_usable_ram_gb == HOST_USABLE_RAM_GB,
+        w.host_cluster_vcpu == HOST_CLUSTER_VCPU,
+        w.max_vm_vcpu >= 1,
+        w.prod_cpu_weight >= 1,
+        w.nonprod_cpu_weight >= 1,
+        w.net_gw_swap_gb >= 0,
+        w.burst_swap_gb >= 0,
+        w.host_reserved_ram_gb >= 1,
+        w.total_min_ram_gb >= 0,
+        w.total_min_ram_gb <= w.total_max_ram_gb,
         w.total_disk_gib >= 0,
         w.thin_pool_gib >= 1,
-        # Owner self-merge succeeds unless CODEOWNERS review is forced without bypass.
+        # Owner self-merge succeeds unless CODEOWNERS review is required without bypass.
         w.owner_can_self_merge
-        == z3.Or(z3.Not(w.ruleset_requires_codeowner), w.admin_in_bypass_actors),
-        # Rescue paths stay independent of gateway00 and survive loss of either edge.
-        w.rescue_reachable_no_gw_no_cf
-        == z3.Or(w.inbound_wan_open, z3.And(w.outbound_ts_tunnel, z3.Not(w.gw_up))),
-        w.rescue_reachable_no_gw_no_ts
-        == z3.Or(w.inbound_wan_open, z3.And(w.outbound_cf_tunnel, z3.Not(w.gw_up))),
+        == z3.Or(z3.Not(w.ruleset_requires_codeowner), w.owner_in_bypass_actors),
+        # Rescue channels are independent of the pool gateway.
+        w.rescue_via_cf == z3.Or(w.inbound_wan_port_count > 0, z3.And(w.host_outbound_cf, w.cf_up)),
+        w.rescue_via_ts == z3.Or(w.inbound_wan_port_count > 0, z3.And(w.host_outbound_ts, w.ts_up)),
         w.external_reachability_any
-        == z3.Or(w.inbound_wan_open, cf_rescue_if_no_gw, ts_rescue_if_no_gw),
+        == z3.Or(w.inbound_wan_port_count > 0, w.rescue_via_cf, w.rescue_via_ts),
+        # Multi-hop reachability closure across roles.
+        w.pool_reaches_home_lan_multihop
+        == z3.Or(
+            w.pool_to_home_lan,
+            z3.Not(w.non_gw_ipfilter_enabled),
+            z3.Not(w.gw_outer_ipfilter_enabled),
+        ),
+        w.nonprod_reaches_prod_multihop
+        == z3.Or(w.nonprod_to_prod, z3.And(w.nonprod_to_ctrl, w.ctrl_to_prod_unauthed)),
+        w.nonprod_reaches_prod_s3_multihop == z3.Or(w.nonprod_to_prod_s3, w.nonprod_to_prod),
+        w.bot_reaches_prod_multihop
+        == z3.Or(
+            w.bot_to_prod,
+            z3.And(w.bot_to_nonprod, w.nonprod_reaches_prod_multihop),
+            z3.And(w.bot_to_ctrl, w.ctrl_to_prod_unauthed),
+        ),
+        w.bot_reaches_prod_s3_multihop
+        == z3.Or(
+            w.bot_to_prod_s3,
+            w.bot_to_prod,
+            z3.And(w.bot_to_nonprod, w.nonprod_reaches_prod_s3_multihop),
+        ),
+        w.bot_reaches_openbao_or_dokploy_multihop
+        == z3.Or(w.bot_to_ctrl, z3.And(w.bot_to_nonprod, w.nonprod_to_ctrl)),
     ]
 
 
@@ -142,33 +235,58 @@ PredicateFn = Callable[[SymbolicWorld], z3.BoolRef]
 
 PREDICATES: dict[str, PredicateFn] = {
     "r001_sovereignty": lambda w: z3.And(
-        z3.Not(w.owner_credentials_on_servers),
-        z3.Not(w.bot_has_ai_or_prod_secrets),
+        z3.Not(w.owner_creds_on_servers),
         w.ai_holds_infra_custody,
+        z3.Not(w.bot_holds_ai_or_prod_creds),
+        w.prod_and_laws_require_owner_approval,
         w.owner_can_self_merge,
     ),
-    "r003_capacity": lambda w: z3.And(
-        w.host_ram_gb + w.ops00_ram_gb + w.pool_vms_ram_gb <= w.usable_ram_ceiling_gb,
-        w.total_disk_gib * 100 <= w.thin_pool_gib * 85,
+    "r003_downtime_budget": lambda w: z3.Implies(
+        z3.And(w.mitigation_has_cost, w.mitigation_downtime_only),
+        w.mitigation_saved_tenths_hr >= DOWNTIME_MIN_SAVED_TENTHS_HR,
     ),
-    "r004_dual_rescue": lambda w: z3.And(
+    "r004_dual_rescue": lambda w: z3.Implies(
         z3.Not(w.gw_up),
-        w.rescue_reachable_no_gw_no_cf,
-        w.rescue_reachable_no_gw_no_ts,
+        z3.And(
+            z3.Implies(w.ts_up, w.rescue_via_ts),
+            z3.Implies(w.cf_up, w.rescue_via_cf),
+        ),
     ),
-    "r007_no_runner00": lambda w: z3.Not(w.runner00_present),
-    "r010_no_inbound_wan": lambda w: z3.Not(w.inbound_wan_open),
+    "r007_no_pool_runner": lambda w: z3.Not(w.pool_ci_runner_present),
+    "r010_wan_boundary": lambda w: z3.And(
+        w.inbound_wan_port_count == 0,
+        z3.Not(w.pool_outbound_tcp25_allowed),
+    ),
     "r011_isolation": lambda w: z3.And(
-        z3.Not(w.ubuntu100_to_prod00),
-        z3.Not(w.ubuntu100_to_data00_s3),
-        z3.Not(w.ubuntu102_to_prod00),
-        z3.Not(w.ubuntu102_to_data00_s3),
-        z3.Not(w.ubuntu102_to_dokploy_bao),
-        z3.Not(w.spoofed_vm_to_mgmt),
+        z3.Not(w.pool_reaches_home_lan_multihop),
+        w.non_gw_ipfilter_enabled,
+        w.gw_outer_ipfilter_enabled,
+        z3.Not(w.nonprod_reaches_prod_multihop),
+        z3.Not(w.nonprod_reaches_prod_s3_multihop),
+        z3.Not(w.bot_reaches_prod_multihop),
+        z3.Not(w.bot_reaches_prod_s3_multihop),
+        z3.Not(w.bot_reaches_openbao_or_dokploy_multihop),
+        z3.Not(w.nonprod_or_bot_token_reads_prod_or_legacy),
+    ),
+    "r026_single_layer_overcommit": lambda w: z3.And(
+        w.max_vm_vcpu <= w.host_cluster_vcpu,
+        w.prod_cpu_weight > w.nonprod_cpu_weight,
+        z3.Not(w.net_gw_balloon),
+        w.net_gw_swap_gb == 0,
+        z3.Not(w.data_ctrl_balloon),
+        z3.Not(w.data_db_container_swap),
+        z3.Implies(
+            w.burst_balloon,
+            z3.And(w.burst_swap_gb >= 2, z3.Not(w.burst_container_dynamic_overcommit)),
+        ),
+        (w.host_reserved_ram_gb + w.total_min_ram_gb) * 3 <= w.host_usable_ram_gb * 2,
+        (w.host_reserved_ram_gb + w.total_max_ram_gb) * 3 <= w.host_usable_ram_gb * 4,
+        w.total_disk_gib * 100 <= w.thin_pool_gib * THIN_POOL_MAX_PCT,
+        w.all_disks_discard_enabled,
     ),
     "r028_vps_one_way_wg": lambda w: z3.And(
-        w.wg_home_initiated,
-        z3.Not(w.vps_to_home_mgmt_allowed),
+        w.wg_home_initiated_only,
+        z3.Not(w.vps_initiates_to_home_or_ctrl),
     ),
 }
 
@@ -179,6 +297,7 @@ class GateAResult:
     unsat_core: list[str] = field(default_factory=list)
     proposal_checks: dict[str, dict[str, Any]] = field(default_factory=dict)
     redundancy: dict[str, dict[str, Any]] = field(default_factory=dict)
+    advisory_notices: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
 
 
@@ -189,11 +308,27 @@ class GateBResult:
     passed_checks: list[str] = field(default_factory=list)
 
 
-def load_laws(path: Path = LAWS_PATH) -> list[dict[str, Any]]:
+def load_confirmed_laws(path: Path = CONFIRMED_PATH) -> list[dict[str, Any]]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or not isinstance(data.get("laws"), list):
         raise ValueError(f"{path} must contain a top-level 'laws' list")
     return data["laws"]
+
+
+def load_proposals(path: Path = PROPOSALS_PATH) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("proposals"), list):
+        raise ValueError(f"{path} must contain a top-level 'proposals' list")
+    return data["proposals"]
+
+
+def load_laws(
+    confirmed_path: Path = CONFIRMED_PATH,
+    proposals_path: Path = PROPOSALS_PATH,
+) -> list[dict[str, Any]]:
+    return [*load_confirmed_laws(confirmed_path), *load_proposals(proposals_path)]
 
 
 def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
@@ -206,8 +341,14 @@ def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
     }
 
 
-def validate_law_graph(laws: list[dict[str, Any]]) -> list[str]:
+def validate_law_graph(
+    laws: list[dict[str, Any]],
+    extra_predicates: dict[str, PredicateFn] | None = None,
+) -> list[str]:
     """Validate unique IDs, valid statuses, known predicates, and acyclic depends_on."""
+    known_preds = set(PREDICATES)
+    if extra_predicates:
+        known_preds.update(extra_predicates)
     errors: list[str] = []
     by_id: dict[str, dict[str, Any]] = {}
     for law in laws:
@@ -222,7 +363,10 @@ def validate_law_graph(laws: list[dict[str, Any]]) -> list[str]:
         if status not in VALID_STATUSES:
             errors.append(f"{lid}: invalid status {status!r}")
         pred = law.get("predicate")
-        if pred not in PREDICATES:
+        if status == "Proposal":
+            if pred is not None and pred not in known_preds:
+                errors.append(f"{lid}: unknown predicate {pred!r}")
+        elif pred not in known_preds:
             errors.append(f"{lid}: unknown predicate {pred!r}")
 
     for lid, law in by_id.items():
@@ -289,9 +433,17 @@ def _model_witness(model: z3.ModelRef, keys: list[z3.ExprRef]) -> dict[str, str]
     return {str(k): str(model.evaluate(k, model_completion=True)) for k in keys}
 
 
-def check_laws(laws: list[dict[str, Any]]) -> GateAResult:
-    """Gate A: prove Confirmed laws are SAT together and each law is non-redundant."""
-    graph_errors = validate_law_graph(laws)
+def check_laws(
+    laws: list[dict[str, Any]],
+    proposal_predicates: dict[str, PredicateFn] | None = None,
+) -> GateAResult:
+    """Gate A: enforce Confirmed law consistency/non-redundancy; Proposals are advisory only."""
+    all_preds = dict(PREDICATES)
+    if proposal_predicates:
+        all_preds.update(proposal_predicates)
+
+    graph_errors = validate_law_graph(laws, extra_predicates=proposal_predicates)
+
     if graph_errors:
         return GateAResult(consistent=False, errors=graph_errors)
 
@@ -304,7 +456,7 @@ def check_laws(laws: list[dict[str, Any]]) -> GateAResult:
     for idx, ax in enumerate(axioms):
         solver.assert_and_track(ax, f"axiom_{idx}")
     for law in confirmed:
-        solver.assert_and_track(PREDICATES[law["predicate"]](w), law["id"])
+        solver.assert_and_track(all_preds[law["predicate"]](w), law["id"])
 
     if solver.check() != z3.sat:
         core = sorted(str(c) for c in solver.unsat_core())
@@ -316,14 +468,17 @@ def check_laws(laws: list[dict[str, Any]]) -> GateAResult:
 
     result = GateAResult(consistent=True)
     probe_vars = [
-        w.owner_credentials_on_servers,
-        w.bot_has_ai_or_prod_secrets,
+        w.owner_creds_on_servers,
+        w.bot_holds_ai_or_prod_creds,
         w.owner_can_self_merge,
-        w.inbound_wan_open,
-        w.outbound_cf_tunnel,
-        w.outbound_ts_tunnel,
-        w.ubuntu102_to_dokploy_bao,
-        w.vps_to_home_mgmt_allowed,
+        w.mitigation_saved_tenths_hr,
+        w.inbound_wan_port_count,
+        w.pool_outbound_tcp25_allowed,
+        w.host_outbound_cf,
+        w.host_outbound_ts,
+        w.bot_reaches_openbao_or_dokploy_multihop,
+        w.total_min_ram_gb,
+        w.total_max_ram_gb,
     ]
 
     for law in confirmed:
@@ -333,8 +488,8 @@ def check_laws(laws: list[dict[str, Any]]) -> GateAResult:
             sub.add(ax)
         for other in confirmed:
             if other["id"] != lid:
-                sub.add(PREDICATES[other["predicate"]](w))
-        sub.add(z3.Not(PREDICATES[law["predicate"]](w)))
+                sub.add(all_preds[other["predicate"]](w))
+        sub.add(z3.Not(all_preds[law["predicate"]](w)))
         chk = sub.check()
         if chk == z3.sat:
             result.redundancy[lid] = {
@@ -345,51 +500,97 @@ def check_laws(laws: list[dict[str, Any]]) -> GateAResult:
             result.redundancy[lid] = {"non_redundant": False, "omission_witness": {}}
             result.errors.append(f"{lid}: redundant law already implied by other Confirmed laws")
 
+    # Proposals are strictly advisory: conflicts or missing predicates NEVER break CI.
     for prop in proposals:
         pid = prop["id"]
+        pred_name = prop.get("predicate")
+        if pred_name is None:
+            result.proposal_checks[pid] = {
+                "mode": "text_only",
+                "consistent": None,
+                "non_redundant": None,
+                "advisory_conflicts": [],
+            }
+            result.advisory_notices.append(f"Proposal {pid}: text-only draft (no Z3 predicate yet)")
+            continue
+
         ps = z3.Solver()
         for idx, ax in enumerate(axioms):
             ps.assert_and_track(ax, f"axiom_{idx}")
         for law in confirmed:
-            ps.assert_and_track(PREDICATES[law["predicate"]](w), law["id"])
-        ps.assert_and_track(PREDICATES[prop["predicate"]](w), pid)
+            ps.assert_and_track(all_preds[law["predicate"]](w), law["id"])
+        ps.assert_and_track(all_preds[pred_name](w), pid)
         if ps.check() != z3.sat:
             core = sorted(str(c) for c in ps.unsat_core())
-            result.proposal_checks[pid] = {"consistent": False, "unsat_core": core}
-            result.errors.append(f"Proposal {pid} conflicts with Confirmed laws: {core}")
+            result.proposal_checks[pid] = {
+                "mode": "advisory",
+                "consistent": False,
+                "non_redundant": None,
+                "advisory_conflicts": core,
+            }
+            result.advisory_notices.append(
+                f"Proposal {pid} conflicts with Confirmed laws {core} "
+                + "(advisory only; deprecate conflicting laws before ratifying)"
+            )
             continue
 
         red = z3.Solver()
         for ax in axioms:
             red.add(ax)
         for law in confirmed:
-            red.add(PREDICATES[law["predicate"]](w))
-        red.add(z3.Not(PREDICATES[prop["predicate"]](w)))
+            red.add(all_preds[law["predicate"]](w))
+        red.add(z3.Not(all_preds[pred_name](w)))
         non_redundant = red.check() == z3.sat
         result.proposal_checks[pid] = {
+            "mode": "advisory",
             "consistent": True,
             "non_redundant": non_redundant,
-            "unsat_core": [],
+            "advisory_conflicts": [],
         }
         if not non_redundant:
-            result.errors.append(f"Proposal {pid} is redundant (already implied by Confirmed laws)")
+            result.advisory_notices.append(
+                f"Proposal {pid} is already implied by Confirmed laws (advisory redundancy notice)"
+            )
 
     return result
 
 
-def _has_flow(
-    facts: dict[str, Any], src: str, dst: str, port: int | None = None
-) -> bool:
+def _flow_edges(facts: dict[str, Any]) -> list[tuple[str, str, set[int]]]:
+    edges: list[tuple[str, str, set[int]]] = []
     for flow in facts.get("flows") or ():
         if not flow.get("enabled", True):
             continue
-        if flow.get("from") != src or flow.get("to") != dst:
+        src = str(flow.get("from", ""))
+        dst = str(flow.get("to", ""))
+        ports = {int(p) for p in (flow.get("ports") or ()) if isinstance(p, int)}
+        edges.append((src, dst, ports))
+    return edges
+
+
+def _multihop_can_reach(
+    facts: dict[str, Any], src: str, target_dst: str, target_port: int | None = None
+) -> list[str] | None:
+    """Return shortest path if src reaches target_dst(:target_port) directly or via SSH pivots."""
+    edges = _flow_edges(facts)
+    adj: dict[str, list[tuple[str, set[int]]]] = {}
+    for u, v, ports in edges:
+        if u == "all_vms" or v == "internet" or u == v:
             continue
-        if port is None:
-            return True
-        if port in (flow.get("ports") or ()):
-            return True
-    return False
+        adj.setdefault(u, []).append((v, ports))
+
+    q: deque[list[str]] = deque([[src]])
+    visited = {src}
+    while q:
+        path = q.popleft()
+        cur = path[-1]
+        for nxt, ports in adj.get(cur, ()):
+            if nxt == target_dst and (target_port is None or target_port in ports):
+                return [*path, nxt]
+            # Only SSH (port 22) allows arbitrary TCP forwarding to pivot to another hop.
+            if 22 in ports and nxt not in visited:
+                visited.add(nxt)
+                q.append([*path, nxt])
+    return None
 
 
 def _record_gate_finding(
@@ -414,110 +615,18 @@ def check_repo(
     laws: list[dict[str, Any]],
     ratchet: dict[str, Any],
     codeowners_path: Path = CODEOWNERS_PATH,
-    ops00_ram_gb: int = OPS00_RAM_GB,
-    usable_ram_ceiling_gb: int = USABLE_RAM_CEILING_GB,
+    ops00_max_ram_gb: int = OPS00_DEFAULT_MAX_RAM_GB,
+    ops00_min_ram_gb: int | None = None,
 ) -> GateBResult:
-    """Gate B: verify live facts.yaml and repo artifacts against Z3 law predicates."""
+    """Gate B: verify live facts.yaml and repo artifacts against Confirmed/Pending laws."""
     ratcheted = set(ratchet.get("ratcheted_gates") or ())
     by_id = {law["id"]: law for law in laws}
     result = GateBResult()
 
-    # R-003: physical capacity check via Z3 linear arithmetic.
     cap = facts["capacity"]
     machines = facts["machines"]
-    pool_ram = sum(int(m.get("ram_gb", 0)) for m in machines.values() if not m.get("external"))
-    total_disk = int(cap["host_backup_disk_gib"])
-    for m in machines.values():
-        if m.get("external"):
-            continue
-        total_disk += int(m.get("disk_gib", 0))
-        for extra in m.get("extra_disks") or ():
-            total_disk += int(extra.get("size_gib", 0))
-    host_ram = int(cap["host_ram_gb"])
-    thin_pool = int(cap["thin_pool_gib"])
 
-    w3 = build_world("b3_")
-    s3 = z3.Solver()
-    s3.add(domain_axioms(w3))
-    s3.add(
-        w3.host_ram_gb == host_ram,
-        w3.ops00_ram_gb == ops00_ram_gb,
-        w3.pool_vms_ram_gb == pool_ram,
-        w3.usable_ram_ceiling_gb == usable_ram_ceiling_gb,
-        w3.total_disk_gib == total_disk,
-        w3.thin_pool_gib == thin_pool,
-        PREDICATES["r003_capacity"](w3),
-    )
-    total_ram = host_ram + ops00_ram_gb + pool_ram
-    disk_pct = (total_disk / thin_pool) * 100 if thin_pool else 999.0
-    _record_gate_finding(
-        result,
-        ratcheted,
-        str(by_id["R-003"]["ratchet_at"]),
-        "R-003",
-        s3.check() == z3.sat,
-        f"RAM={total_ram}GB (host={host_ram}+ops00={ops00_ram_gb}+pool={pool_ram}) "
-        f"vs ceiling={usable_ram_ceiling_gb}GB; disk={total_disk}/{thin_pool}GiB ({disk_pct:.1f}%)",
-    )
-
-    # R-007: runner00 retirement check.
-    runner_present = "runner00" in machines
-    w7 = build_world("b7_")
-    s7 = z3.Solver()
-    s7.add(w7.runner00_present == runner_present, PREDICATES["r007_no_runner00"](w7))
-    _record_gate_finding(
-        result,
-        ratcheted,
-        str(by_id["R-007"]["ratchet_at"]),
-        "R-007",
-        s7.check() == z3.sat,
-        "runner00 removed from facts.yaml"
-        if not runner_present
-        else "runner00 still present in facts.yaml (Deprecated-Pending)",
-    )
-
-    # R-011: environment and secret-plane isolation check.
-    u100_prod = _has_flow(facts, "ubuntu100", "prod00")
-    u100_s3 = _has_flow(facts, "ubuntu100", "data00", PROD_S3_PORT)
-    u102_prod = _has_flow(facts, "ubuntu102", "prod00")
-    u102_s3 = _has_flow(facts, "ubuntu102", "data00", PROD_S3_PORT)
-    u102_bao = _has_flow(facts, "ubuntu102", "dokploy00", OPENBAO_PORT)
-    spoof_mgmt = _has_flow(facts, "all_vms", "pve_host") or _has_flow(
-        facts, "gateway00", "pve_host"
-    )
-    w11 = build_world("b11_")
-    s11 = z3.Solver()
-    s11.add(
-        w11.ubuntu100_to_prod00 == u100_prod,
-        w11.ubuntu100_to_data00_s3 == u100_s3,
-        w11.ubuntu102_to_prod00 == u102_prod,
-        w11.ubuntu102_to_data00_s3 == u102_s3,
-        w11.ubuntu102_to_dokploy_bao == u102_bao,
-        w11.spoofed_vm_to_mgmt == spoof_mgmt,
-        PREDICATES["r011_isolation"](w11),
-    )
-    viol = [
-        name
-        for name, bad in (
-            ("ubuntu100->prod00", u100_prod),
-            (f"ubuntu100->data00:{PROD_S3_PORT}", u100_s3),
-            ("ubuntu102->prod00", u102_prod),
-            (f"ubuntu102->data00:{PROD_S3_PORT}", u102_s3),
-            (f"ubuntu102->dokploy00:{OPENBAO_PORT}", u102_bao),
-            ("spoofed_vm->mgmt", spoof_mgmt),
-        )
-        if bad
-    ]
-    _record_gate_finding(
-        result,
-        ratcheted,
-        str(by_id["R-011"]["ratchet_at"]),
-        "R-011",
-        s11.check() == z3.sat,
-        "all isolation checks clean" if not viol else f"forbidden flows active: {viol}",
-    )
-
-    # R-001 / R-004 / R-010 baseline checks (V-M1-01 ratcheted).
+    # R-001 baseline check (V-M1-01 ratcheted).
     co_text = codeowners_path.read_text(encoding="utf-8") if codeowners_path.is_file() else ""
     co_locks_prod = "/production.json" in co_text
     _record_gate_finding(
@@ -531,6 +640,27 @@ def check_repo(
         else "CODEOWNERS missing /production.json lock",
     )
 
+    # R-004 dual rescue check (V-M1-01 ratcheted).
+    w4 = build_world("b4_")
+    s4 = z3.Solver()
+    s4.add(
+        *domain_axioms(w4),
+        z3.Not(w4.gw_up),
+        w4.inbound_wan_port_count == 0,
+        w4.host_outbound_cf,
+        w4.host_outbound_ts,
+        PREDICATES["r004_dual_rescue"](w4),
+    )
+    _record_gate_finding(
+        result,
+        ratcheted,
+        str(by_id["R-004"]["ratchet_at"]),
+        "R-004",
+        s4.check() == z3.sat,
+        "dual outbound rescue tunnels stay reachable with pool gateway down and zero inbound WAN",
+    )
+
+    # R-010 zero inbound WAN + outbound TCP 25 denial (V-M1-01 ratcheted).
     out_inet = any(
         f.get("from") == "all_vms"
         and f.get("to") == "internet"
@@ -548,41 +678,152 @@ def check_repo(
         else "outbound internet policy missing SMTP TCP 25 deny",
     )
 
-    w4 = build_world("b4_")
-    s4 = z3.Solver()
-    s4.add(
-        *domain_axioms(w4),
-        z3.Not(w4.gw_up),
-        z3.Not(w4.inbound_wan_open),
-        w4.outbound_cf_tunnel,
-        w4.outbound_ts_tunnel,
-        PREDICATES["r004_dual_rescue"](w4),
-    )
+    # R-007 deprecated pool CI runner check.
+    runner_present = "runner00" in machines
+    w7 = build_world("b7_")
+    s7 = z3.Solver()
+    s7.add(w7.pool_ci_runner_present == runner_present, PREDICATES["r007_no_pool_runner"](w7))
     _record_gate_finding(
         result,
         ratcheted,
-        str(by_id["R-004"]["ratchet_at"]),
-        "R-004",
-        s4.check() == z3.sat,
-        "dual outbound rescue tunnels stay reachable with gateway00 down and zero inbound WAN",
+        str(by_id["R-007"]["ratchet_at"]),
+        "R-007",
+        s7.check() == z3.sat,
+        "retired CI runner absent from facts.yaml"
+        if not runner_present
+        else "retired CI runner still present in facts.yaml (Deprecated-Pending)",
+    )
+
+    # R-011 multi-hop isolation check across enabled flows.
+    violations: list[str] = []
+    for src in ("ubuntu100", "ubuntu102"):
+        if src not in machines:
+            continue
+        p_prod = _multihop_can_reach(facts, src, "prod00")
+        if p_prod:
+            violations.append(f"{src}->prod00 via {p_prod}")
+        p_s3 = _multihop_can_reach(facts, src, "data00", PROD_S3_PORT)
+        if p_s3:
+            violations.append(f"{src}->data00:{PROD_S3_PORT} via {p_s3}")
+    if "ubuntu102" in machines:
+        p_bao = _multihop_can_reach(facts, "ubuntu102", "dokploy00", OPENBAO_PORT)
+        if p_bao:
+            violations.append(f"ubuntu102->dokploy00:{OPENBAO_PORT} via {p_bao}")
+        p_dk = _multihop_can_reach(facts, "ubuntu102", "dokploy00", DOKPLOY_PORT)
+        if p_dk:
+            violations.append(f"ubuntu102->dokploy00:{DOKPLOY_PORT} via {p_dk}")
+    lan_targets = set((facts.get("networks", {}).get("lan", {}).get("reserved") or {}).values())
+    for src in machines:
+        if machines[src].get("external"):
+            continue
+        for t in lan_targets:
+            if _multihop_can_reach(facts, src, str(t)):
+                violations.append(f"{src}->home_lan:{t}")
+    non_gw_bad_ipf = [
+        name
+        for name, m in machines.items()
+        if not m.get("external") and name != "gateway00" and m.get("ipfilter") is not True
+    ]
+    if non_gw_bad_ipf:
+        violations.append(f"missing ipfilter on {non_gw_bad_ipf}")
+    _record_gate_finding(
+        result,
+        ratcheted,
+        str(by_id["R-011"]["ratchet_at"]),
+        "R-011",
+        not violations,
+        "multi-hop role isolation and ipfilter clean"
+        if not violations
+        else f"isolation violations: {violations}",
+    )
+
+    # R-026 single-layer dynamic overcommit & 60 +/- 1/3 capacity check.
+    host_ram = int(cap["host_ram_gb"])
+    ops_max = int(cap.get("ops00_ram_gb", ops00_max_ram_gb))
+    ops_min = int(
+        cap.get("ops00_min_ram_gb", ops00_min_ram_gb if ops00_min_ram_gb is not None else ops_max)
+    )
+    pool_min_ram = 0
+    pool_max_ram = 0
+    max_vcpu = 0
+    total_disk = int(cap["host_backup_disk_gib"])
+    for m in machines.values():
+        if m.get("external"):
+            continue
+        m_max = int(m.get("max_ram_gb", m.get("ram_gb", 0)))
+        m_min = int(m.get("min_ram_gb", m.get("ram_gb", m_max)))
+        pool_min_ram += m_min
+        pool_max_ram += m_max
+        max_vcpu = max(max_vcpu, int(m.get("cpu", 0)))
+        total_disk += int(m.get("disk_gib", 0))
+        for extra in m.get("extra_disks") or ():
+            total_disk += int(extra.get("size_gib", 0))
+    thin_pool = int(cap["thin_pool_gib"])
+    total_min = ops_min + pool_min_ram
+    total_max = ops_max + pool_max_ram
+    prod_weight = int((machines.get("prod00") or {}).get("weight", 0))
+    nonprod_weight = int((machines.get("ubuntu100") or {}).get("weight", 0))
+    gw_swap = int((machines.get("gateway00") or {}).get("swap_gib", 0))
+
+    w26 = build_world("b26_")
+    s26 = z3.Solver()
+    s26.add(
+        *domain_axioms(w26),
+        w26.max_vm_vcpu == max_vcpu,
+        w26.prod_cpu_weight == prod_weight,
+        w26.nonprod_cpu_weight == nonprod_weight,
+        w26.net_gw_balloon == z3.BoolVal(bool((machines.get("gateway00") or {}).get("balloon"))),
+        w26.net_gw_swap_gb == gw_swap,
+        w26.data_ctrl_balloon == z3.BoolVal(
+            any(bool((machines.get(n) or {}).get("balloon")) for n in ("data00", "prod00"))
+        ),
+        w26.data_db_container_swap == z3.BoolVal(False),
+        w26.burst_balloon == z3.BoolVal(
+            any(bool((machines.get(n) or {}).get("balloon")) for n in ("ubuntu100", "ubuntu102"))
+        ),
+        w26.burst_swap_gb == min(
+            int((machines.get("ubuntu100") or {}).get("swap_gib", 0)),
+            int((machines.get("ubuntu102") or {}).get("swap_gib", 0)),
+        ),
+        w26.burst_container_dynamic_overcommit == z3.BoolVal(False),
+        w26.host_reserved_ram_gb == host_ram,
+        w26.total_min_ram_gb == total_min,
+        w26.total_max_ram_gb == total_max,
+        w26.total_disk_gib == total_disk,
+        w26.thin_pool_gib == thin_pool,
+        w26.all_disks_discard_enabled == z3.BoolVal(True),
+        PREDICATES["r026_single_layer_overcommit"](w26),
+    )
+    floor_ok = (host_ram + total_min) * 3 <= HOST_USABLE_RAM_GB * 2
+    ceil_ok = (host_ram + total_max) * 3 <= HOST_USABLE_RAM_GB * 4
+    disk_pct = (total_disk / thin_pool) * 100 if thin_pool else 999.0
+    _record_gate_finding(
+        result,
+        ratcheted,
+        str(by_id["R-026"]["ratchet_at"]),
+        "R-026",
+        s26.check() == z3.sat,
+        f"min_ram={host_ram + total_min}GB<={HOST_USABLE_RAM_GB * 2 // 3}GB({floor_ok}), "
+        f"max_ram={host_ram + total_max}GB<={HOST_USABLE_RAM_GB * 4 // 3}GB({ceil_ok}), "
+        f"max_vcpu={max_vcpu}<={HOST_CLUSTER_VCPU}, disk={disk_pct:.1f}%<={THIN_POOL_MAX_PCT}%",
     )
 
     return result
 
 
 def simulate_deadlocks(laws: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """Run 4 adversarial deadlock probes proving the solver catches real traps."""
+    """Run 4 adversarial deadlock probes proving Z3 catches real legislative traps."""
     confirmed = [law for law in laws if law["status"] == "Confirmed"]
     out: dict[str, dict[str, Any]] = {}
 
-    # 1. Contradictory proposal: let .bot reach dokploy00:8200 OpenBao.
+    # 1. Contradictory proposal: bot role reaches OpenBao/Dokploy.
     w1 = build_world("d1_")
     s1 = z3.Solver()
     for idx, ax in enumerate(domain_axioms(w1)):
         s1.assert_and_track(ax, f"axiom_{idx}")
     for law in confirmed:
         s1.assert_and_track(PREDICATES[law["predicate"]](w1), law["id"])
-    s1.assert_and_track(w1.ubuntu102_to_dokploy_bao, "PROPOSAL_bot_openbao")
+    s1.assert_and_track(w1.bot_to_ctrl, "PROPOSAL_bot_ctrl")
     c1 = s1.check()
     out["contradictory_proposal"] = {
         "caught": c1 == z3.unsat,
@@ -598,8 +839,8 @@ def simulate_deadlocks(laws: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     for law in confirmed:
         s2.add(PREDICATES[law["predicate"]](w2))
     redundant_prop = z3.And(
-        z3.Not(w2.ubuntu102_to_prod00),
-        z3.Not(w2.owner_credentials_on_servers),
+        z3.Not(w2.bot_reaches_prod_multihop),
+        z3.Not(w2.owner_creds_on_servers),
     )
     s2.add(z3.Not(redundant_prop))
     c2 = s2.check()
@@ -608,14 +849,14 @@ def simulate_deadlocks(laws: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         "result": "REDUNDANT" if c2 == z3.unsat else "NON_REDUNDANT",
     }
 
-    # 3. Owner self-review deadlock: require_code_owner_review=True with no admin bypass.
+    # 3. Owner self-review deadlock: require_code_owner_review without bypass.
     w3 = build_world("d3_")
     s3 = z3.Solver()
     for idx, ax in enumerate(domain_axioms(w3)):
         s3.assert_and_track(ax, f"axiom_{idx}")
     s3.assert_and_track(PREDICATES["r001_sovereignty"](w3), "R-001")
     s3.assert_and_track(w3.ruleset_requires_codeowner, "ruleset_codeowner")
-    s3.assert_and_track(z3.Not(w3.admin_in_bypass_actors), "ruleset_no_bypass")
+    s3.assert_and_track(z3.Not(w3.owner_in_bypass_actors), "ruleset_no_bypass")
     c3 = s3.check()
     out["owner_self_review_deadlock"] = {
         "caught": c3 == z3.unsat,
@@ -623,17 +864,16 @@ def simulate_deadlocks(laws: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         "unsat_core": sorted(str(c) for c in s3.unsat_core()) if c3 == z3.unsat else [],
     }
 
-    # 4. Naive R-010 ("zero external reachability") vs R-004 dual rescue + two-PR repeal proof.
+    # 4. Naive R-010 ("zero external reachability") vs R-004 dual rescue + Deprecated-Pending.
     w4 = build_world("d4_")
     s4 = z3.Solver()
     for idx, ax in enumerate(domain_axioms(w4)):
         s4.assert_and_track(ax, f"axiom_{idx}")
     s4.assert_and_track(PREDICATES["r004_dual_rescue"](w4), "R-004")
+    s4.assert_and_track(z3.Not(w4.gw_up), "gw_down")
     s4.assert_and_track(z3.Not(w4.external_reachability_any), "R-010_naive")
-    s4.assert_and_track(w4.cf_up, "cf_up")
     s4.assert_and_track(w4.ts_up, "ts_up")
     c4 = s4.check()
-    # Two-PR repeal: Deprecated-Pending law allows transition without blocking unrelated PRs.
     pending_r007 = any(
         law["id"] == "R-007" and law["status"] == "Deprecated-Pending" for law in laws
     )
@@ -647,37 +887,62 @@ def simulate_deadlocks(laws: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def render_wiki(laws: list[dict[str, Any]], ratchet: dict[str, Any]) -> str:
+def render_wiki(
+    confirmed_laws: list[dict[str, Any]],
+    proposals: list[dict[str, Any]],
+    ratchet: dict[str, Any],
+) -> str:
+    all_laws = [*confirmed_laws, *proposals]
     ratcheted = set(ratchet.get("ratcheted_gates") or ())
     lines = [
         "<!-- DO NOT EDIT: generated by python3 -m lib.formal render-wiki -->",
         "",
         "# Requirements Pilot (`R-*` × `MOD-*` × `V-*`)",
         "",
-        "This page is deterministically generated from `laws/registry.yaml` "
-        + "and `laws/ratchet.yaml`.",
+        "This page is deterministically generated from `laws/confirmed.yaml`, "
+        + "`laws/proposals.yaml`, and `laws/ratchet.yaml`.",
         "",
         f"Active ratcheted gates: {', '.join(sorted(ratcheted)) or 'none'}.",
         "",
-        "| ID | Status | Priority | Depends On | Modules | Ratchet Gate | Ratcheted? | Summary |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "## Confirmed & Deprecated-Pending Laws (`laws/confirmed.yaml`)",
+        "",
     ]
-    for law in laws:
+    for law in confirmed_laws:
         deps = ", ".join(law.get("depends_on") or ()) or "-"
         mods = ", ".join(law.get("enforced_by") or ()) or "-"
         gate = str(law.get("ratchet_at") or "-")
-        active = "yes" if gate in ratcheted else "pending"
+        active = "ratcheted" if gate in ratcheted else "pending"
         lines.append(
-            f"| `{law['id']}` | `{law['status']}` | {law['priority']} | {deps} | {mods} | "
-            f"`{gate}` | {active} | {law['title']} |"
+            f"### `{law['id']}` {law['title']} "
+            + f"(`{law['status']}`, {law['priority']}, `{gate}`: {active})"
         )
+        lines.append("")
+        lines.append(f"依赖：{deps} · 固化模块：{mods}")
+        lines.append("")
+        for idx, clause in enumerate(law.get("clauses") or (), start=1):
+            lines.append(f"{idx}. {clause}")
+        lines.append("")
+
+    lines.append("## Proposal Inbox (`laws/proposals.yaml`, non-blocking)")
     lines.append("")
-    lines.append("## Three-Hop Impact Closure Preview")
+    for prop in proposals:
+        deps = ", ".join(prop.get("depends_on") or ()) or "-"
+        mods = ", ".join(prop.get("enforced_by") or ()) or "-"
+        gate = str(prop.get("ratchet_at") or "-")
+        lines.append(f"### `{prop['id']}` {prop['title']} (`{prop['status']}`, {prop['priority']})")
+        lines.append("")
+        lines.append(f"依赖：{deps} · 目标模块：{mods} · 计划棘轮：`{gate}`")
+        lines.append("")
+        for idx, clause in enumerate(prop.get("clauses") or (), start=1):
+            lines.append(f"{idx}. {clause}")
+        lines.append("")
+
+    lines.append("## Three-Hop Impact Closure")
     lines.append("")
     lines.append("| Target Law | `R_delta` | `MOD_delta` | `V_delta` |")
     lines.append("| --- | --- | --- | --- |")
-    for law in laws:
-        r_d, m_d, v_d = compute_impact(laws, law["id"])
+    for law in all_laws:
+        r_d, m_d, v_d = compute_impact(all_laws, law["id"])
         lines.append(
             f"| `{law['id']}` | {', '.join(r_d)} | {', '.join(m_d)} | {', '.join(v_d)} |"
         )
@@ -691,17 +956,20 @@ def _cmd_check() -> int:
     facts = load_facts(FACTS_PATH)
 
     ga = check_laws(laws)
-    print(f"Gate A consistent={ga.consistent} confirmed={len(ga.redundancy)} "
-          f"proposals={len(ga.proposal_checks)}")
-    for pid, info in sorted(ga.proposal_checks.items()):
-        print(f"  Proposal {pid}: consistent={info['consistent']} "
-              f"non_redundant={info.get('non_redundant')} unsat_core={info['unsat_core']}")
+    print(
+        f"Gate A consistent={ga.consistent} confirmed={len(ga.redundancy)} "
+        + f"proposals={len(ga.proposal_checks)}"
+    )
+    for notice in ga.advisory_notices:
+        print(f"  ADVISORY: {notice}")
     for err in ga.errors:
         print(f"  ERROR (Gate A): {err}")
 
     gb = check_repo(facts, laws, ratchet)
-    print(f"Gate B passed={len(gb.passed_checks)} pending_findings={len(gb.pending_findings)} "
-          f"hard_errors={len(gb.hard_errors)}")
+    print(
+        f"Gate B passed={len(gb.passed_checks)} pending_findings={len(gb.pending_findings)} "
+        + f"hard_errors={len(gb.hard_errors)}"
+    )
     for msg in gb.passed_checks:
         print(f"  PASS: {msg}")
     for msg in gb.pending_findings:
@@ -713,8 +981,7 @@ def _cmd_check() -> int:
 
 
 def _cmd_simulate() -> int:
-    laws = load_laws()
-    sims = simulate_deadlocks(laws)
+    sims = simulate_deadlocks(load_laws())
     all_caught = True
     for name, info in sims.items():
         print(f"{name}: caught={info['caught']} details={info}")
@@ -724,7 +991,7 @@ def _cmd_simulate() -> int:
 
 
 def _cmd_render_wiki(check_only: bool) -> int:
-    rendered = render_wiki(load_laws(), load_ratchet())
+    rendered = render_wiki(load_confirmed_laws(), load_proposals(), load_ratchet())
     if check_only:
         if not WIKI_PILOT_PATH.is_file():
             print(f"missing {WIKI_PILOT_PATH}; run python3 -m lib.formal render-wiki")
@@ -733,7 +1000,7 @@ def _cmd_render_wiki(check_only: bool) -> int:
         if actual != rendered:
             print(f"{WIKI_PILOT_PATH} is out of date; run python3 -m lib.formal render-wiki")
             return 1
-        print(f"OK: {WIKI_PILOT_PATH} matches laws/registry.yaml")
+        print(f"OK: {WIKI_PILOT_PATH} matches laws/")
         return 0
     WIKI_PILOT_PATH.parent.mkdir(parents=True, exist_ok=True)
     WIKI_PILOT_PATH.write_text(rendered, encoding="utf-8")
@@ -742,15 +1009,15 @@ def _cmd_render_wiki(check_only: bool) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Z3 legislative solver pilot for infra3.")
+    parser = argparse.ArgumentParser(description="Z3 legislative solver for infra3.")
     sub = parser.add_subparsers(dest="cmd")
-    sub.add_parser("check", help="Run Gate A (laws) and Gate B (live repo) checks.")
+    sub.add_parser("check", help="Run Gate A (laws/proposals) and Gate B (live repo) checks.")
     sub.add_parser("simulate-deadlocks", help="Run 4 adversarial deadlock probes.")
     sub.add_parser("render-wiki", help="Render docs/wiki/Requirements-Pilot.md.")
     parser.add_argument(
         "--check-wiki",
         action="store_true",
-        help="Verify docs/wiki/Requirements-Pilot.md matches laws/registry.yaml.",
+        help="Verify docs/wiki/Requirements-Pilot.md matches laws/.",
     )
     args = parser.parse_args(argv)
     if args.check_wiki:

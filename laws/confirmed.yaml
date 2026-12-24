@@ -1,0 +1,99 @@
+schema_version: 1
+laws:
+  - id: R-001
+    title: 三权分立与最高权限不自锁
+    status: Confirmed
+    priority: P0
+    depends_on: []
+    enforced_by: [MOD-01, MOD-02, MOD-07]
+    ratchet_at: V-M1-01
+    predicate: r001_sovereignty
+    clauses:
+      - "`$OWNER_GITHUB`（及 `$OWNER_EMAIL`）的个人凭据不得存放在任何运行态机器上。"
+      - "`$AI_EMAIL`（及 `$AI_GITHUB`、主库 `$OP_VAULT_AI_ID`）统一托管云、网络与冷备基础设施资源。"
+      - "`$BOT_EMAIL` 仅持有 `$OP_VAULT_BOT_NAME` 与 `$R2_BOT_BUCKET` 权限，不得持有 `$OP_VAULT_AI_ID` 或 `$OP_VAULT_PROD_NAME` 的任何凭据。"
+      - "修改 `/production.json`、`/.github/CODEOWNERS` 或 `/laws/confirmed.yaml` 必须经 `$OWNER_GITHUB` 审批。"
+      - "`$INFRA_REPO` 的分支保护规则必须将 `$OWNER_GITHUB` 列入 Bypass，确保其本人提交的 PR 不会被自审规则锁死。"
+
+  - id: R-003
+    title: 防停机投入减法线
+    status: Confirmed
+    priority: P0
+    depends_on: []
+    enforced_by: [MOD-02, MOD-08]
+    ratchet_at: V-M2-09
+    predicate: r003_downtime_budget
+    clauses:
+      - "系统全年允许停机预算上限为 `43.8` 小时（`99.5%` 可用率）。"
+      - "任何有成本或需持续维护的防停机措施，年预期减少停机不足 `4.4` 小时则不予引入。"
+
+  - id: R-004
+    title: 双外拨救援门
+    status: Confirmed
+    priority: P0
+    depends_on: [R-001]
+    enforced_by: [MOD-02, MOD-03]
+    ratchet_at: V-M1-01
+    predicate: r004_dual_rescue
+    clauses:
+      - "`$HOST_NODE_NAME` 直接运行 `$RESCUE_TUNNEL_NAME` 与 Tailscale 两条独立外拨通道，均不经过池内网关。"
+      - "当池内网关停机，且上述两条外拨通道任断其一时，`$OWNER_EMAIL` 与 `$AI_EMAIL` 仍能经另一通道访问 `$HOST_LAN_IP` 与 `$OPS_LAN_IP`。"
+
+  - id: R-007
+    title: 清退池内常驻部署 Runner
+    status: Deprecated-Pending
+    priority: P0
+    superseded_by: R-017
+    depends_on: [R-001]
+    enforced_by: [MOD-01, MOD-03, MOD-04]
+    ratchet_at: V-M2-01
+    predicate: r007_no_pool_runner
+    clauses:
+      - "`$INFRA_REPO` 统一由外部托管 CI 经 `$CF_ACCESS_TEAM` 服务令牌触发部署，禁止在 `$INTERNAL_LAN_CIDR` 内常驻部署 Runner 节点。"
+      - "在 `V-M2-01` 完成清退前仅输出待清理提示，清退完成后永久拦截。"
+
+  - id: R-010
+    title: 零公网入站与禁出站 SMTP
+    status: Confirmed
+    priority: P0
+    depends_on: [R-004]
+    enforced_by: [MOD-02, MOD-03]
+    ratchet_at: V-M1-01
+    predicate: r010_wan_boundary
+    clauses:
+      - "`$ONT_LAN_IP` 对公网开放的入站端口映射数量恒为 `0`（含 IPv4 与 IPv6）。"
+      - "`$INTERNAL_LAN_CIDR` 内全部节点禁止向公网发起 `TCP 25` 出站连接。"
+
+  - id: R-011
+    title: 跨网段与跨角色网络/凭据隔离
+    status: Confirmed
+    priority: P0
+    depends_on: [R-001]
+    enforced_by: [MOD-03, MOD-04, MOD-05]
+    ratchet_at: V-M2-01
+    predicate: r011_isolation
+    clauses:
+      - "`$INTERNAL_LAN_CIDR` 内全部池内节点（含一跳直连、多跳转发或伪造源 IP），禁止向 `$HOME_LAN_CIDR` 内任何地址发起连接。"
+      - "池内所有非网关节点必须开启网卡真实 IP 过滤（`ipfilter`），网关节点必须在 `$HOME_LAN_CIDR` 外口开启 `$GATEWAY_LAN_IP` 源地址过滤。"
+      - "非生产角色节点与 `$BOT_EMAIL` 沙箱角色节点（含一跳或多跳），禁止连接任何 `production` 应用角色节点及生产对象存储服务端口，仅允许单向连接共享遥测与埋点接收端口。"
+      - "`$BOT_EMAIL` 沙箱角色节点（含一跳或多跳），禁止连接中央密钥服务（OpenBao）与部署控制服务（Dokploy）端口。"
+      - "持有 `$OP_VAULT_STAGING_NAME` 或 `$OP_VAULT_BOT_NAME` 作用域的令牌，禁止读写 `$OP_VAULT_PROD_NAME`、生产密钥路径、`$R2_STATE_PROD_BUCKET`、`$R2_BACKUPS_BUCKET` 及 `$LEGACY_R2_BUCKETS`。"
+
+  - id: R-026
+    title: 单层动态超配与 60 ± 1/3 容量边界
+    status: Confirmed
+    priority: P1
+    depends_on: [R-003]
+    enforced_by: [MOD-02, MOD-05, MOD-06]
+    ratchet_at: V-M2-01
+    predicate: r026_single_layer_overcommit
+    clauses:
+      - "设宿主机可用内存常量 `HOST_USABLE_RAM_GB = 60`（单位 GB），单簇核宽常量 `HOST_CLUSTER_VCPU = 8`。"
+      - "全机允许总 vCPU 超配，但任一虚拟机 `vcpu <= HOST_CLUSTER_VCPU`，且 `production` 角色 CPU 权重最高。"
+      - "任一虚拟机禁止在宿主机气球驱动与内部容器 `cgroup v2` 两层同时开启内存动态超配。"
+      - "网络网关角色：宿主机层锁死 `min_ram == max_ram`、关闭气球，虚拟机 `swap == 0`。"
+      - "数据与部署状态角色：宿主机层锁死 `min_ram == max_ram`、关闭气球，仅允许在内部容器层做内存超配，且数据库容器禁 Swap。"
+      - "预演与沙箱弹性角色：必须配置虚拟机 Swap，允许在宿主机层开启气球并按 `min_ram < max_ram` 超配。"
+      - "全机内存保底红线：宿主预留加所有虚拟机 `min_ram` 之和 `<= HOST_USABLE_RAM_GB * 2 / 3`（即 `<= 40 GB`）。"
+      - "全机内存超配上限：宿主预留加所有虚拟机 `max_ram` 之和 `<= HOST_USABLE_RAM_GB * 4 / 3`（即 `<= 80 GB`）。"
+      - "薄池磁盘红线：全部虚拟盘加备份卷容量之和不超过薄池总量的 `85%`，且所有虚拟盘必须开启 `discard` 回收。"
