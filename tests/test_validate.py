@@ -21,13 +21,30 @@ def test_repo_validates_clean() -> None:
     assert validate_all() == []
 
 
-def test_capacity_catches_ram_and_disk_overflow() -> None:
-    facts = copy.deepcopy(load_facts(FACTS_PATH))
-    facts["machines"]["ubuntu100"]["ram_gb"] = 12
-    assert any("RAM allocation" in e for e in validate_capacity(facts))
+def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
+    # 62 GB total_max passes R-026 ceiling (<= 80 GB).
+    within_ceil = copy.deepcopy(load_facts(FACTS_PATH))
+    within_ceil["machines"]["ubuntu100"]["ram_gb"] = 13  # total_max = 62 <= 80
+    assert validate_capacity(within_ceil) == []
 
+    # 81 GB total_max fails R-026 ceiling (> 80 GB).
+    over_ceil = copy.deepcopy(load_facts(FACTS_PATH))
+    over_ceil["machines"]["ubuntu100"]["ram_gb"] = 32  # total_max = 81 > 80
+    assert any("4/3 host ceiling" in e for e in validate_capacity(over_ceil))
+
+    # 41 GB total_min fails R-026 floor (> 40 GB).
+    over_floor = copy.deepcopy(load_facts(FACTS_PATH))
+    over_floor["capacity"]["ops00_min_ram_gb"] = 3  # total_min = 41 > 40
+    assert any("2/3 host floor" in e for e in validate_capacity(over_floor))
+
+    # vCPU > 8 fails R-026 cluster width.
+    over_vcpu = copy.deepcopy(load_facts(FACTS_PATH))
+    over_vcpu["machines"]["prod00"]["cpu"] = 10
+    assert any("single-cluster width" in e for e in validate_capacity(over_vcpu))
+
+    # Disk overflow includes ops00_disk_gib (40 GiB).
     facts2 = copy.deepcopy(load_facts(FACTS_PATH))
-    facts2["machines"]["prod00"]["disk_gib"] = 400
+    facts2["machines"]["prod00"]["disk_gib"] = 360  # 1216 + 200 = 1416 > 1385.5
     assert any("Disk allocation" in e for e in validate_capacity(facts2))
 
 
@@ -120,6 +137,20 @@ def test_production_json_rejects_legacy_hosts_and_invalid_pins(tmp_path: Path) -
     assert any("vX.Y.Z" in e for e in app_errs)
     assert any("sha256:" in e for e in app_errs)
 
+    bad_json = tmp_path / "production_bad.json"
+    bad_json.write_text("{not valid json\n", encoding="utf-8")
+    assert any("invalid JSON" in e for e in validate_production_json(bad_json))
+
+    # Trailing newline must fail under \Z anchored regex.
+    newline_sha = tmp_path / "production_nl.json"
+    newline_sha.write_text(
+        f'{{"train": "train-0.0.0\\n", "iac": "{fake_sha}\\n", "apps": {{}}}}\n',
+        encoding="utf-8",
+    )
+    nl_errs = validate_production_json(newline_sha)
+    assert any("train-X.Y.Z" in e for e in nl_errs)
+    assert any("40-char hex commit SHA" in e for e in nl_errs)
+
     missing_git = tmp_path / "production_missing_commit.json"
     missing_git.write_text(
         f'{{"train": "train-0.0.0", "iac": "{fake_sha}", "apps": {{}}}}\n',
@@ -129,6 +160,41 @@ def test_production_json_rejects_legacy_hosts_and_invalid_pins(tmp_path: Path) -
     assert any(
         "not found in git history" in e
         for e in validate_production_json(missing_git, repo_root=repo_root)
+    )
+
+    # Valid commit outside HEAD ancestry must be rejected.
+    import subprocess
+
+    git_repo = tmp_path / "anc_repo"
+    git_repo.mkdir()
+    subprocess.run(["git", "-C", str(git_repo), "init", "-b", "main"], check=True)
+    subprocess.run(
+        ["git", "-C", str(git_repo), "config", "user.email", "t@users.noreply.github.com"],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(git_repo), "config", "user.name", "T"], check=True)
+    (git_repo / "a.txt").write_text("main\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(git_repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(git_repo), "commit", "-m", "main"], check=True)
+    subprocess.run(["git", "-C", str(git_repo), "checkout", "--orphan", "side"], check=True)
+    (git_repo / "a.txt").write_text("side\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(git_repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(git_repo), "commit", "-m", "side"], check=True)
+    side_sha = subprocess.run(
+        ["git", "-C", str(git_repo), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    subprocess.run(["git", "-C", str(git_repo), "checkout", "main"], check=True)
+    non_anc = tmp_path / "production_non_anc.json"
+    non_anc.write_text(
+        f'{{"train": "train-0.0.0", "iac": "{side_sha}", "apps": {{}}}}\n',
+        encoding="utf-8",
+    )
+    assert any(
+        "not an ancestor of HEAD" in e
+        for e in validate_production_json(non_anc, repo_root=git_repo)
     )
 
     valid = tmp_path / "production_valid.json"

@@ -5,7 +5,14 @@ from __future__ import annotations
 import z3
 
 from lib.formal.registry import register_clauses, register_gate_b, register_predicate
-from lib.formal.world import ClauseSpec, GateBFinding, RepoCheckContext, SymbolicWorld, build_world
+from lib.formal.world import (
+    EXPECTED_OWNER_HANDLE,
+    ClauseSpec,
+    GateBFinding,
+    RepoCheckContext,
+    SymbolicWorld,
+    build_world,
+)
 from lib.ssot import REPO_ROOT
 from lib.validate import validate_production_json, validate_public_hygiene, validate_workflows
 
@@ -15,24 +22,22 @@ register_clauses(
         ClauseSpec(1, "live_probe", "V-M1-01"),
         ClauseSpec(2, "live_probe", "V-M1-01"),
         ClauseSpec(3, "repo_ast", "V-M2-01"),
-        ClauseSpec(4, "repo_ast", "V-M1-01"),
+        ClauseSpec(4, "policy_axiom"),
         ClauseSpec(5, "live_probe", "V-M1-01"),
     ),
 )
 register_clauses(
     "R-007",
-    (
-        ClauseSpec(1, "repo_ast", "V-M2-01"),
-        ClauseSpec(2, "policy_axiom"),
-    ),
+    (ClauseSpec(1, "repo_ast", "V-M2-01"),),
 )
 register_clauses(
     "R-017",
     (
         ClauseSpec(1, "live_probe", "V-M1-01"),
-        ClauseSpec(2, "repo_ast", "V-M1-01"),
+        ClauseSpec(2, "live_probe", "V-M1-01"),
         ClauseSpec(3, "repo_ast", "V-M1-01"),
         ClauseSpec(4, "repo_ast", "V-M1-01"),
+        ClauseSpec(5, "repo_ast", "V-M1-01"),
     ),
 )
 register_clauses(
@@ -48,10 +53,12 @@ register_clauses(
 @register_predicate("r001_sovereignty")
 def r001_sovereignty(w: SymbolicWorld) -> z3.BoolRef:
     return z3.And(
-        z3.Not(w.owner_creds_on_servers),
+        z3.Not(w.owner_cred_on_any_machine),
         w.ai_holds_infra_custody,
-        z3.Not(w.bot_holds_ai_or_prod_creds),
-        w.prod_and_laws_require_owner_approval,
+        z3.Not(w.bot_access_ai_or_prod_vault),
+        z3.Not(w.bot_access_prod_or_backup_r2),
+        z3.Not(w.bot_access_ops_shared_chrome),
+        w.owner_pr_includes_causal_closure,
         w.owner_can_self_merge,
     )
 
@@ -66,6 +73,8 @@ def r017_public_repo_trust_root(w: SymbolicWorld) -> z3.BoolRef:
     return z3.And(
         w.collaborators_only_pr,
         w.external_wf_approval_required,
+        w.gh_prod_env_requires_owner_on_main,
+        z3.Not(w.repo_secrets_hold_prod_creds),
         w.public_hygiene_clean,
         w.actions_sha_pinned,
         z3.Not(w.ai_can_weaken_own_gate),
@@ -78,18 +87,24 @@ def r018_single_iac_promotion(w: SymbolicWorld) -> z3.BoolRef:
         z3.Not(w.main_merge_mutates_prod),
         w.single_iac_pointer,
         z3.Not(w.unapproved_main_facts_read),
-        w.prod_requires_dual_owner_approval,
+        w.prod_uses_train_tag_and_dual_approval,
     )
 
 
 @register_gate_b("R-001")
 def check_r001(ctx: RepoCheckContext) -> list[GateBFinding]:
-    required = {"/production.json", "/.github/CODEOWNERS", "/laws/confirmed.yaml"}
+    required = {
+        "/production.json",
+        "/.github/CODEOWNERS",
+        "/laws/confirmed.yaml",
+        "/laws/priors.yaml",
+    }
     missing = sorted(required - ctx.codeowners_paths)
     findings = [
         GateBFinding(
             "PASS" if not missing else "FAIL",
-            "CODEOWNERS protects /production.json, /.github/CODEOWNERS, and /laws/confirmed.yaml"
+            "CODEOWNERS protects /production.json, /.github/CODEOWNERS, "
+            + "/laws/confirmed.yaml, and /laws/priors.yaml"
             if not missing
             else f"CODEOWNERS missing R-001 locks: {missing}",
             gate="V-M1-01",
@@ -124,15 +139,25 @@ def check_r001(ctx: RepoCheckContext) -> list[GateBFinding]:
 @register_gate_b("R-017")
 def check_r017(ctx: RepoCheckContext) -> list[GateBFinding]:
     req_co = set(ctx.laws_by_id["R-017"].get("required_codeowners") or ())
-    missing_co = sorted(req_co - ctx.codeowners_paths)
+    actual_owners = ctx.codeowners_owners
+    actual_paths = set(actual_owners)
+    missing_co = sorted(req_co - actual_paths)
+    extra_co = sorted(actual_paths - req_co)
+    bad_owners = sorted(
+        path
+        for path, owners in actual_owners.items()
+        if owners != (EXPECTED_OWNER_HANDLE,)
+    )
     wf_errs = validate_workflows(ctx.root) if (ctx.root / ".github" / "workflows").is_dir() else []
     check_hyg = ctx.root == REPO_ROOT or (ctx.root / "facts.yaml").is_file()
     hyg_errs = validate_public_hygiene(ctx.root, facts=ctx.facts) if check_hyg else []
-    ok = not missing_co and not wf_errs and not hyg_errs
+    ok = not missing_co and not extra_co and not bad_owners and not wf_errs and not hyg_errs
     detail = (
-        f"all {len(req_co)} trust-root CODEOWNERS paths locked, actions SHA-pinned, hygiene clean"
+        f"exact {len(req_co)} trust-root CODEOWNERS paths locked to {EXPECTED_OWNER_HANDLE}, "
+        + "actions SHA-pinned, hygiene clean"
         if ok
-        else f"trust-root errors: missing_co={missing_co} wf={wf_errs} hygiene={hyg_errs}"
+        else f"trust-root errors: missing={missing_co} extra={extra_co} "
+        + f"bad_owners={bad_owners} wf={wf_errs} hygiene={hyg_errs}"
     )
     return [GateBFinding("PASS" if ok else "FAIL", detail)]
 
@@ -143,7 +168,10 @@ def check_r018(ctx: RepoCheckContext) -> list[GateBFinding]:
     prod_errs = validate_production_json(ctx.production_path, repo_root=git_root)
     script = ctx.root / "scripts" / "ansible_pull_run.sh"
     script_errs: list[str] = []
-    if script.is_file():
+    must_exist = ctx.root == REPO_ROOT or (ctx.root / "scripts").is_dir()
+    if must_exist and not script.is_file():
+        script_errs.append("missing required scripts/ansible_pull_run.sh")
+    elif script.is_file():
         stext = script.read_text(encoding="utf-8")
         if "[0-9a-f]{40}" not in stext:
             script_errs.append("ansible_pull_run.sh missing 40-char hex .iac validation")
@@ -154,7 +182,8 @@ def check_r018(ctx: RepoCheckContext) -> list[GateBFinding]:
     errs = [*prod_errs, *script_errs]
     ok = not errs
     detail = (
-        "production.json pins immutable 40-char .iac SHA and ansible_pull_run.sh reads pinned facts"
+        "production.json pins immutable 40-char .iac ancestor SHA "
+        + "and ansible_pull_run.sh reads pinned facts"
         if ok
         else f"R-018 violations: {errs}"
     )

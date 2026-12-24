@@ -10,11 +10,13 @@ from typing import Any
 import yaml
 import z3
 
+from lib.formal.faults import prove_fault_survival
+from lib.formal.priors import known_prior_refs, load_priors, validate_priors
 from lib.formal.registry import (
     CLAUSE_SPECS,
     GATE_B_CHECKS,
     PREDICATES,
-    parse_codeowners_paths,
+    parse_codeowners_owners,
     record_gate_finding,
 )
 from lib.formal.world import (
@@ -35,6 +37,7 @@ from lib.ssot import PRODUCTION_PATH, REPO_ROOT
 
 _GATE_B_ORDER = (
     "R-001",
+    "R-003",
     "R-004",
     "R-010",
     "R-012",
@@ -126,13 +129,14 @@ def validate_clause_coverage(
 
 def validate_world_coupling(
     extra_predicates: dict[str, PredicateFn] | None = None,
+    priors: dict[str, Any] | None = None,
 ) -> list[str]:
     """Verify every SymbolicWorld symbol is referenced by at least one predicate or axiom."""
     w = build_world()
     all_preds = dict(PREDICATES)
     if extra_predicates:
         all_preds.update(extra_predicates)
-    exprs: list[z3.ExprRef] = list(domain_axioms(w))
+    exprs: list[z3.ExprRef] = list(domain_axioms(w, priors=priors))
     for fn in all_preds.values():
         exprs.append(fn(w))
     referenced = _collect_symbol_names(exprs)
@@ -146,12 +150,15 @@ def validate_world_coupling(
 def validate_law_graph(
     laws: list[dict[str, Any]],
     extra_predicates: dict[str, PredicateFn] | None = None,
+    priors: dict[str, Any] | None = None,
 ) -> list[str]:
-    """Validate IDs, statuses, predicates, acyclic depends_on, clauses, and symbol coupling."""
+    """Validate IDs, statuses, predicates, acyclic depends_on, prior_refs, sources, and coupling."""
+    ref_priors = priors if priors is not None else load_priors()
+    valid_prior_refs = known_prior_refs(ref_priors)
     known_preds = set(PREDICATES)
     if extra_predicates:
         known_preds.update(extra_predicates)
-    errors: list[str] = []
+    errors: list[str] = validate_priors(ref_priors)
     by_id: dict[str, dict[str, Any]] = {}
     for law in laws:
         lid = str(law.get("id", "")).strip()
@@ -170,6 +177,12 @@ def validate_law_graph(
                 errors.append(f"{lid}: unknown predicate {pred!r}")
         elif pred not in known_preds:
             errors.append(f"{lid}: unknown predicate {pred!r}")
+        for pref in law.get("prior_refs") or ():
+            if pref not in valid_prior_refs:
+                errors.append(f"{lid}: unknown prior_ref {pref!r}")
+        for src in law.get("sources") or ():
+            if not isinstance(src, str) or not src.startswith("https://"):
+                errors.append(f"{lid}: source URL must start with https:// (got {src!r})")
 
     for lid, law in by_id.items():
         for dep in law.get("depends_on") or ():
@@ -195,7 +208,7 @@ def validate_law_graph(
             dfs(lid)
 
     errors.extend(validate_clause_coverage(laws))
-    errors.extend(validate_world_coupling(extra_predicates=extra_predicates))
+    errors.extend(validate_world_coupling(extra_predicates=extra_predicates, priors=ref_priors))
     return errors
 
 
@@ -241,18 +254,24 @@ def check_laws(
     laws: list[dict[str, Any]],
     proposal_predicates: dict[str, PredicateFn] | None = None,
     facts: dict[str, Any] | None = None,
+    priors: dict[str, Any] | None = None,
 ) -> GateAResult:
-    """Gate A: enforce Confirmed law consistency/non-redundancy; Proposals are advisory only."""
+    """Gate A: enforce consistency, non-redundancy, and universal fault-survival proofs."""
+    ref_priors = priors if priors is not None else load_priors()
     all_preds = dict(PREDICATES)
     if proposal_predicates:
         all_preds.update(proposal_predicates)
 
-    graph_errors = validate_law_graph(laws, extra_predicates=proposal_predicates)
+    graph_errors = validate_law_graph(
+        laws,
+        extra_predicates=proposal_predicates,
+        priors=ref_priors,
+    )
     if graph_errors:
         return GateAResult(consistent=False, errors=graph_errors)
 
     w = build_world()
-    axioms = domain_axioms(w, facts=facts)
+    axioms = domain_axioms(w, facts=facts, priors=ref_priors)
     confirmed = [law for law in laws if law["status"] == "Confirmed"]
     proposals = [law for law in laws if law["status"] == "Proposal"]
 
@@ -272,16 +291,16 @@ def check_laws(
 
     result = GateAResult(consistent=True)
     probe_vars = [
-        w.owner_creds_on_servers,
-        w.bot_holds_ai_or_prod_creds,
+        w.owner_cred_on_any_machine,
+        w.bot_access_ai_or_prod_vault,
         w.owner_can_self_merge,
-        w.mitigation_saved_tenths_hr,
+        w.mitigation_saved_c_hr,
         w.inbound_wan_port_count,
         w.pool_outbound_tcp25_allowed,
         w.host_outbound_cf,
         w.host_outbound_ts,
         w.bot_reaches_openbao_or_dokploy_multihop,
-        w.daily_op_calls,
+        w.daily_op_cli_calls,
         w.ai_can_weaken_own_gate,
         w.unapproved_main_facts_read,
         w.total_min_ram_gb,
@@ -306,6 +325,18 @@ def check_laws(
         else:
             result.redundancy[lid] = {"non_redundant": False, "omission_witness": {}}
             result.errors.append(f"{lid}: redundant law already implied by other Confirmed laws")
+
+    result.fault_proofs = prove_fault_survival(laws, facts=facts, priors=ref_priors)
+    for tid, info in result.fault_proofs.items():
+        if not info["proven"]:
+            if info["advisory"]:
+                result.advisory_notices.append(
+                    f"Advisory fault theorem {tid} failed: {info['counterexample']}"
+                )
+            else:
+                result.errors.append(
+                    f"Fault theorem {tid} NOT proven (counterexample={info['counterexample']})"
+                )
 
     for prop in proposals:
         pid = prop["id"]
@@ -368,15 +399,20 @@ def check_repo(
     codeowners_path: Path = CODEOWNERS_PATH,
     production_path: Path = PRODUCTION_PATH,
     root: Path = REPO_ROOT,
+    priors: dict[str, Any] | None = None,
 ) -> GateBResult:
     """Gate B: run tri-state repo checks (FAIL always blocks; PENDING blocks once ratcheted)."""
+    ref_priors = priors if priors is not None else load_priors()
     ratcheted = set(ratchet.get("ratcheted_gates") or ())
     by_id = {law["id"]: law for law in laws}
+    co_owners = parse_codeowners_owners(codeowners_path)
     ctx = RepoCheckContext(
         facts=facts,
+        priors=ref_priors,
         laws_by_id=by_id,
         ratcheted=ratcheted,
-        codeowners_paths=parse_codeowners_paths(codeowners_path),
+        codeowners_paths=set(co_owners),
+        codeowners_owners=co_owners,
         production_path=production_path,
         root=root,
     )

@@ -1,14 +1,15 @@
-"""Downtime budget, SSOT parity, private DNS, and single-layer overcommit capacity laws."""
+"""Downtime budget priors, SSOT parity, private DNS, and R-026 capacity laws."""
 
 from __future__ import annotations
 
 import re
 
+import yaml
 import z3
 
+from lib.formal.priors import effective_outage_c_hr, validate_priors
 from lib.formal.registry import register_clauses, register_gate_b, register_predicate
 from lib.formal.world import (
-    DOWNTIME_MIN_SAVED_TENTHS_HR,
     ClauseSpec,
     GateBFinding,
     RepoCheckContext,
@@ -27,13 +28,16 @@ from lib.ssot import (
 )
 from lib.validate import validate_names_parity
 
-_DISCARD_IGNORE_RE = re.compile(r'discard\s*=\s*"?(?:ignore|off|false)"?')
+_DISCARD_ON_RE = re.compile(r'discard\s*=\s*"?(?:on|true)"?')
+_DISCARD_OFF_RE = re.compile(r'discard\s*=\s*"?(?:ignore|off|false)"?')
+_DISK_BLOCK_RE = re.compile(r"\bdisk\s*\{([^{}]*)\}", re.DOTALL)
 
 register_clauses(
     "R-003",
     (
         ClauseSpec(1, "policy_axiom"),
-        ClauseSpec(2, "policy_axiom"),
+        ClauseSpec(2, "repo_ast", "V-M2-09"),
+        ClauseSpec(3, "repo_ast", "V-M2-09"),
     ),
 )
 register_clauses(
@@ -48,7 +52,7 @@ register_clauses(
 register_clauses(
     "R-026",
     (
-        ClauseSpec(1, "policy_axiom"),
+        ClauseSpec(1, "repo_ast", "V-M2-01"),
         ClauseSpec(2, "repo_ast", "V-M2-01"),
         ClauseSpec(3, "repo_ast", "V-M2-06"),
         ClauseSpec(4, "repo_ast", "V-M2-01"),
@@ -57,15 +61,22 @@ register_clauses(
         ClauseSpec(7, "repo_ast", "V-M2-01"),
         ClauseSpec(8, "repo_ast", "V-M2-01"),
         ClauseSpec(9, "repo_ast", "V-M2-02"),
+        ClauseSpec(10, "live_probe", "V-M3-03"),
     ),
 )
 
 
 @register_predicate("r003_downtime_budget")
 def r003_downtime_budget(w: SymbolicWorld) -> z3.BoolRef:
-    return z3.Implies(
-        z3.And(w.mitigation_has_cost, w.mitigation_downtime_only),
-        w.mitigation_saved_tenths_hr >= DOWNTIME_MIN_SAVED_TENTHS_HR,
+    return z3.And(
+        w.baseline_expected_downtime_c_hr <= w.annual_downtime_budget_c_hr,
+        w.baseline_expected_downtime_c_hr * 2 <= w.annual_downtime_budget_c_hr,
+        (w.baseline_expected_downtime_c_hr + w.black_swan_fiber_c_hr)
+        <= w.annual_downtime_budget_c_hr,
+        z3.Implies(
+            z3.And(w.mitigation_has_cost, w.mitigation_downtime_only),
+            w.mitigation_saved_c_hr >= w.mitigation_min_saved_c_hr,
+        ),
     )
 
 
@@ -96,7 +107,57 @@ def r026_single_layer_overcommit(w: SymbolicWorld) -> z3.BoolRef:
         (w.host_reserved_ram_gb + w.total_max_ram_gb) * 3 <= w.host_usable_ram_gb * 4,
         w.total_disk_gib * 100 <= w.thin_pool_gib * w.thin_pool_max_pct,
         w.all_disks_discard_enabled,
+        w.vps_restore_drills_before_wipe >= w.vps_min_restore_drills,
     )
+
+
+@register_gate_b("R-003")
+def check_r003(ctx: RepoCheckContext) -> list[GateBFinding]:
+    schema_errs = validate_priors(ctx.priors)
+    if schema_errs:
+        return [GateBFinding("FAIL", f"invalid priors.yaml: {schema_errs}", gate="V-M2-09")]
+
+    sla = ctx.priors["sla"]
+    budget = sla["annual_downtime_budget_c_hr"]
+    shock = sla["black_swan_fiber_cut_c_hr"]
+    baseline = sum(effective_outage_c_hr(item) for item in ctx.priors["outage_priors"])
+    w3 = build_world("b3_")
+    s3 = z3.Solver()
+    s3.add(
+        *domain_axioms(w3, facts=ctx.facts, priors=ctx.priors),
+        w3.annual_downtime_budget_c_hr == budget,
+        w3.baseline_expected_downtime_c_hr == baseline,
+        w3.mitigation_has_cost == z3.BoolVal(True),
+        w3.mitigation_downtime_only == z3.BoolVal(True),
+        r003_downtime_budget(w3),
+    )
+    ok_budget = s3.check() == z3.sat
+
+    leaked_mitigations: list[str] = []
+    for item in ctx.priors["rejected_mitigations"]:
+        wm = build_world("b3m_")
+        sm = z3.Solver()
+        sm.add(
+            *domain_axioms(wm, facts=ctx.facts, priors=ctx.priors),
+            wm.annual_downtime_budget_c_hr == budget,
+            wm.baseline_expected_downtime_c_hr == baseline,
+            wm.mitigation_has_cost == z3.BoolVal(item["has_cost_or_maint"]),
+            wm.mitigation_downtime_only == z3.BoolVal(True),
+            wm.mitigation_saved_c_hr == int(item["saved_c_hr"]),
+            r003_downtime_budget(wm),
+        )
+        if sm.check() != z3.unsat:
+            leaked_mitigations.append(str(item["id"]))
+
+    ok = ok_budget and not leaked_mitigations
+    detail = (
+        f"priors baseline={baseline / 100:.2f}h, 2x={baseline * 2 / 100:.2f}h, "
+        + f"+shock={(baseline + shock) / 100:.2f}h <= {budget / 100:.2f}h; "
+        + f"all {len(ctx.priors['rejected_mitigations'])} rejected mitigations pruned"
+        if ok
+        else f"R-003 budget_ok={ok_budget} unpruned_mitigations={leaked_mitigations}"
+    )
+    return [GateBFinding("PASS" if ok else "FAIL", detail, gate="V-M2-09")]
 
 
 @register_gate_b("R-012")
@@ -123,31 +184,71 @@ def check_r012(ctx: RepoCheckContext) -> list[GateBFinding]:
     return [GateBFinding("PASS" if ok else "FAIL", detail)]
 
 
+def _check_compose_db_swap(compose_files: list) -> list[str]:
+    bad: list[str] = []
+    for cf in compose_files:
+        data = yaml.safe_load(cf.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            continue
+        services = data.get("services") or {}
+        if not isinstance(services, dict):
+            continue
+        for svc_name, svc in services.items():
+            if not isinstance(svc, dict):
+                continue
+            image = str(svc.get("image") or "").lower()
+            is_db = any(tok in image for tok in ("postgres", "clickhouse", "redis", "mysql"))
+            if is_db:
+                mem = svc.get("mem_limit")
+                mswap = svc.get("memswap_limit")
+                if mem is None or mswap != mem:
+                    bad.append(f"{cf.name}:{svc_name} missing memswap_limit==mem_limit")
+    return bad
+
+
 @register_gate_b("R-026")
 def check_r026(ctx: RepoCheckContext) -> list[GateBFinding]:
     facts = ctx.facts
     machines = facts["machines"]
-    prod_hosts = machines_by_tier(facts, "prod_app")
+    top_weight_names = machines_by_tier(facts, {"prod_app", "net_gateway"})
+    lower_weight_names = [
+        n
+        for n, m in machines.items()
+        if not m.get("external") and n not in set(top_weight_names)
+    ]
     nonprod_and_bot = machines_by_tier(facts, FOLLOW_MAIN_TIERS)
     net_gws = set(machines_by_tier(facts, "net_gateway"))
+    stateful_names = machines_by_tier(facts, {"shared_data", "prod_app", "deploy_ctrl"})
 
     ram = compute_ram_summary(facts)
     disk = compute_disk_summary(facts)
     net_gw_specs = [machines[n] for n in net_gws]
-    data_specs = [machines[n] for n in machines_by_tier(facts, {"shared_data", "prod_app"})]
+    data_specs = [machines[n] for n in stateful_names]
     burst_specs = [machines[n] for n in nonprod_and_bot]
-    prod_weight = min((int(machines[n].get("weight", 0)) for n in prod_hosts), default=0)
-    nonprod_weight = max(
-        (int(machines[n].get("weight", 0)) for n in machines_by_tier(facts, "nonprod_app")),
-        default=0,
-    )
+    prod_weight = min((int(machines[n].get("weight", 0)) for n in top_weight_names), default=0)
+    nonprod_weight = max((int(machines[n].get("weight", 0)) for n in lower_weight_names), default=0)
     gw_swap = max((int(s.get("swap_gib", 0)) for s in net_gw_specs), default=0)
     burst_swap = min((int(s.get("swap_gib", 0)) for s in burst_specs), default=0)
 
+    shape_errs: list[str] = []
+    for n in sorted(net_gws) + sorted(stateful_names):
+        spec = machines[n]
+        m_max = int(spec.get("max_ram_gb", spec.get("ram_gb", 0)))
+        m_min = int(spec.get("min_ram_gb", spec.get("ram_gb", m_max)))
+        if m_min != m_max:
+            shape_errs.append(f"{n} must lock min_ram==max_ram ({m_min}!={m_max})")
+    for n in sorted(nonprod_and_bot):
+        spec = machines[n]
+        m_max = int(spec.get("max_ram_gb", spec.get("ram_gb", 0)))
+        m_min = int(spec.get("min_ram_gb", spec.get("ram_gb", m_max)))
+        if m_min >= m_max:
+            shape_errs.append(f"{n} elastic tier must satisfy min_ram<max_ram ({m_min}>={m_max})")
+
+    pve_p = ctx.priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"]
     w26 = build_world("b26_")
     s26 = z3.Solver()
     s26.add(
-        *domain_axioms(w26, facts=facts),
+        *domain_axioms(w26, facts=facts, priors=ctx.priors),
         w26.max_vm_vcpu == ram["max_vm_vcpu"],
         w26.prod_cpu_weight == prod_weight,
         w26.nonprod_cpu_weight == nonprod_weight,
@@ -164,18 +265,23 @@ def check_r026(ctx: RepoCheckContext) -> list[GateBFinding]:
         w26.total_disk_gib == disk["total_disk_gib"],
         w26.thin_pool_gib == disk["thin_pool_gib"],
         w26.all_disks_discard_enabled == z3.BoolVal(True),
+        w26.vps_restore_drills_before_wipe == pve_p["vps_min_restore_drills_before_wipe"],
         r026_single_layer_overcommit(w26),
     )
     floor_lim = ram["usable_ram_gb"] * 2 // 3
     ceil_lim = ram["usable_ram_gb"] * 4 // 3
     disk_pct = (disk["total_disk_gib"] / disk["thin_pool_gib"]) * 100
+    ok_main = s26.check() == z3.sat and not shape_errs
     findings = [
         GateBFinding(
-            "PASS" if s26.check() == z3.sat else "FAIL",
+            "PASS" if ok_main else "FAIL",
             f"min_ram={ram['total_min_ram_gb']}GB<={floor_lim}GB, "
             + f"max_ram={ram['total_max_ram_gb']}GB<={ceil_lim}GB, "
             + f"max_vcpu={ram['max_vm_vcpu']}<={ram['cluster_vcpu_limit']}, "
-            + f"disk={disk_pct:.1f}%<={disk['thin_pool_max_pct']}%",
+            + f"disk={disk['total_disk_gib']}/{disk['thin_pool_gib']}GiB "
+            + f"({disk_pct:.1f}%<={disk['thin_pool_max_pct']}%)"
+            if ok_main
+            else f"R-026 violations: shape={shape_errs} sat={s26.check()}",
             gate="V-M2-01",
         )
     ]
@@ -190,17 +296,23 @@ def check_r026(ctx: RepoCheckContext) -> list[GateBFinding]:
             )
         )
     else:
-        bad_tf = [
-            tf.relative_to(ctx.root).as_posix()
-            for tf in tf_files
-            if _DISCARD_IGNORE_RE.search(tf.read_text(encoding="utf-8"))
-        ]
+        bad_tf: list[str] = []
+        for tf in tf_files:
+            text = tf.read_text(encoding="utf-8")
+            rel = tf.relative_to(ctx.root).as_posix()
+            if _DISCARD_OFF_RE.search(text):
+                bad_tf.append(f"{rel}:discard_off")
+                continue
+            for block in _DISK_BLOCK_RE.findall(text):
+                if not _DISCARD_ON_RE.search(block):
+                    bad_tf.append(f"{rel}:missing_discard_on")
+                    break
         findings.append(
             GateBFinding(
                 "PASS" if not bad_tf else "FAIL",
-                "stacks/00-foundation/*.tf enables disk discard on declared disks"
+                "stacks/00-foundation/*.tf explicitly enables disk discard=on on all disk blocks"
                 if not bad_tf
-                else f"disk discard disabled in: {bad_tf}",
+                else f"disk discard violations: {bad_tf}",
                 gate="V-M2-02",
             )
         )
@@ -218,10 +330,13 @@ def check_r026(ctx: RepoCheckContext) -> list[GateBFinding]:
             )
         )
     else:
+        bad_compose = _check_compose_db_swap(compose_files)
         findings.append(
             GateBFinding(
-                "PASS",
-                f"found {len(compose_files)} compose files for container overcommit audit",
+                "PASS" if not bad_compose else "FAIL",
+                f"audited {len(compose_files)} compose files: all DB services lock memswap_limit"
+                if not bad_compose
+                else f"compose DB swap violations: {bad_compose}",
                 gate="V-M2-06",
             )
         )

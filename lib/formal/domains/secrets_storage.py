@@ -1,18 +1,12 @@
-"""Secrets custody, tmpfs runtime mounts, and 1Password quota guard laws."""
+"""Secrets custody, tmpfs runtime mounts, and 1Password backoff quota guard laws."""
 
 from __future__ import annotations
 
 import z3
 
+from lib.formal.priors import compute_backoff_11th_call_sec
 from lib.formal.registry import register_clauses, register_gate_b, register_predicate
-from lib.formal.world import (
-    OP_MAX_DAILY_CALLS,
-    OP_UNSEAL_MAX_CALLS_PER_HR,
-    ClauseSpec,
-    GateBFinding,
-    RepoCheckContext,
-    SymbolicWorld,
-)
+from lib.formal.world import ClauseSpec, GateBFinding, RepoCheckContext, SymbolicWorld
 
 register_clauses(
     "R-013",
@@ -33,11 +27,16 @@ register_clauses(
 def r013_secrets_and_op_quota(w: SymbolicWorld) -> z3.BoolRef:
     return z3.And(
         z3.Not(w.connect_server_deployed),
+        z3.Not(w.reusable_ts_auth_key_in_op),
         w.runtime_op_qps == 0,
         w.unseal_waits_for_wan,
-        w.unseal_exponential_backoff,
-        w.unseal_calls_per_hour <= OP_UNSEAL_MAX_CALLS_PER_HR,
-        w.daily_op_calls <= OP_MAX_DAILY_CALLS,
+        w.unseal_backoff_initial_sec >= 5,
+        w.unseal_backoff_multiplier >= 2,
+        w.unseal_backoff_cap_sec >= 1200,
+        w.unseal_11th_call_elapsed_sec > 3600,
+        w.unseal_calls_per_hour <= w.op_host_unseal_max_per_hr,
+        w.daily_op_cli_calls <= w.op_system_max_cli_per_day,
+        w.daily_op_cli_calls * w.op_cli_http_fanout <= w.op_account_daily_http_limit,
         w.secrets_tmpfs_only,
     )
 
@@ -49,7 +48,7 @@ def r014_no_connect_server(w: SymbolicWorld) -> z3.BoolRef:
 
 def _find_connect_refs(ctx: RepoCheckContext) -> list[str]:
     hits: list[str] = []
-    for sub in ("hosts", "services", "scripts"):
+    for sub in ("hosts", "services", "scripts", "stacks", "modules"):
         base = ctx.root / sub
         if not base.exists():
             continue
@@ -65,18 +64,50 @@ def _find_connect_refs(ctx: RepoCheckContext) -> list[str]:
     return hits
 
 
+def _strip_yaml_comments(text: str) -> str:
+    lines: list[str] = []
+    for raw in text.splitlines():
+        if raw.lstrip().startswith("#"):
+            continue
+        # Strip unquoted inline comments introduced by whitespace + '#'.
+        cleaned = raw.split(" #", 1)[0]
+        lines.append(cleaned)
+    return "\n".join(lines)
+
+
 @register_gate_b("R-013")
 def check_r013(ctx: RepoCheckContext) -> list[GateBFinding]:
     hits = _find_connect_refs(ctx)
     findings = [
         GateBFinding(
             "PASS" if not hits else "FAIL",
-            "zero 1Password Connect Server images in hosts/, services/, or scripts/"
+            "zero 1Password Connect Server images in hosts/, services/, scripts/, "
+            + "stacks/, or modules/"
             if not hits
             else f"forbidden Connect Server reference: {hits}",
             gate="V-M2-01",
         )
     ]
+
+    op_q = ctx.priors["vendor_and_platform_priors"]["onepassword_individual_quota"]
+    t11 = compute_backoff_11th_call_sec(
+        op_q["unseal_backoff_initial_sec"],
+        op_q["unseal_backoff_multiplier"],
+        op_q["unseal_backoff_cap_sec"],
+    )
+    daily_http = op_q["system_max_cli_calls_per_day"] * op_q["cli_max_http_requests_per_call"]
+    quota_ok = t11 > 3600 and daily_http <= op_q["daily_account_total"]
+    findings.append(
+        GateBFinding(
+            "PASS" if quota_ok else "FAIL",
+            f"backoff 11th call at t={t11}s>3600s (<=10/hr) and "
+            + f"{daily_http}<={op_q['daily_account_total']} HTTP req/day"
+            if quota_ok
+            else f"backoff quota breach: t11={t11}s daily_http={daily_http}",
+            gate="V-M2-01",
+        )
+    )
+
     dk_pb = ctx.root / "hosts" / "dokploy00" / "playbook.yml"
     if not dk_pb.is_file():
         findings.append(
@@ -87,10 +118,7 @@ def check_r013(ctx: RepoCheckContext) -> list[GateBFinding]:
             )
         )
     else:
-        text = dk_pb.read_text(encoding="utf-8").lower()
-        non_comment = "\n".join(
-            line for line in text.splitlines() if not line.lstrip().startswith("#")
-        )
+        non_comment = _strip_yaml_comments(dk_pb.read_text(encoding="utf-8").lower())
         if "openbao" not in non_comment:
             findings.append(
                 GateBFinding(
@@ -124,7 +152,8 @@ def check_r014(ctx: RepoCheckContext) -> list[GateBFinding]:
     return [
         GateBFinding(
             "PASS" if not hits else "FAIL",
-            "deprecated Connect Server absent from hosts/, services/, and scripts/"
+            "deprecated Connect Server absent from hosts/, services/, scripts/, "
+            + "stacks/, and modules/"
             if not hits
             else f"deprecated Connect Server reference: {hits}",
             gate="V-M2-01",

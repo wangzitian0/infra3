@@ -10,6 +10,7 @@ import z3
 
 from lib.formal.registry import register_clauses, register_gate_b, register_predicate
 from lib.formal.world import (
+    HOST_ROLLBACK_MAX_MIN,
     ClauseSpec,
     GateBFinding,
     RepoCheckContext,
@@ -30,6 +31,7 @@ register_clauses(
     (
         ClauseSpec(1, "live_probe", "V-M1-01"),
         ClauseSpec(2, "live_probe", "V-M1-01"),
+        ClauseSpec(3, "live_probe", "V-M1-01"),
     ),
 )
 register_clauses(
@@ -44,7 +46,8 @@ register_clauses(
     "R-010",
     (
         ClauseSpec(1, "live_probe", "V-M1-01"),
-        ClauseSpec(2, "repo_ast", "V-M1-01"),
+        ClauseSpec(2, "live_probe", "V-M1-01"),
+        ClauseSpec(3, "repo_ast", "V-M1-01"),
     ),
 )
 register_clauses(
@@ -61,12 +64,17 @@ register_clauses(
 
 @register_predicate("r004_dual_rescue")
 def r004_dual_rescue(w: SymbolicWorld) -> z3.BoolRef:
-    return z3.Implies(
-        z3.Not(w.gw_up),
-        z3.And(
-            z3.Implies(w.ts_up, w.rescue_via_ts),
-            z3.Implies(w.cf_up, w.rescue_via_cf),
+    return z3.And(
+        z3.Implies(
+            z3.Not(w.gw_up),
+            z3.And(
+                z3.Implies(w.cf_up, w.rescue_via_cf),
+                z3.Implies(w.ts_up, w.rescue_via_ts),
+            ),
         ),
+        w.cf_local_audtag_enforced,
+        w.root_ssh_disabled,
+        w.ts_node_count <= w.ts_max_nodes,
     )
 
 
@@ -75,7 +83,10 @@ def r005_rescue_outside_iac(w: SymbolicWorld) -> z3.BoolRef:
     return z3.And(
         z3.Not(w.rescue_managed_by_iac),
         w.iac_token_scoped_to_pool,
-        w.host_change_has_rollback_timer,
+        w.workstation_fw_restricted_to_host,
+        w.host_rollback_timer_minutes > 0,
+        w.host_rollback_timer_minutes <= HOST_ROLLBACK_MAX_MIN,
+        w.host_manual_edit_logged_to_drive,
     )
 
 
@@ -83,6 +94,7 @@ def r005_rescue_outside_iac(w: SymbolicWorld) -> z3.BoolRef:
 def r010_wan_boundary(w: SymbolicWorld) -> z3.BoolRef:
     return z3.And(
         w.inbound_wan_port_count == 0,
+        z3.Not(w.host_accepts_public_ipv6_ra),
         z3.Not(w.pool_outbound_tcp25_allowed),
     )
 
@@ -91,14 +103,19 @@ def r010_wan_boundary(w: SymbolicWorld) -> z3.BoolRef:
 def r011_isolation(w: SymbolicWorld) -> z3.BoolRef:
     return z3.And(
         z3.Not(w.pool_reaches_home_lan_multihop),
+        z3.Not(w.home_lan_device_reaches_ops),
         w.non_gw_ipfilter_enabled,
+        z3.Not(w.gw_inner_ipfilter_enabled),
         w.gw_outer_ipfilter_enabled,
+        z3.Not(w.ts_gw_reaches_host_or_ops),
         z3.Not(w.nonprod_reaches_prod_multihop),
         z3.Not(w.nonprod_reaches_prod_s3_multihop),
         z3.Not(w.bot_reaches_prod_multihop),
         z3.Not(w.bot_reaches_prod_s3_multihop),
         z3.Not(w.bot_reaches_openbao_or_dokploy_multihop),
-        z3.Not(w.nonprod_or_bot_token_reads_prod_or_legacy),
+        z3.Not(w.staging_access_prod_vault_or_dokploy),
+        z3.Not(w.staging_access_prod_or_backup_r2),
+        z3.Not(w.bot_access_prod_or_backup_r2),
     )
 
 
@@ -106,30 +123,48 @@ def r011_isolation(w: SymbolicWorld) -> z3.BoolRef:
 def r028_vps_one_way_wg(w: SymbolicWorld) -> z3.BoolRef:
     return z3.And(
         w.wg_home_initiated_only,
+        w.vps_public_non_wg_open_ports == 0,
         z3.Not(w.vps_initiates_to_home_or_ctrl),
     )
 
 
 def _flow_edges(facts: dict[str, Any]) -> list[tuple[str, str, set[int]]]:
+    machines = [
+        name
+        for name, spec in (facts.get("machines") or {}).items()
+        if isinstance(spec, dict) and not spec.get("external")
+    ]
     edges: list[tuple[str, str, set[int]]] = []
     for flow in facts.get("flows") or ():
         if not flow.get("enabled", True):
             continue
-        src = str(flow.get("from", ""))
+        raw_src = str(flow.get("from", ""))
         dst = str(flow.get("to", ""))
-        ports = {int(p) for p in (flow.get("ports") or ()) if isinstance(p, int)}
-        edges.append((src, dst, ports))
+        ports = {
+            int(p)
+            for p in (flow.get("ports") or ())
+            if isinstance(p, int) and not isinstance(p, bool)
+        }
+        srcs = machines if raw_src == "all_vms" else [raw_src]
+        for src in srcs:
+            edges.append((src, dst, ports))
     return edges
 
 
 def _multihop_can_reach(
-    facts: dict[str, Any], src: str, target_dst: str, target_port: int | None = None
+    facts: dict[str, Any],
+    src: str,
+    target_dst: str,
+    target_port: int | None = None,
 ) -> list[str] | None:
-    """Return shortest path if src reaches target_dst(:target_port) directly or via SSH pivots."""
+    """Return shortest path if src reaches target_dst(:port) directly or via SSH pivots.
+
+    An SSH (TCP 22) pivot into host `nxt` exposes local loopback services on `nxt` itself.
+    """
     edges = _flow_edges(facts)
     adj: dict[str, list[tuple[str, set[int]]]] = {}
     for u, v, ports in edges:
-        if u == "all_vms" or v == "internet" or u == v:
+        if v == "internet" or u == v:
             continue
         adj.setdefault(u, []).append((v, ports))
 
@@ -141,30 +176,39 @@ def _multihop_can_reach(
         for nxt, ports in adj.get(cur, ()):
             if nxt == target_dst and (target_port is None or target_port in ports):
                 return [*path, nxt]
-            if 22 in ports and nxt not in visited:
-                visited.add(nxt)
-                q.append([*path, nxt])
+            if 22 in ports:
+                if nxt == target_dst:
+                    # SSH shell access on target_dst grants local access to its ports.
+                    return [*path, nxt]
+                if nxt not in visited:
+                    visited.add(nxt)
+                    q.append([*path, nxt])
     return None
 
 
 @register_gate_b("R-004")
 def check_r004(ctx: RepoCheckContext) -> list[GateBFinding]:
+    # Universal proof: UNSAT that gateway down + at least one door up leaves no rescue path.
     w4 = build_world("b4_")
     s4 = z3.Solver()
     s4.add(
-        *domain_axioms(w4, facts=ctx.facts),
+        *domain_axioms(w4, facts=ctx.facts, priors=ctx.priors),
         z3.Not(w4.gw_up),
         w4.inbound_wan_port_count == 0,
         w4.host_outbound_cf,
         w4.host_outbound_ts,
+        z3.Or(w4.cf_up, w4.ts_up),
         r004_dual_rescue(w4),
+        z3.Not(w4.rescue_survives),
     )
-    ok = s4.check() == z3.sat
+    ok = s4.check() == z3.unsat
     return [
         GateBFinding(
             "PASS" if ok else "FAIL",
-            "dual outbound rescue tunnels stay reachable "
-            + "with pool gateway down and zero inbound WAN",
+            "universal proof: dual outbound rescue tunnels survive gateway outage "
+            + "and every single-door failure (UNSAT)"
+            if ok
+            else "R-004 counterexample found where single-door failure loses rescue access",
         )
     ]
 
@@ -231,18 +275,28 @@ def check_r005(ctx: RepoCheckContext) -> list[GateBFinding]:
 
 @register_gate_b("R-010")
 def check_r010(ctx: RepoCheckContext) -> list[GateBFinding]:
+    flows = ctx.facts.get("flows") or ()
     out_inet = any(
-        f.get("from") == "all_vms"
+        f.get("enabled", True)
+        and f.get("from") == "all_vms"
         and f.get("to") == "internet"
         and 25 in (f.get("deny_ports") or ())
-        for f in (ctx.facts.get("flows") or ())
+        and 25 not in (f.get("ports") or ())
+        for f in flows
     )
+    smtp_allowed = any(
+        f.get("enabled", True)
+        and f.get("to") == "internet"
+        and 25 in (f.get("ports") or ())
+        for f in flows
+    )
+    ok = out_inet and not smtp_allowed
     detail = (
-        "outbound internet policy blocks SMTP TCP 25 and opens zero inbound WAN ports"
-        if out_inet
-        else "outbound internet policy missing SMTP TCP 25 deny"
+        "outbound internet policy blocks SMTP TCP 25 with zero enabled TCP 25 egress flows"
+        if ok
+        else "outbound internet policy missing active SMTP TCP 25 deny or allows TCP 25"
     )
-    return [GateBFinding("PASS" if out_inet else "FAIL", detail)]
+    return [GateBFinding("PASS" if ok else "FAIL", detail)]
 
 
 @register_gate_b("R-011")
@@ -258,6 +312,12 @@ def check_r011(ctx: RepoCheckContext) -> list[GateBFinding]:
     bao_host, bao_port = shared_endpoint(facts, "bao")
     ctrl_host, ctrl_port = deploy_ctrl_endpoint(facts)
 
+    allowed_data_ports: dict[str, set[int]] = {}
+    for key in ("otlp", "analytics"):
+        if key in (facts.get("shared") or {}):
+            host, port = shared_endpoint(facts, key)
+            allowed_data_ports.setdefault(host, set()).add(port)
+
     for src in nonprod_and_bot:
         for ph in prod_hosts:
             p_prod = _multihop_can_reach(facts, src, ph)
@@ -266,6 +326,21 @@ def check_r011(ctx: RepoCheckContext) -> list[GateBFinding]:
         p_s3 = _multihop_can_reach(facts, src, s3_host, s3_port)
         if p_s3:
             violations.append(f"{src}->{s3_host}:{s3_port} via {p_s3}")
+        for flow in facts.get("flows") or ():
+            if not flow.get("enabled", True):
+                continue
+            fsrc = str(flow.get("from", ""))
+            fdst = str(flow.get("to", ""))
+            if fsrc in {src, "all_vms"} and fdst in allowed_data_ports:
+                ports = {
+                    int(p)
+                    for p in (flow.get("ports") or ())
+                    if isinstance(p, int) and not isinstance(p, bool)
+                }
+                extra = sorted(ports - allowed_data_ports[fdst])
+                if extra:
+                    violations.append(f"{src}->{fdst} non-telemetry ports {extra}")
+
     for src in bot_hosts:
         p_bao = _multihop_can_reach(facts, src, bao_host, bao_port)
         if p_bao:
@@ -273,13 +348,24 @@ def check_r011(ctx: RepoCheckContext) -> list[GateBFinding]:
         p_dk = _multihop_can_reach(facts, src, ctrl_host, ctrl_port)
         if p_dk:
             violations.append(f"{src}->{ctrl_host}:{ctrl_port} via {p_dk}")
-    lan_targets = set((facts.get("networks", {}).get("lan", {}).get("reserved") or {}).values())
-    for src, spec in machines.items():
-        if spec.get("external"):
+
+    lan_cfg = facts.get("networks", {}).get("lan", {})
+    lan_net = ipaddress.ip_network(lan_cfg["cidr"])
+    lan_reserved = lan_cfg.get("reserved") or {}
+    lan_targets = {str(v) for v in lan_reserved.values()}
+    for flow in facts.get("flows") or ():
+        if not flow.get("enabled", True):
             continue
-        for t in lan_targets:
-            if _multihop_can_reach(facts, src, str(t)):
-                violations.append(f"{src}->home_lan:{t}")
+        dst = str(flow.get("to", ""))
+        if dst in lan_targets:
+            violations.append(f"{flow.get('from')}->home_lan:{dst}")
+            continue
+        try:
+            if ipaddress.ip_address(dst) in lan_net:
+                violations.append(f"{flow.get('from')}->home_lan_subnet:{dst}")
+        except ValueError:
+            continue
+
     non_gw_bad_ipf = [
         name
         for name, m in machines.items()
@@ -287,9 +373,17 @@ def check_r011(ctx: RepoCheckContext) -> list[GateBFinding]:
     ]
     if non_gw_bad_ipf:
         violations.append(f"missing ipfilter on {non_gw_bad_ipf}")
+    for gw in sorted(net_gws):
+        if machines[gw].get("ipfilter") is not False:
+            violations.append(f"gateway {gw!r} must keep inner ipfilter=false")
+        gw_lan = str(machines[gw].get("lan_ip") or "")
+        expected_gw_lan = str(lan_reserved.get(gw) or "")
+        if not gw_lan or gw_lan != expected_gw_lan:
+            violations.append(f"gateway {gw!r} lan_ip {gw_lan!r} != reserved {expected_gw_lan!r}")
+
     ok = not violations
     detail = (
-        "multi-hop role isolation and ipfilter clean"
+        "multi-hop role isolation, SSH-pivot closure, data-port allowlist, and ipfilter clean"
         if ok
         else f"isolation violations: {violations}"
     )

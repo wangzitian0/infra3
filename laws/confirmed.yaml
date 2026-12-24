@@ -9,35 +9,44 @@ laws:
     ratchet_at: V-M1-01
     predicate: r001_sovereignty
     clauses:
-      - "`$OWNER_GITHUB` (and `$OWNER_EMAIL`) personal credentials must never reside on any runtime machine."
-      - "`$AI_EMAIL` (with `$AI_GITHUB` and primary vault `$OP_VAULT_AI_ID`) centrally hosts cloud, network, and cold-backup infrastructure resources."
-      - "`$BOT_EMAIL` holds permissions only for `$OP_VAULT_BOT_NAME` and `$R2_BOT_BUCKET`, and must hold zero credentials for `$OP_VAULT_AI_ID` or `$OP_VAULT_PROD_NAME`."
-      - "Changes to `/production.json`, `/.github/CODEOWNERS`, or `/laws/confirmed.yaml` require `$OWNER_GITHUB` approval."
-      - "Branch protection on `$INFRA_REPO` must grant `$OWNER_GITHUB` bypass rights so owner-authored PRs cannot deadlock on self-review."
+      - "`$OWNER_GITHUB` and `$OWNER_EMAIL` credentials, browser cookies, and private keys must never reside on any server, including `$HOST_NODE_NAME` and `ops00`."
+      - "`$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of Cloudflare, R2, Tailscale, Google Drive cold backups, and `ops00`, isolating infrastructure risk from `$OWNER_EMAIL` personal accounts."
+      - "`$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$R2_BOT_BUCKET`, `$BOT_DOMAIN`, and non-protected GitHub branches, and must hold zero access to `$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$HOST_NODE_NAME`, or `ops00` shared Chrome (`:9222`)."
+      - "Every pull request or escalation requiring `$OWNER_GITHUB` approval must include a concise background summary and its formal impact closure (`R_delta -> MOD_delta -> V_delta`)."
+      - "Repository rulesets on `$INFRA_REPO` must grant `$OWNER_GITHUB` bypass rights so owner-authored pull requests cannot deadlock on self-review."
 
   - id: R-003
-    title: Downtime Budget and Anti-Overengineering Floor
+    title: Downtime Budget, Empirical Priors, and Anti-Overengineering Floor
     status: Confirmed
     priority: P0
     depends_on: []
     enforced_by: [MOD-02, MOD-08]
     ratchet_at: V-M2-09
     predicate: r003_downtime_budget
+    prior_refs: [sla, outage_priors, rejected_mitigations]
+    sources:
+      - "https://controlplane.com/blog/post/cloud-outage-tracker"
+      - "https://www.tomshardware.com/news/backblaze-ssd-annual-stats-for-2022"
     clauses:
-      - "Annual allowed system downtime is capped at `43.8` hours (`99.5%` availability)."
-      - "Any availability measure with recurring cost or maintenance overhead that saves less than `4.4` hours of expected downtime per year must be rejected."
+      - "Annual allowed downtime is capped at `43.80` hours (`99.50%` availability out of `8760` hours), measured monthly by an availability ledger that records observed overrides."
+      - "The sum of the 8 empirical outage priors in `laws/priors.yaml` (`16.55` h/yr baseline) must remain `<= 43.80` h/yr both under a `2x` baseline drift (`33.10` h/yr) and under a single `20.00`-hour fiber-cut shock (`36.55` h/yr)."
+      - "Any availability measure with recurring cost or maintenance overhead that saves less than `4.40` h/yr (`10%` of budget) must be rejected (pruning UPS `0.01h`, NVMe RAID1 `0.24h`, NIC auto-reset `1.00h`, smart power plug `2.00h`, and auto-prod-rollback `2.00h`)."
 
   - id: R-004
-    title: Dual Outbound Rescue Channels
+    title: Dual Outbound Rescue Channels and Local Fail-Closed Auth
     status: Confirmed
     priority: P0
     depends_on: [R-001]
     enforced_by: [MOD-02, MOD-03]
     ratchet_at: V-M1-01
     predicate: r004_dual_rescue
+    prior_refs: [tailscale_free_plan]
+    sources:
+      - "https://tailscale.com/pricing"
     clauses:
-      - "`$HOST_NODE_NAME` runs two independent outbound rescue channels (`$RESCUE_TUNNEL_NAME` and Tailscale) directly on the host without routing through the pool gateway."
-      - "When the pool gateway is down and either outbound channel fails, `$OWNER_EMAIL` and `$AI_EMAIL` must remain able to reach `$HOST_LAN_IP` and `$OPS_LAN_IP` via the surviving channel."
+      - "`$HOST_NODE_NAME` runs two host-direct outbound rescue channels bypassing `gateway00`: `$RESCUE_TUNNEL_NAME` (5 HTTPS Access apps for `$AI_EMAIL`: `$RESCUE_PVE_URL`, `$RESCUE_OPS_URL`, `$RESCUE_ONT_URL`, `$RESCUE_AP1_URL`, `$RESCUE_AP2_URL`) and Tailscale (`$OWNER_EMAIL` and `$AI_EMAIL` to `$TS_HOST_IP` and `$TS_OPS_IP`)."
+      - "When `gateway00` is down and either single rescue channel fails, `$AI_EMAIL` (via the surviving channel) and `$OWNER_EMAIL` (when Tailscale survives) must retain access to `$HOST_NODE_NAME`, `ops00`, and `$ONT_LAN_IP`/AP admin surfaces."
+      - "Rescue connectors enforce local `access.required: true` with `audTag` verification (returning `403` even if edge Access policy is deleted), `$HOST_NODE_NAME` disables `root` SSH in favor of `$HOST_SSH_USER` and `PermitOpen`-restricted `$ROUTERFWD_SSH_USER`, and Tailscale runs on `<= 3` nodes (`$HOST_NODE_NAME`, `ops00`, `gateway00`) with host flags `--accept-dns=false --accept-routes=false --auto-update=false`."
 
   - id: R-005
     title: Rescue Base Excluded from IaC and Manual Auto-Rollback Lock
@@ -48,12 +57,12 @@ laws:
     ratchet_at: V-M2-01
     predicate: r005_rescue_outside_iac
     clauses:
-      - "Host networking on `$HOST_NODE_NAME`, dual rescue channels, and the out-of-pool operator workstation at `$OPS_LAN_IP` stay excluded from automated IaC management."
-      - "Virtualization API tokens used by IaC must be scoped strictly to the dedicated resource pool and hold zero permission to modify host networking or out-of-pool nodes."
-      - "Before any manual network or firewall edit on `$HOST_NODE_NAME`, an unconfirmed `10`-minute automatic rollback timer must be armed first."
+      - "`$HOST_NODE_NAME` networking (`host.fw`), dual rescue channels, and out-of-pool `ops00` at `$OPS_LAN_IP` (`<ops00-vmid>.fw` allowing inbound `$HOST_LAN_IP` `TCP 22/8443` and `ICMP` only) stay excluded from automated IaC management."
+      - "OpenTofu virtualization API tokens are scoped strictly to the `infra3` resource pool with zero permission to alter host networking or out-of-pool `ops00`."
+      - "Before any manual network, firewall, or rescue edit on `$HOST_NODE_NAME`, an unconfirmed `10`-minute `systemd-run --on-active=10m` rollback timer must be armed first and the operation logged (timestamp, summary, verification) in `$GDRIVE_OPS_LOG_DOC`."
 
   - id: R-007
-    title: Retire In-Pool Persistent Deployment Runner
+    title: Prohibit Persistent In-Pool CI Deployment Runners
     status: Deprecated
     priority: P0
     superseded_by: R-017
@@ -62,11 +71,10 @@ laws:
     ratchet_at: V-M2-01
     predicate: r007_no_pool_runner
     clauses:
-      - "`$INFRA_REPO` triggers deployments exclusively from externally hosted CI via `$CF_ACCESS_TEAM` service tokens; persistent deployment runner nodes inside `$INTERNAL_LAN_CIDR` are forbidden."
-      - "Retired at `V-M2-01` (PR #13); marked `Deprecated` and superseded by `R-017`."
+      - "Persistent CI or deployment runner VMs (`runner00`) inside `$INTERNAL_LAN_CIDR` are prohibited; CI and remote deployments execute exclusively from GitHub-hosted runners via `$CF_ACCESS_TEAM` service tokens."
 
   - id: R-010
-    title: Zero Inbound WAN Exposure and Outbound SMTP Block
+    title: Zero Inbound WAN Exposure, No Public IPv6 RA, and Outbound SMTP Block
     status: Confirmed
     priority: P0
     depends_on: [R-004]
@@ -74,11 +82,12 @@ laws:
     ratchet_at: V-M1-01
     predicate: r010_wan_boundary
     clauses:
-      - "Inbound public port mappings on `$ONT_LAN_IP` must equal `0` across both IPv4 and IPv6."
-      - "All nodes inside `$INTERNAL_LAN_CIDR` are forbidden from initiating outbound `TCP 25` connections to the public internet."
+      - "Inbound public port mappings on `$ONT_LAN_IP` must equal `0` across both IPv4 and IPv6, leaving zero externally scannable open ports."
+      - "`$HOST_NODE_NAME` must disable accepting public IPv6 Router Advertisements (`accept_ra = 0`)."
+      - "All pool VMs inside `$INTERNAL_LAN_CIDR` must block outbound `TCP 25` connections to the public internet."
 
   - id: R-011
-    title: Cross-Subnet and Cross-Role Network and Credential Isolation
+    title: Cross-Subnet, Cross-Role, and Credential Isolation
     status: Confirmed
     priority: P0
     depends_on: [R-001]
@@ -86,14 +95,14 @@ laws:
     ratchet_at: V-M2-01
     predicate: r011_isolation
     clauses:
-      - "All pool nodes inside `$INTERNAL_LAN_CIDR` (via single-hop, multi-hop pivot, or spoofed source IP) are forbidden from initiating connections to any address in `$HOME_LAN_CIDR`."
-      - "Every non-gateway pool node must enable NIC `ipfilter`, and the gateway node must enforce `$GATEWAY_LAN_IP` source-address filtering on its `$HOME_LAN_CIDR` egress interface."
-      - "Non-production nodes and `$BOT_EMAIL` sandbox nodes (single-hop or multi-hop) must not connect to any `production` app node or production object-storage port, except one-way egress to shared telemetry and analytics ingestion ports."
-      - "`$BOT_EMAIL` sandbox nodes (single-hop or multi-hop) must not connect to central secret-management (OpenBao) or deployment-control (Dokploy) ports."
-      - "Tokens scoped to `$OP_VAULT_STAGING_NAME` or `$OP_VAULT_BOT_NAME` must hold zero read or write access to `$OP_VAULT_PROD_NAME`, production secret paths, `$R2_STATE_PROD_BUCKET`, `$R2_BACKUPS_BUCKET`, or `$LEGACY_R2_BUCKETS`."
+      - "Pool VMs inside `$INTERNAL_LAN_CIDR` (single-hop, multi-hop pivot, or spoofed IP) are blocked from initiating connections to any `$HOME_LAN_CIDR` address, and household LAN devices are blocked from directly reaching `$OPS_LAN_IP`."
+      - "Non-gateway pool VMs enable `ipfilter: true`; `gateway00` keeps `ipfilter: false` on internal `vmbr1` while enforcing `$GATEWAY_LAN_IP` source filtering on `vmbr0`; Tailscale ACLs deny `tag:gateway` access to `tag:pve-host` (`22`/`8006`) and `tag:ops` (`22`)."
+      - "`nonprod_app` (`ubuntu100`) and `bot_sandbox` (`ubuntu102`) have zero single-hop or multi-hop path to `prod_app` (`prod00`) or production object storage (`data00:9000`), allowing one-way egress to `data00` only on declared shared telemetry and analytics ports (`4318`, `3000`)."
+      - "`bot_sandbox` (`ubuntu102`) has zero single-hop or multi-hop path to OpenBao (`dokploy00:8200`) or Dokploy (`dokploy00:3000`)."
+      - "`staging` and `.bot` vault, R2, and Access tokens hold zero read, write, or deploy access to `$OP_VAULT_PROD_NAME`, OpenBao `production/*` paths, `dokploy00:3000`, `$R2_STATE_PROD_BUCKET`, `$R2_BACKUPS_BUCKET`, or `$LEGACY_R2_BUCKETS`."
 
   - id: R-012
-    title: Single Source of Truth, Private Internal DNS, and Zero Duplicate Copies
+    title: Single Source of Truth, Private Internal DNS, and Bijective Naming
     status: Confirmed
     priority: P0
     depends_on: []
@@ -101,27 +110,30 @@ laws:
     ratchet_at: V-M1-01
     predicate: r012_ssot_and_private_dns
     clauses:
-      - "Machines, subnets, environments, apps, shared ports, and flow rules are edited exclusively in `facts.yaml`; parallel hardcoded constant tables in code or playbooks are forbidden."
-      - "Derived multi-copy artifacts (`names.json`, mirrored skills, and rendered law docs) must be generated one-way, verified against manual drift in CI, and covered by single-point perturbation tests."
-      - "Resource names derive deterministically and bidirectionally from `(app, env, version)` coordinates with zero collisions and `100%` invertibility."
-      - "Cross-node traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with zero public DNS records, resolved privately only by pool-gateway local DNS and Tailscale Split DNS."
+      - "`facts.yaml` is the sole human-edited inventory for machines, subnets, environments, apps, shared ports, and flows, prohibiting parallel hardcoded address or port constant tables in code or playbooks."
+      - "Derived multi-copy artifacts (`names.json`, `.claude/skills/*` mirrors, and `docs/wiki/Requirements-Pilot.md`) are generated one-way and verified for exact parity in CI."
+      - "`lib/names.py` derives resource names bijectively from `(app, env, version)` with zero collisions and `100%` invertibility, so adding a standard app edits only `facts.yaml`, `services/<app>/`, and 1Password."
+      - "Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with `0` public DNS records, resolved privately only by `gateway00` local DNS and Tailscale Split DNS."
 
   - id: R-013
-    title: Four-Vault Secret SSOT, Zero Plaintext Disk Storage, and 1Password Quota Guard
+    title: Four-Vault Secret SSOT, tmpfs Injection, and 1Password Backoff Quota Guard
     status: Confirmed
     priority: P0
     depends_on: [R-001]
     enforced_by: [MOD-01, MOD-04]
     ratchet_at: V-M2-03
     predicate: r013_secrets_and_op_quota
+    prior_refs: [onepassword_individual_quota]
+    sources:
+      - "https://developer.1password.com/docs/service-accounts/rate-limits/"
     clauses:
-      - "Secrets use four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) as the single source of truth without a persistent Connect Server."
-      - "Steady-state workloads and scheduled health checks must make `0` 1Password API calls; calls occur only on cold-boot unseal, secret-rotation deploys, and initial sandbox bootstrap."
-      - "Central secret management (OpenBao) uses an encrypted persistent volume, verifies external connectivity before exponential-backoff unseal retries, and stays within `<= 10` calls/hour per host and `<= 200` calls/day system-wide (exceeding this quota requires repealing this Connect-free rule)."
-      - "Application containers read runtime secrets exclusively via `tmpfs` memory mounts; plaintext application secrets on persistent server disks or in git repositories are forbidden."
+      - "Four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) serve as the sole secret SSOT with strict `1:1` Service Accounts, zero Connect Server, and zero reusable Tailscale auth keys stored in 1Password."
+      - "Steady-state workloads and health checks execute `0` 1Password API calls (`runtime_op_qps == 0`); API calls occur only during cold-boot unseal, secret-rotation deploys, and initial sandbox bootstrap."
+      - "OpenBao uses an encrypted persistent volume on `dokploy00`, verifies WAN reachability before `op read` unseal retries, and enforces exponential backoff (`initial >= 5s`, `multiplier >= 2`, `cap >= 1200s`) bounding calls to `<= 10`/hr/host and `<= 200` CLI calls/day (`<= 600` HTTP requests/day against 1Password Individual's `1,000` requests/24h account-wide limit)."
+      - "Application containers receive runtime secrets exclusively via `vault-agent` `tmpfs` mounts (retrying continuously until OpenBao unseals), with zero plaintext secrets on persistent server disks or in Git."
 
   - id: R-014
-    title: Persistent Connect Server and Fifth Bootstrap Vault on Deploy Controller
+    title: Prohibit Connect Server and Fifth Bootstrap Vault on Deploy Controller
     status: Deprecated
     priority: P1
     superseded_by: R-013
@@ -130,20 +142,26 @@ laws:
     ratchet_at: V-M2-03
     predicate: r014_no_connect_server
     clauses:
-      - "The legacy design running a persistent Connect Server with a fifth bootstrap vault on the deployment controller is superseded by `R-013` (encrypted persistent volume plus quota-bounded exponential-backoff unseal) and formally deprecated."
+      - "Deploying a `1password/connect` container or fifth bootstrap vault on `dokploy00` is prohibited."
 
   - id: R-017
-    title: Public-Repository Anti-Poisoning, Hygiene, and Minimal Human Trust Root
+    title: Public-Repository Anti-Poisoning, Hygiene, and 10-Path Human Trust Root
     status: Confirmed
     priority: P0
     depends_on: [R-001]
     enforced_by: [MOD-01, MOD-04]
     ratchet_at: V-M1-01
     predicate: r017_public_repo_trust_root
+    prior_refs: [github_public_repo_governance]
+    sources:
+      - "https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment"
+      - "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners"
+      - "https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository"
     required_codeowners:
       - /.github/CODEOWNERS
       - /.github/workflows/
       - /laws/confirmed.yaml
+      - /laws/priors.yaml
       - /laws/ratchet.yaml
       - /lib/formal/
       - /lib/ssot.py
@@ -151,13 +169,14 @@ laws:
       - /production.json
       - /stacks/00-foundation/
     clauses:
-      - "`$INFRA_REPO` stays public and must enforce collaborator-only pull requests and mandatory workflow approval for outside contributors."
-      - "Repository files and public CI logs must never expose plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, 1Password UUIDs, or `$RESCUE_*_URL` identifiers."
-      - "Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character commit SHAs."
-      - "`CODEOWNERS` locks only the minimal human trust root under `$OWNER_GITHUB` approval: `/.github/CODEOWNERS`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/ratchet.yaml`, `/lib/formal/`, `/lib/ssot.py`, `/lib/validate.py`, `/production.json`, and `/stacks/00-foundation/` (preventing AI from altering judge rules, the SSOT accessor layer, CI entrypoints, or production state)."
+      - "`$INFRA_REPO` stays public with mandatory workflow approval for outside contributors and 6-month-renewed collaborator-only interaction limits."
+      - "The GitHub `production` environment locks deployments to `main` with `$OWNER_GITHUB` required reviewer approval, and repository-level Secrets hold zero `production` credentials."
+      - "Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts."
+      - "Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs."
+      - "`.github/CODEOWNERS` locks the exact 10-path human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/priors.yaml`, `/laws/ratchet.yaml`, `/lib/formal/`, `/lib/ssot.py`, `/lib/validate.py`, `/production.json`, and `/stacks/00-foundation/`."
 
   - id: R-018
-    title: Single Production Pointer and Zero Production Touch on Merge to main
+    title: Single Production Pointer, Tagging, and Zero Production Touch on Merge to main
     status: Confirmed
     priority: P0
     depends_on: [R-001, R-017]
@@ -165,25 +184,30 @@ laws:
     ratchet_at: V-M1-01
     predicate: r018_single_iac_promotion
     clauses:
-      - "Merging code, Compose files, flow tables, or host playbooks to `$INFRA_REPO` `main` must never automatically mutate `production`-role nodes or the pool gateway."
-      - "All `production`-role nodes and the pool gateway bind exclusively to the single `.iac` commit SHA and application image `digest` values in `/production.json`."
-      - "Production changes take effect only after `$OWNER_GITHUB` approves and merges a `/production.json` promotion PR and approves the GitHub `production` environment deployment; reverting and re-approving that PR rolls everything back atomically."
+      - "Merging code, Compose files, flow tables, or playbooks to `$INFRA_REPO` `main` must never automatically mutate `production`-pinned nodes (`gateway00`, `dokploy00`, `data00`, `prod00`, `vps00`)."
+      - "`production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/production.json`'s 40-char `.iac` commit SHA (an ancestor of `main`) and `sha256` image digests via `ansible-pull --full --clean` (without `-o` or `--verify-commit`)."
+      - "Promoting or rolling back (via `git revert` into `train-X.Y.Z+1`) requires `$OWNER_GITHUB` approval of both the `/production.json` PR (tagged `train-X.Y.Z` on `main`) and the GitHub `production` environment deployment."
 
   - id: R-026
-    title: Single-Layer Dynamic Overcommit and 60 ± 1/3 Capacity Bounds
+    title: Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover
     status: Confirmed
     priority: P1
     depends_on: [R-003]
     enforced_by: [MOD-02, MOD-05, MOD-06]
     ratchet_at: V-M2-01
     predicate: r026_single_layer_overcommit
+    prior_refs: [proxmox_memory_and_lvm_thin]
+    sources:
+      - "https://pve.proxmox.com/wiki/Dynamic_Memory_Management"
+      - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
     clauses:
-      - "Define host usable RAM constant `HOST_USABLE_RAM_GB = 60` (GB) and single-cluster core width constant `HOST_CLUSTER_VCPU = 8`."
-      - "Total vCPU overcommit across the host is permitted, provided every VM satisfies `vcpu <= HOST_CLUSTER_VCPU` and `production` roles carry the highest CPU weight."
+      - "Define host usable RAM constant `HOST_USABLE_RAM_GB = 60` (`60.51 GiB` measured) and single-cluster width constant `HOST_CLUSTER_VCPU = 8`."
+      - "Total vCPU overcommit is permitted provided every VM satisfies `vcpu <= HOST_CLUSTER_VCPU` and `prod_app`/`net_gateway` carry strictly higher CPU weight than all lower tiers."
       - "No VM may enable dynamic memory overcommit simultaneously at both the host balloon driver layer and the guest container `cgroup v2` layer."
-      - "Network gateway role: lock `min_ram == max_ram` on the host, disable ballooning, and set VM `swap == 0`."
-      - "Data and deployment-state roles: lock `min_ram == max_ram` on the host, disable ballooning, allow memory overcommit only at the inner container layer, and disable swap on database containers."
-      - "Non-production and elastic sandbox roles: require VM swap and allow host-layer ballooning with `min_ram < max_ram`."
-      - "Host guaranteed RAM floor: host reservation plus the sum of all VM `min_ram` must satisfy `<= HOST_USABLE_RAM_GB * 2 / 3` (`<= 40 GB`)."
-      - "Host overcommit RAM ceiling: host reservation plus the sum of all VM `max_ram` must satisfy `<= HOST_USABLE_RAM_GB * 4 / 3` (`<= 80 GB`)."
-      - "Thin-pool disk limit: total virtual disks plus backup volumes must not exceed `85%` of thin-pool capacity, and every virtual disk must enable `discard`."
+      - "The `net_gateway` role locks `min_ram == max_ram` on the host, disables ballooning, and sets VM `swap == 0`."
+      - "Stateful roles (`prod_app`, `shared_data`, `deploy_ctrl`) lock `min_ram == max_ram` on the host, disable ballooning, permit memory bounding only at the inner container layer, and disable swap on database containers (`memswap_limit == mem_limit`)."
+      - "Elastic burst roles (`nonprod_app`, `bot_sandbox`) require VM swap (`>= 2 GiB`) and permit host ballooning with `min_ram < max_ram`."
+      - "Guaranteed RAM floor: host reservation plus `ops00` and all pool VM `min_ram` values must satisfy `<= HOST_USABLE_RAM_GB * 2 / 3` (`<= 40 GB`)."
+      - "Overcommit RAM ceiling: host reservation plus `ops00` and all pool VM `max_ram` values must satisfy `<= HOST_USABLE_RAM_GB * 4 / 3` (`<= 80 GB`)."
+      - "Thin-pool disk limit: total virtual disks plus `ops00` (`40 GiB`) and host backup volume (`200 GiB`) must not exceed `85%` of thin-pool capacity (`1216 / 1630 GiB = 74.6%`), and every virtual disk enables `discard`."
+      - "User-upload buckets maintain live R2 sync copies while crawl buckets use home RustFS plus encrypted `T-1` offsite backups, and VPS cutover migrates apps sequentially while retaining old VPS copies until `>= 2` restore drills pass."

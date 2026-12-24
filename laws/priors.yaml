@@ -1,0 +1,107 @@
+schema_version: 1
+
+sla:
+  annual_hours_c_hr: 876000
+  target_availability_bp: 9950
+  annual_downtime_budget_c_hr: 4380
+  mitigation_min_saved_c_hr: 440
+  black_swan_fiber_cut_c_hr: 2000
+  stationarity_assumption: >-
+    Expected annual downtime assumes historical outage rates remain stationary until
+    superseded by observed monthly availability ledger overrides (observed_override_c_hr).
+
+outage_priors:
+  - id: grid_power_outage
+    expected_c_hr: 1
+    observed_override_c_hr: null
+    basis: "Regional regulator urban grid SAIDI (<1 min/yr), sanitized via $DEPLOY_REGION."
+  - id: regional_fiber_cut
+    expected_c_hr: 10
+    observed_override_c_hr: null
+    basis: "Regional FTTH fiber-cut rate (<0.5%/yr * 20h repair), sanitized via $DEPLOY_REGION."
+  - id: isp_or_ont_fault
+    expected_c_hr: 400
+    observed_override_c_hr: null
+    basis: "Planning prior: 2 ISP/ONT outages per year * 2.0h recovery."
+  - id: cloudflare_edge_or_access
+    expected_c_hr: 320
+    observed_override_c_hr: null
+    source_url: "https://controlplane.com/blog/post/cloud-outage-tracker"
+    basis: "Empirical tracker estimate: ~1 major proxy/Access outage per year (~3.20h)."
+  - id: planned_os_reboot
+    expected_c_hr: 100
+    observed_override_c_hr: null
+    basis: "Planning prior: 6 planned kernel/OS reboots per year * 10 min."
+  - id: pve_kernel_hang_manual
+    expected_c_hr: 200
+    observed_override_c_hr: null
+    basis: "Conservative planning prior: 0.5 manual power-cycle events per year * 4.0h."
+  - id: nvme_ssd_failure_restore
+    expected_c_hr: 24
+    observed_override_c_hr: null
+    source_url: "https://www.tomshardware.com/news/backblaze-ssd-annual-stats-for-2022"
+    basis: "Backblaze SSD annual failure rate (~1.0% AFR) * 24h cold-restore SLA = 0.24h/yr."
+  - id: operator_config_error
+    expected_c_hr: 600
+    observed_override_c_hr: null
+    basis: "Planning prior: 12 self-inflicted configuration errors per year * 0.5h recovery."
+
+rejected_mitigations:
+  - id: ups_battery
+    has_cost_or_maint: true
+    saved_c_hr: 1
+    target_prior: grid_power_outage
+  - id: host_nvme_raid1
+    has_cost_or_maint: true
+    saved_c_hr: 24
+    target_prior: nvme_ssd_failure_restore
+  - id: auto_nic_reset
+    has_cost_or_maint: true
+    saved_c_hr: 100
+    target_prior: operator_config_error
+  - id: smart_power_plug_watchdog
+    has_cost_or_maint: true
+    saved_c_hr: 200
+    target_prior: pve_kernel_hang_manual
+  - id: auto_prod_rollback
+    has_cost_or_maint: true
+    saved_c_hr: 200
+    target_prior: operator_config_error
+
+vendor_and_platform_priors:
+  onepassword_individual_quota:
+    hourly_read_per_token: 1000
+    hourly_write_per_token: 100
+    daily_account_total: 1000
+    cli_max_http_requests_per_call: 3
+    host_unseal_max_cli_calls_per_hr: 10
+    system_max_cli_calls_per_day: 200
+    unseal_backoff_initial_sec: 5
+    unseal_backoff_multiplier: 2
+    unseal_backoff_cap_sec: 1200
+    source_url: "https://developer.1password.com/docs/service-accounts/rate-limits/"
+  tailscale_free_plan:
+    max_rescue_mgmt_nodes: 3
+    plan_max_users: 3
+    plan_max_devices: 100
+    source_url: "https://tailscale.com/pricing"
+  github_public_repo_governance:
+    interaction_limit_max_renewal_months: 6
+    required_trust_root_codeowners_count: 10
+    sources:
+      - "https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment"
+      - "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners"
+      - "https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository"
+  proxmox_memory_and_lvm_thin:
+    host_measured_usable_ram_gib: "60.51"
+    host_usable_ram_gb_const: 60
+    host_cluster_vcpu_const: 8
+    ram_floor_num: 2
+    ram_floor_den: 3
+    ram_ceil_num: 4
+    ram_ceil_den: 3
+    thin_pool_max_pct: 85
+    vps_min_restore_drills_before_wipe: 2
+    sources:
+      - "https://pve.proxmox.com/wiki/Dynamic_Memory_Management"
+      - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"

@@ -1,10 +1,12 @@
-"""Deterministic Wiki renderer for laws/confirmed.yaml, laws/proposals.yaml, and ratchet."""
+"""Deterministic Wiki renderer for laws, empirical priors, and fault-survival theorems."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from lib.formal.engine import compute_impact
+from lib.formal.faults import prove_fault_survival
+from lib.formal.priors import compute_backoff_11th_call_sec, effective_outage_c_hr, load_priors
 from lib.formal.registry import CLAUSE_SPECS
 
 
@@ -12,7 +14,9 @@ def render_wiki(
     confirmed_laws: list[dict[str, Any]],
     proposals: list[dict[str, Any]],
     ratchet: dict[str, Any],
+    priors: dict[str, Any] | None = None,
 ) -> str:
+    ref_priors = priors if priors is not None else load_priors()
     all_laws = [*confirmed_laws, *proposals]
     ratcheted = set(ratchet.get("ratcheted_gates") or ())
     lines = [
@@ -21,7 +25,7 @@ def render_wiki(
         "# Requirements Pilot (`R-*` × `MOD-*` × `V-*`)",
         "",
         "This page is deterministically generated from `laws/confirmed.yaml`, "
-        + "`laws/proposals.yaml`, and `laws/ratchet.yaml`.",
+        + "`laws/proposals.yaml`, `laws/priors.yaml`, and `laws/ratchet.yaml`.",
         "",
         f"Active ratcheted gates: {', '.join(sorted(ratcheted)) or 'none'}.",
         "",
@@ -39,6 +43,10 @@ def render_wiki(
         )
         lines.append("")
         lines.append(f"Depends on: {deps} · Enforced by: {mods}")
+        if law.get("prior_refs"):
+            lines.append(f"Priors: {', '.join(law['prior_refs'])}")
+        if law.get("sources"):
+            lines.append(f"Sources: {', '.join(law['sources'])}")
         lines.append("")
         clause_map = {s.clause: s for s in CLAUSE_SPECS.get(law["id"], ())}
         for idx, clause in enumerate(law.get("clauses") or (), start=1):
@@ -69,6 +77,43 @@ def render_wiki(
         for idx, clause in enumerate(prop.get("clauses") or (), start=1):
             lines.append(f"{idx}. {clause}")
         lines.append("")
+
+    sla = ref_priors["sla"]
+    total_c_hr = sum(effective_outage_c_hr(item) for item in ref_priors["outage_priors"])
+    op_q = ref_priors["vendor_and_platform_priors"]["onepassword_individual_quota"]
+    t11 = compute_backoff_11th_call_sec(
+        op_q["unseal_backoff_initial_sec"],
+        op_q["unseal_backoff_multiplier"],
+        op_q["unseal_backoff_cap_sec"],
+    )
+    lines.append("## Empirical Priors & External Citations (`laws/priors.yaml`)")
+    lines.append("")
+    lines.append(
+        f"Baseline expected downtime: `{total_c_hr / 100:.2f}` h/yr "
+        + f"(2x drift: `{total_c_hr * 2 / 100:.2f}` h/yr, "
+        + f"+20.00h fiber-cut shock: `{(total_c_hr + sla['black_swan_fiber_cut_c_hr']) / 100:.2f}` "
+        + f"h/yr, budget: `{sla['annual_downtime_budget_c_hr'] / 100:.2f}` h/yr). "
+        + f"1Password backoff 11th call: `t = {t11}s` (`> 3600s`, `<= 10/hr`)."
+    )
+    lines.append("")
+    lines.append("| Outage Prior | Expected (h/yr) | Source / Basis |")
+    lines.append("| --- | --- | --- |")
+    for item in ref_priors["outage_priors"]:
+        eff = effective_outage_c_hr(item) / 100.0
+        cite = item.get("source_url") or item.get("basis", "")
+        lines.append(f"| `{item['id']}` | {eff:.2f} | {cite} |")
+    lines.append("")
+
+    proofs = prove_fault_survival(all_laws, priors=ref_priors)
+    lines.append("## Universal Fault-Survival Theorems (`Fault & Laws & Not(Survival) == UNSAT`)")
+    lines.append("")
+    lines.append("| Theorem | Scope | Status | Unsat Core Size |")
+    lines.append("| --- | --- | --- | --- |")
+    for tid, info in proofs.items():
+        scope = "advisory" if info["advisory"] else "enforced"
+        status = "PROVEN (UNSAT)" if info["proven"] else "FAILED"
+        lines.append(f"| `{tid}` | {scope} | {status} | {len(info['unsat_core'])} |")
+    lines.append("")
 
     lines.append("## Three-Hop Impact Closure")
     lines.append("")

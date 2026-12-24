@@ -1,7 +1,7 @@
 schema_version: 1
 proposals:
   - id: R-028
-    title: Cross-Site One-Way WireGuard Federation
+    title: Cross-Site One-Way WireGuard Federation and Dual-Site HA
     status: Proposal
     priority: P2
     depends_on: [R-010, R-011]
@@ -9,6 +9,6 @@ proposals:
     ratchet_at: V-M4-01
     predicate: r028_vps_one_way_wg
     clauses:
-      - "Currently registered only in `laws/proposals.yaml` and excluded from live hardware gates."
-      - "Once enabled, the `$WG_SITE_CIDR` tunnel may be initiated only outbound from the home gateway toward `$VPS_PUBLIC_IP`."
-      - "Even if compromised, an external VPS node must be blocked from initiating reverse connections into `$HOME_LAN_CIDR` or any control-plane node."
+      - "Ratification trigger: monthly availability drops below `99.50%` for `2` consecutive months due to network faults, or external paying users onboard."
+      - "Uses `2` heterogeneous-vendor VPS nodes, primary/standby databases, `3`-node OpenBao, and outbound-only `$WG_SITE_CIDR` WireGuard initiated from `gateway00` (`PersistentKeepalive = 25`, `MTU = 1420`) to `$VPS_PUBLIC_IP:51820` as the sole open public port on wiped VPS hosts."
+      - "Even if compromised, an external VPS node must be blocked from initiating reverse connections into `$HOME_LAN_CIDR`, `prod00`, `ubuntu100`, `ubuntu102`, or `dokploy00:3000`."

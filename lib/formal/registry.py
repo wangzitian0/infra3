@@ -38,16 +38,22 @@ def register_gate_b(law_id: str) -> Callable[[GateBCheckFn], GateBCheckFn]:
     return decorator
 
 
-def parse_codeowners_paths(path: Path) -> set[str]:
+def parse_codeowners_owners(path: Path) -> dict[str, tuple[str, ...]]:
+    """Parse CODEOWNERS into a mapping of path -> tuple of owner handles."""
     if not path.is_file():
-        return set()
-    entries: set[str] = set()
+        return {}
+    mapping: dict[str, tuple[str, ...]] = {}
     for raw in path.read_text(encoding="utf-8").splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        entries.add(line.split()[0])
-    return entries
+        parts = line.split()
+        mapping[parts[0]] = tuple(parts[1:])
+    return mapping
+
+
+def parse_codeowners_paths(path: Path) -> set[str]:
+    return set(parse_codeowners_owners(path))
 
 
 def record_gate_finding(
