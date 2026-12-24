@@ -120,7 +120,7 @@ def walk_hcl_tokens(obj: Any) -> list[str]:
     return out
 
 
-_SHELL_FLAGS_WITH_ARG = frozenset({"-u", "-g", "-C", "-D", "-S", "--user", "--group"})
+_SHELL_FLAGS_WITH_ARG = frozenset({"-u", "-g", "-C", "-D", "--user", "--group"})
 _BASH_FLAGS_WITH_ARG = frozenset({"-o", "+o", "-O", "+O"})
 _SHELL_SEP_TOKENS = frozenset({";", "&&", "||", "|", "&", "\n"})
 _INT_ASSIGN_RE = re.compile(
@@ -159,11 +159,14 @@ def _recurse_shell_c(words: list[str], out: list[list[str]]) -> None:
             continue
         if tok == "--":
             return
-        if tok.startswith("-") and not tok.startswith("--"):
-            if "c" in tok[1:]:
+        if (tok.startswith("-") or tok.startswith("+")) and not tok.startswith("--"):
+            if tok.startswith("-") and "c" in tok[1:]:
                 if i + 1 < len(words):
                     out.extend(iter_shell_commands(words[i + 1]))
                 return
+            if tok[-1] in {"o", "O"}:
+                i += 2
+                continue
             i += 1
             continue
         return
@@ -175,10 +178,33 @@ def _strip_shell_wrappers(words: list[str]) -> list[str]:
         head = out[0]
         if head in _SHELL_WRAPPERS:
             out = out[1:]
+            split_restart = False
             while out and out[0].startswith("-"):
                 flag = out.pop(0)
+                if flag == "--":
+                    break
+                if head == "command" and ("v" in flag[1:] or "V" in flag[1:]):
+                    return []
+                if head == "env" and flag in {"-S", "--split-string"} and out:
+                    raw = out.pop(0)
+                    try:
+                        out = [*shlex.split(raw), *out]
+                    except ValueError:
+                        out = [raw, *out]
+                    split_restart = True
+                    break
+                if head == "env" and flag.startswith("--split-string="):
+                    raw = flag.split("=", 1)[1]
+                    try:
+                        out = [*shlex.split(raw), *out]
+                    except ValueError:
+                        out = [raw, *out]
+                    split_restart = True
+                    break
                 if flag in _SHELL_FLAGS_WITH_ARG and out:
                     out.pop(0)
+            if split_restart:
+                continue
             continue
         if "=" in head and not head.startswith("-"):
             out = out[1:]
@@ -233,6 +259,8 @@ def iter_shell_commands(script_text: str) -> list[list[str]]:
             chunk: list[str] = []
             for tok in [*tokens, ";"]:
                 if tok in _SHELL_SEP_TOKENS or set(tok) <= {";", "&", "|"}:
+                    while len(chunk) >= 2 and chunk[0].endswith(")") and "(" not in chunk[0]:
+                        chunk = chunk[1:]
                     words = _strip_shell_wrappers(chunk)
                     if words:
                         _recurse_shell_c(words, cmds)
@@ -368,7 +396,13 @@ def _walk_nested_kv(obj: Any, rel: str, out: list[tuple[str, Any]], errs: list[s
                 _walk_nested_kv(v, rel, out, errs)
     elif isinstance(obj, list):
         for item in obj:
-            _walk_nested_kv(item, rel, out, errs)
+            if isinstance(item, str) and "=" in item:
+                k, v = item.split("=", 1)
+                ku = k.strip().upper()
+                if ku in (*_CODE_KV_KEYS, *_ALERT_KV_KEYS):
+                    out.append((ku, v.strip().strip("\"'")))
+            else:
+                _walk_nested_kv(item, rel, out, errs)
 
 
 def _strict_yaml_load(text: str, rel: str, errs: list[str]) -> Any:
@@ -379,6 +413,15 @@ def _strict_yaml_load(text: str, rel: str, errs: list[str]) -> Any:
         mapping: dict[Any, Any] = {}
         for k_node, v_node in node.value:
             key = loader.construct_object(k_node, deep=deep)
+            try:
+                hash(key)
+            except TypeError as exc:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    f"found unhashable key {key!r}",
+                    k_node.start_mark,
+                ) from exc
             val = loader.construct_object(v_node, deep=deep)
             if key in mapping and mapping[key] != val:
                 errs.append(

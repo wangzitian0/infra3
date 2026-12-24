@@ -221,8 +221,9 @@ def _walk_yaml_uses(obj: Any) -> list[str]:
 
 def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
     """Audit .github/workflows and .github/actions via strict YAML checks + zizmor --no-config."""
+    cfg_names = frozenset({"zizmor.yml", "zizmor.yaml", ".zizmor.yml", ".zizmor.yaml"})
     errors: list[str] = []
-    for name in ("zizmor.yml", "zizmor.yaml"):
+    for name in sorted(cfg_names):
         cfg = root / name
         if cfg.is_file():
             errors.append(f"zizmor config file disallowed in trust root: {name}")
@@ -230,7 +231,7 @@ def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
     if not gh_dir.is_dir():
         return errors
     for path in sorted(gh_dir.rglob("*")):
-        if path.is_file() and path.name in {"zizmor.yml", "zizmor.yaml"}:
+        if path.is_file() and path.name in cfg_names:
             errors.append(
                 f"zizmor config file disallowed in trust root: {path.relative_to(root).as_posix()}"
             )

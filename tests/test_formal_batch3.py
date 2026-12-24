@@ -407,9 +407,13 @@ def test_parser_ast_and_strict_kv_regressions(tmp_path: Path) -> None:
         "sudo -u root tailscale up",
         "systemctl --now enable tailscaled",
         'bash -o pipefail -lc "tailscaled"',
+        'bash -euo pipefail -c "tailscaled --state=/tmp/ts"',
+        'env -S "tailscale up"',
         "case $x in a) ;; esac; tailscale up",
+        "case $x in\n  a) tailscale up ;;\nesac\n",
     ):
         assert shell_installs_tailscale(snippet), f"missed tailscale in {snippet!r}"
+    assert not shell_installs_tailscale("command -v tailscaled")
 
     assert parse_strict_semver("1.0.7+build.1") is None
     assert parse_strict_semver("V1.0.7") is None
@@ -428,15 +432,18 @@ def test_parser_ast_and_strict_kv_regressions(tmp_path: Path) -> None:
         "RETRY_BREAKER_LIMIT=5#inline\n", encoding="utf-8"
     )
     (tmp_path / "services" / "app" / "compose.yml").write_text(
-        "services:\n  s:\n    env:\n      STORAGE_HALT_PCT: 99\n", encoding="utf-8"
+        "services:\n  s:\n    env:\n      STORAGE_HALT_PCT: 99\n"
+        "    environment:\n      - EGRESS_RECALL_DELAY_SEC=600\n",
+        encoding="utf-8",
     )
     cf, _af, errs = extract_code_and_alert_facts(tmp_path)
     assert cf["STORAGE_HALT_PCT"] == 99
     assert cf["MAX_DAILY_INGEST_GROWTH_PCT"] == 10
     assert cf["RETRY_BREAKER_LIMIT"] == 5
+    assert cf["EGRESS_RECALL_DELAY_SEC"] == 600
     assert errs == []
 
-    # Duplicate conflicting keys and invalid YAML/JSON fail closed.
+    # Duplicate conflicting keys, unhashable keys, and invalid YAML/JSON fail closed.
     bad = tmp_path / "dup"
     (bad / "services").mkdir(parents=True)
     (bad / "services" / "dup.yml").write_text(
@@ -445,10 +452,12 @@ def test_parser_ast_and_strict_kv_regressions(tmp_path: Path) -> None:
     (bad / "services" / "dup.json").write_text(
         '{"STORAGE_HALT_PCT": 80, "STORAGE_HALT_PCT": 95}\n', encoding="utf-8"
     )
+    (bad / "services" / "unhashable.yml").write_text("[a, b]: 1\n", encoding="utf-8")
     (bad / "services" / "broken.yml").write_text("a: [1, 2\n", encoding="utf-8")
     (bad / "services" / "broken.json").write_text("{bad\n", encoding="utf-8")
     _cf2, _af2, berrs = extract_code_and_alert_facts(bad)
     assert any("dup.yml: conflicting duplicate" in e for e in berrs)
     assert any("dup.json: conflicting duplicate" in e for e in berrs)
+    assert any("unhashable.yml: invalid YAML" in e for e in berrs)
     assert any("broken.yml: invalid YAML" in e for e in berrs)
     assert any("broken.json: invalid JSON" in e for e in berrs)
