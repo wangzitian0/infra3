@@ -125,6 +125,7 @@
 
     - name: Install baseline routing, DNS, and WireGuard packages
       ansible.builtin.apt:
+        lock_timeout: 300
         update_cache: true
         cache_valid_time: 3600
         name:
@@ -171,11 +172,13 @@
 
     - name: Refresh apt cache after adding Cloudflare or Tailscale repository
       ansible.builtin.apt:
+        lock_timeout: 300
         update_cache: true
       when: cloudflared_repo is changed or tailscale_repo is changed
 
     - name: Install cloudflared and tailscale packages
       ansible.builtin.apt:
+        lock_timeout: 300
         name:
           - cloudflared
           - tailscale

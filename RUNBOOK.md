@@ -22,7 +22,7 @@ In-home `runner00` is retired (`R-007`); CI and deployments use GitHub-hosted ru
 
 1. A fresh Ubuntu 24.04 VM has neither `ansible-pull` nor your SSH key. When you create the VM, make `zitian` its user with passwordless `sudo` and inject the operator public key for that user (the playbook turns password SSH off and installs no key), then install the tools:
    ```bash
-   sudo apt-get update && sudo apt-get install -y ansible git
+   sudo apt-get -o DPkg::Lock::Timeout=300 update && sudo apt-get -o DPkg::Lock::Timeout=300 install -y ansible git
    ```
 2. Converge host packages and SSH hardening:
    ```bash

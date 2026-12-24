@@ -11,9 +11,8 @@
         name: systemd-journald
         state: restarted
     - name: Reload sshd
-      ansible.builtin.systemd:
-        name: ssh
-        state: reloaded
+      ansible.builtin.command: systemctl try-reload-or-restart ssh
+      changed_when: true
     - name: Reload sysctl
       ansible.builtin.command: sysctl --system
       changed_when: true
@@ -24,12 +23,12 @@
     - name: Ensure sandbox user exists
       ansible.builtin.user:
         name: "{{ dev_user }}"
-        shell: /usr/bin/zsh
         create_home: true
         state: present
 
     - name: Unconditionally purge Tailscale from bot_os sandbox (R-024)
       ansible.builtin.apt:
+        lock_timeout: 300
         name: tailscale
         state: absent
         purge: true
@@ -87,6 +86,7 @@
 
     - name: Install base CLI, rootless Podman, and headless browser dependencies
       ansible.builtin.apt:
+        lock_timeout: 300
         update_cache: true
         cache_valid_time: 3600
         name:
@@ -140,6 +140,12 @@
           - zsh
         state: present
 
+    - name: Set zsh as login shell for sandbox user
+      ansible.builtin.user:
+        name: "{{ dev_user }}"
+        shell: /usr/bin/zsh
+        state: present
+
     - name: Ensure container registries drop-in directory exists
       ansible.builtin.file:
         path: /etc/containers/registries.conf.d
@@ -158,7 +164,8 @@
         dest: /etc/ssh/sshd_config.d/00-infra3-remote-dev.conf
         mode: "0644"
         validate: >-
-          /bin/sh -c 'tmp=$(mktemp); trap "rm -f $tmp" EXIT;
+          /bin/sh -c 'mkdir -p -m 0755 /run/sshd;
+          tmp=$(mktemp); trap "rm -f $tmp" EXIT;
           { echo "Include $1"; cat /etc/ssh/sshd_config; } > "$tmp";
           /usr/sbin/sshd -t -f "$tmp"' _ %s
         content: |
@@ -242,6 +249,7 @@
 
     - name: Refresh apt cache after adding third-party repositories
       ansible.builtin.apt:
+        lock_timeout: 300
         update_cache: true
       when: >-
         gh_repo is changed or tofu_repo is changed or
@@ -249,6 +257,7 @@
 
     - name: Install gh, tofu (>= 1.11), and 1Password CLI
       ansible.builtin.apt:
+        lock_timeout: 300
         name:
           - gh
           - tofu
@@ -257,6 +266,7 @@
 
     - name: Install google-chrome-stable on x86_64
       ansible.builtin.apt:
+        lock_timeout: 300
         name: google-chrome-stable
         state: present
       when: ansible_facts['architecture'] == 'x86_64'
