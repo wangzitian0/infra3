@@ -250,7 +250,8 @@ def check_r018(ctx: RepoCheckContext) -> list[GateBFinding]:
         ):
             script_errs.append("ansible_pull_run.sh missing active 40-char hex .iac validation")
         if not any(
-            argv[0] == "git" and "checkout" in argv and "facts.yaml" in argv
+            argv[0] == "git" and "checkout" in argv and "--quiet" in argv
+            and "$iac_ref" in argv and "facts.yaml" in argv
             and "lib/__init__.py" in argv and "lib/ssot.py" in argv
             for argv in cmds
         ):
@@ -262,13 +263,14 @@ def check_r018(ctx: RepoCheckContext) -> list[GateBFinding]:
         if not pull_cmds:
             script_errs.append("ansible_pull_run.sh missing exec ansible-pull invocation")
         else:
-            tokens = set(pull_cmds[-1])
-            if "--full" not in tokens or "--clean" not in tokens:
-                script_errs.append("exec ansible-pull must pass --full --clean")
-            if "-o" in tokens or "--only-if-changed" in tokens:
-                script_errs.append("exec ansible-pull must not pass -o/--only-if-changed")
-            if "--verify-commit" in tokens:
-                script_errs.append("exec ansible-pull must not pass --verify-commit")
+            for argv in pull_cmds:
+                tokens = set(argv)
+                if "--full" not in tokens or "--clean" not in tokens:
+                    script_errs.append("exec ansible-pull must pass --full --clean")
+                if "-o" in tokens or "--only-if-changed" in tokens:
+                    script_errs.append("exec ansible-pull must not pass -o/--only-if-changed")
+                if "--verify-commit" in tokens:
+                    script_errs.append("exec ansible-pull must not pass --verify-commit")
         if not prod_errs and not script_errs:
             script_errs.extend(_check_ansible_pull_behavior(script, ctx.production_path, ctx.root))
     errs = [*prod_errs, *script_errs]

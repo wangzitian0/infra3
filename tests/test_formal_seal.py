@@ -22,7 +22,9 @@ from lib.formal import (
 from lib.formal.domains._parsers import extract_hcl_disks, extract_hcl_vm_resources
 from lib.formal.domains.capacity_ssot import _check_compose_db_swap
 from lib.formal.domains.secrets_storage import _check_dokploy_playbook
+from lib.formal.domains.sovereignty import check_r018
 from lib.formal.faults import _prove_non_vacuous
+from lib.formal.world import RepoCheckContext
 from lib.ssot import FACTS_PATH, load_facts
 from lib.validate import (
     validate_capacity,
@@ -304,3 +306,35 @@ def test_priors_cross_field_and_engine_graph_guards(tmp_path: Path) -> None:
     p_base = tmp_path / "p_base.json"
     p_base.write_text(f'{{"train":"train-0.0.0","iac":"{base_sha}","apps":{{}}}}\n')
     assert validate_production_json(p_base, repo_root=repo) == []
+
+
+def test_r018_rejects_head_checkout_and_earlier_only_if_changed(tmp_path: Path) -> None:
+    (tmp_path / "scripts").mkdir()
+    prod_path = tmp_path / "production.json"
+    prod_path.write_text(
+        '{"train":"train-0.0.0","iac":"' + ("a" * 40) + '","apps":{}}\n', encoding="utf-8"
+    )
+    script = tmp_path / "scripts" / "ansible_pull_run.sh"
+    script.write_text(
+        "#!/usr/bin/env bash\n"
+        're="^[0-9a-f]{40}$"\n'
+        "git checkout HEAD -- facts.yaml lib/__init__.py lib/ssot.py\n"
+        "ansible-pull -o -U https://example.invalid/repo.git\n"
+        "exec ansible-pull --full --clean -U https://example.invalid/repo.git\n",
+        encoding="utf-8",
+    )
+    ctx = RepoCheckContext(
+        facts=load_facts(FACTS_PATH),
+        priors=load_priors(),
+        laws_by_id={},
+        ratcheted=set(),
+        codeowners_paths=set(),
+        codeowners_owners={},
+        production_path=prod_path,
+        root=tmp_path,
+    )
+    findings = check_r018(ctx)
+    assert len(findings) == 1
+    assert findings[0].status == "FAIL"
+    assert "from $iac_ref" in findings[0].detail
+    assert "must not pass -o/--only-if-changed" in findings[0].detail

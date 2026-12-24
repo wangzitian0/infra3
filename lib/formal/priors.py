@@ -8,16 +8,30 @@ from typing import Annotated, Any
 import yaml
 from packaging.specifiers import SpecifierSet
 from packaging.version import InvalidVersion, Version
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 
 from lib.ssot import REPO_ROOT
 
 PRIORS_PATH = REPO_ROOT / "laws" / "priors.yaml"
 
+
+def _require_non_empty(val: str) -> str:
+    if not val.strip():
+        raise ValueError("must be non-empty text")
+    return val
+
+
 PosInt = Annotated[int, Field(strict=True, gt=0)]
 NonNegInt = Annotated[int, Field(strict=True, ge=0)]
 HttpsUrl = Annotated[str, Field(pattern=r"^https://\S+$")]
-NonEmptyStr = Annotated[str, Field(min_length=1)]
+NonEmptyStr = Annotated[str, AfterValidator(_require_non_empty)]
 
 _KNOWN_VENDOR_KEYS = frozenset(
     {
@@ -51,14 +65,19 @@ _REQUIRED_OPERATIONS = frozenset(
 
 
 def parse_strict_semver(tag: str) -> tuple[int, int, int] | None:
-    """Parse strict X.Y.Z (optional 'v') via packaging; reject short and prerelease tags."""
+    """Parse strict X.Y.Z (optional lowercase 'v') via packaging; reject short/local/prerelease."""
+    raw = tag.strip()
+    if raw.startswith("V"):
+        return None
     try:
-        v = Version(tag.strip())
+        v = Version(raw)
     except InvalidVersion:
         return None
-    if v.is_prerelease or v.is_devrelease or v.is_postrelease or v.epoch != 0:
+    if v.is_prerelease or v.is_devrelease or v.is_postrelease or v.local or v.epoch != 0:
         return None
-    return v.release if len(v.release) == 3 else None
+    if len(v.release) != 3 or raw.removeprefix("v") != str(v):
+        return None
+    return v.release
 
 
 def version_in_capability_interval(tag: str, cap: dict[str, Any]) -> bool:
@@ -191,6 +210,12 @@ class _Mechanism(BaseModel):
     rpo_cycles: NonNegInt
     source_url: HttpsUrl | None = None
     basis: str | None = None
+
+    @model_validator(mode="after")
+    def _check_citation(self) -> _Mechanism:
+        if not self.source_url and not (self.basis and self.basis.strip()):
+            raise ValueError(f"replication mechanism {self.id!r}: must declare source_url or basis")
+        return self
 
 
 class _Topologies(BaseModel):
@@ -340,7 +365,10 @@ class _PriorsDoc(BaseModel):
                     raise ValueError(f"vendor prior {vk!r}: sources must be non-empty list")
                 urls.extend(vd["sources"])
             if not urls or any(
-                not isinstance(u, str) or not u.startswith("https://") for u in urls
+                not isinstance(u, str)
+                or not u.startswith("https://")
+                or any(c.isspace() for c in u)
+                for u in urls
             ):
                 raise ValueError(f"vendor prior {vk!r}: citation URL must start with https://")
             for fk, fv in vd.items():
@@ -353,7 +381,9 @@ class _PriorsDoc(BaseModel):
             measured = float(str(pve.get("host_measured_usable_ram_gib")))
         except ValueError as exc:
             raise ValueError("host_measured_usable_ram_gib must parse as float") from exc
-        base_gb = pve["host_usable_ram_gb_const"]
+        base_gb = pve.get("host_usable_ram_gb_const")
+        if isinstance(base_gb, bool) or not isinstance(base_gb, int) or base_gb <= 0:
+            raise ValueError("host_usable_ram_gb_const must be a positive integer")
         if not (base_gb <= measured <= base_gb + 2.0):
             raise ValueError(f"measured RAM {measured} GiB outside [{base_gb}, {base_gb + 2.0}]")
         missing_c = sorted(_REQUIRED_CAPABILITIES - set(self.component_capabilities))

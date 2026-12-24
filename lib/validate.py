@@ -6,7 +6,6 @@ import argparse
 import ipaddress
 import json
 import re
-import shutil
 import subprocess
 import sys
 from collections import deque
@@ -15,7 +14,12 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from lib.hygiene import TAILSCALE_CGNAT_NET, cjk_file_stats, validate_public_hygiene
+from lib.hygiene import (
+    TAILSCALE_CGNAT_NET,
+    cjk_file_stats,
+    validate_public_hygiene,
+    validate_workflows,
+)
 from lib.names import build_names_table
 from lib.ssot import (
     FACTS_PATH,
@@ -455,54 +459,6 @@ def validate_skill_mirrors(root: Path = REPO_ROOT) -> list[str]:
         for cdir in sorted(p for p in claude_dir.iterdir() if p.is_dir()):
             if cdir.name not in names:
                 errors.append(f"orphan skill mirror: {cdir.relative_to(root)}")
-    return errors
-
-
-def _zizmor_bin() -> str | None:
-    cand = Path(sys.executable).parent / "zizmor"
-    return str(cand) if cand.is_file() else shutil.which("zizmor")
-
-
-def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
-    """Audit .github/workflows and .github/actions via zizmor + local-action existence check."""
-    errors: list[str] = []
-    gh_dir = root / ".github"
-    if not gh_dir.is_dir():
-        return errors
-    resolved_root = root.resolve()
-    for path in sorted(gh_dir.rglob("*")):
-        if not path.is_file() or path.suffix not in {".yml", ".yaml"}:
-            continue
-        for m in re.finditer(r"uses:\s*['\"]?(\./[^\s'\",}]+)", path.read_text(encoding="utf-8")):
-            ref = m.group(1)
-            target = (root / ref).resolve()
-            try:
-                target.relative_to(resolved_root)
-            except ValueError:
-                errors.append(f"local action escapes repository root: {ref!r} at {path.name}")
-                continue
-            if not any((target / f).is_file() for f in ("action.yml", "action.yaml")):
-                errors.append(f"missing local action manifest for {ref!r} at {path.name}")
-    zbin = _zizmor_bin()
-    if zbin is None:
-        return [*errors, "zizmor binary not found; install dev dependencies"]
-    proc = subprocess.run(
-        [zbin, "--offline", "--no-progress", "--format", "json", str(gh_dir)],
-        capture_output=True, text=True,
-    )
-    try:
-        findings = json.loads(proc.stdout) if proc.stdout.strip() else []
-    except json.JSONDecodeError:
-        return [*errors, f"zizmor output unparseable (rc={proc.returncode}): {proc.stderr.strip()}"]
-    for item in findings:
-        ident = item.get("ident", "")
-        sev = (item.get("determinations") or {}).get("severity", "")
-        if ident == "unpinned-uses" or sev == "High":
-            locs = item.get("locations") or [{}]
-            vpath = (((locs[0].get("symbolic") or {}).get("key") or {}).get("Local") or {}).get(
-                "verbatim_path", ""
-            )
-            errors.append(f"zizmor {ident} ({sev}) at {vpath}: {item.get('desc', '')}")
     return errors
 
 

@@ -300,6 +300,19 @@ def check_r026(ctx: RepoCheckContext) -> list[GateBFinding]:
                     if disc not in {"on", "true"}:
                         bad_tf.append(f"{rel}:{lbl}:discard={disc!r}")
                         break
+            from lib.formal.domains._parsers import load_hcl_file
+
+            def _scan_bad_discard(obj: Any) -> bool:
+                if isinstance(obj, dict):
+                    if "discard" in obj and str(hcl_unquote(obj["discard"])).lower() in {
+                        "ignore", "off", "false",
+                    }:
+                        return True
+                    return any(_scan_bad_discard(v) for k, v in obj.items() if k != "__comments__")
+                return isinstance(obj, list) and any(_scan_bad_discard(x) for x in obj)
+
+            if _scan_bad_discard(load_hcl_file(tf)):
+                bad_tf.append(f"{rel}:discard_off")
         findings.append(
             GateBFinding(
                 "PASS" if not bad_tf else "FAIL",

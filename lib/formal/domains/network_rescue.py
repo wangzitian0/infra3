@@ -251,7 +251,9 @@ def check_r011(ctx: RepoCheckContext) -> list[GateBFinding]:
     for gw in sorted(net_gws):
         if machines[gw].get("ipfilter") is not False:
             violations.append(f"gateway {gw!r} must keep inner ipfilter=false")
-        if str(machines[gw].get("lan_ip") or "") != str(lan_reserved.get(gw) or ""):
+        gw_lan = str(machines[gw].get("lan_ip") or "")
+        exp_lan = str(lan_reserved.get(gw) or "")
+        if not gw_lan or gw_lan != exp_lan:
             violations.append(f"gateway {gw!r} lan_ip mismatch with reserved LAN IP")
     ok = not violations
     return [

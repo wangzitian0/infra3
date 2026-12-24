@@ -19,10 +19,15 @@ from lib.formal import (
     load_ratchet,
     validate_priors,
 )
+from lib.formal.domains._parsers import (
+    extract_code_and_alert_facts,
+    shell_installs_tailscale,
+)
 from lib.formal.priors import (
     derive_retry_breaker_k,
     derived_min_backup_disk_gib,
     derived_operation_bound_sec,
+    parse_strict_semver,
     version_in_capability_interval,
 )
 from lib.names import FACTS_PATH, load_facts
@@ -393,3 +398,57 @@ resource "proxmox_virtual_environment_vm" "prod_extra" {
         e.startswith("R-024 [V-M2-02]:") and "ubuntu103/playbook.yml" in e
         for e in gb_bad.hard_errors
     )
+
+
+def test_parser_ast_and_strict_kv_regressions(tmp_path: Path) -> None:
+    for snippet in (
+        "if true; then tailscale up; fi",
+        "echo $(tailscale up)",
+        "sudo -u root tailscale up",
+        "systemctl --now enable tailscaled",
+        'bash -o pipefail -lc "tailscaled"',
+        "case $x in a) ;; esac; tailscale up",
+    ):
+        assert shell_installs_tailscale(snippet), f"missed tailscale in {snippet!r}"
+
+    assert parse_strict_semver("1.0.7+build.1") is None
+    assert parse_strict_semver("V1.0.7") is None
+    assert parse_strict_semver("v1.0.7") == (1, 0, 7)
+
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "services" / "app").mkdir(parents=True)
+    (tmp_path / "scripts" / "a.py").write_text("STORAGE_HALT_PCT = 99\n", encoding="utf-8")
+    (tmp_path / "scripts" / "b.toml").write_text(
+        "MAX_DAILY_INGEST_GROWTH_PCT = 10\n", encoding="utf-8"
+    )
+    (tmp_path / "scripts" / "c.sh").write_text(
+        'STORAGE_HALT_PCT=99; echo "a # b"\n', encoding="utf-8"
+    )
+    (tmp_path / "services" / "app" / ".env").write_text(
+        "RETRY_BREAKER_LIMIT=5#inline\n", encoding="utf-8"
+    )
+    (tmp_path / "services" / "app" / "compose.yml").write_text(
+        "services:\n  s:\n    env:\n      STORAGE_HALT_PCT: 99\n", encoding="utf-8"
+    )
+    cf, _af, errs = extract_code_and_alert_facts(tmp_path)
+    assert cf["STORAGE_HALT_PCT"] == 99
+    assert cf["MAX_DAILY_INGEST_GROWTH_PCT"] == 10
+    assert cf["RETRY_BREAKER_LIMIT"] == 5
+    assert errs == []
+
+    # Duplicate conflicting keys and invalid YAML/JSON fail closed.
+    bad = tmp_path / "dup"
+    (bad / "services").mkdir(parents=True)
+    (bad / "services" / "dup.yml").write_text(
+        "STORAGE_HALT_PCT: 80\nSTORAGE_HALT_PCT: 95\n", encoding="utf-8"
+    )
+    (bad / "services" / "dup.json").write_text(
+        '{"STORAGE_HALT_PCT": 80, "STORAGE_HALT_PCT": 95}\n', encoding="utf-8"
+    )
+    (bad / "services" / "broken.yml").write_text("a: [1, 2\n", encoding="utf-8")
+    (bad / "services" / "broken.json").write_text("{bad\n", encoding="utf-8")
+    _cf2, _af2, berrs = extract_code_and_alert_facts(bad)
+    assert any("dup.yml: conflicting duplicate" in e for e in berrs)
+    assert any("dup.json: conflicting duplicate" in e for e in berrs)
+    assert any("broken.yml: invalid YAML" in e for e in berrs)
+    assert any("broken.json: invalid JSON" in e for e in berrs)
