@@ -819,8 +819,9 @@ def check_repo(
 
     # R-012 SSOT parity and internal domain derivation (V-M1-01 ratcheted).
     internal_dom = get_internal_domain(facts)
+    expected_dom = f"in.{facts['domain']}"
     names_errs = validate_names_parity(facts) if root == REPO_ROOT else []
-    ssot_ok = internal_dom.startswith("in.") and not names_errs
+    ssot_ok = internal_dom == expected_dom and not names_errs
     _record_gate_finding(
         result,
         ratcheted,
@@ -934,7 +935,7 @@ def check_repo(
     net_gw_specs = [machines[n] for n in net_gws]
     data_specs = [machines[n] for n in machines_by_tier(facts, {"shared_data", "prod_app"})]
     burst_specs = [machines[n] for n in nonprod_and_bot]
-    prod_weight = max((int(machines[n].get("weight", 0)) for n in prod_hosts), default=0)
+    prod_weight = min((int(machines[n].get("weight", 0)) for n in prod_hosts), default=0)
     nonprod_weight = max(
         (int(machines[n].get("weight", 0)) for n in machines_by_tier(facts, "nonprod_app")),
         default=0,

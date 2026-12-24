@@ -146,6 +146,7 @@ laws:
       - /laws/confirmed.yaml
       - /laws/ratchet.yaml
       - /lib/formal.py
+      - /lib/ssot.py
       - /lib/validate.py
       - /production.json
       - /stacks/00-foundation/
@@ -153,7 +154,7 @@ laws:
       - "`$INFRA_REPO` 保持公开，必须开启“仅协作者可提 PR”与“外部贡献者工作流须审批”。"
       - "仓库文件与公开 CI 日志禁止出现明文密钥、`.tfstate`、私有邮箱、`$VPS_PUBLIC_IP`、1Password UUID 及 `$RESCUE_*_URL` 救援标识。"
       - "GitHub Actions 工作流引用的第三方 Action 必须锁定 `40` 位完整提交哈希。"
-      - "`CODEOWNERS` 仅锁定最小必要信任根归 `$OWNER_GITHUB` 审批：`/.github/CODEOWNERS`、`/.github/workflows/`、`/laws/confirmed.yaml`、`/laws/ratchet.yaml`、`/lib/formal.py`、`/lib/validate.py`、`/production.json` 与 `/stacks/00-foundation/`（确保 AI 无法自行修改裁判规则、CI 入口或生产状态）。"
+      - "`CODEOWNERS` 仅锁定最小必要信任根归 `$OWNER_GITHUB` 审批：`/.github/CODEOWNERS`、`/.github/workflows/`、`/laws/confirmed.yaml`、`/laws/ratchet.yaml`、`/lib/formal.py`、`/lib/ssot.py`、`/lib/validate.py`、`/production.json` 与 `/stacks/00-foundation/`（确保 AI 无法自行修改裁判规则、SSOT 访问层、CI 入口或生产状态）。"
 
   - id: R-018
     title: 单一生产指针与 main 合入零触达生产
