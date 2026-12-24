@@ -39,6 +39,7 @@ from lib.ssot import PRODUCTION_PATH, REPO_ROOT
 _MOD_ID_RE = re.compile(r"^MOD-0[1-8]\Z")
 _GATE_B_ORDER = (
     "R-001",
+    "R-002",
     "R-003",
     "R-004",
     "R-010",
@@ -50,6 +51,10 @@ _GATE_B_ORDER = (
     "R-011",
     "R-013",
     "R-014",
+    "R-019",
+    "R-021",
+    "R-023",
+    "R-024",
     "R-026",
 )
 
@@ -337,6 +342,11 @@ def check_laws(
         w.total_min_ram_gb,
         w.total_max_ram_gb,
         w.all_disks_discard_enabled,
+        w.bot_snapshot_rollback_sec,
+        w.all_vms_onboot_and_ordered,
+        w.worm_retention_days,
+        w.code_same_error_retry_max,
+        w.bot_sandbox_installs_tailscale,
     ]
 
     for law in confirmed:

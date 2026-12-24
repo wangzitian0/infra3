@@ -8,6 +8,7 @@ from typing import Any, Callable, Literal
 
 import z3
 
+from lib.formal.derivation import batch3_derivation_axioms
 from lib.formal.priors import load_priors
 from lib.ssot import REPO_ROOT, compute_disk_summary, compute_ram_summary, load_facts
 
@@ -184,6 +185,61 @@ class SymbolicWorld:
     vps_public_non_wg_open_ports: z3.ArithRef
     vps_initiates_to_home_or_ctrl: z3.BoolRef
 
+    # Batch 3 (L1/L2/L3): R-002, R-019, R-021, R-023, R-024
+    bot_snapshot_rollback_sec: z3.ArithRef
+    derived_rollback_sla_sec: z3.ArithRef
+    bot_memory_external_preserved: z3.BoolRef
+    bot_memory_and_r2_versioned: z3.BoolRef
+    staging_reset_sec: z3.ArithRef
+    derived_staging_reset_sla_sec: z3.ArithRef
+    code_egress_recall_delay_sec: z3.ArithRef
+    derived_recall_min_sec: z3.ArithRef
+    all_vms_onboot_and_ordered: z3.BoolRef
+    openbao_boot_retries_until_wan: z3.BoolRef
+    ont_cold_sync_derived_sec: z3.ArithRef
+    reject_wan_write_coupling: z3.BoolRef
+    prod_data_reproducible_in_diurnal_cycle: z3.BoolRef
+    prod_uses_sync_replication: z3.BoolRef
+    diurnal_cycle_hours: z3.ArithRef
+    weekly_cycle_hours: z3.ArithRef
+    code_prod_backup_period_hours: z3.ArithRef
+    code_prod_backup_max_run_hours: z3.ArithRef
+    code_nonprod_backup_period_hours: z3.ArithRef
+    code_nonprod_backup_max_run_hours: z3.ArithRef
+    prod_derived_rpo_hours: z3.ArithRef
+    nonprod_derived_rpo_hours: z3.ArithRef
+    alert_daily_backup_stale_hours: z3.ArithRef
+    alert_weekly_backup_stale_hours: z3.ArithRef
+    code_auto_integrity_verify_hours: z3.ArithRef
+    cold_restore_derived_hours: z3.ArithRef
+    keep_vms_dual_delete_protected: z3.BoolRef
+    worm_lock_enabled: z3.BoolRef
+    worm_retention_days: z3.ArithRef
+    worm_machine_token_can_delete: z3.BoolRef
+    backup_mount_verified_before_write: z3.BoolRef
+    host_backup_disk_gib: z3.ArithRef
+    derived_min_backup_disk_gib: z3.ArithRef
+    object_store_has_disk_full_safety: z3.BoolRef
+    docker_driver_has_cgroupv2_xfs_safety: z3.BoolRef
+    dokploy_provider_supports_cf_headers: z3.BoolRef
+    deploy_uses_cf_tcp_tunnel_forwarder: z3.BoolRef
+    deploy_zero_trust_authenticated: z3.BoolRef
+    code_storage_halt_pct: z3.ArithRef
+    alert_storage_warn_pct: z3.ArithRef
+    max_daily_ingest_growth_pct: z3.ArithRef
+    operator_reaction_days: z3.ArithRef
+    storage_watchdog_auto_halt: z3.BoolRef
+    container_autostart_and_arp_check: z3.BoolRef
+    l4_upstream_hard_quota_enforced: z3.BoolRef
+    code_same_error_retry_max: z3.ArithRef
+    derived_retry_breaker_k: z3.ArithRef
+    alert_error_page_threshold: z3.ArithRef
+    alert_pages_on_breaker_open: z3.BoolRef
+    new_internal_vm_installs_tailscale: z3.BoolRef
+    new_internal_vm_modifies_public_dns: z3.BoolRef
+    bot_sandbox_installs_tailscale: z3.BoolRef
+    internal_vm_single_control_via_gateway: z3.BoolRef
+
     # Causal fault triggers and derived survival outcomes (non-tautological fault proofs)
     fault_bad_iac_apply: z3.BoolRef
     fault_bad_host_fw_edit: z3.BoolRef
@@ -201,6 +257,14 @@ class SymbolicWorld:
     thin_pool_snapshot_headroom_gib: z3.ArithRef
     fault_vps_compromised: z3.BoolRef
     home_compromised_from_vps: z3.BoolRef
+    fault_ransomware_wipes_accessible_storage: z3.BoolRef
+    fault_backup_disk_unmounted: z3.BoolRef
+    worm_backup_destroyed: z3.BoolRef
+    host_rootfs_filled_by_unmounted_backup: z3.BoolRef
+    fault_bot_prompt_injected: z3.BoolRef
+    bot_unbounded_external_damage: z3.BoolRef
+    fault_power_cut_slow_ont_60s: z3.BoolRef
+    cold_boot_requires_human: z3.BoolRef
 
 
 def build_world(prefix: str = "") -> SymbolicWorld:
@@ -428,6 +492,7 @@ def domain_axioms(
                 w.vps_public_non_wg_open_ports > 0,
             ),
         ),
+        *batch3_derivation_axioms(w, ref_facts, ref_priors),
     ]
 
 

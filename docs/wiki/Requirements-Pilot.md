@@ -19,6 +19,17 @@ Sources: https://docs.github.com/en/repositories/managing-your-repositorys-setti
 4. Every pull request or escalation requiring `$OWNER_GITHUB` approval must include a concise background summary and its formal impact closure (`R_delta -> MOD_delta -> V_delta`). [`policy_axiom`]
 5. Repository rulesets on `$INFRA_REPO` must grant `$OWNER_GITHUB` bypass rights so owner-authored pull requests cannot deadlock on self-review. [`live_probe @ V-M1-01`]
 
+### `R-002` Full-Plane Rapid Reversion SLA (`Confirmed`, P0, `V-M2-08`: pending)
+
+Depends on: R-001 · Enforced by: MOD-04, MOD-07, MOD-08
+Priors: measured_baselines
+Sources: https://pve.proxmox.com/pve-docs/qm.1.html
+
+1. `ubuntu102` LVM-thin golden snapshot rollback stays within `measured_p50_sec * jitter_multiplier` (`3s * 3 = 9s <= 15s` sync wait ceiling) without discarding externalized memory. [`live_probe @ V-M2-08`]
+2. Externalized agent memory (independent Git repository and versioned `$R2_BOT_BUCKET`) supports reversible history rollback independent of `ubuntu102` local disk state. [`live_probe @ V-M2-08`]
+3. `staging-reset` restores `ubuntu100` within `measured_p50_sec * jitter_multiplier` (`60s * 3 = 180s`). [`live_probe @ V-M2-07`]
+4. Outbound actions to untrusted third parties enforce a recall delay `>= human_async_interception` (`200s * 3 = 600s`), shared with `R-023`. [`live_probe @ V-M2-08`]
+
 ### `R-003` Downtime Budget, Empirical Priors, and Anti-Overengineering Floor (`Confirmed`, P0, `V-M2-09`: pending)
 
 Depends on: - · Enforced by: MOD-02, MOD-08
@@ -123,6 +134,47 @@ Sources: https://docs.ansible.com/ansible/latest/cli/ansible-pull.html, https://
 2. `production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/production.json`'s 40-char `.iac` commit SHA (an ancestor of `main`) and `sha256` image digests via `ansible-pull --full --clean` (without `-o` or `--verify-commit`). [`repo_ast @ V-M1-01`]
 3. Promoting or rolling back (via `git revert` into `train-X.Y.Z+1`) requires `$OWNER_GITHUB` approval of both the `/production.json` PR (tagged `train-X.Y.Z` on `main`) and the GitHub `production` environment deployment. [`live_probe @ V-M1-01`]
 
+### `R-019` Unattended Cold-Boot Self-Healing (`Confirmed`, P1, `V-M2-10`: pending)
+
+Depends on: R-013 · Enforced by: MOD-02, MOD-04, MOD-08
+Priors: measured_baselines, component_capabilities
+Sources: https://pve.proxmox.com/pve-docs/qm.1.html
+
+1. Every pool VM enables `on_boot = true` and follows monotonic `boot_order` (`gateway00 < dokploy00 < data00 < prod00 <= nonprod/bot`). [`repo_ast @ V-M2-01`]
+2. OpenBao and dependent services retry unsealing autonomously via WAN-gated exponential backoff until network connectivity returns after power loss. [`live_probe @ V-M2-10`]
+3. Unseal retry horizon strictly exceeds `ont_optical_cold_sync` (`60s * 2 = 120s`); multi-cycle cold-boot drill counts live in `V-M2-10` verification fixtures rather than physical axioms. [`repo_ast @ V-M2-10`]
+
+### `R-021` Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups (`Confirmed`, P0, `V-M3-03`: pending)
+
+Depends on: R-003, R-013 · Enforced by: MOD-04, MOD-05, MOD-08
+Priors: replication_topologies, component_capabilities, measured_baselines
+Sources: https://developers.cloudflare.com/r2/buckets/object-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
+
+1. Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_batch`, deriving prod RPO `<= 24h` and non-prod RPO `<= 168h`; staleness alerts satisfy `period + max_run < alert <= 2 * period`. [`live_probe @ V-M3-03`]
+2. Persistent VMs (`keep: true`) enforce dual deletion protection in both OpenTofu (`prevent_destroy = true`) and Proxmox (`protection = true`), while disposable VMs (`keep: false`) remain rebuildable from code. [`repo_ast @ V-M2-02`]
+3. Encrypted backups use compliance-mode object lock rejecting runtime token deletes, with retention strictly exceeding automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`). [`live_probe @ V-M3-03`]
+4. Backup volumes verify the mount point before writing with capacity `>=` staged dump footprint (`2 * 80 + 40 = 200 GiB`), object stores and Docker drivers fall inside verified `component_capabilities` intervals, and missing native provider auth headers require `cloudflared access tcp` compensation. [`repo_ast @ V-M2-01`]
+
+### `R-023` Storage Watermarks and L4 Runaway Circuit Breakers (`Confirmed`, P1, `V-M2-09`: pending)
+
+Depends on: R-002 · Enforced by: MOD-05, MOD-07, MOD-08
+Priors: measured_baselines, proxmox_memory_and_lvm_thin
+Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html
+
+1. Alert storage warning precedes the code crawler-halt threshold with growth lead time (`alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= code_halt_pct <= thin_pool_max_pct`). [`repo_ast @ V-M2-09`]
+2. Automated container restart checks (excluding ephemeral jobs) and static-address ARP conflict sweeps run continuously alongside out-of-band OOM tracking. [`live_probe @ V-M2-09`]
+3. Digital-worker (`ubuntu102`) tasks enforce hard upstream API quotas, bound retries to the derived `k` (`p^k <= 0.1%`, `k <= 3`), page only once retries reach the breaker threshold (`alert_error_page_threshold >= code_same_error_retry_max`), and share `R-002`'s derived egress recall delay. [`live_probe @ V-M2-08`]
+
+### `R-024` Zero-Intrusion Internal VM Expansion and Single-Layer Control (`Confirmed`, P1, `V-M2-02`: pending)
+
+Depends on: R-012 · Enforced by: MOD-03, MOD-07, MOD-08
+Priors: tailscale_free_plan
+Sources: https://tailscale.com/pricing
+
+1. Adding an internal pool VM requires zero Tailscale installation and zero public DNS record changes, routing exclusively through `gateway00` and `*.$INTERNAL_DOMAIN`. [`repo_ast @ V-M2-02`]
+2. The `bot_sandbox` host (`ubuntu102`) never installs or runs `tailscale`/`tailscaled`, keeping its network path inside the pool firewall envelope. [`repo_ast @ V-M2-02`]
+3. Tailscale remains strictly restricted to the declared rescue/management node set (`<= 3` nodes) without expanding onto workload or sandbox VMs. [`live_probe @ V-M2-02`]
+
 ### `R-026` Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover (`Confirmed`, P1, `V-M2-01`: pending)
 
 Depends on: R-003 · Enforced by: MOD-02, MOD-05, MOD-06
@@ -166,6 +218,18 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `nvme_ssd_failure_restore` | 0.24 | https://www.tomshardware.com/news/backblaze-ssd-annual-stats-for-2022 |
 | `operator_config_error` | 6.00 | Planning prior: 12 self-inflicted configuration errors per year * 0.5h recovery. |
 
+### Component Capability Intervals (`laws/priors.yaml`)
+
+| Capability | Component | Supported / Interval | Source |
+| --- | --- | --- | --- |
+| `rustfs_strict_full_disk_safety` | `rustfs` | yes, `[1.0.7, 2.0.0)` | https://github.com/rustfs/rustfs/releases |
+| `docker_overlay2_cgroupv2_xfs` | `docker_storage` | yes, driver=`overlay2` | https://docs.docker.com/engine/storage/drivers/ |
+| `dokploy_official_tf_api` | `dokploy` | yes, `[0.31.9, 1.0.0)` | https://github.com/Dokploy/dokploy/releases |
+| `dokploy_provider_native_cf_headers` | `dokploy_tf_provider` | no (needs compensation), `[0.1.0, 0.2.0)` | https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/ |
+| `r2_compliance_worm_lock` | `cloudflare_r2` | yes | https://developers.cloudflare.com/r2/buckets/object-locks/ |
+| `pve_vm_onboot_and_protection` | `proxmox_ve` | yes | https://pve.proxmox.com/pve-docs/qm.1.html |
+| `opentofu_lifecycle_prevent_destroy` | `opentofu` | yes | https://opentofu.org/docs/language/meta-arguments/lifecycle/ |
+
 ## Universal Fault-Survival Theorems (`Fault & Laws & Not(Survival) == UNSAT`)
 
 | Theorem | Scope | Status | Unsat Core Size |
@@ -180,22 +244,30 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `F-MOD01-EXTREME-HOST-OR-AI-COMPROMISE` | enforced | PROVEN (UNSAT) | 6 |
 | `F-R026-CONCURRENT-BURST-NO-DOUBLE-PAGING` | enforced | PROVEN (UNSAT) | 6 |
 | `F-R028-COMPROMISED-EXTERNAL-VPS` | advisory | PROVEN (UNSAT) | 4 |
+| `F-R021-RANSOMWARE-AND-UNMOUNTED-BACKUP-SURVIVAL` | enforced | PROVEN (UNSAT) | 4 |
+| `F-R002-R023-BOT-PROMPT-INJECTION-CONTAINED` | enforced | PROVEN (UNSAT) | 4 |
+| `F-R013-R019-POWER-CUT-SLOW-ONT-ZERO-TOUCH-BOOT` | enforced | PROVEN (UNSAT) | 4 |
 
 ## Three-Hop Impact Closure
 
 | Target Law | `R_delta` | `MOD_delta` | `V_delta` |
 | --- | --- | --- | --- |
-| `R-001` | R-001, R-004, R-005, R-007, R-010, R-011, R-013, R-014, R-017, R-018, R-028 | MOD-01, MOD-02, MOD-03, MOD-04, MOD-05, MOD-06, MOD-07 | V-M1-01, V-M2-01, V-M2-03, V-M4-01 |
-| `R-003` | R-003, R-026 | MOD-02, MOD-05, MOD-06, MOD-08 | V-M2-01, V-M2-09 |
+| `R-001` | R-001, R-002, R-004, R-005, R-007, R-010, R-011, R-013, R-014, R-017, R-018, R-019, R-021, R-023, R-028 | MOD-01, MOD-02, MOD-03, MOD-04, MOD-05, MOD-06, MOD-07, MOD-08 | V-M1-01, V-M2-01, V-M2-03, V-M2-08, V-M2-09, V-M2-10, V-M3-03, V-M4-01 |
+| `R-002` | R-002, R-023 | MOD-04, MOD-05, MOD-07, MOD-08 | V-M2-08, V-M2-09 |
+| `R-003` | R-003, R-021, R-026 | MOD-02, MOD-04, MOD-05, MOD-06, MOD-08 | V-M2-01, V-M2-09, V-M3-03 |
 | `R-004` | R-004, R-005, R-010, R-028 | MOD-02, MOD-03, MOD-04, MOD-06 | V-M1-01, V-M2-01, V-M4-01 |
 | `R-005` | R-005 | MOD-02, MOD-03 | V-M2-01 |
 | `R-007` | R-007 | MOD-01, MOD-03, MOD-04 | V-M2-01 |
 | `R-010` | R-010, R-028 | MOD-02, MOD-03, MOD-04, MOD-06 | V-M1-01, V-M4-01 |
 | `R-011` | R-011, R-028 | MOD-03, MOD-04, MOD-05, MOD-06 | V-M2-01, V-M4-01 |
-| `R-012` | R-012 | MOD-03, MOD-04 | V-M1-01 |
-| `R-013` | R-013, R-014 | MOD-01, MOD-04 | V-M2-03 |
+| `R-012` | R-012, R-024 | MOD-03, MOD-04, MOD-07, MOD-08 | V-M1-01, V-M2-02 |
+| `R-013` | R-013, R-014, R-019, R-021 | MOD-01, MOD-02, MOD-04, MOD-05, MOD-08 | V-M2-03, V-M2-10, V-M3-03 |
 | `R-014` | R-014 | MOD-01, MOD-04 | V-M2-03 |
 | `R-017` | R-017, R-018 | MOD-01, MOD-04, MOD-06 | V-M1-01 |
 | `R-018` | R-018 | MOD-01, MOD-04, MOD-06 | V-M1-01 |
+| `R-019` | R-019 | MOD-02, MOD-04, MOD-08 | V-M2-10 |
+| `R-021` | R-021 | MOD-04, MOD-05, MOD-08 | V-M3-03 |
+| `R-023` | R-023 | MOD-05, MOD-07, MOD-08 | V-M2-09 |
+| `R-024` | R-024 | MOD-03, MOD-07, MOD-08 | V-M2-02 |
 | `R-026` | R-026 | MOD-02, MOD-05, MOD-06 | V-M2-01 |
 | `R-028` | R-028 | MOD-03, MOD-04, MOD-06 | V-M4-01 |

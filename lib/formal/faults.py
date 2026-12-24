@@ -90,7 +90,7 @@ def prove_fault_survival(
     facts: dict[str, Any] | None = None,
     priors: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Prove 10 universal fault-survival theorems with non-vacuity and law necessity."""
+    """Prove 13 universal fault-survival theorems with non-vacuity and law necessity."""
     ref_facts = facts if facts is not None else load_facts()
     ref_priors = priors if priors is not None else load_priors()
     confirmed = [law for law in laws if law.get("status") == "Confirmed"]
@@ -276,5 +276,48 @@ def prove_fault_survival(
             required_laws={"R-010", "R-028"},
             advisory=True,
         )
+
+    # 11. Ransomware + unmounted backup disk cannot destroy WORM copies or fill host rootfs.
+    w11 = build_world("f11_")
+    ax11 = [(f"ax_{i}", a) for i, a in enumerate(domain_axioms(w11, ref_facts, ref_priors))]
+    out["F-R021-RANSOMWARE-AND-UNMOUNTED-BACKUP-SURVIVAL"] = _prove_non_vacuous(
+        [
+            *ax11,
+            *_law_assertions(w11, confirmed, {"R-021"}),
+            ("fault_ransomware", w11.fault_ransomware_wipes_accessible_storage),
+            ("fault_unmounted_backup", w11.fault_backup_disk_unmounted),
+        ],
+        (
+            "neg_backup_survival",
+            z3.Or(w11.worm_backup_destroyed, w11.host_rootfs_filled_by_unmounted_backup),
+        ),
+        required_laws={"R-021"},
+    )
+
+    # 12. Prompt-injected bot worker is bounded by R-002 reversion and R-023 circuit breakers.
+    w12 = build_world("f12_")
+    ax12 = [(f"ax_{i}", a) for i, a in enumerate(domain_axioms(w12, ref_facts, ref_priors))]
+    out["F-R002-R023-BOT-PROMPT-INJECTION-CONTAINED"] = _prove_non_vacuous(
+        [
+            *ax12,
+            *_law_assertions(w12, confirmed, {"R-002", "R-023"}),
+            ("fault_prompt_injected", w12.fault_bot_prompt_injected),
+        ],
+        ("neg_containment", w12.bot_unbounded_external_damage),
+        required_laws={"R-002", "R-023"},
+    )
+
+    # 13. Power cut with slow ONT (60s) boots zero-touch under R-013 backoff + R-019 sequencing.
+    w13 = build_world("f13_")
+    ax13 = [(f"ax_{i}", a) for i, a in enumerate(domain_axioms(w13, ref_facts, ref_priors))]
+    out["F-R013-R019-POWER-CUT-SLOW-ONT-ZERO-TOUCH-BOOT"] = _prove_non_vacuous(
+        [
+            *ax13,
+            *_law_assertions(w13, confirmed, {"R-013", "R-019"}),
+            ("fault_power_cut_slow_ont", w13.fault_power_cut_slow_ont_60s),
+        ],
+        ("neg_zero_touch", w13.cold_boot_requires_human),
+        required_laws={"R-013", "R-019"},
+    )
 
     return out
