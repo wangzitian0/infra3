@@ -239,6 +239,12 @@ def _validate_capabilities(priors: dict[str, Any]) -> list[str]:
             errors.append(
                 f"component_capabilities.{ckey}: min_version {min_v} must be < {max_v}"
             )
+        req_drv = cdata.get("required_driver")
+        forb_drvs = [str(d).lower() for d in (cdata.get("forbidden_drivers") or ())]
+        if req_drv is not None and str(req_drv).lower() in forb_drvs:
+            errors.append(
+                f"component_capabilities.{ckey}: required_driver {req_drv!r} in forbidden_drivers"
+            )
     return errors
 
 
@@ -263,14 +269,21 @@ def _validate_measured_baselines(priors: dict[str, Any], outage_map: dict[str, i
             ovr = odata.get("observed_override_sec")
             mult = odata.get("jitter_multiplier")
             ceil = odata.get("sync_wait_ceiling_sec")
-            if not _is_pos_int(p50) or not _is_pos_int(mult) or not _is_pos_int(ceil):
+            if not _is_pos_int(p50) or not _is_pos_int(mult) or mult < 2 or not _is_pos_int(ceil):
                 errors.append(
-                    f"operation {okey!r}: p50, jitter_multiplier, and ceiling must be positive ints"
+                    f"operation {okey!r}: p50/ceiling must be pos ints and jitter_multiplier >= 2"
                 )
                 continue
             if ovr is not None and not _is_pos_int(ovr):
                 errors.append(f"operation {okey!r}: observed_override_sec must be null or pos int")
                 continue
+            if ovr is not None and (
+                not isinstance(odata.get("source_url"), str)
+                or not odata["source_url"].startswith("https://")
+            ):
+                errors.append(
+                    f"operation {okey!r}: observed_override_sec requires https:// source_url"
+                )
             bound = derived_operation_bound_sec(odata)
             if bound > ceil:
                 errors.append(
@@ -298,8 +311,17 @@ def _validate_measured_baselines(priors: dict[str, Any], outage_map: dict[str, i
         p = glitch.get("single_fault_prob_pct")
         pm = glitch.get("max_false_trip_per_mille")
         amp = glitch.get("max_cost_amplification")
-        if not (_is_pos_int(p) and p < 100 and _is_pos_int(pm) and _is_pos_int(amp)):
-            errors.append("transient_api_glitch fields must be positive ints (0 < p < 100)")
+        if not (
+            _is_pos_int(p)
+            and p < 100
+            and _is_pos_int(pm)
+            and pm <= 10
+            and _is_pos_int(amp)
+            and amp <= 5
+        ):
+            errors.append(
+                "transient_api_glitch requires 0<p<100, 1<=per_mille<=10, 1<=max_amp<=5"
+            )
         else:
             try:
                 derive_retry_breaker_k(glitch)

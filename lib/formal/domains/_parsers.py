@@ -23,11 +23,11 @@ _TS_SHELL_INSTALL_RE = re.compile(
     r"|\bdpkg\b[^\n;|]*(?:\s-i|\s--install)\s[^\n;|]*tailscale"
     r"|\btailscale\s+(?:up|login)\b"
     r"|/usr/sbin/tailscaled\b"
-    r"|(?:^|[;&|]\s*)tailscaled\s+--)",
+    r"|(?:^|[;&|]\s*|-c\s+[\"']?\s*)(?:(?:nohup|setsid|env|exec)\s+)*tailscaled(?:\s|$|&|;|\"|'))",
     re.IGNORECASE,
 )
 _RUSTFS_IMG_LINE_RE = re.compile(
-    r"(?:image\s*[:=]\s*[\"']?(?:[\w.-]+/)*rustfs(?:/rustfs)?:([^\s\"',\]}]+)"
+    r"(?:image\s*[:=]\s*[\"']?(?:[\w.:-]+/)*rustfs(?:/rustfs)?:([^\s\"',\]}]+)"
     r"|\brustfs/rustfs:([^\s\"',\]}]+))",
     re.IGNORECASE,
 )
@@ -306,24 +306,35 @@ def _is_alert_path(rel_posix: str) -> bool:
     return any(tok in name for tok in _ALERT_NAME_TOKENS)
 
 
-def _extract_int_kv(text: str, keys: tuple[str, ...]) -> dict[str, int]:
+def _extract_all_int_kv(
+    text: str, keys: tuple[str, ...], rel: str
+) -> tuple[dict[str, int], list[str]]:
     found: dict[str, int] = {}
+    errors: list[str] = []
     cleaned = strip_shell_comments(text)
     for key in keys:
         pat = re.compile(
-            rf"(?:^|[\s{{,]){re.escape(key)}\s*[:=]\s*[\"']?(\d+)[\"']?(?=\s|,|}}|$)",
+            rf"(?:^|[\s{{,]){re.escape(key)}\s*[:=]\s*[\"']?(-?\d+)[\"']?(?=\s|,|}}|$)",
             re.IGNORECASE | re.MULTILINE,
         )
-        m = pat.search(cleaned)
-        if m:
-            found[key] = int(m.group(1))
-    return found
+        vals = [int(m.group(1)) for m in pat.finditer(cleaned)]
+        if not vals:
+            continue
+        if len(set(vals)) > 1:
+            errors.append(f"{rel}: conflicting duplicate values for {key}: {vals}")
+        found[key] = vals[-1]
+    return found, errors
 
 
-def extract_code_and_alert_facts(root: Path) -> tuple[dict[str, int], dict[str, int]]:
-    """Extract runtime code constants (L2) separately from monitoring alert thresholds (L3)."""
+def extract_code_and_alert_facts(
+    root: Path,
+) -> tuple[dict[str, int], dict[str, int], list[str]]:
+    """Extract L2 code facts and L3 alert thresholds, failing on conflicts or role leakage."""
     code_facts: dict[str, int] = {}
+    code_src: dict[str, str] = {}
     alert_facts: dict[str, int] = {}
+    alert_src: dict[str, str] = {}
+    errors: list[str] = []
     exts = {".sh", ".yml", ".yaml", ".env", ".json", ".toml", ".py"}
     for sub in ("scripts", "hosts", "services"):
         base = root / sub
@@ -337,10 +348,28 @@ def extract_code_and_alert_facts(root: Path) -> tuple[dict[str, int], dict[str, 
             except UnicodeDecodeError:
                 continue
             rel = p.relative_to(root).as_posix()
+            c_found, c_errs = _extract_all_int_kv(text, _CODE_KV_KEYS, rel)
+            a_found, a_errs = _extract_all_int_kv(text, _ALERT_KV_KEYS, rel)
+            errors.extend(c_errs)
+            errors.extend(a_errs)
             if _is_alert_path(rel):
-                for k, v in _extract_int_kv(text, _ALERT_KV_KEYS).items():
-                    alert_facts.setdefault(k, v)
+                if c_found:
+                    errors.append(f"{rel}: code keys inside alert path: {sorted(c_found)}")
+                for k, v in a_found.items():
+                    if k in alert_facts and alert_facts[k] != v:
+                        errors.append(
+                            f"conflicting {k}: {alert_src[k]}={alert_facts[k]} vs {rel}={v}"
+                        )
+                    alert_facts[k] = v
+                    alert_src[k] = rel
             else:
-                for k, v in _extract_int_kv(text, _CODE_KV_KEYS).items():
-                    code_facts.setdefault(k, v)
-    return code_facts, alert_facts
+                if a_found:
+                    errors.append(f"{rel}: alert keys inside code path: {sorted(a_found)}")
+                for k, v in c_found.items():
+                    if k in code_facts and code_facts[k] != v:
+                        errors.append(
+                            f"conflicting {k}: {code_src[k]}={code_facts[k]} vs {rel}={v}"
+                        )
+                    code_facts[k] = v
+                    code_src[k] = rel
+    return code_facts, alert_facts, errors

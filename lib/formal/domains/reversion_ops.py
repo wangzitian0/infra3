@@ -275,7 +275,9 @@ def check_r019(ctx: RepoCheckContext) -> list[GateBFinding]:
 
 
 def _check_r021_code_alert_schedule(ctx: RepoCheckContext) -> GateBFinding:
-    code_f, alert_f = extract_code_and_alert_facts(ctx.root)
+    code_f, alert_f, ext_errs = extract_code_and_alert_facts(ctx.root)
+    if ext_errs:
+        return GateBFinding("FAIL", f"R-021 config extraction errors: {ext_errs}", gate="V-M3-03")
     req_c = (
         "PROD_BACKUP_INTERVAL_HOURS",
         "PROD_BACKUP_MAX_RUN_HOURS",
@@ -288,6 +290,11 @@ def _check_r021_code_alert_schedule(ctx: RepoCheckContext) -> GateBFinding:
         "WEEKLY_BACKUP_STALE_ALERT_HOURS",
         "WORM_RETENTION_DAYS",
     )
+    if any(v <= 0 for k, v in {**code_f, **alert_f}.items() if k in (*req_c, *req_a)):
+        return GateBFinding(
+            "FAIL", f"R-021 non-positive backup config value (code={code_f}, alert={alert_f})",
+            gate="V-M3-03",
+        )
     missing = [k for k in req_c if k not in code_f] + [k for k in req_a if k not in alert_f]
     if missing:
         return GateBFinding(
@@ -455,9 +462,36 @@ def check_r023(ctx: RepoCheckContext) -> list[GateBFinding]:
             gate="V-M2-09",
         )
     ]
-    code_f, alert_f = extract_code_and_alert_facts(ctx.root)
-    req_c = ("STORAGE_HALT_PCT", "MAX_DAILY_INGEST_GROWTH_PCT", "RETRY_BREAKER_LIMIT")
+    code_f, alert_f, ext_errs = extract_code_and_alert_facts(ctx.root)
+    if ext_errs:
+        findings.append(
+            GateBFinding("FAIL", f"R-023 config extraction errors: {ext_errs}", gate="V-M2-09")
+        )
+        return findings
+    req_c = (
+        "STORAGE_HALT_PCT",
+        "MAX_DAILY_INGEST_GROWTH_PCT",
+        "RETRY_BREAKER_LIMIT",
+        "EGRESS_RECALL_DELAY_SEC",
+    )
     req_a = ("STORAGE_WARN_PCT", "OPERATOR_REACTION_DAYS", "ERROR_PAGE_THRESHOLD")
+    thin_max = ctx.priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"][
+        "thin_pool_max_pct"
+    ]
+    partial_bad: list[str] = []
+    if any(v <= 0 for k, v in {**code_f, **alert_f}.items() if k in (*req_c, *req_a)):
+        partial_bad.append("non-positive threshold")
+    if "STORAGE_HALT_PCT" in code_f and code_f["STORAGE_HALT_PCT"] > thin_max:
+        partial_bad.append(f"STORAGE_HALT_PCT={code_f['STORAGE_HALT_PCT']}>{thin_max}")
+    if "RETRY_BREAKER_LIMIT" in code_f and code_f["RETRY_BREAKER_LIMIT"] > k:
+        partial_bad.append(f"RETRY_BREAKER_LIMIT={code_f['RETRY_BREAKER_LIMIT']}>{k}")
+    if "EGRESS_RECALL_DELAY_SEC" in code_f and code_f["EGRESS_RECALL_DELAY_SEC"] < recall:
+        partial_bad.append(f"EGRESS_RECALL_DELAY_SEC={code_f['EGRESS_RECALL_DELAY_SEC']}<{recall}")
+    if partial_bad:
+        findings.append(
+            GateBFinding("FAIL", f"R-023 threshold violation: {partial_bad}", gate="V-M2-09")
+        )
+        return findings
     missing = [x for x in req_c if x not in code_f] + [x for x in req_a if x not in alert_f]
     if missing:
         findings.append(
@@ -482,7 +516,7 @@ def check_r023(ctx: RepoCheckContext) -> list[GateBFinding]:
         w.container_autostart_and_arp_check == z3.BoolVal(True),
         w.l4_upstream_hard_quota_enforced == z3.BoolVal(True),
         w.alert_pages_on_breaker_open == z3.BoolVal(True),
-        w.code_egress_recall_delay_sec == code_f.get("EGRESS_RECALL_DELAY_SEC", recall),
+        w.code_egress_recall_delay_sec == code_f["EGRESS_RECALL_DELAY_SEC"],
         r023_circuit_breakers(w),
     )
     ok = s.check() == z3.sat

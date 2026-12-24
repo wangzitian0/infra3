@@ -68,6 +68,19 @@ def test_l0_facts_and_l1_derivations_validate_and_couple_to_r003() -> None:
     ] = 6  # 6 * 3 = 18s > 15s
     assert any("exceeds ceiling" in e for e in validate_priors(bad_ceil))
 
+    # Zero jitter margin and conflicting driver capability fail.
+    bad_jit = copy.deepcopy(priors)
+    bad_jit["measured_baselines"]["operations"]["lvm_thin_snapshot_rollback"][
+        "jitter_multiplier"
+    ] = 1
+    assert any("jitter_multiplier >= 2" in e for e in validate_priors(bad_jit))
+
+    bad_drv = copy.deepcopy(priors)
+    bad_drv["component_capabilities"]["docker_overlay2_cgroupv2_xfs"][
+        "required_driver"
+    ] = "overlay"
+    assert any("forbidden_drivers" in e for e in validate_priors(bad_drv))
+
     # Unachievable false-trip rate within cost amplification cap fails.
     bad_glitch = copy.deepcopy(priors)
     bad_glitch["measured_baselines"]["statistical_breakers"]["transient_api_glitch"][
@@ -209,6 +222,7 @@ def test_code_vs_alert_separation_transitions_pending_to_pass_and_catches_invers
         "STORAGE_HALT_PCT=70\n"
         "MAX_DAILY_INGEST_GROWTH_PCT=5\n"
         "RETRY_BREAKER_LIMIT=3\n"
+        "EGRESS_RECALL_DELAY_SEC=600\n"
         "PROD_BACKUP_INTERVAL_HOURS=24\n"
         "PROD_BACKUP_MAX_RUN_HOURS=2\n"
         "NONPROD_BACKUP_INTERVAL_HOURS=168\n"
@@ -228,6 +242,23 @@ def test_code_vs_alert_separation_transitions_pending_to_pass_and_catches_invers
     gb_bad = check_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
     assert any(e.startswith("R-021 [V-M3-03]:") for e in gb_bad.hard_errors)
     assert any(e.startswith("R-023 [V-M2-09]:") for e in gb_bad.hard_errors)
+
+    # Shadowing duplicate key, negative value, and mixed-role leakage all FAIL (never PENDING).
+    (root / "scripts" / "zz_bad.env").write_text("STORAGE_HALT_PCT=99\n", encoding="utf-8")
+    gb_dup = check_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
+    assert any("conflicting" in e for e in gb_dup.hard_errors)
+    (root / "scripts" / "zz_bad.env").unlink()
+
+    code_cfg.write_text("EGRESS_RECALL_DELAY_SEC=-10\n", encoding="utf-8")
+    alert_cfg.write_text("", encoding="utf-8")
+    gb_neg = check_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
+    assert any(
+        e.startswith("R-023 [V-M2-09]:") and "non-positive" in e for e in gb_neg.hard_errors
+    )
+
+    code_cfg.write_text("STORAGE_WARN_PCT=75\n", encoding="utf-8")
+    gb_mix = check_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
+    assert any("alert keys inside code path" in e for e in gb_mix.hard_errors)
 
 
 def test_r021_capability_interval_ignores_urls_and_volumes(tmp_path: Path) -> None:
@@ -253,10 +284,14 @@ def test_r021_capability_interval_ignores_urls_and_volumes(tmp_path: Path) -> No
     gb_ok = check_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=root)
     assert not any(e.startswith("R-021 ") for e in gb_ok.hard_errors)
 
-    for bad_tag in ("1.0.6", "2.0.0", "1.0.7-rc.1", "latest"):
-        compose.write_text(
-            f"services:\n  rustfs:\n    image: rustfs/rustfs:{bad_tag}\n", encoding="utf-8"
-        )
+    for bad_img in (
+        "rustfs/rustfs:1.0.6",
+        "rustfs/rustfs:2.0.0",
+        "rustfs/rustfs:1.0.7-rc.1",
+        "rustfs/rustfs:latest",
+        "ghcr.io:443/rustfs:1.0.6",
+    ):
+        compose.write_text(f"services:\n  rustfs:\n    image: {bad_img}\n", encoding="utf-8")
         gb_bad = check_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=root)
         assert any("rustfs_outside_interval" in e for e in gb_bad.hard_errors)
 
@@ -347,6 +382,7 @@ resource "proxmox_virtual_environment_vm" "prod_extra" {
         state: present
       with_list: [curl, tailscale]
     - ansible.builtin.raw: dpkg --install tailscale.deb
+    - ansible.builtin.shell: nohup tailscaled &
 """,
         encoding="utf-8",
     )
