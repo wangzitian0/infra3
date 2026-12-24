@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from lib.formal.engine import compute_impact
+from lib.formal.registry import CLAUSE_SPECS
 
 
 def render_wiki(
@@ -39,8 +40,18 @@ def render_wiki(
         lines.append("")
         lines.append(f"Depends on: {deps} · Enforced by: {mods}")
         lines.append("")
+        clause_map = {s.clause: s for s in CLAUSE_SPECS.get(law["id"], ())}
         for idx, clause in enumerate(law.get("clauses") or (), start=1):
-            lines.append(f"{idx}. {clause}")
+            spec = clause_map.get(idx)
+            if spec is not None:
+                tag = (
+                    f" `{spec.surface} @ {spec.deliver_at}`"
+                    if spec.deliver_at
+                    else f" `{spec.surface}`"
+                )
+                lines.append(f"{idx}. {clause} [{tag.strip()}]")
+            else:
+                lines.append(f"{idx}. {clause}")
         lines.append("")
 
     lines.append("## Proposal Inbox (`laws/proposals.yaml`, non-blocking)")

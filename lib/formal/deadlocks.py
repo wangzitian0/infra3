@@ -96,4 +96,18 @@ def simulate_deadlocks(
         "unsat_core": sorted(str(c) for c in s5.unsat_core()) if c5 == z3.unsat else [],
     }
 
+    # 6. Reading unapproved main facts.yaml lets main bypass production.json (R-018).
+    w6 = build_world("d6_")
+    s6 = z3.Solver()
+    for idx, ax in enumerate(domain_axioms(w6, facts=facts)):
+        s6.assert_and_track(ax, f"axiom_{idx}")
+    s6.assert_and_track(PREDICATES["r018_single_iac_promotion"](w6), "R-018")
+    s6.assert_and_track(w6.unapproved_main_facts_read, "main_facts_read")
+    c6 = s6.check()
+    out["unapproved_facts_follow_main_escalation"] = {
+        "caught": c6 == z3.unsat,
+        "result": str(c6),
+        "unsat_core": sorted(str(c) for c in s6.unsat_core()) if c6 == z3.unsat else [],
+    }
+
     return out

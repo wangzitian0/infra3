@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import z3
 
@@ -20,6 +20,27 @@ VALID_STATUSES = frozenset({"Proposal", "Confirmed", "Deprecated-Pending", "Depr
 DOWNTIME_MIN_SAVED_TENTHS_HR = 44  # 4.4 hours/year (10% of 43.8h budget)
 OP_UNSEAL_MAX_CALLS_PER_HR = 10
 OP_MAX_DAILY_CALLS = 200
+
+GateBStatus = Literal["PASS", "PENDING", "FAIL"]
+ClauseSurface = Literal["repo_ast", "live_probe", "policy_axiom"]
+
+
+@dataclass(frozen=True)
+class ClauseSpec:
+    """Explicit mapping from a 1-indexed law clause to its verification surface."""
+
+    clause: int
+    surface: ClauseSurface
+    deliver_at: str | None = None
+
+
+@dataclass(frozen=True)
+class GateBFinding:
+    """Tri-state Gate B result: FAIL always blocks; PENDING blocks once gate is ratcheted."""
+
+    status: GateBStatus
+    detail: str
+    gate: str | None = None
 
 
 @dataclass(frozen=True)
@@ -107,6 +128,7 @@ class SymbolicWorld:
     # R-018 single .iac promotion pointer
     main_merge_mutates_prod: z3.BoolRef
     single_iac_pointer: z3.BoolRef
+    unapproved_main_facts_read: z3.BoolRef
     prod_requires_dual_owner_approval: z3.BoolRef
 
     # R-026 single-layer dynamic overcommit & capacity bounds (constants read from facts.yaml)
@@ -220,6 +242,11 @@ def domain_axioms(
                 w.codeowners_locks_prod_and_foundation,
             )
         ),
+        # Unapproved main facts.yaml reads or split pointers let main merges mutate production.
+        w.main_merge_mutates_prod
+        == z3.Or(z3.Not(w.single_iac_pointer), w.unapproved_main_facts_read),
+        # Connect server stays coupled to runtime 1Password API exposure accounting.
+        z3.Implies(w.connect_server_deployed, w.runtime_op_qps >= 0),
     ]
 
 
@@ -251,4 +278,4 @@ class RepoCheckContext:
 
 
 PredicateFn = Callable[[SymbolicWorld], z3.BoolRef]
-GateBCheckFn = Callable[[RepoCheckContext], tuple[bool, str]]
+GateBCheckFn = Callable[[RepoCheckContext], list[GateBFinding]]

@@ -16,7 +16,7 @@ In-home `runner00` is retired (`R-007`); CI and deployments use GitHub-hosted ru
 
 > Design v2.1 makes `ubuntu102` a disposable `bot_os` sandbox (`keep: false`, `follow: main`, `6 GB` RAM + `4 GB` Swap, `80 GiB` disk), built in M2-2 with an LVM-thin `clean-base` snapshot. `ops00` (8 GB, pool-external) is the L2 operator workstation; its setup steps stay in 1Password.
 
-> **Never put the agent-vault 1Password service account token on `ubuntu102`**, or copy it from a workstation to any VM of this repository. `ubuntu102` may only hold the token scoped to the restricted `infra3-worker` vault.
+> **Never put the agent-vault 1Password service account token on `ubuntu102`**, or copy it from a workstation to any VM of this repository. `ubuntu102` may only hold the token scoped to the restricted `infra3-bot` (`$OP_VAULT_BOT_NAME`) vault.
 
 `hosts/ubuntu102/playbook.yml` stays usable to converge the baseline host packages until `scripts/bootstrap_bot_os.sh` replaces the legacy helper in M2-2:
 
@@ -33,7 +33,7 @@ In-home `runner00` is retired (`R-007`); CI and deployments use GitHub-hosted ru
    python3 -m lib.remote_dev ssh-config --host <TEMP_IP> --user zitian --write
    ```
 
-Workspace bootstrap (`scripts/bootstrap_remote_dev.sh`) is on hold: it needs the agent-vault token. `python3 -m lib.remote_dev probe` checks the CLI tools and the planned `prod00` and `data00` addresses; its isolation checks pass trivially until those VMs exist.
+`python3 -m lib.remote_dev probe` checks the CLI tools and all four forbidden `R-011` targets (`prod00:22`, `data00:9000`, `dokploy00:8200`, and `dokploy00:3000`); its isolation checks pass trivially until those VMs exist. The legacy `scripts/bootstrap_remote_dev.sh` helper has been removed; `scripts/bootstrap_bot_os.sh` replaces it in M2-2.
 
 ## 3. Bootstrap credential injection on rebuild (M2-10)
 
@@ -41,7 +41,7 @@ When rebuilding stateless VMs or recovering from cold storage, inject only machi
 
 1. `gateway00`: Tunnel credentials and WireGuard private key (when enabled).
 2. `dokploy00`: `infra3-prod` 1Password service account token for automated OpenBao unseal retries (no Connect Server, `R-014`).
-3. `ubuntu102`: service account token limited to the restricted `infra3-worker` vault (never the agent-vault token), and its fixed SSH host key.
+3. `ubuntu102`: service account token limited to the restricted `infra3-bot` (`$OP_VAULT_BOT_NAME`) vault (never the agent-vault token), and its fixed SSH host key.
 
 ## 4. Rebuild from zero order
 

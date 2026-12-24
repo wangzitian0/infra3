@@ -19,3 +19,4 @@ __pycache__/
 .ws/
 .codegraph/
 .DS_Store
+uv.lock
