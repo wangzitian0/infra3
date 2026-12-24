@@ -16,7 +16,7 @@ The single definition of the production reservation. Other tiers, skills and gat
 
 1. Merging or modifying `production.json` to promote application digests and the single `iac` commit (compose, shared modules, and host OS config) to production machines (`gateway00`, `dokploy00`, `data00`, `prod00`, `vps00`).
 2. Running `tofu apply` in `stacks/00-foundation/` against production PVE or Cloudflare Access state, or making manual changes to the L1 production host.
-3. Changes to `.github/CODEOWNERS`, `.github/` workflows, and `stacks/00-foundation/` (protected by 4-path `CODEOWNERS` review and GitHub `production` environment approvals).
+3. Changes to `.github/CODEOWNERS`, `.github/workflows/`, `stacks/00-foundation/`, and the legislative/judge trust root (`laws/confirmed.yaml`, `laws/ratchet.yaml`, `lib/formal.py`, `lib/ssot.py`, `lib/validate.py`), protected by 9-path `CODEOWNERS` review and GitHub `production` environment approvals.
 
 All non-production changes (feature and scaffolding code, `facts.yaml`, `lib/`, `services/`, and `modules/` on `main` while `production.json` pins production separately, staging and preview deployments, tests, docs, skills, and CI gates after an independent read-only head-SHA direction audit) belong to the agent and merge autonomously via `ws-pr-gate`.
 
@@ -26,9 +26,10 @@ All non-production changes (feature and scaffolding code, `facts.yaml`, `lib/`, 
 2. **Six-layer downward dependencies:** `L5 Apps -> L4 Shared -> L3 Deploy -> L2 VM/Net -> L1 Host/Rescue -> L0 Accounts`. Cross-VM traffic uses `*.in.<domain>`, never hardcoded IPs or container names.
 3. **Environment isolation (`Q9`):** `preview`, `staging`, and `production` keep independent databases, object stores, schedulers, and secret paths. `ubuntu100` (staging/preview) and `ubuntu102` (remote dev) cannot reach `prod00` or prod object storage (`data00:9000`).
 4. **Public-repo security (`Q39`):** This repository is public (Apache-2.0). Never commit secrets, `.tfstate`, private emails, VPS public IPs, local paths, or L1 rescue domains and procedures. PR `tofu plan` comments show resource counts and names only.
-5. **Public-repo CI locks (`R-007`, `R-017`):** In-home `runner00` is retired. CI and deployments run on GitHub-hosted runners using Cloudflare Access service tokens, with collaborator-only PRs, fork workflow approval, `production` environment reviewer locks restricted to `main`, and 4-path `.github/CODEOWNERS`.
+5. **Public-repo CI locks (`R-007`, `R-017`):** In-home `runner00` is retired. CI and deployments run on GitHub-hosted runners using Cloudflare Access service tokens, with collaborator-only PRs, fork workflow approval, `production` environment reviewer locks restricted to `main`, and 9-path `.github/CODEOWNERS`.
 6. **Digital-worker sandbox (`ubuntu102`):** never place the agent-vault token, or any credential that reaches production, on `ubuntu102`; never enable SSH `ForwardAgent` to it. Design v2.1 configures it as a disposable `bot_os` sandbox (`keep: false`, `follow: main`, `6 GB` RAM + `4 GB` Swap, `80 GiB` disk) isolated from `prod00`, `data00:9000`, and `dokploy00:8200`.
-7. **Manual L0/L1 operation persistence:** Persist every manual host, BIOS, router, rescue-surface, or drill operation outside IaC to the Google Drive `Infra3 / 10 装机与现场记录` operations log with timestamp, change summary, and verification output; keep secret values and rescue domains/procedures exclusively in 1Password.
+7. **Manual L0/L1 operation persistence:** Persist every manual host, BIOS, router, rescue-surface, or drill operation outside IaC to the private Google Drive L0/L1 field operations log (`$GDRIVE_OPS_LOG_DOC`) with timestamp, change summary, and verification output; keep secret values and rescue domains/procedures exclusively in 1Password.
+8. **English-only repository text:** Regardless of the language used in conversation with the owner (for example, discussing or confirming requirements in Chinese), write and translate every text file, law clause, code comment, docstring, commit message, issue, and pull request in this repository strictly in English. `python3 -m lib.validate` fails closed on any CJK character in repository files.
 
 ## Merge gate
 
@@ -50,3 +51,5 @@ All non-production changes (feature and scaffolding code, `facts.yaml`, `lib/`, 
 | Shared Dokploy compose module contract | [`modules/stack/README.md`](modules/stack/README.md) |
 | Service compose directory layout | [`services/README.md`](services/README.md) |
 | Host `ansible-pull` layout and version pinning | [`hosts/README.md`](hosts/README.md) |
+| Ratified legislative laws and proposal inbox | [`laws/confirmed.yaml`](laws/confirmed.yaml), [`laws/proposals.yaml`](laws/proposals.yaml) |
+| Generated formal requirements matrix | [`docs/wiki/Requirements-Pilot.md`](docs/wiki/Requirements-Pilot.md) |

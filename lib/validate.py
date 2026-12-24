@@ -61,6 +61,10 @@ def _build_secret_patterns(facts: dict[str, Any]) -> tuple[tuple[str, re.Pattern
 
 
 _PINNED_USES_PATTERN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+_CJK_PATTERN = re.compile(
+    r"[\u2e80-\u2eff\u3000-\u303f\u3400-\u4dbf"
+    + r"\u4e00-\u9fff\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef]"
+)
 _IP_ALLOW_FILES = frozenset({"facts.yaml", "names.json", "RUNBOOK.md"})
 _IP_ALLOW_PREFIXES = ("hosts/", "tests/")
 _FORBIDDEN_SUFFIXES = (".tfstate", ".tfstate.backup", ".tfvars", ".tfvars.json", ".pem", ".key")
@@ -334,6 +338,9 @@ def validate_public_hygiene(
         for label, pat in secret_patterns:
             if pat.search(text):
                 errors.append(f"public-repo hygiene violation ({label}): {rel}")
+
+        if _CJK_PATTERN.search(text):
+            errors.append(f"non-English CJK character not allowed in repository file: {rel}")
 
         if rel not in _IP_ALLOW_FILES and not rel.startswith(_IP_ALLOW_PREFIXES):
             for candidate in ipv4_any.findall(text):

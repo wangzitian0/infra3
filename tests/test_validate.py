@@ -109,6 +109,8 @@ def test_public_hygiene_catches_leaks(tmp_path: Path) -> None:
     )
     ts_file = tmp_path / "tailscale.md"
     ts_file.write_text(f"node {fake_ts_ip}\n", encoding="utf-8")
+    (tmp_path / "cjk.md").write_text("Chinese text \u4e2d\u6587 test\n", encoding="utf-8")
+    (tmp_path / "fullwidth.md").write_text("fullwidth colon\uff1a\n", encoding="utf-8")
     errors = validate_public_hygiene(tmp_path)
     assert any("secret.tfstate" in e for e in errors)
     assert any(".env" in e for e in errors)
@@ -120,6 +122,13 @@ def test_public_hygiene_catches_leaks(tmp_path: Path) -> None:
     assert any("10.73.1.40" in e for e in errors)
     assert any("public IPv4 address" in e for e in errors)
     assert any("Tailscale IPv4 address" in e for e in errors)
+    assert any(
+        "non-English CJK character not allowed in repository file: cjk.md" in e for e in errors
+    )
+    assert any(
+        "non-English CJK character not allowed in repository file: fullwidth.md" in e
+        for e in errors
+    )
 
     for host in (fake_ops_rescue, fake_cat_rescue, fake_ap_rescue):
         probe = tmp_path / f"{host}.md"

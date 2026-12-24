@@ -1,14 +1,14 @@
 # Infra3 Runbook (Non-Rescue Procedures)
 
 > L1 rescue domains, credentials, and rescue procedures are intentionally excluded from this public repository and stored in 1Password.
-> Record every manual L0/L1 host, BIOS, router, rescue-surface, or drill operation outside IaC in the Google Drive `Infra3 / 10 装机与现场记录` operations log (with timestamp, change summary, and verification output; never include secrets or rescue domains).
+> Record every manual L0/L1 host, BIOS, router, rescue-surface, or drill operation outside IaC in the private Google Drive L0/L1 field operations log (`$GDRIVE_OPS_LOG_DOC`) with timestamp, change summary, and verification output; never include secrets or rescue domains.
 
 ## 1. GitHub repository locks (V-M2-01)
 
 1. Enable collaborator-only pull requests in GitHub repository settings (Lock 1).
 2. Set GitHub Actions fork approval to require approval for all outside collaborators (Lock 2).
 3. Protect `main` via ruleset: require pull requests, linear history, `ci` status check, Code Owner review (with Repository admin bypass), and auto-delete merged head branches (Lock 3).
-4. Enforce 4-path `.github/CODEOWNERS` (`/production.json`, `/.github/CODEOWNERS`, `/.github/`, `/stacks/00-foundation/`) and GitHub `production` environment required reviewers restricted to `main` (Lock 4).
+4. Enforce 9-path `.github/CODEOWNERS` (`/.github/CODEOWNERS`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/ratchet.yaml`, `/lib/formal.py`, `/lib/ssot.py`, `/lib/validate.py`, `/production.json`, `/stacks/00-foundation/`) and GitHub `production` environment required reviewers restricted to `main` (Lock 4).
 
 In-home `runner00` is retired (`R-007`); CI and deployments use GitHub-hosted runners with Cloudflare Access service tokens.
 
