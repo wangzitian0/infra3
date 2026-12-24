@@ -20,11 +20,37 @@ _TS_SHELL_INSTALL_RE = re.compile(
     r"|\b(?:curl|wget)\b[^\n;|]*tailscale\.com/install\.sh"
     r"|\bsystemctl\b[^\n;|]*\b(?:enable|start|restart|reload)\b[^\n;|]*\btailscaled\b"
     r"|\bservice\s+tailscaled\s+(?:start|restart|reload)\b"
-    r"|\bdpkg\b[^\n;|]*\s-i\s[^\n;|]*tailscale"
+    r"|\bdpkg\b[^\n;|]*(?:\s-i|\s--install)\s[^\n;|]*tailscale"
     r"|\btailscale\s+(?:up|login)\b"
-    r"|(?:/usr/sbin/|\b)tailscaled\b)",
+    r"|/usr/sbin/tailscaled\b"
+    r"|(?:^|[;&|]\s*)tailscaled\s+--)",
     re.IGNORECASE,
 )
+_RUSTFS_IMG_LINE_RE = re.compile(
+    r"(?:image\s*[:=]\s*[\"']?(?:[\w.-]+/)*rustfs(?:/rustfs)?:([^\s\"',\]}]+)"
+    r"|\brustfs/rustfs:([^\s\"',\]}]+))",
+    re.IGNORECASE,
+)
+_CODE_KV_KEYS = (
+    "STORAGE_HALT_PCT",
+    "MAX_DAILY_INGEST_GROWTH_PCT",
+    "PROD_BACKUP_INTERVAL_HOURS",
+    "PROD_BACKUP_MAX_RUN_HOURS",
+    "NONPROD_BACKUP_INTERVAL_HOURS",
+    "NONPROD_BACKUP_MAX_RUN_HOURS",
+    "AUTO_INTEGRITY_VERIFY_HOURS",
+    "RETRY_BREAKER_LIMIT",
+    "EGRESS_RECALL_DELAY_SEC",
+)
+_ALERT_KV_KEYS = (
+    "STORAGE_WARN_PCT",
+    "OPERATOR_REACTION_DAYS",
+    "DAILY_BACKUP_STALE_ALERT_HOURS",
+    "WEEKLY_BACKUP_STALE_ALERT_HOURS",
+    "ERROR_PAGE_THRESHOLD",
+    "WORM_RETENTION_DAYS",
+)
+_ALERT_NAME_TOKENS = ("alert", "watchdog", "monitor")
 _PKG_MODULES = (
     "ansible.builtin.apt",
     "apt",
@@ -216,7 +242,7 @@ def yaml_installs_tailscale(path: Path) -> list[str]:
         return [f"{path.name}:unparseable_yaml"]
     hits: list[str] = []
     for task in _iter_tasks(data):
-        loop_vals = task.get("loop") or task.get("with_items")
+        loop_vals = task.get("loop") or task.get("with_items") or task.get("with_list")
         for mod in _PKG_MODULES:
             if mod not in task:
                 continue
@@ -260,3 +286,61 @@ def yaml_installs_tailscale(path: Path) -> list[str]:
             if shell_installs_tailscale(cmd):
                 hits.append(f"{path.name}:{mod}(tailscale_cmd)")
     return hits
+
+
+def extract_rustfs_image_tags(cleaned_text: str) -> list[str]:
+    """Extract container image tags for RustFS without matching URLs or volume mounts."""
+    tags: list[str] = []
+    for m in _RUSTFS_IMG_LINE_RE.finditer(cleaned_text):
+        tag = m.group(1) or m.group(2)
+        if tag and not tag.startswith("/"):
+            tags.append(tag)
+    return tags
+
+
+def _is_alert_path(rel_posix: str) -> bool:
+    low = rel_posix.lower()
+    if low.startswith(("services/homer/", "services/signoz/")):
+        return True
+    name = Path(low).name
+    return any(tok in name for tok in _ALERT_NAME_TOKENS)
+
+
+def _extract_int_kv(text: str, keys: tuple[str, ...]) -> dict[str, int]:
+    found: dict[str, int] = {}
+    cleaned = strip_shell_comments(text)
+    for key in keys:
+        pat = re.compile(
+            rf"(?:^|[\s{{,]){re.escape(key)}\s*[:=]\s*[\"']?(\d+)[\"']?(?=\s|,|}}|$)",
+            re.IGNORECASE | re.MULTILINE,
+        )
+        m = pat.search(cleaned)
+        if m:
+            found[key] = int(m.group(1))
+    return found
+
+
+def extract_code_and_alert_facts(root: Path) -> tuple[dict[str, int], dict[str, int]]:
+    """Extract runtime code constants (L2) separately from monitoring alert thresholds (L3)."""
+    code_facts: dict[str, int] = {}
+    alert_facts: dict[str, int] = {}
+    exts = {".sh", ".yml", ".yaml", ".env", ".json", ".toml", ".py"}
+    for sub in ("scripts", "hosts", "services"):
+        base = root / sub
+        if not base.exists():
+            continue
+        for p in sorted(base.rglob("*")):
+            if not p.is_file() or p.suffix not in exts:
+                continue
+            try:
+                text = p.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            rel = p.relative_to(root).as_posix()
+            if _is_alert_path(rel):
+                for k, v in _extract_int_kv(text, _ALERT_KV_KEYS).items():
+                    alert_facts.setdefault(k, v)
+            else:
+                for k, v in _extract_int_kv(text, _CODE_KV_KEYS).items():
+                    code_facts.setdefault(k, v)
+    return code_facts, alert_facts

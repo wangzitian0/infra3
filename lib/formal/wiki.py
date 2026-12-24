@@ -106,6 +106,27 @@ def render_wiki(
         lines.append(f"| `{item['id']}` | {eff:.2f} | {cite} |")
     lines.append("")
 
+    caps = ref_priors.get("component_capabilities") or {}
+    if caps:
+        lines.append("### Component Capability Intervals (`laws/priors.yaml`)")
+        lines.append("")
+        lines.append("| Capability | Component | Supported / Interval | Source |")
+        lines.append("| --- | --- | --- | --- |")
+        for cid, cdata in caps.items():
+            sup = "yes" if cdata.get("supported") else "no (needs compensation)"
+            min_v = cdata.get("min_version")
+            max_v = cdata.get("max_version_exclusive")
+            if min_v and max_v:
+                spec = f"{sup}, `[{min_v}, {max_v})`"
+            elif cdata.get("required_driver"):
+                spec = f"{sup}, driver=`{cdata['required_driver']}`"
+            else:
+                spec = sup
+            lines.append(
+                f"| `{cid}` | `{cdata.get('component', '')}` | {spec} | {cdata['source_url']} |"
+            )
+        lines.append("")
+
     proofs = prove_fault_survival(all_laws, priors=ref_priors)
     lines.append("## Universal Fault-Survival Theorems (`Fault & Laws & Not(Survival) == UNSAT`)")
     lines.append("")

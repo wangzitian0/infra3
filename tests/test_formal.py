@@ -198,7 +198,7 @@ def test_three_hop_impact_closure() -> None:
     assert v_delta == ["V-M1-01", "V-M2-01", "V-M4-01"]
 
 
-def test_nine_adversarial_deadlock_simulations_caught() -> None:
+def test_ten_adversarial_deadlock_simulations_caught() -> None:
     sims = simulate_deadlocks(load_laws())
     assert set(sims) == {
         "contradictory_proposal",
@@ -210,6 +210,7 @@ def test_nine_adversarial_deadlock_simulations_caught() -> None:
         "pool_vm_expansion_with_tailscale_breaches_cap",
         "bot_tailscale_or_short_recall_breaches_isolation",
         "unlocked_r2_or_inverted_boot_order_trap",
+        "code_alert_inversion_and_missing_tunnel_trap",
     }
     for name, info in sims.items():
         assert info["caught"] is True, f"deadlock probe failed: {name} -> {info}"
@@ -219,8 +220,11 @@ def test_nine_adversarial_deadlock_simulations_caught() -> None:
     assert "R-017" in sims["unlocked_judge_deadlock"]["unsat_core"]
     assert "R-018" in sims["unapproved_facts_follow_main_escalation"]["unsat_core"]
     assert "R-024" in sims["pool_vm_expansion_with_tailscale_breaches_cap"]["unsat_core"]
-    assert "R-023" in sims["bot_tailscale_or_short_recall_breaches_isolation"]["unsat_core"]
+    core8 = set(sims["bot_tailscale_or_short_recall_breaches_isolation"]["unsat_core"])
+    assert "R-024" in core8 and ({"R-002", "R-023"} & core8)
     assert "R-021" in sims["unlocked_r2_or_inverted_boot_order_trap"]["unsat_core"]
+    assert "R-021" in sims["code_alert_inversion_and_missing_tunnel_trap"]["unsat_core"]
+    assert "R-023" in sims["code_alert_inversion_and_missing_tunnel_trap"]["unsat_core"]
 
 
 def test_live_repo_gate_b_passes_all_ratcheted_gates() -> None:

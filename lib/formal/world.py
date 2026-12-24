@@ -8,6 +8,7 @@ from typing import Any, Callable, Literal
 
 import z3
 
+from lib.formal.derivation import batch3_derivation_axioms
 from lib.formal.priors import load_priors
 from lib.ssot import REPO_ROOT, compute_disk_summary, compute_ram_summary, load_facts
 
@@ -184,46 +185,56 @@ class SymbolicWorld:
     vps_public_non_wg_open_ports: z3.ArithRef
     vps_initiates_to_home_or_ctrl: z3.BoolRef
 
-    # Batch 3: R-002, R-019, R-021, R-023, R-024
+    # Batch 3 (L1/L2/L3): R-002, R-019, R-021, R-023, R-024
     bot_snapshot_rollback_sec: z3.ArithRef
-    bot_snapshot_rollback_max_sec: z3.ArithRef
+    derived_rollback_sla_sec: z3.ArithRef
     bot_memory_external_preserved: z3.BoolRef
     bot_memory_and_r2_versioned: z3.BoolRef
     staging_reset_sec: z3.ArithRef
-    staging_reset_max_sec: z3.ArithRef
-    external_action_recall_window_sec: z3.ArithRef
-    external_action_recall_min_sec: z3.ArithRef
+    derived_staging_reset_sla_sec: z3.ArithRef
+    code_egress_recall_delay_sec: z3.ArithRef
+    derived_recall_min_sec: z3.ArithRef
     all_vms_onboot_and_ordered: z3.BoolRef
     openbao_boot_retries_until_wan: z3.BoolRef
-    cold_boot_drill_cycles: z3.ArithRef
-    cold_boot_min_drill_cycles: z3.ArithRef
-    cold_boot_ont_delay_cycles: z3.ArithRef
-    cold_boot_min_ont_delay_cycles: z3.ArithRef
-    prod_rpo_hours: z3.ArithRef
-    prod_rpo_max_hours: z3.ArithRef
-    nonprod_rpo_hours: z3.ArithRef
-    nonprod_rpo_max_hours: z3.ArithRef
+    ont_cold_sync_derived_sec: z3.ArithRef
+    reject_wan_write_coupling: z3.BoolRef
+    prod_data_reproducible_in_diurnal_cycle: z3.BoolRef
+    prod_uses_sync_replication: z3.BoolRef
+    diurnal_cycle_hours: z3.ArithRef
+    weekly_cycle_hours: z3.ArithRef
+    code_prod_backup_period_hours: z3.ArithRef
+    code_prod_backup_max_run_hours: z3.ArithRef
+    code_nonprod_backup_period_hours: z3.ArithRef
+    code_nonprod_backup_max_run_hours: z3.ArithRef
+    prod_derived_rpo_hours: z3.ArithRef
+    nonprod_derived_rpo_hours: z3.ArithRef
+    alert_daily_backup_stale_hours: z3.ArithRef
+    alert_weekly_backup_stale_hours: z3.ArithRef
+    code_auto_integrity_verify_hours: z3.ArithRef
+    cold_restore_derived_hours: z3.ArithRef
     keep_vms_dual_delete_protected: z3.BoolRef
     worm_lock_enabled: z3.BoolRef
     worm_retention_days: z3.ArithRef
-    worm_retention_min_days: z3.ArithRef
     worm_machine_token_can_delete: z3.BoolRef
     backup_mount_verified_before_write: z3.BoolRef
-    rustfs_strict_on_dedicated_xfs: z3.BoolRef
-    daily_backup_alert_hours: z3.ArithRef
-    daily_backup_alert_max_hours: z3.ArithRef
-    weekly_backup_alert_hours: z3.ArithRef
-    weekly_backup_alert_max_hours: z3.ArithRef
-    quarterly_restore_drill_days: z3.ArithRef
-    quarterly_restore_max_days: z3.ArithRef
-    storage_warn_pct: z3.ArithRef
-    storage_halt_crawl_pct: z3.ArithRef
+    host_backup_disk_gib: z3.ArithRef
+    derived_min_backup_disk_gib: z3.ArithRef
+    object_store_has_disk_full_safety: z3.BoolRef
+    docker_driver_has_cgroupv2_xfs_safety: z3.BoolRef
+    dokploy_provider_supports_cf_headers: z3.BoolRef
+    deploy_uses_cf_tcp_tunnel_forwarder: z3.BoolRef
+    deploy_zero_trust_authenticated: z3.BoolRef
+    code_storage_halt_pct: z3.ArithRef
+    alert_storage_warn_pct: z3.ArithRef
+    max_daily_ingest_growth_pct: z3.ArithRef
+    operator_reaction_days: z3.ArithRef
     storage_watchdog_auto_halt: z3.BoolRef
     container_autostart_and_arp_check: z3.BoolRef
     l4_upstream_hard_quota_enforced: z3.BoolRef
-    same_error_retry_limit: z3.ArithRef
-    same_error_breaker_max: z3.ArithRef
-    stranger_egress_delay_sec: z3.ArithRef
+    code_same_error_retry_max: z3.ArithRef
+    derived_retry_breaker_k: z3.ArithRef
+    alert_error_page_threshold: z3.ArithRef
+    alert_pages_on_breaker_open: z3.BoolRef
     new_internal_vm_installs_tailscale: z3.BoolRef
     new_internal_vm_modifies_public_dns: z3.BoolRef
     bot_sandbox_installs_tailscale: z3.BoolRef
@@ -301,7 +312,6 @@ def domain_axioms(
     op_q = ref_priors["vendor_and_platform_priors"]["onepassword_individual_quota"]
     ts_p = ref_priors["vendor_and_platform_priors"]["tailscale_free_plan"]
     pve_p = ref_priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"]
-    rev_p = ref_priors["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"]
 
     return [
         w.annual_downtime_budget_c_hr >= 1,
@@ -482,72 +492,7 @@ def domain_axioms(
                 w.vps_public_non_wg_open_ports > 0,
             ),
         ),
-        # Batch 3 parameter bindings and causal fault equivalences.
-        w.bot_snapshot_rollback_sec >= 0,
-        w.bot_snapshot_rollback_max_sec == rev_p["bot_snapshot_rollback_max_sec"],
-        w.staging_reset_sec >= 0,
-        w.staging_reset_max_sec == rev_p["staging_reset_max_sec"],
-        w.external_action_recall_window_sec >= 0,
-        w.external_action_recall_min_sec == rev_p["external_action_recall_window_sec"],
-        w.cold_boot_drill_cycles >= 0,
-        w.cold_boot_min_drill_cycles == rev_p["cold_boot_drill_cycles"],
-        w.cold_boot_ont_delay_cycles >= 0,
-        w.cold_boot_min_ont_delay_cycles == rev_p["cold_boot_ont_delay_drill_cycles"],
-        w.prod_rpo_hours >= 0,
-        w.prod_rpo_max_hours == rev_p["prod_rpo_max_hours"],
-        w.nonprod_rpo_hours >= 0,
-        w.nonprod_rpo_max_hours == rev_p["nonprod_rpo_max_hours"],
-        w.worm_retention_days >= 0,
-        w.worm_retention_min_days == rev_p["worm_retention_min_days"],
-        w.daily_backup_alert_hours >= 0,
-        w.daily_backup_alert_max_hours == rev_p["daily_backup_alert_max_hours"],
-        w.weekly_backup_alert_hours >= 0,
-        w.weekly_backup_alert_max_hours == rev_p["weekly_backup_alert_max_hours"],
-        w.quarterly_restore_drill_days >= 0,
-        w.quarterly_restore_max_days == rev_p["quarterly_restore_drill_max_days"],
-        w.storage_warn_pct >= 1,
-        w.storage_halt_crawl_pct >= 1,
-        w.same_error_retry_limit >= 0,
-        w.same_error_breaker_max == rev_p["same_error_retry_breaker_limit"],
-        w.stranger_egress_delay_sec >= 0,
-        w.worm_backup_destroyed
-        == z3.And(
-            w.fault_ransomware_wipes_accessible_storage,
-            z3.Or(
-                z3.Not(w.worm_lock_enabled),
-                w.worm_machine_token_can_delete,
-                w.worm_retention_days < w.worm_retention_min_days,
-            ),
-        ),
-        w.host_rootfs_filled_by_unmounted_backup
-        == z3.And(
-            w.fault_backup_disk_unmounted,
-            z3.Not(w.backup_mount_verified_before_write),
-        ),
-        w.bot_unbounded_external_damage
-        == z3.And(
-            w.fault_bot_prompt_injected,
-            z3.Or(
-                z3.Not(w.l4_upstream_hard_quota_enforced),
-                w.same_error_retry_limit > w.same_error_breaker_max,
-                w.stranger_egress_delay_sec < w.external_action_recall_min_sec,
-                w.bot_snapshot_rollback_sec > w.bot_snapshot_rollback_max_sec,
-                z3.Not(w.bot_memory_external_preserved),
-                w.staging_reset_sec > w.staging_reset_max_sec,
-            ),
-        ),
-        w.cold_boot_requires_human
-        == z3.And(
-            w.fault_power_cut_slow_ont_60s,
-            z3.Or(
-                z3.Not(w.all_vms_onboot_and_ordered),
-                z3.Not(w.openbao_boot_retries_until_wan),
-                w.cold_boot_drill_cycles < w.cold_boot_min_drill_cycles,
-                w.cold_boot_ont_delay_cycles < w.cold_boot_min_ont_delay_cycles,
-                z3.Not(w.unseal_waits_for_wan),
-                w.unseal_calls_per_hour > w.op_host_unseal_max_per_hr,
-            ),
-        ),
+        *batch3_derivation_axioms(w, ref_facts, ref_priors),
     ]
 
 

@@ -136,7 +136,7 @@ def simulate_deadlocks(
     s8.assert_and_track(PREDICATES["r023_circuit_breakers"](w8), "R-023")
     s8.assert_and_track(PREDICATES["r024_zero_intrusion_vm_expansion"](w8), "R-024")
     s8.assert_and_track(
-        z3.Or(w8.bot_sandbox_installs_tailscale, w8.stranger_egress_delay_sec < 600),
+        z3.Or(w8.bot_sandbox_installs_tailscale, w8.code_egress_recall_delay_sec < 600),
         "bot_ts_or_short_recall",
     )
     c8 = s8.check()
@@ -162,6 +162,28 @@ def simulate_deadlocks(
         "caught": c9 == z3.unsat,
         "result": str(c9),
         "unsat_core": sorted(str(c) for c in s9.unsat_core()) if c9 == z3.unsat else [],
+    }
+
+    # 10. Dead alert, cron-jitter flap, or missing compensating TCP tunnel breaches R-021/R-023.
+    w10 = build_world("d10_")
+    s10 = z3.Solver()
+    for idx, ax in enumerate(domain_axioms(w10, facts=facts, priors=priors)):
+        s10.assert_and_track(ax, f"axiom_{idx}")
+    s10.assert_and_track(PREDICATES["r021_worm_backup_protection"](w10), "R-021")
+    s10.assert_and_track(PREDICATES["r023_circuit_breakers"](w10), "R-023")
+    s10.assert_and_track(
+        z3.Or(
+            z3.And(w10.alert_storage_warn_pct == 75, w10.code_storage_halt_pct == 70),
+            w10.alert_daily_backup_stale_hours == w10.code_prod_backup_period_hours,
+            z3.Not(w10.deploy_uses_cf_tcp_tunnel_forwarder),
+        ),
+        "alert_inversion_or_missing_tunnel",
+    )
+    c10 = s10.check()
+    out["code_alert_inversion_and_missing_tunnel_trap"] = {
+        "caught": c10 == z3.unsat,
+        "result": str(c10),
+        "unsat_core": sorted(str(c) for c in s10.unsat_core()) if c10 == z3.unsat else [],
     }
 
     return out

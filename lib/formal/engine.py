@@ -345,7 +345,7 @@ def check_laws(
         w.bot_snapshot_rollback_sec,
         w.all_vms_onboot_and_ordered,
         w.worm_retention_days,
-        w.same_error_retry_limit,
+        w.code_same_error_retry_max,
         w.bot_sandbox_installs_tailscale,
     ]
 

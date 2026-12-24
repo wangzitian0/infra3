@@ -105,28 +105,113 @@ vendor_and_platform_priors:
     sources:
       - "https://pve.proxmox.com/wiki/Dynamic_Memory_Management"
       - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
-  reversion_worm_and_circuit_breakers:
-    bot_snapshot_rollback_max_sec: 10
-    staging_reset_max_sec: 180
-    external_action_recall_window_sec: 600
-    cold_boot_drill_cycles: 3
-    cold_boot_ont_delay_drill_cycles: 1
-    prod_rpo_max_hours: 24
-    nonprod_rpo_max_hours: 168
-    cold_restore_max_hours: 24
-    worm_retention_min_days: 30
-    daily_backup_alert_max_hours: 48
-    weekly_backup_alert_max_hours: 192
-    quarterly_restore_drill_max_days: 90
-    storage_warn_pct: 75
-    storage_halt_crawl_pct: 85
-    same_error_retry_breaker_limit: 3
-    min_backup_disk_gib: 200
-    rustfs_min_major: 1
-    rustfs_min_patch: 7
-    container_oom_alert_count: 2
-    sources:
-      - "https://developers.cloudflare.com/r2/buckets/object-locks/"
-      - "https://pve.proxmox.com/pve-docs/qm.1.html"
-      - "https://opentofu.org/docs/language/meta-arguments/lifecycle/"
-      - "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"
+
+replication_topologies:
+  workload_cycles:
+    diurnal_settlement_hours: 24
+    weekly_nonprod_cycle_hours: 168
+  mechanisms:
+    - id: cross_site_sync
+      wan_write_coupled: true
+      requires_standby_compute: true
+      rpo_cycles: 0
+      basis: "Synchronous cross-site replication or live standby WAL streaming."
+    - id: scheduled_worm_batch
+      wan_write_coupled: false
+      requires_standby_compute: false
+      rpo_cycles: 1
+      source_url: "https://developers.cloudflare.com/r2/buckets/object-locks/"
+      basis: "Off-peak encrypted batch dump to compliance-locked offsite object storage."
+
+component_capabilities:
+  rustfs_strict_full_disk_safety:
+    component: rustfs
+    supported: true
+    min_version: "1.0.7"
+    max_version_exclusive: "2.0.0"
+    source_url: "https://github.com/rustfs/rustfs/releases"
+    basis: "Strict mode on dedicated XFS avoids disk-full metadata corruption; major bump requires re-verification."
+  docker_overlay2_cgroupv2_xfs:
+    component: docker_storage
+    supported: true
+    required_driver: "overlay2"
+    forbidden_drivers:
+      - "overlay"
+    source_url: "https://docs.docker.com/engine/storage/drivers/"
+    basis: "overlay2 supports cgroup v2 and XFS d_type; legacy overlay driver is retired."
+  dokploy_official_tf_api:
+    component: dokploy
+    supported: true
+    min_version: "0.31.9"
+    max_version_exclusive: "1.0.0"
+    source_url: "https://github.com/Dokploy/dokploy/releases"
+    basis: "API surface required by official Dokploy OpenTofu provider >=0.1.0."
+  dokploy_provider_native_cf_headers:
+    component: dokploy_tf_provider
+    supported: false
+    min_version: "0.1.0"
+    max_version_exclusive: "0.2.0"
+    source_url: "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/"
+    basis: "Provider lacks native Cloudflare Access service-token headers; requires local cloudflared access tcp forwarder."
+  r2_compliance_worm_lock:
+    component: cloudflare_r2
+    supported: true
+    source_url: "https://developers.cloudflare.com/r2/buckets/object-locks/"
+    basis: "Compliance-mode object lock rejects deletion by runtime tokens throughout retention."
+  pve_vm_onboot_and_protection:
+    component: proxmox_ve
+    supported: true
+    source_url: "https://pve.proxmox.com/pve-docs/qm.1.html"
+    basis: "Proxmox qm supports per-VM protection, onboot, and monotonic startup order."
+  opentofu_lifecycle_prevent_destroy:
+    component: opentofu
+    supported: true
+    source_url: "https://opentofu.org/docs/language/meta-arguments/lifecycle/"
+    basis: "OpenTofu prevent_destroy blocks plans destroying stateful resources."
+
+measured_baselines:
+  operations:
+    lvm_thin_snapshot_rollback:
+      measured_p50_sec: 3
+      observed_override_sec: null
+      jitter_multiplier: 3
+      sync_wait_ceiling_sec: 15
+      source_url: "https://pve.proxmox.com/pve-docs/qm.1.html"
+      basis: "LVM-thin metadata pointer swap + guest resume measured at ~3s."
+    staging_clean_seed_reset:
+      measured_p50_sec: 60
+      observed_override_sec: null
+      jitter_multiplier: 3
+      sync_wait_ceiling_sec: 180
+      basis: "Compose volume recreate + migration + seed baseline ~60s."
+    ont_optical_cold_sync:
+      measured_p50_sec: 60
+      observed_override_sec: null
+      jitter_multiplier: 2
+      sync_wait_ceiling_sec: 300
+      basis: "FTTH ONT cold power-on PON registration and WAN sync ~60s."
+    human_async_interception:
+      measured_p50_sec: 200
+      observed_override_sec: null
+      jitter_multiplier: 3
+      sync_wait_ceiling_sec: 900
+      basis: "Push notification arrival + unlock + human review ~200s."
+    cold_host_rebuild_restore:
+      measured_p50_sec: 43200
+      observed_override_sec: null
+      jitter_multiplier: 2
+      sync_wait_ceiling_sec: 86400
+      source_url: "https://www.tomshardware.com/news/backblaze-ssd-annual-stats-for-2022"
+      basis: "Bare-metal PVE reinstall + R2 cold restore ~12h (43200s); 2x margin = 24h (86400s) coupled to R-003 nvme_ssd_failure_restore."
+  statistical_breakers:
+    transient_api_glitch:
+      single_fault_prob_pct: 10
+      max_false_trip_per_mille: 1
+      max_cost_amplification: 3
+      basis: "At p<=10% transient glitch probability, k=3 identical errors yields p^3<=0.1% (1 per mille) false-trip rate while bounding API cost amplification to <=3x."
+  backup_staging_footprint:
+    estimated_full_dump_gib: 80
+    local_staged_copies: 2
+    scratch_headroom_gib: 40
+    source_url: "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"
+    basis: "2 local staged dump generations * 80 GiB + 40 GiB scratch = 200 GiB minimum /srv/backup volume."

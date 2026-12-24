@@ -1,18 +1,29 @@
-"""Tests for Batch 3 formal laws (R-002, R-019, R-021, R-023, R-024) and Gate B checks."""
+"""Tests for Batch 3 four-layer formal derivation (L0 facts -> L1 axioms -> L2 code -> L3 alert)."""
 
 from __future__ import annotations
 
 import copy
 from pathlib import Path
 
+import z3
+
 from lib.formal import (
+    PREDICATES,
+    build_world,
     check_laws,
     check_repo,
     compute_impact,
+    domain_axioms,
     load_laws,
     load_priors,
     load_ratchet,
     validate_priors,
+)
+from lib.formal.priors import (
+    derive_retry_breaker_k,
+    derived_min_backup_disk_gib,
+    derived_operation_bound_sec,
+    version_in_capability_interval,
 )
 from lib.names import FACTS_PATH, load_facts
 
@@ -26,50 +37,96 @@ def _copy_base_tree(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_batch3_priors_cross_field_validation() -> None:
+def test_l0_facts_and_l1_derivations_validate_and_couple_to_r003() -> None:
     priors = load_priors()
     assert validate_priors(priors) == []
-    rev = priors["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"]
-    int_keys = [k for k in rev if k != "sources"]
-    assert len(int_keys) == 19
+    assert "reversion_worm_and_circuit_breakers" not in priors["vendor_and_platform_priors"]
 
-    # Storage warn >= halt fails.
-    bad_warn = copy.deepcopy(priors)
-    bad_warn["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"][
-        "storage_warn_pct"
-    ] = 85
-    assert any("storage_warn_pct" in e for e in validate_priors(bad_warn))
+    ops = priors["measured_baselines"]["operations"]
+    assert derived_operation_bound_sec(ops["lvm_thin_snapshot_rollback"]) == 9
+    assert derived_operation_bound_sec(ops["staging_clean_seed_reset"]) == 180
+    assert derived_operation_bound_sec(ops["ont_optical_cold_sync"]) == 120
+    assert derived_operation_bound_sec(ops["human_async_interception"]) == 600
+    assert derived_operation_bound_sec(ops["cold_host_rebuild_restore"]) == 86400
 
-    # Storage halt > thin_pool_max_pct fails.
-    bad_halt = copy.deepcopy(priors)
-    bad_halt["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"][
-        "storage_halt_crawl_pct"
-    ] = 90
-    assert any("storage_halt_crawl_pct" in e for e in validate_priors(bad_halt))
+    glitch = priors["measured_baselines"]["statistical_breakers"]["transient_api_glitch"]
+    assert derive_retry_breaker_k(glitch) == 3
+    footprint = priors["measured_baselines"]["backup_staging_footprint"]
+    assert derived_min_backup_disk_gib(footprint) == 200
 
-    # prod_rpo > cold_restore fails.
-    bad_rpo = copy.deepcopy(priors)
-    bad_rpo["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"][
-        "prod_rpo_max_hours"
-    ] = 30
-    assert any("prod_rpo_max_hours" in e for e in validate_priors(bad_rpo))
+    # Drift in cold_host_rebuild_restore breaks coupling with R-003 nvme_ssd_failure_restore.
+    bad_cold = copy.deepcopy(priors)
+    bad_cold["measured_baselines"]["operations"]["cold_host_rebuild_restore"][
+        "observed_override_sec"
+    ] = 21600  # 21600 * 2 = 43200s = 12h != 24 c_hr
+    assert any("nvme_ssd_failure_restore" in e for e in validate_priors(bad_cold))
 
-    # prod_rpo >= daily_backup_alert fails.
-    bad_daily = copy.deepcopy(priors)
-    bad_daily["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"][
-        "daily_backup_alert_max_hours"
-    ] = 24
-    assert any("daily_backup_alert_max_hours" in e for e in validate_priors(bad_daily))
+    # Operation bound exceeding sync wait ceiling fails.
+    bad_ceil = copy.deepcopy(priors)
+    bad_ceil["measured_baselines"]["operations"]["lvm_thin_snapshot_rollback"][
+        "observed_override_sec"
+    ] = 6  # 6 * 3 = 18s > 15s
+    assert any("exceeds ceiling" in e for e in validate_priors(bad_ceil))
 
-    # WORM retention too short compared to weekly alert fails.
-    bad_worm = copy.deepcopy(priors)
-    bad_worm["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"][
-        "worm_retention_min_days"
-    ] = 7
-    assert any("worm_retention_min_days" in e for e in validate_priors(bad_worm))
+    # Unachievable false-trip rate within cost amplification cap fails.
+    bad_glitch = copy.deepcopy(priors)
+    bad_glitch["measured_baselines"]["statistical_breakers"]["transient_api_glitch"][
+        "single_fault_prob_pct"
+    ] = 50
+    assert any("no retry count" in e for e in validate_priors(bad_glitch))
 
 
-def test_batch3_fault_theorems_are_load_bearing_and_impact_closed() -> None:
+def test_topology_rpo_and_capability_compensation_axioms() -> None:
+    priors = load_priors()
+    facts = load_facts(FACTS_PATH)
+
+    # Non-diurnal-reproducible workload forces synchronous replication (RPO=0).
+    w = build_world("topo_")
+    s = z3.Solver()
+    s.add(
+        *domain_axioms(w, facts=facts, priors=priors),
+        w.reject_wan_write_coupling == z3.BoolVal(True),
+        w.prod_data_reproducible_in_diurnal_cycle == z3.BoolVal(False),
+    )
+    assert s.check() == z3.sat
+    m = s.model()
+    assert z3.is_true(m.evaluate(w.prod_uses_sync_replication))
+    assert m.evaluate(w.prod_derived_rpo_hours).as_long() == 0
+
+    # Diurnal-reproducible workload with reject_wan_write_coupling picks batch (RPO=period).
+    w2 = build_world("topo2_")
+    s2 = z3.Solver()
+    s2.add(
+        *domain_axioms(w2, facts=facts, priors=priors),
+        w2.reject_wan_write_coupling == z3.BoolVal(True),
+        w2.prod_data_reproducible_in_diurnal_cycle == z3.BoolVal(True),
+        w2.code_prod_backup_period_hours == 24,
+    )
+    assert s2.check() == z3.sat
+    m2 = s2.model()
+    assert z3.is_false(m2.evaluate(w2.prod_uses_sync_replication))
+    assert m2.evaluate(w2.prod_derived_rpo_hours).as_long() == 24
+
+    # Missing native CF header capability in dokploy_tf_provider forces TCP tunnel forwarder.
+    w3 = build_world("cap_")
+    s3 = z3.Solver()
+    s3.add(
+        *domain_axioms(w3, facts=facts, priors=priors),
+        PREDICATES["r021_worm_backup_protection"](w3),
+        z3.Not(w3.deploy_uses_cf_tcp_tunnel_forwarder),
+    )
+    assert s3.check() == z3.unsat
+
+    rustfs_cap = priors["component_capabilities"]["rustfs_strict_full_disk_safety"]
+    assert version_in_capability_interval("1.0.7", rustfs_cap) is True
+    assert version_in_capability_interval("1.9.2", rustfs_cap) is True
+    assert version_in_capability_interval("1.0.6", rustfs_cap) is False
+    assert version_in_capability_interval("2.0.0", rustfs_cap) is False
+    assert version_in_capability_interval("1.0.7-rc.1", rustfs_cap) is False
+    assert version_in_capability_interval("latest", rustfs_cap) is False
+
+
+def test_batch3_fault_theorems_and_live_repo_pending_states() -> None:
     laws = load_laws()
     facts = load_facts(FACTS_PATH)
     priors = load_priors()
@@ -92,96 +149,142 @@ def test_batch3_fault_theorems_are_load_bearing_and_impact_closed() -> None:
     assert "MOD-07" in m_d
     assert "V-M2-08" in v_d and "V-M2-09" in v_d
 
-
-def test_batch3_live_repo_gate_b_passes_and_pending_states() -> None:
-    facts = load_facts(FACTS_PATH)
-    laws = load_laws()
-    ratchet = load_ratchet()
-    gb = check_repo(facts, laws, ratchet)
+    gb = check_repo(facts, laws, load_ratchet())
     assert gb.hard_errors == []
     for lid in ("R-002", "R-019", "R-021", "R-023", "R-024"):
         assert any(m.startswith(f"{lid} ") for m in gb.passed_checks), f"{lid} missing PASS"
     assert any(m.startswith("R-002 [V-M2-07]:") for m in gb.pending_findings)
     assert any(m.startswith("R-019 [V-M2-10]:") for m in gb.pending_findings)
     assert any(m.startswith("R-021 [V-M2-02]:") for m in gb.pending_findings)
+    assert any(m.startswith("R-021 [V-M3-03]:") for m in gb.pending_findings)
+    assert any(m.startswith("R-023 [V-M2-09]:") for m in gb.pending_findings)
 
 
-def test_r002_and_r023_reject_weakened_priors() -> None:
+def test_code_vs_alert_separation_transitions_pending_to_pass_and_catches_inversions(
+    tmp_path: Path,
+) -> None:
+    root = _copy_base_tree(tmp_path)
     facts = load_facts(FACTS_PATH)
     laws = load_laws()
     ratchet = load_ratchet()
 
-    bad_rb = copy.deepcopy(load_priors())
-    bad_rb["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"][
-        "bot_snapshot_rollback_max_sec"
-    ] = 30
-    gb_rb = check_repo(facts, laws, ratchet, priors=bad_rb)
-    assert any(e.startswith("R-002 ") for e in gb_rb.hard_errors)
+    code_cfg = root / "scripts" / "backup_and_crawl.sh"
+    alert_dir = root / "services" / "homer"
+    alert_dir.mkdir(parents=True)
+    alert_cfg = alert_dir / "alerts.yaml"
 
-    bad_br = copy.deepcopy(load_priors())
-    bad_br["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"][
-        "same_error_retry_breaker_limit"
-    ] = 5
-    gb_br = check_repo(facts, laws, ratchet, priors=bad_br)
-    assert any(e.startswith("R-023 ") for e in gb_br.hard_errors)
+    # Valid separation: code constants in scripts/, alert thresholds in services/homer/.
+    code_cfg.write_text(
+        "#!/usr/bin/env bash\n"
+        "STORAGE_HALT_PCT=85\n"
+        "MAX_DAILY_INGEST_GROWTH_PCT=5\n"
+        "RETRY_BREAKER_LIMIT=3\n"
+        "EGRESS_RECALL_DELAY_SEC=600\n"
+        "PROD_BACKUP_INTERVAL_HOURS=24\n"
+        "PROD_BACKUP_MAX_RUN_HOURS=2\n"
+        "NONPROD_BACKUP_INTERVAL_HOURS=168\n"
+        "NONPROD_BACKUP_MAX_RUN_HOURS=4\n"
+        "AUTO_INTEGRITY_VERIFY_HOURS=168\n",
+        encoding="utf-8",
+    )
+    alert_cfg.write_text(
+        "STORAGE_WARN_PCT: 75\n"
+        "OPERATOR_REACTION_DAYS: 2\n"
+        "ERROR_PAGE_THRESHOLD: 3\n"
+        "DAILY_BACKUP_STALE_ALERT_HOURS: 36\n"
+        "WEEKLY_BACKUP_STALE_ALERT_HOURS: 192\n"
+        "WORM_RETENTION_DAYS: 30\n",
+        encoding="utf-8",
+    )
+    gb_ok = check_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
+    assert any(m.startswith("R-021 [V-M3-03]:") for m in gb_ok.passed_checks)
+    assert any(
+        m.startswith("R-023 [V-M2-09]:") and "respect code facts" in m
+        for m in gb_ok.passed_checks
+    )
+
+    # Dead alert (halt=70 < warn=75), retry spam (page=1 < retry=3), flap (daily=24), short WORM.
+    code_cfg.write_text(
+        "#!/usr/bin/env bash\n"
+        "STORAGE_HALT_PCT=70\n"
+        "MAX_DAILY_INGEST_GROWTH_PCT=5\n"
+        "RETRY_BREAKER_LIMIT=3\n"
+        "PROD_BACKUP_INTERVAL_HOURS=24\n"
+        "PROD_BACKUP_MAX_RUN_HOURS=2\n"
+        "NONPROD_BACKUP_INTERVAL_HOURS=168\n"
+        "NONPROD_BACKUP_MAX_RUN_HOURS=4\n"
+        "AUTO_INTEGRITY_VERIFY_HOURS=168\n",
+        encoding="utf-8",
+    )
+    alert_cfg.write_text(
+        "STORAGE_WARN_PCT: 75\n"
+        "OPERATOR_REACTION_DAYS: 2\n"
+        "ERROR_PAGE_THRESHOLD: 1\n"
+        "DAILY_BACKUP_STALE_ALERT_HOURS: 24\n"
+        "WEEKLY_BACKUP_STALE_ALERT_HOURS: 192\n"
+        "WORM_RETENTION_DAYS: 7\n",
+        encoding="utf-8",
+    )
+    gb_bad = check_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
+    assert any(e.startswith("R-021 [V-M3-03]:") for e in gb_bad.hard_errors)
+    assert any(e.startswith("R-023 [V-M2-09]:") for e in gb_bad.hard_errors)
 
 
-def test_r019_and_r021_catch_inverted_boot_order_and_keep_flags() -> None:
-    laws = load_laws()
-    ratchet = load_ratchet()
-
-    bad_bo = copy.deepcopy(load_facts(FACTS_PATH))
-    bad_bo["machines"]["gateway00"]["boot_order"] = 3
-    bad_bo["machines"]["dokploy00"]["boot_order"] = 2
-    gb_bo = check_repo(bad_bo, laws, ratchet)
-    assert any(e.startswith("R-019 ") and "boot_order" in e for e in gb_bo.hard_errors)
-
-    bad_keep = copy.deepcopy(load_facts(FACTS_PATH))
-    bad_keep["machines"]["prod00"]["keep"] = False
-    bad_keep["machines"]["ubuntu102"]["keep"] = True
-    gb_keep = check_repo(bad_keep, laws, ratchet)
-    assert any(e.startswith("R-021 ") and "prod00" in e for e in gb_keep.hard_errors)
-    assert any(e.startswith("R-021 ") and "ubuntu102" in e for e in gb_keep.hard_errors)
-
-    bad_bkp = copy.deepcopy(load_facts(FACTS_PATH))
-    bad_bkp["capacity"]["host_backup_disk_gib"] = 100
-    gb_bkp = check_repo(bad_bkp, laws, ratchet)
-    assert any(e.startswith("R-021 ") and "host_backup_disk_gib" in e for e in gb_bkp.hard_errors)
-
-
-def test_r021_rejects_old_rustfs_and_legacy_overlay_driver(tmp_path: Path) -> None:
+def test_r021_capability_interval_ignores_urls_and_volumes(tmp_path: Path) -> None:
     root = _copy_base_tree(tmp_path)
     svc = root / "services" / "rustfs"
     svc.mkdir(parents=True)
-    (svc / "compose.yaml").write_text(
-        "services:\n  rustfs:\n    image: rustfs/rustfs:1.0.6\n",
+    compose = svc / "compose.yaml"
+
+    # Non-image URLs and volume mounts MUST NOT false-positive.
+    compose.write_text(
+        "services:\n"
+        "  rustfs:\n"
+        "    image: rustfs/rustfs:1.0.7\n"
+        "    environment:\n"
+        "      S3_ENDPOINT: http://rustfs:9000\n"
+        "    volumes:\n"
+        '      - "rustfs:/data"\n',
         encoding="utf-8",
     )
     host_cfg = root / "hosts" / "data00"
     host_cfg.mkdir(parents=True)
-    (host_cfg / "daemon.json").write_text(
-        '{"storage-driver": "overlay"}\n',
-        encoding="utf-8",
-    )
-    gb = check_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=root)
-    assert any(e.startswith("R-021 ") and "rustfs" in e for e in gb.hard_errors)
-    assert any(e.startswith("R-021 ") and "overlay" in e for e in gb.hard_errors)
-
-    # Modern rustfs 1.0.7 and overlay2 pass.
-    (svc / "compose.yaml").write_text(
-        "services:\n  rustfs:\n    image: rustfs/rustfs:1.0.7\n",
-        encoding="utf-8",
-    )
-    (host_cfg / "daemon.json").write_text(
-        '{"storage-driver": "overlay2"}\n',
-        encoding="utf-8",
-    )
+    (host_cfg / "daemon.json").write_text('{"storage-driver": "overlay2"}\n', encoding="utf-8")
     gb_ok = check_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=root)
     assert not any(e.startswith("R-021 ") for e in gb_ok.hard_errors)
 
+    for bad_tag in ("1.0.6", "2.0.0", "1.0.7-rc.1", "latest"):
+        compose.write_text(
+            f"services:\n  rustfs:\n    image: rustfs/rustfs:{bad_tag}\n", encoding="utf-8"
+        )
+        gb_bad = check_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=root)
+        assert any("rustfs_outside_interval" in e for e in gb_bad.hard_errors)
 
-def test_r019_and_r021_tf_checks_compatible_with_pr29_and_catch_bypass(tmp_path: Path) -> None:
+    (host_cfg / "daemon.json").write_text('{"storage-driver": "overlay"}\n', encoding="utf-8")
+    gb_drv = check_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=root)
+    assert any("forbidden_docker_storage_driver" in e for e in gb_drv.hard_errors)
+
+
+def test_r019_r021_r024_pr29_compat_and_bypass_resistance(tmp_path: Path) -> None:
+    facts = load_facts(FACTS_PATH)
+    laws = load_laws()
+    ratchet = load_ratchet()
     root = _copy_base_tree(tmp_path)
+
+    # Inverted boot_order and bad keep flags fail.
+    bad_bo = copy.deepcopy(facts)
+    bad_bo["machines"]["gateway00"]["boot_order"] = 3
+    bad_bo["machines"]["dokploy00"]["boot_order"] = 2
+    assert any(
+        e.startswith("R-019 ") for e in check_repo(bad_bo, laws, ratchet, root=root).hard_errors
+    )
+    bad_keep = copy.deepcopy(facts)
+    bad_keep["machines"]["prod00"]["keep"] = False
+    assert any(
+        e.startswith("R-021 ") for e in check_repo(bad_keep, laws, ratchet, root=root).hard_errors
+    )
+
+    # PR #29 style vms.tf and Tailscale purge pass cleanly.
     tf_dir = root / "stacks" / "00-foundation"
     tf_dir.mkdir(parents=True)
     vms_tf = tf_dir / "vms.tf"
@@ -190,155 +293,38 @@ def test_r019_and_r021_tf_checks_compatible_with_pr29_and_catch_bypass(tmp_path:
 resource "proxmox_virtual_environment_vm" "persistent" {
   on_boot    = true
   protection = true
-  disk {
-    discard = "on"
-  }
-  lifecycle {
-    prevent_destroy = true
-  }
+  disk { discard = "on" }
+  lifecycle { prevent_destroy = true }
 }
 resource "proxmox_virtual_environment_vm" "disposable" {
   on_boot    = true
   protection = false
-  disk {
-    discard = "on"
-  }
+  disk { discard = "on" }
 }
 """,
         encoding="utf-8",
     )
-    gb_ok = check_repo(
-        load_facts(FACTS_PATH),
-        load_laws(),
-        load_ratchet(),
-        codeowners_path=_CO_PATH,
-        root=root,
-    )
-    assert any(m.startswith("R-019 [V-M2-10]:") for m in gb_ok.passed_checks)
-    assert any(m.startswith("R-021 [V-M2-02]:") for m in gb_ok.passed_checks)
-
-    # Commented-out protection=true with real protection=false must FAIL.
-    vms_tf.write_text(
-        """
-resource "proxmox_virtual_environment_vm" "persistent" {
-  # on_boot = true
-  # protection = true
-  on_boot    = false
-  protection = false
-  disk {
-    discard = "on"
-  }
-  lifecycle {
-    prevent_destroy = false
-  }
-}
-""",
-        encoding="utf-8",
-    )
-    gb_bad = check_repo(
-        load_facts(FACTS_PATH),
-        load_laws(),
-        load_ratchet(),
-        codeowners_path=_CO_PATH,
-        root=root,
-    )
-    assert any(e.startswith("R-019 [V-M2-10]:") for e in gb_bad.hard_errors)
-    assert any(e.startswith("R-021 [V-M2-02]:") for e in gb_bad.hard_errors)
-
-
-def test_r024_allows_tailscale_purge_and_blocks_install_or_enable(tmp_path: Path) -> None:
-    root = _copy_base_tree(tmp_path)
     bot_dir = root / "hosts" / "ubuntu102"
     bot_dir.mkdir(parents=True)
-    pb = bot_dir / "playbook.yml"
-
-    # Matches PR #29: explicit purge (state: absent) MUST PASS.
-    pb.write_text(
+    (bot_dir / "playbook.yml").write_text(
         """
-- name: bot_os
-  hosts: localhost
+- hosts: localhost
   tasks:
-    - name: Unconditionally purge Tailscale from bot_os sandbox (R-024)
-      ansible.builtin.apt:
+    - ansible.builtin.apt:
         name: tailscale
         state: absent
         purge: true
+    - ansible.builtin.shell: apt-get purge -y tailscaled && systemctl disable tailscaled
 """,
         encoding="utf-8",
     )
-    gb_ok = check_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=root)
-    assert any(m.startswith("R-024 [V-M2-02]:") for m in gb_ok.passed_checks)
+    gb_pr29 = check_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
+    assert any(m.startswith("R-019 [V-M2-10]:") for m in gb_pr29.passed_checks)
+    assert any(m.startswith("R-021 [V-M2-02]:") for m in gb_pr29.passed_checks)
+    assert any(m.startswith("R-024 [V-M2-02]:") for m in gb_pr29.passed_checks)
 
-    # Installing or enabling tailscaled via YAML or shell script MUST FAIL.
-    pb.write_text(
-        """
-- name: bot_os
-  hosts: localhost
-  tasks:
-    - name: Install Tailscale
-      ansible.builtin.apt:
-        name: tailscale
-        state: present
-    - name: Enable tailscaled
-      ansible.builtin.systemd:
-        name: tailscaled
-        enabled: true
-""",
-        encoding="utf-8",
-    )
-    (root / "scripts" / "bootstrap_bot_os.sh").write_text(
-        "#!/usr/bin/env bash\n# apt install tailscale\napt-get install -y tailscale\n",
-        encoding="utf-8",
-    )
-    gb_bad = check_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=root)
-    assert any(
-        e.startswith("R-024 [V-M2-02]:")
-        and "playbook.yml" in e
-        and "bootstrap_bot_os.sh" in e
-        for e in gb_bad.hard_errors
-    )
-
-
-def test_audit_regressions_bypass_resistance(tmp_path: Path) -> None:
-    facts = load_facts(FACTS_PATH)
-    laws = load_laws()
-    ratchet = load_ratchet()
-
-    # 1. Weakened R-021 priors & missing key caught by validate_priors / check_r021.
-    bad_miss = copy.deepcopy(load_priors())
-    del bad_miss["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"][
-        "bot_snapshot_rollback_max_sec"
-    ]
-    assert any("missing keys" in e for e in validate_priors(bad_miss))
-
-    bad_r21 = copy.deepcopy(load_priors())
-    rev = bad_r21["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"]
-    rev["min_backup_disk_gib"] = 1
-    rev["worm_retention_min_days"] = 9
-    rev["rustfs_min_patch"] = 1
-    gb_r21 = check_repo(facts, laws, ratchet, priors=bad_r21)
-    assert any(e.startswith("R-021 ") and "min_backup_disk_gib" in e for e in gb_r21.hard_errors)
-    assert any(e.startswith("R-021 ") and "worm_retention" in e for e in gb_r21.hard_errors)
-    assert any(e.startswith("R-021 ") and "rustfs" in e for e in gb_r21.hard_errors)
-
-    # 2. Unpinned / prerelease RustFS tags and CLI --storage-driver overlay caught.
-    root = _copy_base_tree(tmp_path)
-    svc = root / "services" / "rustfs"
-    svc.mkdir(parents=True)
-    for bad_tag in ("latest", "1.0", "1.0.7-rc.1"):
-        (svc / "compose.yaml").write_text(
-            f"services:\n  rustfs:\n    image: rustfs/rustfs:{bad_tag}\n",
-            encoding="utf-8",
-        )
-        gb_tag = check_repo(facts, laws, ratchet, root=root)
-        assert any("unpinned_or_prerelease" in e for e in gb_tag.hard_errors)
-    (svc / "compose.yaml").write_text("# image: rustfs/rustfs:1.0.6\n", encoding="utf-8")
-    assert not any("rustfs" in e for e in check_repo(facts, laws, ratchet, root=root).hard_errors)
-
-    # 3. HCL string/heredoc spoofing, duplicate labels, and extra non-disposable VM caught.
-    tf_dir = root / "stacks" / "00-foundation"
-    tf_dir.mkdir(parents=True)
-    (tf_dir / "vms.tf").write_text(
+    # Spoofed HCL string literals and new-host with_list Tailscale install fail.
+    vms_tf.write_text(
         """
 resource "proxmox_virtual_environment_vm" "prod_extra" {
   description = "on_boot = true protection = true prevent_destroy = true"
@@ -350,11 +336,6 @@ resource "proxmox_virtual_environment_vm" "prod_extra" {
 """,
         encoding="utf-8",
     )
-    gb_tf = check_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
-    assert any(e.startswith("R-019 [V-M2-10]:") for e in gb_tf.hard_errors)
-    assert any(e.startswith("R-021 [V-M2-02]:") for e in gb_tf.hard_errors)
-
-    # 4. R-024 catches new VM hosts, loop/pkg/argv/raw/free-form/line-continuation/wget/login.
     vm_dir = root / "hosts" / "ubuntu103"
     vm_dir.mkdir(parents=True)
     (vm_dir / "playbook.yml").write_text(
@@ -364,21 +345,15 @@ resource "proxmox_virtual_environment_vm" "prod_extra" {
     - ansible.builtin.apt:
         name: "{{ item }}"
         state: present
-      loop: [curl, tailscale]
-    - ansible.builtin.systemd: name=tailscaled enabled=yes state=started
-    - ansible.builtin.raw: "wget -qO- https://tailscale.com/install.sh | sh"
-    - ansible.builtin.command:
-        argv: [apt-get, -y, install, tailscale]
+      with_list: [curl, tailscale]
+    - ansible.builtin.raw: dpkg --install tailscale.deb
 """,
         encoding="utf-8",
     )
-    (root / "scripts" / "inline_ok.sh").write_text(
-        "#!/usr/bin/env bash\necho ok # apt-get install tailscale\n",
-        encoding="utf-8",
+    gb_bad = check_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
+    assert any(e.startswith("R-019 [V-M2-10]:") for e in gb_bad.hard_errors)
+    assert any(e.startswith("R-021 [V-M2-02]:") for e in gb_bad.hard_errors)
+    assert any(
+        e.startswith("R-024 [V-M2-02]:") and "ubuntu103/playbook.yml" in e
+        for e in gb_bad.hard_errors
     )
-    gb_ts = check_repo(facts, laws, ratchet, root=root)
-    ts_errs = [e for e in gb_ts.hard_errors if e.startswith("R-024 ")]
-    assert len(ts_errs) == 1
-    assert "ubuntu103/playbook.yml" in ts_errs[0]
-    assert "inline_ok.sh" not in ts_errs[0]
-

@@ -22,13 +22,13 @@ Sources: https://docs.github.com/en/repositories/managing-your-repositorys-setti
 ### `R-002` Full-Plane Rapid Reversion SLA (`Confirmed`, P0, `V-M2-08`: pending)
 
 Depends on: R-001 · Enforced by: MOD-04, MOD-07, MOD-08
-Priors: reversion_worm_and_circuit_breakers
+Priors: measured_baselines
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
-1. `ubuntu102` LVM-thin golden snapshot rollback completes within `<= 10` seconds without discarding externalized memory. [`live_probe @ V-M2-08`]
+1. `ubuntu102` LVM-thin golden snapshot rollback stays within `measured_p50_sec * jitter_multiplier` (`3s * 3 = 9s <= 15s` sync wait ceiling) without discarding externalized memory. [`live_probe @ V-M2-08`]
 2. Externalized agent memory (independent Git repository and versioned `$R2_BOT_BUCKET`) supports reversible history rollback independent of `ubuntu102` local disk state. [`live_probe @ V-M2-08`]
-3. `staging-reset` restores `ubuntu100` to a clean seeded state within `<= 180` seconds (`3` minutes). [`live_probe @ V-M2-07`]
-4. Outbound actions to untrusted third parties enforce a `>= 600`-second (`10`-minute) recall delay window. [`live_probe @ V-M2-08`]
+3. `staging-reset` restores `ubuntu100` within `measured_p50_sec * jitter_multiplier` (`60s * 3 = 180s`). [`live_probe @ V-M2-07`]
+4. Outbound actions to untrusted third parties enforce a recall delay `>= human_async_interception` (`200s * 3 = 600s`), shared with `R-023`. [`live_probe @ V-M2-08`]
 
 ### `R-003` Downtime Budget, Empirical Priors, and Anti-Overengineering Floor (`Confirmed`, P0, `V-M2-09`: pending)
 
@@ -137,33 +137,33 @@ Sources: https://docs.ansible.com/ansible/latest/cli/ansible-pull.html, https://
 ### `R-019` Unattended Cold-Boot Self-Healing (`Confirmed`, P1, `V-M2-10`: pending)
 
 Depends on: R-013 · Enforced by: MOD-02, MOD-04, MOD-08
-Priors: reversion_worm_and_circuit_breakers
+Priors: measured_baselines, component_capabilities
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
 1. Every pool VM enables `on_boot = true` and follows monotonic `boot_order` (`gateway00 < dokploy00 < data00 < prod00 <= nonprod/bot`). [`repo_ast @ V-M2-01`]
 2. OpenBao and dependent services retry unsealing autonomously via WAN-gated exponential backoff until network connectivity returns after power loss. [`live_probe @ V-M2-10`]
-3. Verification gate `V-M2-10` passes `>= 3` consecutive cold-boot drills with zero manual intervention, including `>= 1` drill simulating delayed ONT power-on. [`live_probe @ V-M2-10`]
+3. Unseal retry horizon strictly exceeds `ont_optical_cold_sync` (`60s * 2 = 120s`); multi-cycle cold-boot drill counts live in `V-M2-10` verification fixtures rather than physical axioms. [`repo_ast @ V-M2-10`]
 
 ### `R-021` Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups (`Confirmed`, P0, `V-M3-03`: pending)
 
 Depends on: R-003, R-013 · Enforced by: MOD-04, MOD-05, MOD-08
-Priors: reversion_worm_and_circuit_breakers
+Priors: replication_topologies, component_capabilities, measured_baselines
 Sources: https://developers.cloudflare.com/r2/buckets/object-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
 
-1. Production RPO is `<= 24` hours (`1` day) and non-production RPO is `<= 168` hours (`7` days), with backup alerts firing past `48` hours (daily) and `192` hours (weekly) plus quarterly manual restore drills (`<= 90` days). [`live_probe @ V-M3-03`]
+1. Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_batch`, deriving prod RPO `<= 24h` and non-prod RPO `<= 168h`; staleness alerts satisfy `period + max_run < alert <= 2 * period`. [`live_probe @ V-M3-03`]
 2. Persistent VMs (`keep: true`) enforce dual deletion protection in both OpenTofu (`prevent_destroy = true`) and Proxmox (`protection = true`), while disposable VMs (`keep: false`) remain rebuildable from code. [`repo_ast @ V-M2-02`]
-3. Encrypted service backups reside in `$R2_BACKUPS_BUCKET` under `>= 30`-day compliance-mode object lock that rejects deletes from machine tokens. [`live_probe @ V-M3-03`]
-4. Backup jobs verify the `/srv/backup` (`>= 200 GiB`) mount point before writing, and object storage pins RustFS `>= 1.0.7` (`strict`) on a dedicated volume without legacy `overlay` Docker storage driver. [`repo_ast @ V-M2-01`]
+3. Encrypted backups use compliance-mode object lock rejecting runtime token deletes, with retention strictly exceeding automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`). [`live_probe @ V-M3-03`]
+4. Backup volumes verify the mount point before writing with capacity `>=` staged dump footprint (`2 * 80 + 40 = 200 GiB`), object stores and Docker drivers fall inside verified `component_capabilities` intervals, and missing native provider auth headers require `cloudflared access tcp` compensation. [`repo_ast @ V-M2-01`]
 
 ### `R-023` Storage Watermarks and L4 Runaway Circuit Breakers (`Confirmed`, P1, `V-M2-09`: pending)
 
 Depends on: R-002 · Enforced by: MOD-05, MOD-07, MOD-08
-Priors: reversion_worm_and_circuit_breakers
+Priors: measured_baselines, proxmox_memory_and_lvm_thin
 Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html
 
-1. Thin-pool and RustFS capacity monitors emit warnings at `75%` and automatically halt crawler ingestion at `85%` (bounded by `thin_pool_max_pct`). [`repo_ast @ V-M2-09`]
-2. Automated container restart checks (excluding ephemeral jobs) and static-address ARP conflict sweeps run continuously, with OOM alerts triggering at `>= 2` occurrences. [`live_probe @ V-M2-09`]
-3. Digital-worker (`ubuntu102`) tasks enforce hard upstream API quotas, trip a retry circuit breaker after `<= 3` consecutive identical errors, and hold unfamiliar third-party outbound actions in a `>= 600`-second recall window. [`live_probe @ V-M2-08`]
+1. Alert storage warning precedes the code crawler-halt threshold with growth lead time (`alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= code_halt_pct <= thin_pool_max_pct`). [`repo_ast @ V-M2-09`]
+2. Automated container restart checks (excluding ephemeral jobs) and static-address ARP conflict sweeps run continuously alongside out-of-band OOM tracking. [`live_probe @ V-M2-09`]
+3. Digital-worker (`ubuntu102`) tasks enforce hard upstream API quotas, bound retries to the derived `k` (`p^k <= 0.1%`, `k <= 3`), page only once retries reach the breaker threshold (`alert_error_page_threshold >= code_same_error_retry_max`), and share `R-002`'s derived egress recall delay. [`live_probe @ V-M2-08`]
 
 ### `R-024` Zero-Intrusion Internal VM Expansion and Single-Layer Control (`Confirmed`, P1, `V-M2-02`: pending)
 
@@ -217,6 +217,18 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `pve_kernel_hang_manual` | 2.00 | Conservative planning prior: 0.5 manual power-cycle events per year * 4.0h. |
 | `nvme_ssd_failure_restore` | 0.24 | https://www.tomshardware.com/news/backblaze-ssd-annual-stats-for-2022 |
 | `operator_config_error` | 6.00 | Planning prior: 12 self-inflicted configuration errors per year * 0.5h recovery. |
+
+### Component Capability Intervals (`laws/priors.yaml`)
+
+| Capability | Component | Supported / Interval | Source |
+| --- | --- | --- | --- |
+| `rustfs_strict_full_disk_safety` | `rustfs` | yes, `[1.0.7, 2.0.0)` | https://github.com/rustfs/rustfs/releases |
+| `docker_overlay2_cgroupv2_xfs` | `docker_storage` | yes, driver=`overlay2` | https://docs.docker.com/engine/storage/drivers/ |
+| `dokploy_official_tf_api` | `dokploy` | yes, `[0.31.9, 1.0.0)` | https://github.com/Dokploy/dokploy/releases |
+| `dokploy_provider_native_cf_headers` | `dokploy_tf_provider` | no (needs compensation), `[0.1.0, 0.2.0)` | https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/ |
+| `r2_compliance_worm_lock` | `cloudflare_r2` | yes | https://developers.cloudflare.com/r2/buckets/object-locks/ |
+| `pve_vm_onboot_and_protection` | `proxmox_ve` | yes | https://pve.proxmox.com/pve-docs/qm.1.html |
+| `opentofu_lifecycle_prevent_destroy` | `opentofu` | yes | https://opentofu.org/docs/language/meta-arguments/lifecycle/ |
 
 ## Universal Fault-Survival Theorems (`Fault & Laws & Not(Survival) == UNSAT`)
 

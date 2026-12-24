@@ -25,14 +25,14 @@ laws:
     enforced_by: [MOD-04, MOD-07, MOD-08]
     ratchet_at: V-M2-08
     predicate: r002_reversion_sla
-    prior_refs: [reversion_worm_and_circuit_breakers]
+    prior_refs: [measured_baselines]
     sources:
       - "https://pve.proxmox.com/pve-docs/qm.1.html"
     clauses:
-      - "`ubuntu102` LVM-thin golden snapshot rollback completes within `<= 10` seconds without discarding externalized memory."
+      - "`ubuntu102` LVM-thin golden snapshot rollback stays within `measured_p50_sec * jitter_multiplier` (`3s * 3 = 9s <= 15s` sync wait ceiling) without discarding externalized memory."
       - "Externalized agent memory (independent Git repository and versioned `$R2_BOT_BUCKET`) supports reversible history rollback independent of `ubuntu102` local disk state."
-      - "`staging-reset` restores `ubuntu100` to a clean seeded state within `<= 180` seconds (`3` minutes)."
-      - "Outbound actions to untrusted third parties enforce a `>= 600`-second (`10`-minute) recall delay window."
+      - "`staging-reset` restores `ubuntu100` within `measured_p50_sec * jitter_multiplier` (`60s * 3 = 180s`)."
+      - "Outbound actions to untrusted third parties enforce a recall delay `>= human_async_interception` (`200s * 3 = 600s`), shared with `R-023`."
 
   - id: R-003
     title: Downtime Budget, Empirical Priors, and Anti-Overengineering Floor
@@ -235,13 +235,13 @@ laws:
     enforced_by: [MOD-02, MOD-04, MOD-08]
     ratchet_at: V-M2-10
     predicate: r019_cold_boot_self_healing
-    prior_refs: [reversion_worm_and_circuit_breakers]
+    prior_refs: [measured_baselines, component_capabilities]
     sources:
       - "https://pve.proxmox.com/pve-docs/qm.1.html"
     clauses:
       - "Every pool VM enables `on_boot = true` and follows monotonic `boot_order` (`gateway00 < dokploy00 < data00 < prod00 <= nonprod/bot`)."
       - "OpenBao and dependent services retry unsealing autonomously via WAN-gated exponential backoff until network connectivity returns after power loss."
-      - "Verification gate `V-M2-10` passes `>= 3` consecutive cold-boot drills with zero manual intervention, including `>= 1` drill simulating delayed ONT power-on."
+      - "Unseal retry horizon strictly exceeds `ont_optical_cold_sync` (`60s * 2 = 120s`); multi-cycle cold-boot drill counts live in `V-M2-10` verification fixtures rather than physical axioms."
 
   - id: R-021
     title: Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups
@@ -251,17 +251,17 @@ laws:
     enforced_by: [MOD-04, MOD-05, MOD-08]
     ratchet_at: V-M3-03
     predicate: r021_worm_backup_protection
-    prior_refs: [reversion_worm_and_circuit_breakers]
+    prior_refs: [replication_topologies, component_capabilities, measured_baselines]
     sources:
       - "https://developers.cloudflare.com/r2/buckets/object-locks/"
       - "https://opentofu.org/docs/language/meta-arguments/lifecycle/"
       - "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"
       - "https://github.com/rustfs/rustfs/releases"
     clauses:
-      - "Production RPO is `<= 24` hours (`1` day) and non-production RPO is `<= 168` hours (`7` days), with backup alerts firing past `48` hours (daily) and `192` hours (weekly) plus quarterly manual restore drills (`<= 90` days)."
+      - "Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_batch`, deriving prod RPO `<= 24h` and non-prod RPO `<= 168h`; staleness alerts satisfy `period + max_run < alert <= 2 * period`."
       - "Persistent VMs (`keep: true`) enforce dual deletion protection in both OpenTofu (`prevent_destroy = true`) and Proxmox (`protection = true`), while disposable VMs (`keep: false`) remain rebuildable from code."
-      - "Encrypted service backups reside in `$R2_BACKUPS_BUCKET` under `>= 30`-day compliance-mode object lock that rejects deletes from machine tokens."
-      - "Backup jobs verify the `/srv/backup` (`>= 200 GiB`) mount point before writing, and object storage pins RustFS `>= 1.0.7` (`strict`) on a dedicated volume without legacy `overlay` Docker storage driver."
+      - "Encrypted backups use compliance-mode object lock rejecting runtime token deletes, with retention strictly exceeding automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`)."
+      - "Backup volumes verify the mount point before writing with capacity `>=` staged dump footprint (`2 * 80 + 40 = 200 GiB`), object stores and Docker drivers fall inside verified `component_capabilities` intervals, and missing native provider auth headers require `cloudflared access tcp` compensation."
 
   - id: R-023
     title: Storage Watermarks and L4 Runaway Circuit Breakers
@@ -271,13 +271,13 @@ laws:
     enforced_by: [MOD-05, MOD-07, MOD-08]
     ratchet_at: V-M2-09
     predicate: r023_circuit_breakers
-    prior_refs: [reversion_worm_and_circuit_breakers]
+    prior_refs: [measured_baselines, proxmox_memory_and_lvm_thin]
     sources:
       - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
     clauses:
-      - "Thin-pool and RustFS capacity monitors emit warnings at `75%` and automatically halt crawler ingestion at `85%` (bounded by `thin_pool_max_pct`)."
-      - "Automated container restart checks (excluding ephemeral jobs) and static-address ARP conflict sweeps run continuously, with OOM alerts triggering at `>= 2` occurrences."
-      - "Digital-worker (`ubuntu102`) tasks enforce hard upstream API quotas, trip a retry circuit breaker after `<= 3` consecutive identical errors, and hold unfamiliar third-party outbound actions in a `>= 600`-second recall window."
+      - "Alert storage warning precedes the code crawler-halt threshold with growth lead time (`alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= code_halt_pct <= thin_pool_max_pct`)."
+      - "Automated container restart checks (excluding ephemeral jobs) and static-address ARP conflict sweeps run continuously alongside out-of-band OOM tracking."
+      - "Digital-worker (`ubuntu102`) tasks enforce hard upstream API quotas, bound retries to the derived `k` (`p^k <= 0.1%`, `k <= 3`), page only once retries reach the breaker threshold (`alert_error_page_threshold >= code_same_error_retry_max`), and share `R-002`'s derived egress recall delay."
 
   - id: R-024
     title: Zero-Intrusion Internal VM Expansion and Single-Layer Control

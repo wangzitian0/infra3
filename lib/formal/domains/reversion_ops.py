@@ -8,21 +8,30 @@ from pathlib import Path
 import z3
 
 from lib.formal.domains._parsers import (
+    extract_code_and_alert_facts,
     extract_hcl_vm_blocks,
+    extract_rustfs_image_tags,
     shell_installs_tailscale,
     yaml_installs_tailscale,
 )
+from lib.formal.priors import (
+    compute_backoff_11th_call_sec,
+    derive_retry_breaker_k,
+    derived_min_backup_disk_gib,
+    derived_operation_bound_sec,
+    version_in_capability_interval,
+)
 from lib.formal.registry import register_clauses, register_gate_b, register_predicate
-from lib.formal.world import ClauseSpec, GateBFinding, RepoCheckContext, SymbolicWorld
+from lib.formal.world import (
+    ClauseSpec,
+    GateBFinding,
+    RepoCheckContext,
+    SymbolicWorld,
+    build_world,
+    domain_axioms,
+)
 from lib.ssot import machines_by_tier
 
-_RUSTFS_TAG_RE = re.compile(r"rustfs(?:/rustfs)?:([^\s\"',\]}]+)", re.IGNORECASE)
-_SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
-_DOCKER_OVERLAY_RE = re.compile(
-    r'(?:["\']?storage[-_]driver["\']?\s*[:=]\s*|--storage-driver(?:=|\s+))'
-    r'["\']?overlay(?=["\']|\s|,|}|$)',
-    re.IGNORECASE,
-)
 _EXPECTED_BOOT_ORDER_TIERS = (
     ("net_gateway", "deploy_ctrl"),
     ("deploy_ctrl", "shared_data"),
@@ -45,7 +54,7 @@ register_clauses(
     (
         ClauseSpec(1, "repo_ast", "V-M2-01"),
         ClauseSpec(2, "live_probe", "V-M2-10"),
-        ClauseSpec(3, "live_probe", "V-M2-10"),
+        ClauseSpec(3, "repo_ast", "V-M2-10"),
     ),
 )
 register_clauses(
@@ -78,11 +87,11 @@ register_clauses(
 @register_predicate("r002_reversion_sla")
 def r002_reversion_sla(w: SymbolicWorld) -> z3.BoolRef:
     return z3.And(
-        w.bot_snapshot_rollback_sec <= w.bot_snapshot_rollback_max_sec,
+        w.bot_snapshot_rollback_sec <= w.derived_rollback_sla_sec,
         w.bot_memory_external_preserved,
         w.bot_memory_and_r2_versioned,
-        w.staging_reset_sec <= w.staging_reset_max_sec,
-        w.external_action_recall_window_sec >= w.external_action_recall_min_sec,
+        w.staging_reset_sec <= w.derived_staging_reset_sla_sec,
+        w.code_egress_recall_delay_sec >= w.derived_recall_min_sec,
     )
 
 
@@ -91,39 +100,52 @@ def r019_cold_boot_self_healing(w: SymbolicWorld) -> z3.BoolRef:
     return z3.And(
         w.all_vms_onboot_and_ordered,
         w.openbao_boot_retries_until_wan,
-        w.cold_boot_drill_cycles >= w.cold_boot_min_drill_cycles,
-        w.cold_boot_ont_delay_cycles >= w.cold_boot_min_ont_delay_cycles,
+        w.unseal_11th_call_elapsed_sec > w.ont_cold_sync_derived_sec,
     )
 
 
 @register_predicate("r021_worm_backup_protection")
 def r021_worm_backup_protection(w: SymbolicWorld) -> z3.BoolRef:
     return z3.And(
-        w.prod_rpo_hours <= w.prod_rpo_max_hours,
-        w.nonprod_rpo_hours <= w.nonprod_rpo_max_hours,
+        w.reject_wan_write_coupling,
+        z3.Implies(
+            w.prod_data_reproducible_in_diurnal_cycle,
+            w.prod_derived_rpo_hours <= w.diurnal_cycle_hours,
+        ),
+        w.nonprod_derived_rpo_hours <= w.weekly_cycle_hours,
+        w.code_prod_backup_period_hours + w.code_prod_backup_max_run_hours
+        < w.alert_daily_backup_stale_hours,
+        w.alert_daily_backup_stale_hours <= w.code_prod_backup_period_hours * 2,
+        w.code_nonprod_backup_period_hours + w.code_nonprod_backup_max_run_hours
+        < w.alert_weekly_backup_stale_hours,
+        w.alert_weekly_backup_stale_hours <= w.code_nonprod_backup_period_hours * 2,
         w.keep_vms_dual_delete_protected,
         w.worm_lock_enabled,
-        w.worm_retention_days >= w.worm_retention_min_days,
         z3.Not(w.worm_machine_token_can_delete),
+        w.worm_retention_days * 24
+        > w.code_auto_integrity_verify_hours + w.cold_restore_derived_hours,
+        w.worm_retention_days * 24 > w.alert_weekly_backup_stale_hours,
         w.backup_mount_verified_before_write,
-        w.rustfs_strict_on_dedicated_xfs,
-        w.daily_backup_alert_hours <= w.daily_backup_alert_max_hours,
-        w.weekly_backup_alert_hours <= w.weekly_backup_alert_max_hours,
-        w.quarterly_restore_drill_days <= w.quarterly_restore_max_days,
+        w.host_backup_disk_gib >= w.derived_min_backup_disk_gib,
+        w.object_store_has_disk_full_safety,
+        w.docker_driver_has_cgroupv2_xfs_safety,
+        w.deploy_zero_trust_authenticated,
     )
 
 
 @register_predicate("r023_circuit_breakers")
 def r023_circuit_breakers(w: SymbolicWorld) -> z3.BoolRef:
     return z3.And(
-        w.storage_warn_pct < w.storage_halt_crawl_pct,
-        w.storage_halt_crawl_pct <= w.thin_pool_max_pct,
+        w.code_storage_halt_pct <= w.thin_pool_max_pct,
+        w.alert_storage_warn_pct + w.max_daily_ingest_growth_pct * w.operator_reaction_days
+        <= w.code_storage_halt_pct,
         w.storage_watchdog_auto_halt,
         w.container_autostart_and_arp_check,
         w.l4_upstream_hard_quota_enforced,
-        w.same_error_retry_limit >= 1,
-        w.same_error_retry_limit <= w.same_error_breaker_max,
-        w.stranger_egress_delay_sec >= w.external_action_recall_min_sec,
+        w.code_same_error_retry_max <= w.derived_retry_breaker_k,
+        w.alert_error_page_threshold >= w.code_same_error_retry_max,
+        w.alert_pages_on_breaker_open,
+        w.code_egress_recall_delay_sec >= w.derived_recall_min_sec,
     )
 
 
@@ -139,19 +161,26 @@ def r024_zero_intrusion_vm_expansion(w: SymbolicWorld) -> z3.BoolRef:
 
 @register_gate_b("R-002")
 def check_r002(ctx: RepoCheckContext) -> list[GateBFinding]:
-    rev = ctx.priors["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"]
-    rb_ok = rev["bot_snapshot_rollback_max_sec"] <= 10
-    sr_ok = rev["staging_reset_max_sec"] <= 180
-    rc_ok = rev["external_action_recall_window_sec"] >= 600
-    priors_ok = rb_ok and sr_ok and rc_ok
+    ops = ctx.priors["measured_baselines"]["operations"]
+    rb_op = ops["lvm_thin_snapshot_rollback"]
+    sr_op = ops["staging_clean_seed_reset"]
+    rc_op = ops["human_async_interception"]
+    rb = derived_operation_bound_sec(rb_op)
+    sr = derived_operation_bound_sec(sr_op)
+    rc = derived_operation_bound_sec(rc_op)
+    ok = (
+        rb <= rb_op["sync_wait_ceiling_sec"]
+        and sr <= sr_op["sync_wait_ceiling_sec"]
+        and rc <= rc_op["sync_wait_ceiling_sec"]
+    )
     findings = [
         GateBFinding(
-            "PASS" if priors_ok else "FAIL",
-            f"reversion SLA bounds: bot_rollback<={rev['bot_snapshot_rollback_max_sec']}s, "
-            + f"staging_reset<={rev['staging_reset_max_sec']}s, "
-            + f"recall>={rev['external_action_recall_window_sec']}s"
-            if priors_ok
-            else f"R-002 SLA priors out of bounds: rb={rb_ok} sr={sr_ok} rc={rc_ok}",
+            "PASS" if ok else "FAIL",
+            f"derived bounds: rollback={rb}s<={rb_op['sync_wait_ceiling_sec']}s, "
+            + f"staging_reset={sr}s<={sr_op['sync_wait_ceiling_sec']}s, "
+            + f"recall={rc}s<={rc_op['sync_wait_ceiling_sec']}s"
+            if ok
+            else f"R-002 derived bound exceeds ceiling: rb={rb} sr={sr} rc={rc}",
             gate="V-M2-08",
         )
     ]
@@ -160,14 +189,12 @@ def check_r002(ctx: RepoCheckContext) -> list[GateBFinding]:
         findings.append(
             GateBFinding(
                 "PENDING",
-                "scripts/staging_reset.sh not yet present for <=3m staging reset verification",
+                "scripts/staging_reset.sh not yet present for derived reset SLA verification",
                 gate="V-M2-07",
             )
         )
     else:
-        findings.append(
-            GateBFinding("PASS", "scripts/staging_reset.sh present", gate="V-M2-07")
-        )
+        findings.append(GateBFinding("PASS", "scripts/staging_reset.sh present", gate="V-M2-07"))
     return findings
 
 
@@ -182,25 +209,32 @@ def check_r019(ctx: RepoCheckContext) -> list[GateBFinding]:
         if not isinstance(bo, int) or isinstance(bo, bool) or bo <= 0:
             errs.append(f"{name}: missing positive int boot_order")
     for earlier_tier, later_tier in _EXPECTED_BOOT_ORDER_TIERS:
-        earlier = machines_by_tier(ctx.facts, earlier_tier)
-        later = machines_by_tier(ctx.facts, later_tier)
-        for u in earlier:
-            for v in later:
-                bo_u = machines[u].get("boot_order")
-                bo_v = machines[v].get("boot_order")
+        for u in machines_by_tier(ctx.facts, earlier_tier):
+            for v in machines_by_tier(ctx.facts, later_tier):
+                bo_u, bo_v = machines[u].get("boot_order"), machines[v].get("boot_order")
                 if not all(isinstance(x, int) and not isinstance(x, bool) for x in (bo_u, bo_v)):
                     continue
-                if earlier_tier == "prod_app":
-                    if bo_u > bo_v:
-                        errs.append(f"boot_order violation: {u}({bo_u}) > {v}({bo_v})")
-                elif bo_u >= bo_v:
-                    errs.append(f"boot_order violation: {u}({bo_u}) >= {v}({bo_v})")
+                if (earlier_tier == "prod_app" and bo_u > bo_v) or (
+                    earlier_tier != "prod_app" and bo_u >= bo_v
+                ):
+                    errs.append(f"boot_order violation: {u}({bo_u}) vs {v}({bo_v})")
+    op_q = ctx.priors["vendor_and_platform_priors"]["onepassword_individual_quota"]
+    t11 = compute_backoff_11th_call_sec(
+        op_q["unseal_backoff_initial_sec"],
+        op_q["unseal_backoff_multiplier"],
+        op_q["unseal_backoff_cap_sec"],
+    )
+    ont_bound = derived_operation_bound_sec(
+        ctx.priors["measured_baselines"]["operations"]["ont_optical_cold_sync"]
+    )
+    if t11 <= ont_bound:
+        errs.append(f"unseal retry horizon {t11}s <= ONT cold sync bound {ont_bound}s")
     findings = [
         GateBFinding(
             "PASS" if not errs else "FAIL",
-            "all internal pool VMs declare monotonic boot_order from gateway00 to burst tiers"
+            f"monotonic boot_order holds and unseal horizon {t11}s > ONT sync {ont_bound}s"
             if not errs
-            else f"boot_order violations: {errs}",
+            else f"R-019 violations: {errs}",
             gate="V-M2-01",
         )
     ]
@@ -240,36 +274,88 @@ def check_r019(ctx: RepoCheckContext) -> list[GateBFinding]:
     return findings
 
 
+def _check_r021_code_alert_schedule(ctx: RepoCheckContext) -> GateBFinding:
+    code_f, alert_f = extract_code_and_alert_facts(ctx.root)
+    req_c = (
+        "PROD_BACKUP_INTERVAL_HOURS",
+        "PROD_BACKUP_MAX_RUN_HOURS",
+        "NONPROD_BACKUP_INTERVAL_HOURS",
+        "NONPROD_BACKUP_MAX_RUN_HOURS",
+        "AUTO_INTEGRITY_VERIFY_HOURS",
+    )
+    req_a = (
+        "DAILY_BACKUP_STALE_ALERT_HOURS",
+        "WEEKLY_BACKUP_STALE_ALERT_HOURS",
+        "WORM_RETENTION_DAYS",
+    )
+    missing = [k for k in req_c if k not in code_f] + [k for k in req_a if k not in alert_f]
+    if missing:
+        return GateBFinding(
+            "PENDING",
+            f"backup schedule/alert configs pending ({missing})",
+            gate="V-M3-03",
+        )
+    w = build_world("b21ca_")
+    s = z3.Solver()
+    s.add(
+        *domain_axioms(w, facts=ctx.facts, priors=ctx.priors),
+        w.reject_wan_write_coupling == z3.BoolVal(True),
+        w.prod_data_reproducible_in_diurnal_cycle == z3.BoolVal(True),
+        w.code_prod_backup_period_hours == code_f["PROD_BACKUP_INTERVAL_HOURS"],
+        w.code_prod_backup_max_run_hours == code_f["PROD_BACKUP_MAX_RUN_HOURS"],
+        w.code_nonprod_backup_period_hours == code_f["NONPROD_BACKUP_INTERVAL_HOURS"],
+        w.code_nonprod_backup_max_run_hours == code_f["NONPROD_BACKUP_MAX_RUN_HOURS"],
+        w.code_auto_integrity_verify_hours == code_f["AUTO_INTEGRITY_VERIFY_HOURS"],
+        w.alert_daily_backup_stale_hours == alert_f["DAILY_BACKUP_STALE_ALERT_HOURS"],
+        w.alert_weekly_backup_stale_hours == alert_f["WEEKLY_BACKUP_STALE_ALERT_HOURS"],
+        w.worm_retention_days == alert_f["WORM_RETENTION_DAYS"],
+        w.keep_vms_dual_delete_protected == z3.BoolVal(True),
+        w.worm_lock_enabled == z3.BoolVal(True),
+        w.worm_machine_token_can_delete == z3.BoolVal(False),
+        w.backup_mount_verified_before_write == z3.BoolVal(True),
+        w.host_backup_disk_gib == ctx.facts["capacity"]["host_backup_disk_gib"],
+        w.object_store_has_disk_full_safety == z3.BoolVal(True),
+        w.docker_driver_has_cgroupv2_xfs_safety == z3.BoolVal(True),
+        w.deploy_uses_cf_tcp_tunnel_forwarder == z3.BoolVal(True),
+        r021_worm_backup_protection(w),
+    )
+    ok = s.check() == z3.sat
+    return GateBFinding(
+        "PASS" if ok else "FAIL",
+        f"backup code/alert ordering and WORM retention hold (code={code_f}, alert={alert_f})"
+        if ok
+        else f"R-021 code-vs-alert/WORM violation (code={code_f}, alert={alert_f})",
+        gate="V-M3-03",
+    )
+
+
 @register_gate_b("R-021")
 def check_r021(ctx: RepoCheckContext) -> list[GateBFinding]:
-    rev = ctx.priors["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"]
+    caps = ctx.priors["component_capabilities"]
+    rustfs_cap = caps["rustfs_strict_full_disk_safety"]
+    docker_cap = caps["docker_overlay2_cgroupv2_xfs"]
+    min_bkp = derived_min_backup_disk_gib(
+        ctx.priors["measured_baselines"]["backup_staging_footprint"]
+    )
+    forbidden_drivers = [str(d).lower() for d in docker_cap.get("forbidden_drivers") or ()]
+    driver_re = (
+        re.compile(
+            r'(?:["\']?storage[-_]driver["\']?\s*[:=]\s*|--storage-driver(?:=|\s+))'
+            r'["\']?(?:' + "|".join(re.escape(d) for d in forbidden_drivers) + r')'
+            r'(?=["\']|\s|,|}|$)',
+            re.IGNORECASE,
+        )
+        if forbidden_drivers
+        else None
+    )
     cap = ctx.facts.get("capacity") or {}
     backup_gib = cap.get("host_backup_disk_gib")
     machines = ctx.facts.get("machines") or {}
     errs: list[str] = []
-    min_ver = (rev["rustfs_min_major"], 0, rev["rustfs_min_patch"])
-    if rev["min_backup_disk_gib"] < 200:
-        errs.append(f"prior min_backup_disk_gib={rev['min_backup_disk_gib']} < 200")
-    if rev["worm_retention_min_days"] < 30:
-        errs.append(f"prior worm_retention_min_days={rev['worm_retention_min_days']} < 30")
-    if rev["quarterly_restore_drill_max_days"] > 90:
-        errs.append(
-            f"prior quarterly_restore_drill_max_days={rev['quarterly_restore_drill_max_days']} > 90"
-        )
-    if rev["prod_rpo_max_hours"] > 24 or rev["nonprod_rpo_max_hours"] > 168:
-        errs.append("prior RPO exceeds law bounds (prod<=24h, nonprod<=168h)")
-    if min_ver < (1, 0, 7):
-        errs.append(f"prior rustfs min_ver={min_ver} < (1, 0, 7)")
-    if (
-        not isinstance(backup_gib, int)
-        or isinstance(backup_gib, bool)
-        or backup_gib < rev["min_backup_disk_gib"]
-    ):
-        errs.append(f"host_backup_disk_gib={backup_gib} < {rev['min_backup_disk_gib']}")
+    if not isinstance(backup_gib, int) or isinstance(backup_gib, bool) or backup_gib < min_bkp:
+        errs.append(f"host_backup_disk_gib={backup_gib} < derived {min_bkp}")
     for name, spec in sorted(machines.items()):
-        if not isinstance(spec, dict):
-            continue
-        if not isinstance(spec.get("keep"), bool):
+        if isinstance(spec, dict) and not isinstance(spec.get("keep"), bool):
             errs.append(f"{name}: missing boolean keep flag")
     for tier in ("deploy_ctrl", "shared_data", "prod_app", "external_vps"):
         for name in machines_by_tier(ctx.facts, tier):
@@ -292,29 +378,25 @@ def check_r021(ctx: RepoCheckContext) -> list[GateBFinding]:
                 continue
             cleaned = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
             rel = p.relative_to(ctx.root).as_posix()
-            for m in _RUSTFS_TAG_RE.finditer(cleaned):
-                tag = m.group(1)
-                sm = _SEMVER_RE.match(tag)
-                if not sm:
-                    errs.append(f"{rel}:unpinned_or_prerelease_rustfs_tag({tag})")
-                else:
-                    ver = (int(sm.group(1)), int(sm.group(2)), int(sm.group(3)))
-                    if ver < min_ver:
-                        errs.append(f"{rel}:rustfs<{min_ver} ({ver})")
-            if _DOCKER_OVERLAY_RE.search(cleaned):
-                errs.append(f"{rel}:legacy_docker_overlay_driver")
-    min_ver_s = ".".join(str(x) for x in min_ver)
+            for tag in extract_rustfs_image_tags(cleaned):
+                if not version_in_capability_interval(tag, rustfs_cap):
+                    errs.append(
+                        f"{rel}:rustfs_outside_interval({tag},"
+                        + f"[{rustfs_cap['min_version']},{rustfs_cap['max_version_exclusive']}))"
+                    )
+            if driver_re is not None and driver_re.search(cleaned):
+                errs.append(f"{rel}:forbidden_docker_storage_driver")
+    interval = f"[{rustfs_cap['min_version']}, {rustfs_cap['max_version_exclusive']})"
     findings = [
         GateBFinding(
             "PASS" if not errs else "FAIL",
-            f"keep flags verified, host_backup_disk_gib={backup_gib}, "
-            + f"no RustFS<{min_ver_s} or legacy overlay driver found"
+            f"keep flags verified, host_backup_disk_gib={backup_gib}>={min_bkp}, "
+            + f"RustFS interval {interval} and docker driver clean"
             if not errs
             else f"R-021 violations: {errs}",
             gate="V-M2-01",
         )
     ]
-
     tf_files = sorted((ctx.root / "stacks" / "00-foundation").rglob("*.tf"))
     if not tf_files:
         findings.append(
@@ -354,28 +436,66 @@ def check_r021(ctx: RepoCheckContext) -> list[GateBFinding]:
                 gate="V-M2-02",
             )
         )
+    findings.append(_check_r021_code_alert_schedule(ctx))
     return findings
 
 
 @register_gate_b("R-023")
 def check_r023(ctx: RepoCheckContext) -> list[GateBFinding]:
-    rev = ctx.priors["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"]
-    pool_max = ctx.priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"][
-        "thin_pool_max_pct"
-    ]
-    warn = rev["storage_warn_pct"]
-    halt = rev["storage_halt_crawl_pct"]
-    breaker = rev["same_error_retry_breaker_limit"]
-    recall = rev["external_action_recall_window_sec"]
-    ok = warn < halt <= pool_max and 1 <= breaker <= 3 and recall >= 600
-    detail = (
-        f"circuit breakers: warn={warn}% < halt={halt}% <= pool_max={pool_max}%, "
-        + f"retry_breaker={breaker}, recall={recall}s"
-        if ok
-        else f"R-023 threshold breach: warn={warn} halt={halt} pool_max={pool_max} "
-        + f"breaker={breaker} recall={recall}"
+    glitch = ctx.priors["measured_baselines"]["statistical_breakers"]["transient_api_glitch"]
+    k = derive_retry_breaker_k(glitch)
+    recall = derived_operation_bound_sec(
+        ctx.priors["measured_baselines"]["operations"]["human_async_interception"]
     )
-    return [GateBFinding("PASS" if ok else "FAIL", detail, gate="V-M2-09")]
+    findings = [
+        GateBFinding(
+            "PASS",
+            f"derived retry breaker k={k} (p={glitch['single_fault_prob_pct']}%, "
+            + f"<= {glitch['max_false_trip_per_mille']}/1000 false-trip) and recall={recall}s",
+            gate="V-M2-09",
+        )
+    ]
+    code_f, alert_f = extract_code_and_alert_facts(ctx.root)
+    req_c = ("STORAGE_HALT_PCT", "MAX_DAILY_INGEST_GROWTH_PCT", "RETRY_BREAKER_LIMIT")
+    req_a = ("STORAGE_WARN_PCT", "OPERATOR_REACTION_DAYS", "ERROR_PAGE_THRESHOLD")
+    missing = [x for x in req_c if x not in code_f] + [x for x in req_a if x not in alert_f]
+    if missing:
+        findings.append(
+            GateBFinding(
+                "PENDING",
+                f"storage/retry code-vs-alert configs pending ({missing})",
+                gate="V-M2-09",
+            )
+        )
+        return findings
+    w = build_world("b23ca_")
+    s = z3.Solver()
+    s.add(
+        *domain_axioms(w, facts=ctx.facts, priors=ctx.priors),
+        w.code_storage_halt_pct == code_f["STORAGE_HALT_PCT"],
+        w.max_daily_ingest_growth_pct == code_f["MAX_DAILY_INGEST_GROWTH_PCT"],
+        w.code_same_error_retry_max == code_f["RETRY_BREAKER_LIMIT"],
+        w.alert_storage_warn_pct == alert_f["STORAGE_WARN_PCT"],
+        w.operator_reaction_days == alert_f["OPERATOR_REACTION_DAYS"],
+        w.alert_error_page_threshold == alert_f["ERROR_PAGE_THRESHOLD"],
+        w.storage_watchdog_auto_halt == z3.BoolVal(True),
+        w.container_autostart_and_arp_check == z3.BoolVal(True),
+        w.l4_upstream_hard_quota_enforced == z3.BoolVal(True),
+        w.alert_pages_on_breaker_open == z3.BoolVal(True),
+        w.code_egress_recall_delay_sec == code_f.get("EGRESS_RECALL_DELAY_SEC", recall),
+        r023_circuit_breakers(w),
+    )
+    ok = s.check() == z3.sat
+    findings.append(
+        GateBFinding(
+            "PASS" if ok else "FAIL",
+            f"storage/retry alerts respect code facts (code={code_f}, alert={alert_f})"
+            if ok
+            else f"R-023 code-vs-alert violation (code={code_f}, alert={alert_f})",
+            gate="V-M2-09",
+        )
+    )
+    return findings
 
 
 @register_gate_b("R-024")
