@@ -2,7 +2,7 @@
 /.github/workflows/ @wangzitian0
 /laws/confirmed.yaml @wangzitian0
 /laws/ratchet.yaml @wangzitian0
-/lib/formal.py @wangzitian0
+/lib/formal/ @wangzitian0
 /lib/ssot.py @wangzitian0
 /lib/validate.py @wangzitian0
 /production.json @wangzitian0

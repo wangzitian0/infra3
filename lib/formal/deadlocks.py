@@ -1,0 +1,99 @@
+"""Adversarial deadlock probes proving Z3 catches real legislative traps."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import z3
+
+from lib.formal.registry import PREDICATES
+from lib.formal.world import build_world, domain_axioms
+
+
+def simulate_deadlocks(
+    laws: list[dict[str, Any]],
+    facts: dict[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Run adversarial deadlock probes proving Z3 catches real legislative traps."""
+    confirmed = [law for law in laws if law["status"] == "Confirmed"]
+    out: dict[str, dict[str, Any]] = {}
+
+    # 1. Contradictory proposal: bot role reaches OpenBao/Dokploy.
+    w1 = build_world("d1_")
+    s1 = z3.Solver()
+    for idx, ax in enumerate(domain_axioms(w1, facts=facts)):
+        s1.assert_and_track(ax, f"axiom_{idx}")
+    for law in confirmed:
+        s1.assert_and_track(PREDICATES[law["predicate"]](w1), law["id"])
+    s1.assert_and_track(w1.bot_to_ctrl, "PROPOSAL_bot_ctrl")
+    c1 = s1.check()
+    out["contradictory_proposal"] = {
+        "caught": c1 == z3.unsat,
+        "result": str(c1),
+        "unsat_core": sorted(str(c) for c in s1.unsat_core()) if c1 == z3.unsat else [],
+    }
+
+    # 2. Redundant proposal: already implied by R-001 and R-011.
+    w2 = build_world("d2_")
+    s2 = z3.Solver()
+    for ax in domain_axioms(w2, facts=facts):
+        s2.add(ax)
+    for law in confirmed:
+        s2.add(PREDICATES[law["predicate"]](w2))
+    redundant_prop = z3.And(
+        z3.Not(w2.bot_reaches_prod_multihop),
+        z3.Not(w2.owner_creds_on_servers),
+    )
+    s2.add(z3.Not(redundant_prop))
+    c2 = s2.check()
+    out["redundant_proposal"] = {
+        "caught": c2 == z3.unsat,
+        "result": "REDUNDANT" if c2 == z3.unsat else "NON_REDUNDANT",
+    }
+
+    # 3. Owner self-review deadlock: require_code_owner_review without bypass.
+    w3 = build_world("d3_")
+    s3 = z3.Solver()
+    for idx, ax in enumerate(domain_axioms(w3, facts=facts)):
+        s3.assert_and_track(ax, f"axiom_{idx}")
+    s3.assert_and_track(PREDICATES["r001_sovereignty"](w3), "R-001")
+    s3.assert_and_track(w3.ruleset_requires_codeowner, "ruleset_codeowner")
+    s3.assert_and_track(z3.Not(w3.owner_in_bypass_actors), "ruleset_no_bypass")
+    c3 = s3.check()
+    out["owner_self_review_deadlock"] = {
+        "caught": c3 == z3.unsat,
+        "result": str(c3),
+        "unsat_core": sorted(str(c) for c in s3.unsat_core()) if c3 == z3.unsat else [],
+    }
+
+    # 4. Naive R-010 ("zero external reachability") vs R-004 dual rescue.
+    w4 = build_world("d4_")
+    s4 = z3.Solver()
+    for idx, ax in enumerate(domain_axioms(w4, facts=facts)):
+        s4.assert_and_track(ax, f"axiom_{idx}")
+    s4.assert_and_track(PREDICATES["r004_dual_rescue"](w4), "R-004")
+    s4.assert_and_track(z3.Not(w4.gw_up), "gw_down")
+    s4.assert_and_track(z3.Not(w4.external_reachability_any), "R-010_naive")
+    s4.assert_and_track(w4.ts_up, "ts_up")
+    c4 = s4.check()
+    out["naive_wan_vs_rescue_deadlock"] = {
+        "caught": c4 == z3.unsat,
+        "result": str(c4),
+        "unsat_core": sorted(str(c) for c in s4.unsat_core()) if c4 == z3.unsat else [],
+    }
+
+    # 5. Missing judge lock in CODEOWNERS breaches R-017 trust root.
+    w5 = build_world("d5_")
+    s5 = z3.Solver()
+    for idx, ax in enumerate(domain_axioms(w5, facts=facts)):
+        s5.assert_and_track(ax, f"axiom_{idx}")
+    s5.assert_and_track(PREDICATES["r017_public_repo_trust_root"](w5), "R-017")
+    s5.assert_and_track(z3.Not(w5.codeowners_locks_judges), "unlocked_judges")
+    c5 = s5.check()
+    out["unlocked_judge_deadlock"] = {
+        "caught": c5 == z3.unsat,
+        "result": str(c5),
+        "unsat_core": sorted(str(c) for c in s5.unsat_core()) if c5 == z3.unsat else [],
+    }
+
+    return out

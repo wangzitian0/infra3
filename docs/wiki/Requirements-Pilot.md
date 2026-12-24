@@ -95,7 +95,7 @@ Depends on: R-001 · Enforced by: MOD-01, MOD-04
 1. `$INFRA_REPO` stays public and must enforce collaborator-only pull requests and mandatory workflow approval for outside contributors.
 2. Repository files and public CI logs must never expose plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, 1Password UUIDs, or `$RESCUE_*_URL` identifiers.
 3. Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character commit SHAs.
-4. `CODEOWNERS` locks only the minimal human trust root under `$OWNER_GITHUB` approval: `/.github/CODEOWNERS`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/ratchet.yaml`, `/lib/formal.py`, `/lib/ssot.py`, `/lib/validate.py`, `/production.json`, and `/stacks/00-foundation/` (preventing AI from altering judge rules, the SSOT accessor layer, CI entrypoints, or production state).
+4. `CODEOWNERS` locks only the minimal human trust root under `$OWNER_GITHUB` approval: `/.github/CODEOWNERS`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/ratchet.yaml`, `/lib/formal/`, `/lib/ssot.py`, `/lib/validate.py`, `/production.json`, and `/stacks/00-foundation/` (preventing AI from altering judge rules, the SSOT accessor layer, CI entrypoints, or production state).
 
 ### `R-018` Single Production Pointer and Zero Production Touch on Merge to main (`Confirmed`, P0, `V-M1-01`: ratcheted)
 

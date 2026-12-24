@@ -177,8 +177,28 @@ def test_five_adversarial_deadlock_simulations_caught() -> None:
 def test_live_repo_gate_b_passes_all_ratcheted_gates() -> None:
     gb = check_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet())
     assert gb.hard_errors == []
-    for lid in ("R-001", "R-004", "R-010", "R-012", "R-017", "R-018", "R-007", "R-011", "R-026"):
+    for lid in (
+        "R-001",
+        "R-004",
+        "R-005",
+        "R-010",
+        "R-012",
+        "R-017",
+        "R-018",
+        "R-007",
+        "R-011",
+        "R-026",
+    ):
         assert any(msg.startswith(f"{lid} ") for msg in gb.passed_checks), f"{lid} not passing"
+
+
+def test_ratcheted_confirmed_law_without_gate_b_probe_fails_closed() -> None:
+    ratchet = {"ratcheted_gates": ["V-M1-01", "V-M2-03"], "pending_gates": []}
+    gb = check_repo(load_facts(FACTS_PATH), load_laws(), ratchet)
+    assert any(
+        "R-013 [V-M2-03]: ratcheted Confirmed law missing Gate B repo check" in e
+        for e in gb.hard_errors
+    )
 
 
 def test_gate_b_multihop_r011_and_r026_overcommit_bounds(tmp_path: Path) -> None:

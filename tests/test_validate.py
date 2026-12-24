@@ -12,6 +12,7 @@ from lib.validate import (
     validate_production_json,
     validate_public_hygiene,
     validate_skill_mirrors,
+    validate_source_line_limits,
     validate_workflows,
 )
 
@@ -184,3 +185,16 @@ def test_skill_mirror_catches_drift(tmp_path: Path) -> None:
     src.write_text("v1\n", encoding="utf-8")
     dst.write_text("v2\n", encoding="utf-8")
     assert any("skill mirror drift" in e for e in validate_skill_mirrors(tmp_path))
+
+
+def test_source_line_limit_rejects_oversized_module(tmp_path: Path) -> None:
+    lib_dir = tmp_path / "lib"
+    lib_dir.mkdir(parents=True)
+    (lib_dir / "ok.py").write_text("pass\n" * 600, encoding="utf-8")
+    assert validate_source_line_limits(tmp_path) == []
+
+    (lib_dir / "oversized.py").write_text("pass\n" * 601, encoding="utf-8")
+    errors = validate_source_line_limits(tmp_path)
+    assert len(errors) == 1
+    assert "lib/oversized.py" in errors[0]
+    assert "must not exceed 600-line limit" in errors[0]
