@@ -10,4 +10,4 @@
   tasks:
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
-    # M2-6 adds pinned Docker/Swarm (internal IP) for staging, preview, and restore drills.
+    # M2-6 adds pinned Docker/Swarm (internal IP) for staging and restore drills.

@@ -1,18 +1,20 @@
 ---
 name: infra3-promote
-description: Promote the single iac commit and app image digests via production.json.
+description: Promote a train-X.Y.Z release batch of the single iac commit and app image digests via production.json.
 ---
 
-# infra3-promote: version-pinned promotion
+# infra3-promote: version-pinned `train-X.Y.Z` promotion
 
-`production.json` pins two fields: `iac` (the single commit covering compose, shared modules, and host OS configuration for non-`follow: main` machines) and `apps` (per-app release version and image digests).
+Apps publish their own self-verified `vX.Y.Z` release tags and immutable image digests autonomously after `main` post-merge CI passes. `infra3` subscribes downstream to those `vX.Y.Z` tags in `staging` and groups verified updates into production release trains identified as `train-X.Y.Z`.
+
+`production.json` pins the production train (`train`, planned in `V-M2-03` once schema checks update), `iac` (the single commit covering compose, shared modules, and host OS configuration for non-`follow: main` machines), and `apps` (per-app `vX.Y.Z` release version and image digests).
 
 ## Rules
 
-1. Promotion to `production.json` is a production change and follows the Root `Production reservation` (`AGENTS.md`). Stop and obtain live approval naming the exact commit SHA or release tag before merging a `production.json` promotion.
+1. Promotion to `production.json` is a production change and follows the Root `Production reservation` (`AGENTS.md`). Stop and obtain live approval naming the exact `train-X.Y.Z` release train tag or commit SHA before merging a `production.json` promotion.
 2. Keep `iac` and `apps` promotions synchronized in `production.json` so rollbacks revert compose, host configuration, and digests together (`R-018`).
-3. Verify `preview` and `staging` passed with the exact same image digest before preparing a production promotion PR.
-4. Roll back by reverting the promotion PR so image digests, compose, and host config revert together.
+3. Verify each App `vX.Y.Z` release passed `staging` with the exact same image digest before preparing a production promotion PR.
+4. Tag `train-X.Y.Z` on `infra3` `main` when the approved promotion PR merges. Roll back by reverting the promotion PR and cutting `train-X.Y.Z+1` so image digests, compose, and host config revert together without mutating historical tags.
 
 ## Checks before preparing a promotion PR
 

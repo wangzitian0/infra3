@@ -1,7 +1,7 @@
 terraform {
   backend "s3" {
     # Use "infra3-state-prod" for 00-foundation, 10-base, 15-secrets/prod, 20-platform, 30-apps/production
-    # Use "infra3-state-nonprod" for 15-secrets/nonprod, 30-apps/staging, 30-apps/preview
+    # Use "infra3-state-nonprod" for 15-secrets/nonprod and 30-apps/staging
     bucket                      = "infra3-state-prod"
     key                         = "stacks/<STACK_NAME>/terraform.tfstate"
     region                      = "auto"
