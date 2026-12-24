@@ -654,8 +654,8 @@ def render_wiki(laws: list[dict[str, Any]], ratchet: dict[str, Any]) -> str:
         "",
         "# Requirements Pilot (`R-*` × `MOD-*` × `V-*`)",
         "",
-        "This page is deterministically generated from `laws/registry.yaml` and "
-        "`laws/ratchet.yaml`.",
+        "This page is deterministically generated from `laws/registry.yaml` "
+        + "and `laws/ratchet.yaml`.",
         "",
         f"Active ratcheted gates: {', '.join(sorted(ratcheted)) or 'none'}.",
         "",
