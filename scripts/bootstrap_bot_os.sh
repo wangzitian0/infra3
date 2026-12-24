@@ -124,7 +124,7 @@ if [ "$DRY_RUN" = "0" ]; then
   else
     echo "WARN: podman not installed yet" >&2
   fi
-  if command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1; then
+  if command -v google-chrome-stable >/dev/null 2>&1 || command -v google-chrome >/dev/null 2>&1 || command -v chromium >/dev/null 2>&1; then
     echo "browser=ok"
   else
     echo "WARN: headless browser binary not installed yet" >&2

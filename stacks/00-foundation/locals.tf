@@ -84,9 +84,9 @@ locals {
 
   gateway_ingress_dports = {
     deploy_ctrl = "22,${local.pool_machines["dokploy00"].control_port},${local.facts.shared.bao.port}"
-    shared_data = "22,80,443,3000,3301,4318,8080,9000"
+    shared_data = "22,80,443,3000,3301,4318,8080,9000,9001"
     prod_app    = "22,80,443"
-    nonprod_app = "22,80,443,3000,9000"
+    nonprod_app = "22,80,443,3000,9000,9001"
     bot_sandbox = "22"
   }
 

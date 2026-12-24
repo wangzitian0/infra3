@@ -34,6 +34,21 @@
         state: absent
         purge: true
 
+    - name: Remove any residual Tailscale repo list and state directory (R-024)
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/apt/sources.list.d/tailscale.list
+        - /var/lib/tailscale
+
+    - name: Ensure subordinate UID/GID ranges exist for rootless Podman
+      ansible.builtin.shell: |
+        set -euo pipefail
+        grep -q "^{{ dev_user }}:" /etc/subuid || usermod --add-subuids 100000-165535 "{{ dev_user }}"
+        grep -q "^{{ dev_user }}:" /etc/subgid || usermod --add-subgids 100000-165535 "{{ dev_user }}"
+      changed_when: false
+
     - name: Check whether /swapfile already exists
       ansible.builtin.stat:
         path: /swapfile
@@ -173,6 +188,7 @@
           > /etc/apt/sources.list.d/github-cli.list
       args:
         creates: /etc/apt/sources.list.d/github-cli.list
+      register: gh_repo
 
     - name: Install OpenTofu repository key and source
       ansible.builtin.shell: |
@@ -190,6 +206,7 @@
           > /etc/apt/sources.list.d/opentofu.list
       args:
         creates: /etc/apt/sources.list.d/opentofu.list
+      register: tofu_repo
 
     - name: Install 1Password CLI repository key and source
       ansible.builtin.shell: |
@@ -204,6 +221,7 @@
           > /etc/apt/sources.list.d/1password.list
       args:
         creates: /etc/apt/sources.list.d/1password.list
+      register: op_repo
 
     - name: Install Google Chrome repository key and source on x86_64
       ansible.builtin.shell: |
@@ -218,12 +236,18 @@
           > /etc/apt/sources.list.d/google-chrome.list
       args:
         creates: /etc/apt/sources.list.d/google-chrome.list
+      register: chrome_repo
       when: ansible_facts['architecture'] == 'x86_64'
+
+    - name: Refresh apt cache after adding third-party repositories
+      ansible.builtin.apt:
+        update_cache: true
+      when: >-
+        gh_repo is changed or tofu_repo is changed or
+        op_repo is changed or chrome_repo is changed
 
     - name: Install gh, tofu (>= 1.11), and 1Password CLI
       ansible.builtin.apt:
-        update_cache: true
-        cache_valid_time: 3600
         name:
           - gh
           - tofu
@@ -247,6 +271,13 @@
       args:
         creates: "/home/{{ dev_user }}/.local/bin/uv"
       when: not uv_bin.stat.exists
+
+    - name: Expose uv on global PATH for non-login SSH probes
+      ansible.builtin.file:
+        src: "/home/{{ dev_user }}/.local/bin/uv"
+        dest: /usr/local/bin/uv
+        state: link
+        force: true
 
     - name: Enable systemd user lingering for rootless Podman and bot_os services
       ansible.builtin.command: "loginctl enable-linger {{ dev_user }}"

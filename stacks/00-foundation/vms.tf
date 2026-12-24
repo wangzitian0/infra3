@@ -77,21 +77,14 @@ resource "proxmox_virtual_environment_vm" "persistent" {
     }
   }
 
-  network_device = [
-    for nic in each.value.nics : {
-      bridge       = nic.bridge
-      disconnected = false
-      enabled      = true
-      firewall     = nic.firewall
-      mac_address  = null
-      model        = "virtio"
-      mtu          = null
-      queues       = null
-      rate_limit   = null
-      trunks       = null
-      vlan_id      = null
+  dynamic "network_device" {
+    for_each = each.value.nics
+    content {
+      bridge   = network_device.value.bridge
+      model    = "virtio"
+      firewall = network_device.value.firewall
     }
-  ]
+  }
 
   initialization {
     datastore_id = var.pve_datastore_id
@@ -202,21 +195,14 @@ resource "proxmox_virtual_environment_vm" "disposable" {
     }
   }
 
-  network_device = [
-    for nic in each.value.nics : {
-      bridge       = nic.bridge
-      disconnected = false
-      enabled      = true
-      firewall     = nic.firewall
-      mac_address  = null
-      model        = "virtio"
-      mtu          = null
-      queues       = null
-      rate_limit   = null
-      trunks       = null
-      vlan_id      = null
+  dynamic "network_device" {
+    for_each = each.value.nics
+    content {
+      bridge   = network_device.value.bridge
+      model    = "virtio"
+      firewall = network_device.value.firewall
     }
-  ]
+  }
 
   initialization {
     datastore_id = var.pve_datastore_id

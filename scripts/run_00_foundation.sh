@@ -58,6 +58,7 @@ fi
 
 command -v tofu >/dev/null 2>&1 || { echo "ERROR: tofu CLI missing" >&2; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "ERROR: jq missing" >&2; exit 1; }
+command -v python3 >/dev/null 2>&1 || { echo "ERROR: python3 CLI missing" >&2; exit 1; }
 [ -x "$OP_BIN" ] || { echo "ERROR: 1Password wrapper missing or not executable: $OP_BIN" >&2; exit 1; }
 [ -s "$OP_TOKEN_FILE" ] || { echo "ERROR: 1Password service account token file missing: $OP_TOKEN_FILE" >&2; exit 1; }
 
