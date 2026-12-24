@@ -184,6 +184,24 @@ class SymbolicWorld:
     vps_public_non_wg_open_ports: z3.ArithRef
     vps_initiates_to_home_or_ctrl: z3.BoolRef
 
+    # Causal fault triggers and derived survival outcomes (non-tautological fault proofs)
+    fault_bad_iac_apply: z3.BoolRef
+    fault_bad_host_fw_edit: z3.BoolRef
+    rescue_destroyed_by_iac: z3.BoolRef
+    host_lockout_duration_min: z3.ArithRef
+    fault_bot_compromised: z3.BoolRef
+    fault_nonprod_compromised: z3.BoolRef
+    prod_or_home_compromised_from_low_tier: z3.BoolRef
+    fault_bot_merges_unapproved_main_pr: z3.BoolRef
+    prod_mutated_without_owner: z3.BoolRef
+    fault_host_and_ai_compromised: z3.BoolRef
+    attacker_gains_owner_sovereignty: z3.BoolRef
+    attacker_hijacks_gh_prod_deploy: z3.BoolRef
+    double_paging_oom_risk: z3.BoolRef
+    thin_pool_snapshot_headroom_gib: z3.ArithRef
+    fault_vps_compromised: z3.BoolRef
+    home_compromised_from_vps: z3.BoolRef
+
 
 def build_world(prefix: str = "") -> SymbolicWorld:
     """Instantiate every Z3 symbol directly from SymbolicWorld dataclass fields."""
@@ -339,6 +357,76 @@ def domain_axioms(
             w.unapproved_main_facts_read,
             z3.Not(w.gh_prod_env_requires_owner_on_main),
             w.repo_secrets_hold_prod_creds,
+        ),
+        # Causal fault-to-outcome propagation axioms for universal survival proofs.
+        w.rescue_destroyed_by_iac
+        == z3.And(
+            w.fault_bad_iac_apply,
+            z3.Or(w.rescue_managed_by_iac, z3.Not(w.iac_token_scoped_to_pool)),
+        ),
+        w.host_lockout_duration_min
+        == z3.If(
+            z3.Not(w.fault_bad_host_fw_edit),
+            0,
+            z3.If(w.host_rollback_timer_minutes > 0, w.host_rollback_timer_minutes, 1440),
+        ),
+        w.prod_or_home_compromised_from_low_tier
+        == z3.Or(
+            z3.And(
+                w.fault_bot_compromised,
+                z3.Or(
+                    w.bot_reaches_prod_multihop,
+                    w.bot_reaches_prod_s3_multihop,
+                    w.bot_reaches_openbao_or_dokploy_multihop,
+                    w.pool_reaches_home_lan_multihop,
+                    w.bot_access_ops_shared_chrome,
+                ),
+            ),
+            z3.And(
+                w.fault_nonprod_compromised,
+                z3.Or(
+                    w.nonprod_reaches_prod_multihop,
+                    w.nonprod_reaches_prod_s3_multihop,
+                    w.pool_reaches_home_lan_multihop,
+                ),
+            ),
+        ),
+        w.prod_mutated_without_owner
+        == z3.Or(
+            z3.And(w.fault_bot_merges_unapproved_main_pr, w.main_merge_mutates_prod),
+            w.ai_can_weaken_own_gate,
+        ),
+        w.attacker_gains_owner_sovereignty
+        == z3.And(w.fault_host_and_ai_compromised, w.owner_cred_on_any_machine),
+        w.attacker_hijacks_gh_prod_deploy
+        == z3.And(
+            w.fault_host_and_ai_compromised,
+            z3.Or(
+                z3.Not(w.gh_prod_env_requires_owner_on_main),
+                w.repo_secrets_hold_prod_creds,
+                z3.Not(w.codeowners_locks_10_trust_root),
+            ),
+        ),
+        w.double_paging_oom_risk
+        == z3.Or(
+            z3.And(w.net_gw_balloon, w.net_gw_swap_gb > 0),
+            w.data_ctrl_balloon,
+            w.data_db_container_swap,
+            z3.And(
+                w.burst_balloon,
+                z3.Or(w.burst_swap_gb < 2, w.burst_container_dynamic_overcommit),
+            ),
+        ),
+        w.thin_pool_snapshot_headroom_gib == w.thin_pool_gib - w.total_disk_gib,
+        w.home_compromised_from_vps
+        == z3.And(
+            w.fault_vps_compromised,
+            z3.Or(
+                w.vps_initiates_to_home_or_ctrl,
+                z3.Not(w.wg_home_initiated_only),
+                w.inbound_wan_port_count > 0,
+                w.vps_public_non_wg_open_ports > 0,
+            ),
         ),
     ]
 

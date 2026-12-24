@@ -30,7 +30,22 @@ from lib.validate import validate_names_parity
 
 _DISCARD_ON_RE = re.compile(r'discard\s*=\s*"?(?:on|true)"?')
 _DISCARD_OFF_RE = re.compile(r'discard\s*=\s*"?(?:ignore|off|false)"?')
-_DISK_BLOCK_RE = re.compile(r"\bdisk\s*\{([^{}]*)\}", re.DOTALL)
+_DISK_START_RE = re.compile(r"\bdisk\s*\{")
+
+
+def _extract_disk_blocks(text: str) -> list[str]:
+    blocks: list[str] = []
+    for match in _DISK_START_RE.finditer(text):
+        depth = 1
+        idx = match.end()
+        while idx < len(text) and depth > 0:
+            if text[idx] == "{":
+                depth += 1
+            elif text[idx] == "}":
+                depth -= 1
+            idx += 1
+        blocks.append(text[match.end() : idx - 1] if depth == 0 else text[match.end() :])
+    return blocks
 
 register_clauses(
     "R-003",
@@ -303,7 +318,7 @@ def check_r026(ctx: RepoCheckContext) -> list[GateBFinding]:
             if _DISCARD_OFF_RE.search(text):
                 bad_tf.append(f"{rel}:discard_off")
                 continue
-            for block in _DISK_BLOCK_RE.findall(text):
+            for block in _extract_disk_blocks(text):
                 if not _DISCARD_ON_RE.search(block):
                     bad_tf.append(f"{rel}:missing_discard_on")
                     break
