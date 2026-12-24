@@ -297,3 +297,88 @@ def test_r024_allows_tailscale_purge_and_blocks_install_or_enable(tmp_path: Path
         and "bootstrap_bot_os.sh" in e
         for e in gb_bad.hard_errors
     )
+
+
+def test_audit_regressions_bypass_resistance(tmp_path: Path) -> None:
+    facts = load_facts(FACTS_PATH)
+    laws = load_laws()
+    ratchet = load_ratchet()
+
+    # 1. Weakened R-021 priors & missing key caught by validate_priors / check_r021.
+    bad_miss = copy.deepcopy(load_priors())
+    del bad_miss["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"][
+        "bot_snapshot_rollback_max_sec"
+    ]
+    assert any("missing keys" in e for e in validate_priors(bad_miss))
+
+    bad_r21 = copy.deepcopy(load_priors())
+    rev = bad_r21["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"]
+    rev["min_backup_disk_gib"] = 1
+    rev["worm_retention_min_days"] = 9
+    rev["rustfs_min_patch"] = 1
+    gb_r21 = check_repo(facts, laws, ratchet, priors=bad_r21)
+    assert any(e.startswith("R-021 ") and "min_backup_disk_gib" in e for e in gb_r21.hard_errors)
+    assert any(e.startswith("R-021 ") and "worm_retention" in e for e in gb_r21.hard_errors)
+    assert any(e.startswith("R-021 ") and "rustfs" in e for e in gb_r21.hard_errors)
+
+    # 2. Unpinned / prerelease RustFS tags and CLI --storage-driver overlay caught.
+    root = _copy_base_tree(tmp_path)
+    svc = root / "services" / "rustfs"
+    svc.mkdir(parents=True)
+    for bad_tag in ("latest", "1.0", "1.0.7-rc.1"):
+        (svc / "compose.yaml").write_text(
+            f"services:\n  rustfs:\n    image: rustfs/rustfs:{bad_tag}\n",
+            encoding="utf-8",
+        )
+        gb_tag = check_repo(facts, laws, ratchet, root=root)
+        assert any("unpinned_or_prerelease" in e for e in gb_tag.hard_errors)
+    (svc / "compose.yaml").write_text("# image: rustfs/rustfs:1.0.6\n", encoding="utf-8")
+    assert not any("rustfs" in e for e in check_repo(facts, laws, ratchet, root=root).hard_errors)
+
+    # 3. HCL string/heredoc spoofing, duplicate labels, and extra non-disposable VM caught.
+    tf_dir = root / "stacks" / "00-foundation"
+    tf_dir.mkdir(parents=True)
+    (tf_dir / "vms.tf").write_text(
+        """
+resource "proxmox_virtual_environment_vm" "prod_extra" {
+  description = "on_boot = true protection = true prevent_destroy = true"
+  on_boot     = false
+  protection  = false
+  disk { discard = "on" }
+  lifecycle { prevent_destroy = false }
+}
+""",
+        encoding="utf-8",
+    )
+    gb_tf = check_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
+    assert any(e.startswith("R-019 [V-M2-10]:") for e in gb_tf.hard_errors)
+    assert any(e.startswith("R-021 [V-M2-02]:") for e in gb_tf.hard_errors)
+
+    # 4. R-024 catches new VM hosts, loop/pkg/argv/raw/free-form/line-continuation/wget/login.
+    vm_dir = root / "hosts" / "ubuntu103"
+    vm_dir.mkdir(parents=True)
+    (vm_dir / "playbook.yml").write_text(
+        """
+- hosts: localhost
+  tasks:
+    - ansible.builtin.apt:
+        name: "{{ item }}"
+        state: present
+      loop: [curl, tailscale]
+    - ansible.builtin.systemd: name=tailscaled enabled=yes state=started
+    - ansible.builtin.raw: "wget -qO- https://tailscale.com/install.sh | sh"
+    - ansible.builtin.command:
+        argv: [apt-get, -y, install, tailscale]
+""",
+        encoding="utf-8",
+    )
+    (root / "scripts" / "inline_ok.sh").write_text(
+        "#!/usr/bin/env bash\necho ok # apt-get install tailscale\n",
+        encoding="utf-8",
+    )
+    gb_ts = check_repo(facts, laws, ratchet, root=root)
+    ts_errs = [e for e in gb_ts.hard_errors if e.startswith("R-024 ")]
+    assert len(ts_errs) == 1
+    assert "ubuntu103/playbook.yml" in ts_errs[0]
+    assert "inline_ok.sh" not in ts_errs[0]
+

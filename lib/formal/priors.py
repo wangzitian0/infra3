@@ -27,6 +27,29 @@ _KNOWN_VENDOR_KEYS = frozenset(
         "reversion_worm_and_circuit_breakers",
     }
 )
+_REQUIRED_REVERSION_KEYS = frozenset(
+    {
+        "bot_snapshot_rollback_max_sec",
+        "staging_reset_max_sec",
+        "external_action_recall_window_sec",
+        "cold_boot_drill_cycles",
+        "cold_boot_ont_delay_drill_cycles",
+        "prod_rpo_max_hours",
+        "nonprod_rpo_max_hours",
+        "cold_restore_max_hours",
+        "worm_retention_min_days",
+        "daily_backup_alert_max_hours",
+        "weekly_backup_alert_max_hours",
+        "quarterly_restore_drill_max_days",
+        "storage_warn_pct",
+        "storage_halt_crawl_pct",
+        "same_error_retry_breaker_limit",
+        "min_backup_disk_gib",
+        "rustfs_min_major",
+        "rustfs_min_patch",
+        "container_oom_alert_count",
+    }
+)
 
 
 def load_priors(path: Path = PRIORS_PATH) -> dict[str, Any]:
@@ -220,6 +243,11 @@ def validate_priors(priors: dict[str, Any]) -> list[str]:
                             f"measured RAM {measured} GiB outside [{base_gb}, {base_gb + 2.0}]"
                         )
             elif vkey == "reversion_worm_and_circuit_breakers":
+                missing_rev = sorted(_REQUIRED_REVERSION_KEYS - set(vdata))
+                if missing_rev:
+                    errors.append(
+                        f"reversion_worm_and_circuit_breakers missing keys: {missing_rev}"
+                    )
                 pve = vendor.get("proxmox_memory_and_lvm_thin") or {}
                 warn = vdata.get("storage_warn_pct")
                 halt = vdata.get("storage_halt_crawl_pct")
@@ -244,6 +272,14 @@ def validate_priors(priors: dict[str, Any]) -> list[str]:
                 worm_days = vdata.get("worm_retention_min_days")
                 ont_cycles = vdata.get("cold_boot_ont_delay_drill_cycles")
                 boot_cycles = vdata.get("cold_boot_drill_cycles")
+                if all(
+                    isinstance(x, int) and not isinstance(x, bool) for x in (prod_rpo, nonprod_rpo)
+                ):
+                    if prod_rpo > nonprod_rpo:
+                        errors.append(
+                            f"prod_rpo_max_hours ({prod_rpo}) "
+                            + f"must be <= nonprod_rpo_max_hours ({nonprod_rpo})"
+                        )
                 if all(
                     isinstance(x, int) and not isinstance(x, bool) for x in (prod_rpo, cold_res)
                 ):

@@ -4,51 +4,24 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
 
-import yaml
 import z3
 
-from lib.formal.domains.capacity_ssot import _strip_hcl_comments
+from lib.formal.domains._parsers import (
+    extract_hcl_vm_blocks,
+    shell_installs_tailscale,
+    yaml_installs_tailscale,
+)
 from lib.formal.registry import register_clauses, register_gate_b, register_predicate
 from lib.formal.world import ClauseSpec, GateBFinding, RepoCheckContext, SymbolicWorld
 from lib.ssot import machines_by_tier
 
-_VM_RESOURCE_RE = re.compile(
-    r'resource\s+"proxmox_virtual_environment_vm"\s+"([^"]+)"\s*\{'
-)
-_RUSTFS_IMAGE_RE = re.compile(r"rustfs(?:/rustfs)?:v?(\d+)\.(\d+)\.(\d+)", re.IGNORECASE)
-_DOCKER_OVERLAY_RE = re.compile(r'["\']?storage-driver["\']?\s*[:=]\s*["\']?overlay["\']?(?!2)\b')
-_TS_SHELL_INSTALL_RE = re.compile(
-    r"\b(?:apt(?:-get)?\s+install[^\n]*(?:tailscale|tailscaled)"
-    r"|curl[^\n]*tailscale\.com/install\.sh"
-    r"|systemctl\s+(?:enable|start|restart)[^\n]*tailscaled"
-    r"|tailscale\s+up\b)",
+_RUSTFS_TAG_RE = re.compile(r"rustfs(?:/rustfs)?:([^\s\"',\]}]+)", re.IGNORECASE)
+_SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+_DOCKER_OVERLAY_RE = re.compile(
+    r'(?:["\']?storage[-_]driver["\']?\s*[:=]\s*|--storage-driver(?:=|\s+))'
+    r'["\']?overlay(?=["\']|\s|,|}|$)',
     re.IGNORECASE,
-)
-_PKG_MODULES = (
-    "ansible.builtin.apt",
-    "apt",
-    "ansible.builtin.package",
-    "package",
-    "ansible.builtin.dnf",
-    "dnf",
-    "ansible.builtin.yum",
-    "yum",
-)
-_SVC_MODULES = (
-    "ansible.builtin.service",
-    "service",
-    "ansible.builtin.systemd",
-    "systemd",
-    "ansible.builtin.systemd_service",
-    "systemd_service",
-)
-_SHELL_MODULES = (
-    "ansible.builtin.shell",
-    "shell",
-    "ansible.builtin.command",
-    "command",
 )
 _EXPECTED_BOOT_ORDER_TIERS = (
     ("net_gateway", "deploy_ctrl"),
@@ -164,90 +137,6 @@ def r024_zero_intrusion_vm_expansion(w: SymbolicWorld) -> z3.BoolRef:
     )
 
 
-def _strip_shell_comments(text: str) -> str:
-    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-
-
-def _extract_hcl_resource_blocks(raw_text: str) -> dict[str, str]:
-    """Extract proxmox_virtual_environment_vm resource bodies keyed by resource label."""
-    text = _strip_hcl_comments(raw_text)
-    blocks: dict[str, str] = {}
-    for m in _VM_RESOURCE_RE.finditer(text):
-        label = m.group(1)
-        depth = 1
-        idx = m.end()
-        in_str = False
-        while idx < len(text) and depth > 0:
-            ch = text[idx]
-            if in_str:
-                if ch == "\\" and idx + 1 < len(text):
-                    idx += 2
-                    continue
-                if ch == '"':
-                    in_str = False
-            else:
-                if ch == '"':
-                    in_str = True
-                elif ch == "{":
-                    depth += 1
-                elif ch == "}":
-                    depth -= 1
-            idx += 1
-        blocks[label] = text[m.end() : idx - 1] if depth == 0 else text[m.end() :]
-    return blocks
-
-
-def _iter_tasks(obj: Any) -> list[dict[str, Any]]:
-    """Collect Ansible task mappings recursively across plays, blocks, and rescues."""
-    tasks: list[dict[str, Any]] = []
-    if isinstance(obj, list):
-        for item in obj:
-            tasks.extend(_iter_tasks(item))
-    elif isinstance(obj, dict):
-        for key in ("pre_tasks", "tasks", "post_tasks", "handlers", "block", "rescue", "always"):
-            if key in obj:
-                tasks.extend(_iter_tasks(obj[key]))
-        if any(k in obj for k in (*_PKG_MODULES, *_SVC_MODULES, *_SHELL_MODULES)):
-            tasks.append(obj)
-    return tasks
-
-
-def _names_include_tailscale(val: Any) -> bool:
-    if isinstance(val, str):
-        return "tailscale" in val.lower()
-    if isinstance(val, list):
-        return any("tailscale" in str(x).lower() for x in val)
-    return False
-
-
-def _yaml_installs_tailscale(path: Path) -> list[str]:
-    try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
-        return [f"{path.name}:unparseable_yaml"]
-    hits: list[str] = []
-    for task in _iter_tasks(data):
-        for mod in _PKG_MODULES:
-            args = task.get(mod)
-            if isinstance(args, dict) and _names_include_tailscale(args.get("name")):
-                state = str(args.get("state", "present")).lower()
-                if state != "absent":
-                    hits.append(f"{path.name}:{mod}(state={state})")
-        for mod in _SVC_MODULES:
-            args = task.get(mod)
-            if isinstance(args, dict) and _names_include_tailscale(args.get("name")):
-                state = str(args.get("state", "")).lower()
-                enabled = args.get("enabled")
-                if state in {"started", "restarted", "reloaded"} or enabled is True:
-                    hits.append(f"{path.name}:{mod}(enabled={enabled},state={state})")
-        for mod in _SHELL_MODULES:
-            args = task.get(mod)
-            cmd = args if isinstance(args, str) else (args or {}).get("cmd", "")
-            if isinstance(cmd, str) and _TS_SHELL_INSTALL_RE.search(cmd):
-                hits.append(f"{path.name}:{mod}(tailscale_cmd)")
-    return hits
-
-
 @register_gate_b("R-002")
 def check_r002(ctx: RepoCheckContext) -> list[GateBFinding]:
     rev = ctx.priors["vendor_and_platform_priors"]["reversion_worm_and_circuit_breakers"]
@@ -315,7 +204,7 @@ def check_r019(ctx: RepoCheckContext) -> list[GateBFinding]:
             gate="V-M2-01",
         )
     ]
-    tf_files = sorted((ctx.root / "stacks" / "00-foundation").glob("*.tf"))
+    tf_files = sorted((ctx.root / "stacks" / "00-foundation").rglob("*.tf"))
     if not tf_files:
         findings.append(
             GateBFinding(
@@ -328,10 +217,15 @@ def check_r019(ctx: RepoCheckContext) -> list[GateBFinding]:
         bad_onboot: list[str] = []
         found_vm = False
         for tf in tf_files:
-            for label, body in _extract_hcl_resource_blocks(tf.read_text(encoding="utf-8")).items():
+            blocks, dups = extract_hcl_vm_blocks(tf.read_text(encoding="utf-8"))
+            if dups:
+                bad_onboot.append(f"{tf.name}:duplicate_vm_labels:{dups}")
+            for label, body in blocks:
                 found_vm = True
-                if not re.search(r"\bon_boot\s*=\s*true\b", body):
-                    bad_onboot.append(f"{tf.name}:{label}:missing_on_boot_true")
+                if not re.search(r"\bon_boot\s*=\s*true\b", body) or re.search(
+                    r"\bon_boot\s*=\s*false\b", body
+                ):
+                    bad_onboot.append(f"{tf.name}:{label}:invalid_on_boot")
         if not found_vm:
             bad_onboot.append("no proxmox_virtual_environment_vm resource found")
         findings.append(
@@ -353,6 +247,19 @@ def check_r021(ctx: RepoCheckContext) -> list[GateBFinding]:
     backup_gib = cap.get("host_backup_disk_gib")
     machines = ctx.facts.get("machines") or {}
     errs: list[str] = []
+    min_ver = (rev["rustfs_min_major"], 0, rev["rustfs_min_patch"])
+    if rev["min_backup_disk_gib"] < 200:
+        errs.append(f"prior min_backup_disk_gib={rev['min_backup_disk_gib']} < 200")
+    if rev["worm_retention_min_days"] < 30:
+        errs.append(f"prior worm_retention_min_days={rev['worm_retention_min_days']} < 30")
+    if rev["quarterly_restore_drill_max_days"] > 90:
+        errs.append(
+            f"prior quarterly_restore_drill_max_days={rev['quarterly_restore_drill_max_days']} > 90"
+        )
+    if rev["prod_rpo_max_hours"] > 24 or rev["nonprod_rpo_max_hours"] > 168:
+        errs.append("prior RPO exceeds law bounds (prod<=24h, nonprod<=168h)")
+    if min_ver < (1, 0, 7):
+        errs.append(f"prior rustfs min_ver={min_ver} < (1, 0, 7)")
     if (
         not isinstance(backup_gib, int)
         or isinstance(backup_gib, bool)
@@ -372,8 +279,6 @@ def check_r021(ctx: RepoCheckContext) -> list[GateBFinding]:
         for name in machines_by_tier(ctx.facts, tier):
             if machines[name].get("keep") is not False:
                 errs.append(f"{name} ({tier}) must declare keep: false")
-    # Scan compose/host configs for forbidden RustFS < 1.0.7 or legacy overlay driver.
-    min_ver = (rev["rustfs_min_major"], 0, rev["rustfs_min_patch"])
     for sub in ("services", "hosts"):
         base = ctx.root / sub
         if not base.exists():
@@ -385,25 +290,32 @@ def check_r021(ctx: RepoCheckContext) -> list[GateBFinding]:
                 text = p.read_text(encoding="utf-8")
             except UnicodeDecodeError:
                 continue
-            for m in _RUSTFS_IMAGE_RE.finditer(text):
-                ver = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
-                if ver < min_ver:
-                    errs.append(f"{p.relative_to(ctx.root).as_posix()}:rustfs<{min_ver} ({ver})")
             cleaned = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+            rel = p.relative_to(ctx.root).as_posix()
+            for m in _RUSTFS_TAG_RE.finditer(cleaned):
+                tag = m.group(1)
+                sm = _SEMVER_RE.match(tag)
+                if not sm:
+                    errs.append(f"{rel}:unpinned_or_prerelease_rustfs_tag({tag})")
+                else:
+                    ver = (int(sm.group(1)), int(sm.group(2)), int(sm.group(3)))
+                    if ver < min_ver:
+                        errs.append(f"{rel}:rustfs<{min_ver} ({ver})")
             if _DOCKER_OVERLAY_RE.search(cleaned):
-                errs.append(f"{p.relative_to(ctx.root).as_posix()}:legacy_docker_overlay_driver")
+                errs.append(f"{rel}:legacy_docker_overlay_driver")
+    min_ver_s = ".".join(str(x) for x in min_ver)
     findings = [
         GateBFinding(
             "PASS" if not errs else "FAIL",
             f"keep flags verified, host_backup_disk_gib={backup_gib}, "
-            + "no RustFS<1.0.7 or legacy overlay driver found"
+            + f"no RustFS<{min_ver_s} or legacy overlay driver found"
             if not errs
             else f"R-021 violations: {errs}",
             gate="V-M2-01",
         )
     ]
 
-    tf_files = sorted((ctx.root / "stacks" / "00-foundation").glob("*.tf"))
+    tf_files = sorted((ctx.root / "stacks" / "00-foundation").rglob("*.tf"))
     if not tf_files:
         findings.append(
             GateBFinding(
@@ -416,20 +328,27 @@ def check_r021(ctx: RepoCheckContext) -> list[GateBFinding]:
         bad_tf: list[str] = []
         found_persistent = False
         for tf in tf_files:
-            blocks = _extract_hcl_resource_blocks(tf.read_text(encoding="utf-8"))
-            if "persistent" in blocks:
+            blocks, dups = extract_hcl_vm_blocks(tf.read_text(encoding="utf-8"))
+            if dups:
+                bad_tf.append(f"{tf.name}:duplicate_vm_labels:{dups}")
+            for label, body in blocks:
+                if label == "disposable":
+                    continue
                 found_persistent = True
-                body = blocks["persistent"]
-                if not re.search(r"\bprotection\s*=\s*true\b", body):
-                    bad_tf.append(f"{tf.name}:persistent:missing_protection_true")
-                if not re.search(r"\bprevent_destroy\s*=\s*true\b", body):
-                    bad_tf.append(f"{tf.name}:persistent:missing_prevent_destroy_true")
+                if not re.search(r"\bprotection\s*=\s*true\b", body) or re.search(
+                    r"\bprotection\s*=\s*false\b", body
+                ):
+                    bad_tf.append(f"{tf.name}:{label}:invalid_protection")
+                if not re.search(r"\bprevent_destroy\s*=\s*true\b", body) or re.search(
+                    r"\bprevent_destroy\s*=\s*false\b", body
+                ):
+                    bad_tf.append(f"{tf.name}:{label}:invalid_prevent_destroy")
         if not found_persistent:
             bad_tf.append("missing persistent proxmox_virtual_environment_vm resource")
         findings.append(
             GateBFinding(
                 "PASS" if not bad_tf else "FAIL",
-                "persistent VM resource locks protection=true and prevent_destroy=true"
+                "all non-disposable VM resources lock protection=true and prevent_destroy=true"
                 if not bad_tf
                 else f"R-021 persistent VM delete-lock violations: {bad_tf}",
                 gate="V-M2-02",
@@ -462,27 +381,34 @@ def check_r023(ctx: RepoCheckContext) -> list[GateBFinding]:
 @register_gate_b("R-024")
 def check_r024(ctx: RepoCheckContext) -> list[GateBFinding]:
     ts_p = ctx.priors["vendor_and_platform_priors"]["tailscale_free_plan"]
+    gw_names = set(machines_by_tier(ctx.facts, "net_gateway"))
+    scan_dirs: list[Path] = []
+    hosts_root = ctx.root / "hosts"
+    if hosts_root.is_dir():
+        scan_dirs.extend(
+            p for p in sorted(hosts_root.iterdir()) if p.is_dir() and p.name not in gw_names
+        )
+    scripts_dir = ctx.root / "scripts"
+    if scripts_dir.is_dir():
+        scan_dirs.append(scripts_dir)
     hits: list[str] = []
-    for sub in ("hosts/ubuntu102", "hosts/common", "scripts"):
-        base = ctx.root / sub
-        if not base.exists():
-            continue
+    for base in scan_dirs:
         for p in sorted(base.rglob("*")):
             if not p.is_file():
                 continue
             rel = p.relative_to(ctx.root).as_posix()
             if p.suffix in {".yml", ".yaml"}:
-                hits.extend(f"{rel}->{h}" for h in _yaml_installs_tailscale(p))
+                hits.extend(f"{rel}->{h}" for h in yaml_installs_tailscale(p))
             elif p.suffix == ".sh":
                 try:
-                    active = _strip_shell_comments(p.read_text(encoding="utf-8"))
+                    raw_sh = p.read_text(encoding="utf-8")
                 except UnicodeDecodeError:
                     continue
-                if _TS_SHELL_INSTALL_RE.search(active):
+                if shell_installs_tailscale(raw_sh):
                     hits.append(f"{rel}:shell_tailscale_install_or_start")
     ok = not hits and ts_p["max_rescue_mgmt_nodes"] <= 3
     detail = (
-        "zero Tailscale installs/enables in ubuntu102, common, or scripts; "
+        "zero Tailscale installs/enables in non-gateway hosts/ or scripts/; "
         + f"max_rescue_mgmt_nodes={ts_p['max_rescue_mgmt_nodes']}<=3"
         if ok
         else f"R-024 violations: hits={hits} max_nodes={ts_p['max_rescue_mgmt_nodes']}"
