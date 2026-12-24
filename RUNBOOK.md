@@ -3,20 +3,22 @@
 > L1 rescue domains, credentials, and rescue procedures are intentionally excluded from this public repository and stored in 1Password.
 > Record every manual L0/L1 host, BIOS, router, rescue-surface, or drill operation outside IaC in the Google Drive `Infra3 / 10 装机与现场记录` operations log (with timestamp, change summary, and verification output; never include secrets or rescue domains).
 
-## 1. GitHub repository locks (before registering `runner00`, M2-1)
+## 1. GitHub repository locks (V-M2-01)
 
 1. Enable collaborator-only pull requests in GitHub repository settings (Lock 1).
 2. Set GitHub Actions fork approval to require approval for all outside collaborators (Lock 2).
-3. Protect `main`: require pull requests, block force pushes, and enforce the `ci` status check.
-4. Install `scripts/runner_job_started_hook.sh` on `runner00` and set `ACTIONS_RUNNER_HOOK_JOB_STARTED` before registering the runner (Lock 3).
+3. Protect `main` via ruleset: require pull requests, linear history, `ci` status check, Code Owner review (with Repository admin bypass), and auto-delete merged head branches (Lock 3).
+4. Enforce 4-path `.github/CODEOWNERS` (`/production.json`, `/.github/CODEOWNERS`, `/.github/`, `/stacks/00-foundation/`) and GitHub `production` environment required reviewers restricted to `main` (Lock 4).
 
-## 2. Remote development VM (`ubuntu102`)
+In-home `runner00` is retired (`R-007`); CI and deployments use GitHub-hosted runners with Cloudflare Access service tokens.
 
-> **Do not create `ubuntu102` from this section yet.** Design v1.3 (Google Drive `Infra3`) makes it a disposable digital-worker sandbox, built in M2-2, and M1-5 now builds the operator desktop `ops00` outside the `infra3` pool. `facts.yaml`, `hosts/ubuntu102/playbook.yml`, `lib/validate.py`, and `scripts/bootstrap_remote_dev.sh` still implement the v1.2 long-lived dev VM. `ops00` has no procedure here: its steps stay in 1Password.
+## 2. Digital-worker sandbox (`ubuntu102`)
 
-> **Never put the agent-vault 1Password service account token on `ubuntu102`**, or copy it from the laptop to any VM of this repository. That token reaches every item in the agent vault. `ubuntu102` may only get a token limited to a restricted digital-worker vault. That vault and its bootstrap path do not exist yet.
+> Design v2.1 makes `ubuntu102` a disposable `bot_os` sandbox (`keep: false`, `follow: main`, `6 GB` RAM + `4 GB` Swap, `80 GiB` disk), built in M2-2 with an LVM-thin `clean-base` snapshot. `ops00` (8 GB, pool-external) is the L2 operator workstation; its setup steps stay in 1Password.
 
-The v1.2 host converge stays usable to test the playbook:
+> **Never put the agent-vault 1Password service account token on `ubuntu102`**, or copy it from a workstation to any VM of this repository. `ubuntu102` may only hold the token scoped to the restricted `infra3-worker` vault.
+
+`hosts/ubuntu102/playbook.yml` stays usable to converge the baseline host packages until `scripts/bootstrap_bot_os.sh` replaces the legacy helper in M2-2:
 
 1. A fresh Ubuntu 24.04 VM has neither `ansible-pull` nor your SSH key. When you create the VM, make `zitian` its user with passwordless `sudo` and inject the operator public key for that user (the playbook turns password SSH off and installs no key), then install the tools:
    ```bash
@@ -37,16 +39,15 @@ Workspace bootstrap (`scripts/bootstrap_remote_dev.sh`) is on hold: it needs the
 
 When rebuilding stateless VMs or recovering from cold storage, inject only machine-identity bootstrap credentials from 1Password into the target host (root-readable `0600`):
 
-1. `gateway00`: Tunnel credentials and WireGuard private key.
-2. `dokploy00`: 1Password Connect credentials file and service token.
-3. `runner00`: Connect read token for OpenTofu plans and GitHub runner registration token.
-4. `ubuntu102`: a service account token limited to the restricted digital-worker vault (never the agent-vault token), and its fixed SSH host key.
+1. `gateway00`: Tunnel credentials and WireGuard private key (when enabled).
+2. `dokploy00`: `infra3-prod` 1Password service account token for automated OpenBao unseal retries (no Connect Server, `R-014`).
+3. `ubuntu102`: service account token limited to the restricted `infra3-worker` vault (never the agent-vault token), and its fixed SSH host key.
 
 ## 4. Rebuild from zero order
 
 1. Install PVE host and configure L1 rescue access (1Password runbook).
-2. Apply `stacks/00-foundation` from `ops00` (design v1.3).
-3. Bring up `dokploy00` and unseal OpenBao.
-4. Register `runner00` (after verifying Section 1 locks) and apply remaining stacks via CI.
-5. Restore latest verified service backups from Google Drive and verify row counts/checksums.
+2. Apply `stacks/00-foundation` from `ops00`.
+3. Bring up `dokploy00` and verify OpenBao auto-unseals via `op read` retries.
+4. Apply `stacks/10-base`, `15-secrets`, `20-platform`, and `30-apps` via GitHub-hosted CI with Cloudflare Access service tokens (after verifying Section 1 locks).
+5. Restore latest verified service backups from R2/Google Drive and verify row counts/checksums.
 6. Cut over public domains via `stacks/10-base`.

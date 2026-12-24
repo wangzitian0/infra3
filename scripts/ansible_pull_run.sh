@@ -1,6 +1,6 @@
 #!/bin/bash
 # Version-pinned ansible-pull wrapper for Infra3 hosts.
-# Hosts with machines.<host>.follow == "main" track main; all others track production.json .hosts.
+# Hosts with machines.<host>.follow == "main" track main; all others track production.json .iac.
 # Fails closed (no host mutation) if facts.yaml, production.json, or the target ref cannot be read.
 set -euo pipefail
 
@@ -54,7 +54,7 @@ host, facts_path, prod_path = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 facts = yaml.safe_load(facts_path.read_text(encoding="utf-8"))
 prod = json.loads(prod_path.read_text(encoding="utf-8"))
 
-ALLOWED_FOLLOW_MAIN = frozenset({"runner00", "ubuntu100", "ubuntu102"})
+ALLOWED_FOLLOW_MAIN = frozenset({"ubuntu100", "ubuntu102"})
 
 machines = facts.get("machines") if isinstance(facts, dict) else None
 if not isinstance(machines, dict) or host not in machines:
@@ -71,9 +71,9 @@ if machines[host].get("follow") == "main":
     print("main")
     sys.exit(0)
 
-ref = prod.get("hosts")
+ref = prod.get("iac")
 if not isinstance(ref, str) or not ref.strip():
-    print("ERROR: production.json hosts ref is empty or invalid", file=sys.stderr)
+    print("ERROR: production.json iac ref is empty or invalid", file=sys.stderr)
     sys.exit(1)
 
 print(ref.strip())

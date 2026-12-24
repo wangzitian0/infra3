@@ -10,8 +10,8 @@ DEV_ENV_URL="${INFRA3_DEV_ENV_URL:-https://github.com/wangzitian0/dev_env.git}"
 INFRA3_URL="${INFRA3_REPO_URL:-https://github.com/wangzitian0/infra3.git}"
 WS_ROOT="${INFRA3_WS_ROOT:-$HOME/zitian}"
 DEV_ENV_DIR="$HOME/dev_env"
-# Agent vault GitHub PAT reference (opaque IDs only, no secret value or email).
-GITHUB_TOKEN_REF="${INFRA3_GITHUB_TOKEN_REF:-op://b6jjxbogutjxnlbepbdkrpxdbu/gftgsdk6iycpjojox5lqz6qqo4/PAT token}"
+# Agent-vault 1Password tokens and UUIDs are forbidden on ubuntu102; pass only the restricted bot vault ref.
+GITHUB_TOKEN_REF="${INFRA3_GITHUB_TOKEN_REF:-op://infra3-worker/GitHub/PAT token}"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in

@@ -8,6 +8,7 @@ from lib.validate import (
     validate_all,
     validate_capacity,
     validate_flows,
+    validate_production_json,
     validate_public_hygiene,
     validate_skill_mirrors,
     validate_workflows,
@@ -24,19 +25,23 @@ def test_capacity_catches_ram_and_disk_overflow() -> None:
     assert any("RAM allocation" in e for e in validate_capacity(facts))
 
     facts2 = copy.deepcopy(load_facts(FACTS_PATH))
-    facts2["machines"]["prod00"]["disk_gib"] = 300
+    facts2["machines"]["prod00"]["disk_gib"] = 400
     assert any("Disk allocation" in e for e in validate_capacity(facts2))
 
 
 def test_capacity_requires_keep_ipfilter_and_prod_pin_invariants() -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
-    facts["machines"]["ubuntu102"]["keep"] = False
+    facts["machines"]["prod00"]["keep"] = False
+    facts["machines"]["ubuntu102"]["keep"] = True
+    facts["machines"]["runner00"] = {"ip": "10.73.1.10", "ram_gb": 5, "disk_gib": 100}
     facts["machines"]["gateway00"]["ipfilter"] = True
     facts["machines"]["prod00"]["follow"] = "main"
     facts["machines"]["ubuntu100"]["ip"] = facts["networks"]["reserved_egress_vm"]
     facts["machines"]["vps00"]["wg_ip"] = facts["networks"]["wireguard"]["reserved"]["vps01"]
     errors = validate_capacity(facts)
-    assert any("ubuntu102" in e and "keep" in e for e in errors)
+    assert any("prod00" in e and "keep" in e for e in errors)
+    assert any("ubuntu102" in e and "keep: false" in e for e in errors)
+    assert any("runner00" in e and "retired" in e for e in errors)
     assert any("gateway00" in e and "ipfilter" in e for e in errors)
     assert any("prod00" in e and "follow" in e for e in errors)
     assert any("reserved_egress_vm" in e for e in errors)
@@ -46,9 +51,10 @@ def test_capacity_requires_keep_ipfilter_and_prod_pin_invariants() -> None:
 def test_flows_reject_isolation_violations() -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
     facts["flows"].append({"from": "ubuntu102", "to": "prod00", "ports": [5432]})
+    facts["flows"].append({"from": "ubuntu102", "to": "dokploy00", "ports": [8200]})
     facts["flows"].append({"from": "ubuntu100", "to": "data00", "ports": [9000]})
     facts["flows"].append({"from": "all_vms", "to": "prod00", "ports": [443]})
-    facts["flows"].append({"from": "vps00", "to": "runner00", "ports": [22]})
+    facts["flows"].append({"from": "vps00", "to": "ubuntu100", "ports": [22]})
     facts["flows"].append(
         {"from": "vps00", "to": "dokploy00", "ports": [3000], "phase": "m3_8_canary"}
     )
@@ -56,6 +62,7 @@ def test_flows_reject_isolation_violations() -> None:
     facts["flows"].append({"from": "prod00", "to": "192.168.1.200", "ports": [8006]})
     errors = validate_flows(facts)
     assert any("ubuntu102" in e and "prod00" in e for e in errors)
+    assert any("ubuntu102" in e and "dokploy00:8200" in e for e in errors)
     assert any("ubuntu100" in e and "9000" in e for e in errors)
     assert any("all_vms" in e and "prod00" in e for e in errors)
     assert any("vps00" in e for e in errors)
@@ -64,26 +71,55 @@ def test_flows_reject_isolation_violations() -> None:
     assert any("192.168.1.200" in e for e in errors)
 
 
+def test_production_json_rejects_legacy_hosts_and_empty_iac(tmp_path: Path) -> None:
+    legacy = tmp_path / "production.json"
+    legacy.write_text('{"iac": "abc1234", "hosts": "abc1234", "apps": {}}\n', encoding="utf-8")
+    errors = validate_production_json(legacy)
+    assert any("legacy 'hosts'" in e for e in errors)
+
+    empty = tmp_path / "production_empty.json"
+    empty.write_text('{"iac": "", "apps": {}}\n', encoding="utf-8")
+    errors2 = validate_production_json(empty)
+    assert any("'iac' must be a non-empty string" in e for e in errors2)
+
+
 def test_public_hygiene_catches_leaks(tmp_path: Path) -> None:
     (tmp_path / "secret.tfstate").write_text("{}", encoding="utf-8")
     (tmp_path / ".env").write_text("FOO=bar\n", encoding="utf-8")
     fake_email = "alice" + "@" + "example.com"
     fake_rescue = "pve" + ".zitian.party"
+    fake_ops_rescue = "ops00" + ".zitian.party"
+    fake_cat_rescue = "cat01" + ".zitian.party"
+    fake_ap_rescue = "ap1" + ".zitian.party"
     fake_home = "/Users" + "/someone/secret"
     fake_pub_ip = "1.1" + ".1.1"
+    fake_ts_ip = "100.76" + ".20.101"
+    fake_op_uuid = "ab3defghij" + "4klmnop5" + "qrstuvwx"
+    fake_op_ref = "op://" + fake_op_uuid + "/item/field"
     (tmp_path / "notes.md").write_text(
-        f"contact {fake_email} or http://{fake_rescue} or {fake_home} "
-        f"or 10.73.1.40 or {fake_pub_ip}\n",
+        f"contact {fake_email} or http://{fake_rescue} or {fake_ops_rescue} "
+        f"or {fake_cat_rescue} or {fake_ap_rescue} or {fake_home} "
+        f"or 10.73.1.40 or {fake_pub_ip} or {fake_ts_ip} or {fake_op_ref}\n",
         encoding="utf-8",
     )
+    ts_file = tmp_path / "tailscale.md"
+    ts_file.write_text(f"node {fake_ts_ip}\n", encoding="utf-8")
     errors = validate_public_hygiene(tmp_path)
     assert any("secret.tfstate" in e for e in errors)
     assert any(".env" in e for e in errors)
     assert any("email_address" in e for e in errors)
     assert any("rescue_host" in e for e in errors)
+    assert any("op_reference" in e for e in errors)
+    assert any("op_uuid" in e for e in errors)
     assert any("local_home_path" in e for e in errors)
     assert any("10.73.1.40" in e for e in errors)
     assert any("public IPv4 address" in e for e in errors)
+    assert any("Tailscale IPv4 address" in e for e in errors)
+
+    for host in (fake_ops_rescue, fake_cat_rescue, fake_ap_rescue):
+        probe = tmp_path / f"{host}.md"
+        probe.write_text(f"https://{host}\n", encoding="utf-8")
+        assert any("rescue_host" in e and host in e for e in validate_public_hygiene(tmp_path))
 
 
 def test_workflows_reject_unpinned_actions(tmp_path: Path) -> None:

@@ -1,1 +1,4 @@
 /production.json @wangzitian0
+/.github/CODEOWNERS @wangzitian0
+/.github/ @wangzitian0
+/stacks/00-foundation/ @wangzitian0
