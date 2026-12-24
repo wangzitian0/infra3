@@ -10,6 +10,8 @@ from typing import Any
 
 import yaml
 
+from lib.ssot import get_internal_domain, get_shared_internal_host
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FACTS_PATH = REPO_ROOT / "facts.yaml"
 NAMES_PATH = REPO_ROOT / "names.json"
@@ -36,7 +38,7 @@ def _env_suffix(env: str) -> str:
 def _s3_host_for(app: str, env: str, facts: dict[str, Any]) -> str:
     rustfs = facts["apps"]["rustfs"]
     label = rustfs.get("internal_label") or rustfs["label"]
-    internal_domain = facts["internal_domain"]
+    internal_domain = get_internal_domain(facts)
     if env == "preview":
         return f"{app.replace('_', '-')}-s3-preview.{internal_domain}"
     return (
@@ -56,7 +58,7 @@ def encode(app: str, env: str, facts: dict[str, Any]) -> dict[str, Any]:
 
     suffix = _env_suffix(env)
     app_domain = spec.get("domain") or facts["domain"]
-    internal_domain = facts["internal_domain"]
+    internal_domain = get_internal_domain(facts)
     label = spec["label"]
     if env == "production" and spec.get("bare_prod_domain"):
         domain = app_domain
@@ -150,7 +152,7 @@ def build_names_table(facts: dict[str, Any]) -> dict[str, Any]:
     seen_shared_public: dict[str, str] = {}
     base_domain = facts["domain"]
     for name, spec in facts.get("shared", {}).items():
-        ihost = spec["internal_host"]
+        ihost = get_shared_internal_host(name, spec, facts)
         if ihost in reverse:
             raise ValueError(
                 f"shared service {name!r} internal_host {ihost!r} collides with {reverse[ihost]}"

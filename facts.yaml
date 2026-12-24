@@ -1,11 +1,12 @@
 schema_version: 1
 domain: zitian.party
-internal_domain: in.zitian.party
 
 capacity:
   host_ram_gb: 3
   ops00_ram_gb: 8
+  ops00_min_ram_gb: 2
   total_ram_gb: 60
+  cluster_vcpu_limit: 8
   thin_pool_gib: 1630
   thin_pool_max_ratio: 0.85
   host_backup_disk_gib: 200
@@ -34,18 +35,23 @@ networks:
 
 machines:
   gateway00:
+    tier: net_gateway
     ip: 10.73.1.1
     lan_ip: 192.168.1.201
     wg_ip: 10.73.254.1
+    dns_port: 53
     cpu: 2
     ram_gb: 1
     disk_gib: 16
+    swap_gib: 0
     weight: 400
     keep: false
     docker: false
     ipfilter: false
     boot_order: 1
   dokploy00:
+    tier: deploy_ctrl
+    control_port: 3000
     ip: 10.73.1.20
     cpu: 4
     ram_gb: 3
@@ -57,6 +63,7 @@ machines:
     ipfilter: true
     boot_order: 2
   data00:
+    tier: shared_data
     ip: 10.73.1.30
     cpu: 8
     ram_gb: 16
@@ -70,6 +77,7 @@ machines:
     ipfilter: true
     boot_order: 3
   prod00:
+    tier: prod_app
     ip: 10.73.1.40
     cpu: 8
     ram_gb: 12
@@ -80,9 +88,12 @@ machines:
     ipfilter: true
     boot_order: 4
   ubuntu100:
+    tier: nonprod_app
     ip: 10.73.1.100
     cpu: 8
     ram_gb: 9
+    min_ram_gb: 2
+    balloon: true
     disk_gib: 160
     swap_gib: 2
     weight: 50
@@ -92,9 +103,12 @@ machines:
     ipfilter: true
     boot_order: 5
   ubuntu102:
+    tier: bot_sandbox
     ip: 10.73.1.102
     cpu: 8
     ram_gb: 6
+    min_ram_gb: 1
+    balloon: true
     disk_gib: 80
     swap_gib: 4
     weight: 100
@@ -106,6 +120,7 @@ machines:
     ipfilter: true
     boot_order: 5
   vps00:
+    tier: external_vps
     wg_ip: 10.73.254.11
     external: true
     keep: true
@@ -125,16 +140,16 @@ shared:
   bao:
     at: dokploy00
     port: 8200
-    internal_host: bao.in.zitian.party
+    internal_label: bao
   otlp:
     at: data00
     port: 4318
-    internal_host: otlp.in.zitian.party
+    internal_label: otlp
     public_label: signoz
   analytics:
     at: data00
     port: 3000
-    internal_host: analytics.in.zitian.party
+    internal_label: analytics
     public_label: openpanel
 
 apps:
@@ -171,6 +186,7 @@ apps:
   rustfs:
     label: s3
     internal_label: s3
+    port: 9000
     envs: [staging, production]
     at:
       staging: ubuntu100

@@ -14,43 +14,52 @@ from typing import Any
 import yaml
 
 from lib.names import FACTS_PATH, NAMES_PATH, REPO_ROOT, build_names_table, load_facts
+from lib.ssot import (
+    FOLLOW_MAIN_TIERS,
+    PRODUCTION_PINNED_TIERS,
+    REQUIRED_KEEP_TIERS,
+    VALID_TIERS,
+    compute_disk_summary,
+    compute_ram_summary,
+    machines_by_tier,
+    prod_s3_endpoint,
+    shared_endpoint,
+    vps_canary_allowlist,
+)
 
 PRODUCTION_PATH = REPO_ROOT / "production.json"
-REQUIRED_KEEP_MACHINES = frozenset({"dokploy00", "data00", "prod00"})
-PRODUCTION_PINNED_MACHINES = frozenset({"gateway00", "dokploy00", "data00", "prod00", "vps00"})
-ALLOWED_FOLLOW_MAIN_MACHINES = frozenset({"ubuntu100", "ubuntu102"})
 # RFC 6598 CGNAT range used by Tailscale (hex avoids triggering the public-hygiene IPv4 scanner).
 TAILSCALE_CGNAT_NET = ipaddress.IPv4Network((0x64400000, 10))
-VPS_CANARY_ALLOWLIST = {
-    "gateway00": frozenset({53}),
-    "dokploy00": frozenset({8200}),
-    "data00": frozenset({4318, 9000}),
-}
 
-_SECRET_PATTERNS = (
-    ("private_key", re.compile(r"BEGIN [A-Z0-9 ]*PRIVATE KEY")),
-    ("op_service_token", re.compile(r"\bops_[A-Za-z0-9_-]{20,}")),
-    ("github_token", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")),
-    ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("local_home_path", re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+/")),
-    (
-        "rescue_host",
-        re.compile(r"\b(?:pve|router|ont|ops\d*|xiaozai\d*|ap\d*|cat\d+|rescue)\.(?:in\.)?zitian\."),
-    ),
-    ("op_reference", re.compile(r"(?:op://|[?&][avi]=)[a-z0-9]{26}\b")),
-    (
-        "op_uuid",
-        re.compile(r"\b(?=[a-z0-9]{26}\b)(?=[a-z0-9]*[0-9])(?=[a-z0-9]*[g-z])[a-z0-9]{26}\b"),
-    ),
-    (
-        "email_address",
-        re.compile(
-            r"\b[A-Za-z0-9._%+-]+@(?!users\.noreply\.github\.com\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+
+def _build_secret_patterns(facts: dict[str, Any]) -> tuple[tuple[str, re.Pattern[str]], ...]:
+    domain_re = re.escape(str(facts["domain"]))
+    return (
+        ("private_key", re.compile(r"BEGIN [A-Z0-9 ]*PRIVATE KEY")),
+        ("op_service_token", re.compile(r"\bops_[A-Za-z0-9_-]{20,}")),
+        ("github_token", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")),
+        ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+        ("local_home_path", re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+/")),
+        (
+            "rescue_host",
+            re.compile(
+                rf"\b(?:pve|router|ont|ops\d*|xiaozai\d*|ap\d*|cat\d+|rescue)\.(?:in\.)?{domain_re}\b"
+            ),
         ),
-    ),
-)
-_IP_PATTERN = re.compile(r"\b(?:10\.73\.\d{1,3}\.\d{1,3}|192\.168\.1\.\d{1,3})\b")
-_IPV4_ANY_PATTERN = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+        ("op_reference", re.compile(r"(?:op://|[?&][avi]=)[a-z0-9]{26}\b")),
+        (
+            "op_uuid",
+            re.compile(r"\b(?=[a-z0-9]{26}\b)(?=[a-z0-9]*[0-9])(?=[a-z0-9]*[g-z])[a-z0-9]{26}\b"),
+        ),
+        (
+            "email_address",
+            re.compile(
+                r"\b[A-Za-z0-9._%+-]+@(?!users\.noreply\.github\.com\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+            ),
+        ),
+    )
+
+
 _PINNED_USES_PATTERN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 _IP_ALLOW_FILES = frozenset({"facts.yaml", "names.json", "RUNBOOK.md"})
 _IP_ALLOW_PREFIXES = ("hosts/", "tests/")
@@ -60,43 +69,35 @@ _FORBIDDEN_BASENAMES = frozenset({".env"})
 
 def validate_capacity(facts: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    cap = facts["capacity"]
     machines = facts["machines"]
-
-    total_ram = (
-        cap["host_ram_gb"]
-        + cap.get("ops00_ram_gb", 0)
-        + sum(m.get("ram_gb", 0) for m in machines.values() if not m.get("external"))
-    )
-    if total_ram > cap["total_ram_gb"]:
+    ram = compute_ram_summary(facts)
+    if ram["total_max_ram_gb"] > ram["usable_ram_gb"]:
         errors.append(
-            f"RAM allocation {total_ram} GB exceeds host capacity {cap['total_ram_gb']} GB"
+            f"RAM allocation {ram['total_max_ram_gb']} GB exceeds host capacity "
+            f"{ram['usable_ram_gb']} GB"
         )
 
-    total_disk = cap["host_backup_disk_gib"]
-    for m in machines.values():
-        if m.get("external"):
-            continue
-        total_disk += m.get("disk_gib", 0)
-        for extra in m.get("extra_disks", ()):
-            total_disk += extra.get("size_gib", 0)
-
-    max_disk = cap["thin_pool_gib"] * cap["thin_pool_max_ratio"]
-    if total_disk > max_disk:
+    disk = compute_disk_summary(facts)
+    if disk["total_disk_gib"] > disk["max_disk_gib"]:
         errors.append(
-            f"Disk allocation {total_disk} GiB exceeds {cap['thin_pool_max_ratio'] * 100:.0f}% "
-            f"thin-pool limit ({max_disk:.2f} GiB)"
+            f"Disk allocation {disk['total_disk_gib']} GiB exceeds "
+            f"{disk['thin_pool_max_pct']}% thin-pool limit ({disk['max_disk_gib']:.2f} GiB)"
         )
 
-    for name in sorted(REQUIRED_KEEP_MACHINES):
-        if name not in machines or not machines[name].get("keep"):
+    for name in sorted(machines_by_tier(facts, REQUIRED_KEEP_TIERS)):
+        if not machines[name].get("keep"):
             errors.append(f"machine {name!r} must exist and set keep: true")
+
+    for name in sorted(machines_by_tier(facts, "bot_sandbox")):
+        if machines[name].get("keep") is not False:
+            errors.append(f"machine {name!r} must set keep: false (v2.1 disposable bot_os)")
 
     if "runner00" in machines:
         errors.append("machine 'runner00' is retired (R-007)")
 
-    if "ubuntu102" in machines and machines["ubuntu102"].get("keep") is not False:
-        errors.append("machine 'ubuntu102' must set keep: false (v2.1 disposable bot_os)")
+    allowed_follow = set(machines_by_tier(facts, FOLLOW_MAIN_TIERS))
+    prod_pinned = set(machines_by_tier(facts, PRODUCTION_PINNED_TIERS))
+    net_gateways = set(machines_by_tier(facts, "net_gateway"))
 
     vm_net = ipaddress.ip_network(facts["networks"]["vm_internal"]["cidr"])
     wg_net = ipaddress.ip_network(facts["networks"]["wireguard"]["cidr"])
@@ -111,11 +112,14 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
     seen_vm_ips: dict[Any, str] = {}
     seen_wg_ips: dict[Any, str] = {}
     for name, m in machines.items():
-        if m.get("follow") == "main" and name not in ALLOWED_FOLLOW_MAIN_MACHINES:
+        tier = m.get("tier")
+        if tier is not None and tier not in VALID_TIERS:
+            errors.append(f"machine {name!r} has unknown tier {tier!r}")
+        if m.get("follow") == "main" and name not in allowed_follow:
             errors.append(
                 f"machine {name!r} cannot set follow: main (must stay pinned by production.json)"
             )
-        if name in PRODUCTION_PINNED_MACHINES and m.get("follow") is not None:
+        if name in prod_pinned and m.get("follow") is not None:
             errors.append(
                 f"production machine {name!r} must not set 'follow' (pinned by production.json)"
             )
@@ -138,7 +142,7 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
         if vm_ip in seen_vm_ips:
             errors.append(f"duplicate ip {vm_ip}: {seen_vm_ips[vm_ip]} and {name}")
         seen_vm_ips[vm_ip] = name
-        expected_ipfilter = name != "gateway00"
+        expected_ipfilter = name not in net_gateways
         if m.get("ipfilter") is not expected_ipfilter:
             errors.append(
                 f"machine {name!r} must set ipfilter: {str(expected_ipfilter).lower()}"
@@ -152,6 +156,13 @@ def validate_flows(facts: dict[str, Any]) -> list[str]:
     machines = facts["machines"]
     lan_net = ipaddress.ip_network(facts["networks"]["lan"]["cidr"])
     reserved_lan = set(facts["networks"]["lan"]["reserved"].values())
+    canary_allowlist = vps_canary_allowlist(facts)
+    bao_host, bao_port = shared_endpoint(facts, "bao")
+    s3_host, s3_port = prod_s3_endpoint(facts)
+    bot_hosts = set(machines_by_tier(facts, "bot_sandbox"))
+    nonprod_and_bot = set(machines_by_tier(facts, FOLLOW_MAIN_TIERS))
+    prod_hosts = set(machines_by_tier(facts, "prod_app"))
+    vps_hosts = set(machines_by_tier(facts, "external_vps"))
 
     for idx, flow in enumerate(facts.get("flows", ())):
         src = flow.get("from")
@@ -175,26 +186,26 @@ def validate_flows(facts: dict[str, Any]) -> list[str]:
         if dst in reserved_lan or dst == str(lan_net):
             errors.append(f"flow[{idx}]: forbidden flow targeting LAN/management {dst!r}")
 
-        if src == "ubuntu102" and enabled and dst == "dokploy00" and 8200 in ports:
+        if src in bot_hosts and enabled and dst == bao_host and bao_port in ports:
             errors.append(
-                f"flow[{idx}]: ubuntu102 must not reach dokploy00:8200 OpenBao (R-011 isolation)"
+                f"flow[{idx}]: {src} must not reach {bao_host}:{bao_port} OpenBao (R-011 isolation)"
             )
 
-        if src == "vps00" and enabled:
-            allowed_ports = VPS_CANARY_ALLOWLIST.get(dst)
+        if src in vps_hosts and enabled:
+            allowed_ports = canary_allowlist.get(dst)
             if phase != "m3_8_canary":
-                errors.append(f"flow[{idx}]: pre-wipe vps00 cannot have enabled flow to {dst!r}")
+                errors.append(f"flow[{idx}]: pre-wipe {src} cannot have enabled flow to {dst!r}")
             elif allowed_ports is None or not set(ports).issubset(allowed_ports):
                 errors.append(
-                    f"flow[{idx}]: vps00 canary flow to {dst!r}:{ports} exceeds allowlist"
+                    f"flow[{idx}]: {src} canary flow to {dst!r}:{ports} exceeds allowlist"
                 )
 
-        if src in {"ubuntu100", "ubuntu102", "all_vms"} and enabled:
-            if dst == "prod00":
-                errors.append(f"flow[{idx}]: {src} must not reach prod00 (Q9 isolation)")
-            if dst == "data00" and 9000 in ports:
+        if (src in nonprod_and_bot or src == "all_vms") and enabled:
+            if dst in prod_hosts:
+                errors.append(f"flow[{idx}]: {src} must not reach {dst} (Q9 isolation)")
+            if dst == s3_host and s3_port in ports:
                 errors.append(
-                    f"flow[{idx}]: {src} must not reach data00:9000 prod S3 (Q9 isolation)"
+                    f"flow[{idx}]: {src} must not reach {s3_host}:{s3_port} prod S3 (Q9 isolation)"
                 )
 
         if src == "all_vms" and dst == "internet":
@@ -282,7 +293,19 @@ def _iter_repo_files(root: Path) -> list[Path]:
         ]
 
 
-def validate_public_hygiene(root: Path = REPO_ROOT) -> list[str]:
+def validate_public_hygiene(
+    root: Path = REPO_ROOT,
+    *,
+    facts: dict[str, Any] | None = None,
+) -> list[str]:
+    ref_facts = facts if facts is not None else load_facts(FACTS_PATH)
+    secret_patterns = _build_secret_patterns(ref_facts)
+    private_nets = [
+        ipaddress.ip_network(ref_facts["networks"]["lan"]["cidr"]),
+        ipaddress.ip_network(ref_facts["networks"]["vm_internal"]["cidr"]),
+        ipaddress.ip_network(ref_facts["networks"]["wireguard"]["cidr"]),
+    ]
+    ipv4_any = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
     errors: list[str] = []
     for path in _iter_repo_files(root):
         rel = path.relative_to(root).as_posix()
@@ -299,16 +322,24 @@ def validate_public_hygiene(root: Path = REPO_ROOT) -> list[str]:
         except UnicodeDecodeError:
             continue
 
-        for label, pat in _SECRET_PATTERNS:
+        for label, pat in secret_patterns:
             if pat.search(text):
                 errors.append(f"public-repo hygiene violation ({label}): {rel}")
 
         if rel not in _IP_ALLOW_FILES and not rel.startswith(_IP_ALLOW_PREFIXES):
-            if match := _IP_PATTERN.search(text):
-                errors.append(f"hardcoded internal/LAN IP {match.group(0)} outside SSOT: {rel}")
+            for candidate in ipv4_any.findall(text):
+                try:
+                    addr = ipaddress.IPv4Address(candidate)
+                except ValueError:
+                    continue
+                if any(addr in net for net in private_nets):
+                    errors.append(
+                        f"hardcoded internal/LAN IP {candidate} outside SSOT: {rel}"
+                    )
+                    break
 
         if not rel.startswith("tests/"):
-            for candidate in _IPV4_ANY_PATTERN.findall(text):
+            for candidate in ipv4_any.findall(text):
                 try:
                     addr = ipaddress.IPv4Address(candidate)
                 except ValueError:
@@ -376,7 +407,7 @@ def validate_all(
     errors += validate_skill_mirrors(root)
     errors += validate_workflows(root)
     if check_hygiene:
-        errors += validate_public_hygiene(root)
+        errors += validate_public_hygiene(root, facts=facts)
     return errors
 
 

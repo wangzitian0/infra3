@@ -54,7 +54,7 @@ host, facts_path, prod_path = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3])
 facts = yaml.safe_load(facts_path.read_text(encoding="utf-8"))
 prod = json.loads(prod_path.read_text(encoding="utf-8"))
 
-ALLOWED_FOLLOW_MAIN = frozenset({"ubuntu100", "ubuntu102"})
+FOLLOW_MAIN_TIERS = frozenset({"nonprod_app", "bot_sandbox"})
 
 machines = facts.get("machines") if isinstance(facts, dict) else None
 if not isinstance(machines, dict) or host not in machines:
@@ -62,7 +62,7 @@ if not isinstance(machines, dict) or host not in machines:
     sys.exit(1)
 
 if machines[host].get("follow") == "main":
-    if host not in ALLOWED_FOLLOW_MAIN:
+    if machines[host].get("tier") not in FOLLOW_MAIN_TIERS:
         print(
             f"ERROR: host {host!r} is not allowed to follow main; must pin in production.json",
             file=sys.stderr,

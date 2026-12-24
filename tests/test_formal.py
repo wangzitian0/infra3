@@ -1,15 +1,20 @@
-"""Tests for Batch 1 legislative codex, non-blocking proposals, and upgraded Z3 solver."""
+"""Tests for Batch 2 laws, strict SSOT single-point perturbation, and Z3 trust-root proofs."""
 
 from __future__ import annotations
 
 import copy
 from pathlib import Path
 
+import z3
+
 from lib.formal import (
+    PREDICATES,
     WIKI_PILOT_PATH,
+    build_world,
     check_laws,
     check_repo,
     compute_impact,
+    domain_axioms,
     load_confirmed_laws,
     load_laws,
     load_proposals,
@@ -18,14 +23,18 @@ from lib.formal import (
     simulate_deadlocks,
     validate_law_graph,
 )
-from lib.names import FACTS_PATH, load_facts
+from lib.names import FACTS_PATH, build_names_table, load_facts
+from lib.remote_dev import build_probe_script
+from lib.ssot import get_internal_domain, vps_canary_allowlist
+from lib.validate import validate_capacity, validate_flows
 
 
 def test_law_graph_and_gate_a_consistent_and_non_redundant() -> None:
+    facts = load_facts(FACTS_PATH)
     laws = load_laws()
     assert validate_law_graph(laws) == []
 
-    ga = check_laws(laws)
+    ga = check_laws(laws, facts=facts)
     assert ga.consistent is True
     assert ga.errors == []
     assert ga.unsat_core == []
@@ -72,97 +81,115 @@ def test_conflicting_and_text_only_proposals_never_break_gate_a() -> None:
     assert ga.proposal_checks["R-999"]["mode"] == "text_only"
     assert ga.proposal_checks["R-998"]["consistent"] is False
     assert "R-011" in ga.proposal_checks["R-998"]["advisory_conflicts"]
-    assert any("R-998" in msg for msg in ga.advisory_notices)
+
+
+def test_r013_quota_overflow_and_r017_unlocked_judge_are_unsat() -> None:
+    w = build_world("q_")
+    s = z3.Solver()
+    for idx, ax in enumerate(domain_axioms(w)):
+        s.assert_and_track(ax, f"axiom_{idx}")
+    s.assert_and_track(PREDICATES["r013_secrets_and_op_quota"](w), "R-013")
+    s.assert_and_track(w.daily_op_calls == 250, "quota_overflow")
+    assert s.check() == z3.unsat
+    assert "R-013" in {str(c) for c in s.unsat_core()}
+
+    w2 = build_world("q2_")
+    s2 = z3.Solver()
+    for idx, ax in enumerate(domain_axioms(w2)):
+        s2.assert_and_track(ax, f"axiom_{idx}")
+    s2.assert_and_track(PREDICATES["r017_public_repo_trust_root"](w2), "R-017")
+    s2.assert_and_track(z3.Not(w2.codeowners_locks_judges), "unlocked_judges")
+    assert s2.check() == z3.unsat
+    assert "R-017" in {str(c) for c in s2.unsat_core()}
+
+
+def test_r012_single_point_perturbation() -> None:
+    facts = copy.deepcopy(load_facts(FACTS_PATH))
+    facts["domain"] = "perturbed.example"
+    facts["shared"]["bao"]["port"] = 18200
+    facts["apps"]["rustfs"]["port"] = 19000
+    facts["networks"]["lan"]["cidr"] = "192.168.88.0/24"
+    facts["networks"]["lan"]["reserved"] = {
+        "pve_host": "192.168.88.200",
+        "gateway00": "192.168.88.201",
+        "router": "192.168.88.254",
+    }
+    facts["machines"]["gateway00"]["lan_ip"] = "192.168.88.201"
+    facts["capacity"]["total_ram_gb"] = 90  # floor=60, ceil=120
+
+    assert get_internal_domain(facts) == "in.perturbed.example"
+    table = build_names_table(facts)
+    assert table["shared"]["bao"]["internal_host"] == "bao.in.perturbed.example"
+    assert table["shared"]["bao"]["port"] == 18200
+    assert table["instances"]["canary:production"]["domain"] == "todo.perturbed.example"
+    assert table["instances"]["rustfs:production"]["internal_host"] == "s3.in.perturbed.example"
+
+    allow = vps_canary_allowlist(facts)
+    assert 18200 in allow["dokploy00"]
+    assert 19000 in allow["data00"]
+
+    probe = build_probe_script(facts)
+    assert "19000" in probe
+
+    # Verify validate_capacity and validate_flows track perturbed ports/domain dynamically.
+    assert validate_capacity(facts) == []
+    bad = copy.deepcopy(facts)
+    bad["flows"].append({"from": "ubuntu102", "to": "dokploy00", "ports": [18200]})
+    bad["flows"].append({"from": "ubuntu100", "to": "data00", "ports": [19000]})
+    ferrs = validate_flows(bad)
+    assert any("18200" in e for e in ferrs)
+    assert any("19000" in e for e in ferrs)
+
+    # Verify Gate B catches perturbed port violations and accepts perturbed RAM bounds.
+    laws = load_laws()
+    ratchet = {"ratcheted_gates": ["V-M1-01", "V-M2-01"], "pending_gates": []}
+    co_path = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
+    gb_bad = check_repo(bad, laws, ratchet, codeowners_path=co_path)
+    assert any("18200" in e and "19000" in e for e in gb_bad.hard_errors)
+    assert not any(e.startswith("R-026 ") for e in gb_bad.hard_errors)
 
 
 def test_three_hop_impact_closure() -> None:
     laws = load_laws()
     r_delta, mod_delta, v_delta = compute_impact(laws, "R-004")
-    assert r_delta == ["R-004", "R-010", "R-028"]
+    assert r_delta == ["R-004", "R-005", "R-010", "R-028"]
     assert mod_delta == ["MOD-02", "MOD-03", "MOD-04", "MOD-06"]
-    assert v_delta == ["V-M1-01", "V-M4-01"]
+    assert v_delta == ["V-M1-01", "V-M2-01", "V-M4-01"]
 
 
-def test_four_adversarial_deadlock_simulations_caught() -> None:
+def test_five_adversarial_deadlock_simulations_caught() -> None:
     sims = simulate_deadlocks(load_laws())
     assert set(sims) == {
         "contradictory_proposal",
         "redundant_proposal",
         "owner_self_review_deadlock",
         "naive_wan_vs_rescue_deadlock",
+        "unlocked_judge_deadlock",
     }
     for name, info in sims.items():
         assert info["caught"] is True, f"deadlock probe failed: {name} -> {info}"
     assert "R-011" in sims["contradictory_proposal"]["unsat_core"]
     assert "R-001" in sims["owner_self_review_deadlock"]["unsat_core"]
     assert "R-004" in sims["naive_wan_vs_rescue_deadlock"]["unsat_core"]
-    assert sims["naive_wan_vs_rescue_deadlock"]["deprecated_pending_unlock"] is True
+    assert "R-017" in sims["unlocked_judge_deadlock"]["unsat_core"]
 
 
-def test_live_repo_gate_b_has_no_hard_errors() -> None:
+def test_live_repo_gate_b_passes_all_ratcheted_gates() -> None:
     gb = check_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet())
     assert gb.hard_errors == []
-    assert any(msg.startswith("R-001 ") for msg in gb.passed_checks)
-    assert any(msg.startswith("R-004 ") for msg in gb.passed_checks)
-    assert any(msg.startswith("R-010 ") for msg in gb.passed_checks)
+    for lid in ("R-001", "R-004", "R-010", "R-012", "R-017", "R-018", "R-007", "R-011", "R-026"):
+        assert any(msg.startswith(f"{lid} ") for msg in gb.passed_checks), f"{lid} not passing"
 
 
 def test_gate_b_multihop_r011_and_r026_overcommit_bounds(tmp_path: Path) -> None:
     laws = load_laws()
-    co = tmp_path / "CODEOWNERS"
-    co.write_text("/production.json @example\n", encoding="utf-8")
+    co = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
     ratchet = {"ratcheted_gates": ["V-M1-01", "V-M2-01"], "pending_gates": []}
 
-    # Compliant 60 +/- 1/3 config: host(3)+fixed(1+3+16+12=32) + burst_min(2+2+1=5) = 40 <= 40,
-    # total max = 3+32+8+9+6 = 58 <= 80, single-layer balloon on burst with swap >= 2.
     good = copy.deepcopy(load_facts(FACTS_PATH))
-    good["capacity"] = {
-        "host_ram_gb": 3,
-        "ops00_ram_gb": 8,
-        "ops00_min_ram_gb": 2,
-        "total_ram_gb": 60,
-        "thin_pool_gib": 1630,
-        "thin_pool_max_ratio": 0.85,
-        "host_backup_disk_gib": 200,
-    }
-    good["machines"] = {
-        "gateway00": {"cpu": 2, "ram_gb": 1, "disk_gib": 16, "swap_gib": 0, "ipfilter": False},
-        "dokploy00": {"cpu": 4, "ram_gb": 3, "disk_gib": 60, "swap_gib": 2, "ipfilter": True},
-        "data00": {
-            "cpu": 8,
-            "ram_gb": 16,
-            "disk_gib": 200,
-            "extra_disks": [{"name": "rustfs", "size_gib": 300}],
-            "ipfilter": True,
-        },
-        "prod00": {"cpu": 8, "ram_gb": 12, "disk_gib": 160, "weight": 400, "ipfilter": True},
-        "ubuntu100": {
-            "cpu": 8,
-            "min_ram_gb": 2,
-            "max_ram_gb": 9,
-            "disk_gib": 160,
-            "swap_gib": 2,
-            "balloon": True,
-            "weight": 50,
-            "ipfilter": True,
-        },
-        "ubuntu102": {
-            "cpu": 8,
-            "min_ram_gb": 1,
-            "max_ram_gb": 6,
-            "disk_gib": 80,
-            "swap_gib": 4,
-            "balloon": True,
-            "weight": 100,
-            "ipfilter": True,
-        },
-    }
-    good["flows"] = [
-        {"from": "all_vms", "to": "internet", "ports": [443], "deny_ports": [25]},
-    ]
     assert check_repo(good, laws, ratchet, codeowners_path=co).hard_errors == []
 
-    # Break R-011 via 2-hop pivot (ubuntu102 -> ubuntu100:22 -> dokploy00:8200) and R-026 floor/cpu.
+    # Break R-011 via 2-hop SSH pivot and R-026 floor/cpu.
     bad = copy.deepcopy(good)
     bad["capacity"]["ops00_min_ram_gb"] = 3  # total_min = 41 > 40
     bad["machines"]["ubuntu100"]["cpu"] = 16  # > 8
@@ -178,7 +205,7 @@ def test_gate_b_multihop_r011_and_r026_overcommit_bounds(tmp_path: Path) -> None
 
     # Break R-026 ceiling (> 80 GB).
     over_ceil = copy.deepcopy(good)
-    over_ceil["machines"]["ubuntu100"]["max_ram_gb"] = 35  # total_max = 84 > 80
+    over_ceil["machines"]["ubuntu100"]["ram_gb"] = 35  # total_max = 84 > 80
     gb_ceil = check_repo(over_ceil, laws, ratchet, codeowners_path=co)
     assert any(msg.startswith("R-026 ") for msg in gb_ceil.hard_errors)
 

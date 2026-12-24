@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from lib.names import FACTS_PATH, load_facts
+from lib.ssot import machines_by_tier, prod_s3_endpoint
 
 DEFAULT_SSH_DROPIN = Path.home() / ".config" / "dev_env" / "ssh.d" / "infra3.conf"
 
@@ -22,7 +23,9 @@ def render_ssh_config(
     user: str | None = None,
     port: int = 22,
 ) -> str:
-    machine = facts["machines"]["ubuntu102"]
+    bot_hosts = machines_by_tier(facts, "bot_sandbox")
+    bot_name = bot_hosts[0] if bot_hosts else "ubuntu102"
+    machine = facts["machines"][bot_name]
     target_host = host or machine["ip"]
     remote_user = user or os.environ.get("INFRA3_DEV_USER", "zitian")
     lines = [
@@ -43,8 +46,11 @@ def render_ssh_config(
 
 
 def build_probe_script(facts: dict[str, Any]) -> str:
-    prod_ip = facts["machines"]["prod00"]["ip"]
-    data_ip = facts["machines"]["data00"]["ip"]
+    prod_hosts = machines_by_tier(facts, "prod_app")
+    prod_host = prod_hosts[0]
+    prod_ip = facts["machines"][prod_host]["ip"]
+    s3_host, s3_port = prod_s3_endpoint(facts)
+    data_ip = facts["machines"][s3_host]["ip"]
     return f"""set -euo pipefail
 echo "host=$(hostname -s) kernel=$(uname -r)"
 for tool in git jq zsh direnv python3 uv gh tofu ansible-pull podman rclone rg; do
@@ -58,7 +64,11 @@ else
 fi
 python3 - <<'PY'
 import socket, sys
-for target, port, label in [("{prod_ip}", 22, "prod00_ssh"), ("{data_ip}", 9000, "data00_prod_s3")]:
+targets = [
+    ("{prod_ip}", 22, "{prod_host}_ssh"),
+    ("{data_ip}", {s3_port}, "{s3_host}_prod_s3"),
+]
+for target, port, label in targets:
     s = socket.socket()
     s.settimeout(2.0)
     try:
