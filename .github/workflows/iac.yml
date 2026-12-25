@@ -274,6 +274,7 @@ jobs:
           TF_VAR_owner_email: ${{ secrets.OWNER_EMAIL }}
           TF_VAR_ai_email: ${{ secrets.AI_EMAIL }}
           TF_VAR_cloudflare_zone_ids: ${{ secrets.CLOUDFLARE_ZONE_IDS_JSON || '{}' }}
+          TF_VAR_alert_webhook_url: ${{ secrets.ALERT_WEBHOOK_URL }}
         run: |
           set -euo pipefail
           for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3 \
