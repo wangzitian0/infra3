@@ -516,7 +516,7 @@ console.log(JSON.stringify({{
         "probeHasAccessId": True,
         "failStatus": 503,
         "failCount": 2,
-        "scheduledPlusFetchWebhooks": 2,
+        "scheduledPlusFetchWebhooks": 1,
         "firstWebhookStatus": "RED",
         "firstFailureCount": 2,
     }

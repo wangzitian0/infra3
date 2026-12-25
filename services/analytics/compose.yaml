@@ -9,6 +9,7 @@ services:
       - sh
       - -c
       - |
+        umask 077
         rm -f /secrets/app.env /tmp/.token /tmp/role_id /tmp/secret_id 2>/dev/null || true
         if [ -z "$$VAULT_ROLE_ID" ] || [ -z "$$VAULT_SECRET_ID" ] || [ -z "$$VAULT_ADDR" ]; then
           echo "VAULT_ADDR, VAULT_ROLE_ID, and VAULT_SECRET_ID are required"
@@ -18,23 +19,10 @@ services:
         printf '%s' "$$VAULT_SECRET_ID" > /tmp/secret_id
         cat > /tmp/vault-agent.hcl <<'HCL'
         auto_auth {
-          method "approle" {
-            mount_path = "auth/approle"
-            config = {
-              role_id_file_path = "/tmp/role_id"
-              secret_id_file_path = "/tmp/secret_id"
-              remove_secret_id_file_after_reading = false
-            }
-          }
-          sink "file" {
-            config = { path = "/tmp/.token" }
-          }
+          method "approle" { mount_path = "auth/approle" config = { role_id_file_path = "/tmp/role_id" secret_id_file_path = "/tmp/secret_id" remove_secret_id_file_after_reading = false } }
+          sink "file" { config = { path = "/tmp/.token" } }
         }
-        template {
-          source = "/tmp/secrets.ctmpl"
-          destination = "/secrets/app.env"
-          perms = 0444
-        }
+        template { source = "/tmp/secrets.ctmpl" destination = "/secrets/app.env" perms = 0444 }
         HCL
         printf '{{- with secret "kv/data/%s" -}}\n{{- range $$k, $$v := .Data.data }}\nexport {{ $$k }}='\''{{ printf "%%v" $$v | replaceAll "'\''" "'\''\"'\''\"'\''" }}'\''\n{{- end }}\n{{- end }}\n' "$$SECRET_PATH" > /tmp/secrets.ctmpl
         exec bao agent -config=/tmp/vault-agent.hcl
@@ -43,12 +31,9 @@ services:
       VAULT_ROLE_ID: "${VAULT_ROLE_ID:-}"
       VAULT_SECRET_ID: "${VAULT_SECRET_ID:-}"
       SECRET_PATH: "${SECRET_PATH:?SECRET_PATH is required}"
-    tmpfs:
-      - /tmp:size=4m,mode=1700
-    volumes:
-      - secrets:/secrets
-    networks:
-      - egress
+    tmpfs: ["/tmp:size=4m,mode=1777"]
+    volumes: ["secrets:/secrets"]
+    networks: [egress]
     healthcheck:
       test: ["CMD-SHELL", "test -s /secrets/app.env && test -s /tmp/.token || exit 1"]
       interval: 30s
@@ -169,14 +154,10 @@ services:
     mem_limit: 512m
     cpus: 1.0
     depends_on:
-      vault-agent:
-        condition: service_healthy
-      op-postgres:
-        condition: service_healthy
-      op-redis:
-        condition: service_healthy
-      op-ch:
-        condition: service_healthy
+      vault-agent: { condition: service_healthy }
+      op-postgres: { condition: service_healthy }
+      op-redis: { condition: service_healthy }
+      op-ch: { condition: service_healthy }
     command:
       - sh
       - -c
@@ -186,13 +167,8 @@ services:
         rd_pw="$${ANALYTICS_REDIS_PASSWORD:-$${REDIS_PASSWORD:?REDIS_PASSWORD is required}}"
         ch_pw="$${ANALYTICS_CLICKHOUSE_PASSWORD:-$${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}}"
         export COOKIE_SECRET="$${ANALYTICS_COOKIE_SECRET:-$${COOKIE_SECRET:?COOKIE_SECRET is required}}"
-        export DATABASE_URL="postgresql://openpanel:$${pg_pw}@analytics-postgres:5432/openpanel"
-        export DATABASE_URL_DIRECT="$$DATABASE_URL"
-        export REDIS_URL="redis://:$${rd_pw}@analytics-redis:6379/0"
-        export CLICKHOUSE_URL="http://default:$${ch_pw}@analytics-ch:8123/openpanel"
-        echo 'Running OpenPanel migrations...'
-        CI=true pnpm -r run migrate:deploy
-        exec pnpm start
+        export DATABASE_URL="postgresql://openpanel:$${pg_pw}@analytics-postgres:5432/openpanel" DATABASE_URL_DIRECT="postgresql://openpanel:$${pg_pw}@analytics-postgres:5432/openpanel" REDIS_URL="redis://:$${rd_pw}@analytics-redis:6379/0" CLICKHOUSE_URL="http://default:$${ch_pw}@analytics-ch:8123/openpanel"
+        CI=true pnpm -r run migrate:deploy && exec pnpm start
     environment: &op-env
       CONFIGURATION_SHA256: "${CONFIGURATION_SHA256:-}"
       NODE_ENV: production
@@ -240,10 +216,8 @@ services:
     mem_limit: 512m
     cpus: 1.0
     depends_on:
-      vault-agent:
-        condition: service_healthy
-      op-api:
-        condition: service_healthy
+      vault-agent: { condition: service_healthy }
+      op-api: { condition: service_healthy }
     command:
       - sh
       - -c
@@ -253,10 +227,7 @@ services:
         rd_pw="$${ANALYTICS_REDIS_PASSWORD:-$${REDIS_PASSWORD:?REDIS_PASSWORD is required}}"
         ch_pw="$${ANALYTICS_CLICKHOUSE_PASSWORD:-$${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}}"
         export COOKIE_SECRET="$${ANALYTICS_COOKIE_SECRET:-$${COOKIE_SECRET:?COOKIE_SECRET is required}}"
-        export DATABASE_URL="postgresql://openpanel:$${pg_pw}@analytics-postgres:5432/openpanel"
-        export DATABASE_URL_DIRECT="$$DATABASE_URL"
-        export REDIS_URL="redis://:$${rd_pw}@analytics-redis:6379/0"
-        export CLICKHOUSE_URL="http://default:$${ch_pw}@analytics-ch:8123/openpanel"
+        export DATABASE_URL="postgresql://openpanel:$${pg_pw}@analytics-postgres:5432/openpanel" DATABASE_URL_DIRECT="postgresql://openpanel:$${pg_pw}@analytics-postgres:5432/openpanel" REDIS_URL="redis://:$${rd_pw}@analytics-redis:6379/0" CLICKHOUSE_URL="http://default:$${ch_pw}@analytics-ch:8123/openpanel"
         exec node .output/server/index.mjs
     environment: *op-env
     volumes:
@@ -288,10 +259,8 @@ services:
     mem_limit: 512m
     cpus: 1.0
     depends_on:
-      vault-agent:
-        condition: service_healthy
-      op-api:
-        condition: service_healthy
+      vault-agent: { condition: service_healthy }
+      op-api: { condition: service_healthy }
     command:
       - sh
       - -c
@@ -301,10 +270,7 @@ services:
         rd_pw="$${ANALYTICS_REDIS_PASSWORD:-$${REDIS_PASSWORD:?REDIS_PASSWORD is required}}"
         ch_pw="$${ANALYTICS_CLICKHOUSE_PASSWORD:-$${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}}"
         export COOKIE_SECRET="$${ANALYTICS_COOKIE_SECRET:-$${COOKIE_SECRET:?COOKIE_SECRET is required}}"
-        export DATABASE_URL="postgresql://openpanel:$${pg_pw}@analytics-postgres:5432/openpanel"
-        export DATABASE_URL_DIRECT="$$DATABASE_URL"
-        export REDIS_URL="redis://:$${rd_pw}@analytics-redis:6379/0"
-        export CLICKHOUSE_URL="http://default:$${ch_pw}@analytics-ch:8123/openpanel"
+        export DATABASE_URL="postgresql://openpanel:$${pg_pw}@analytics-postgres:5432/openpanel" DATABASE_URL_DIRECT="postgresql://openpanel:$${pg_pw}@analytics-postgres:5432/openpanel" REDIS_URL="redis://:$${rd_pw}@analytics-redis:6379/0" CLICKHOUSE_URL="http://default:$${ch_pw}@analytics-ch:8123/openpanel"
         exec node dist/index.js
     environment: *op-env
     volumes:

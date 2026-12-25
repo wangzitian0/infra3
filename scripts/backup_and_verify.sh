@@ -24,7 +24,7 @@ EOF
 dump_pg_container() {
   local cname="$1" puser="$2" pdb="$3" out_dir="$4"
   mkdir -p "$out_dir"
-  docker exec "$cname" pg_dump -U "$puser" -d "$pdb" --clean --if-exists > "$out_dir/postgres.sql"
+  docker exec "$cname" pg_dump -U "$puser" -d "$pdb" --clean --if-exists --no-owner --no-privileges > "$out_dir/postgres.sql"
   docker exec "$cname" psql -U "$puser" -d "$pdb" -Atc \
     "SELECT table_name || ':' || (xpath('/row/cnt/text()', query_to_xml(format('SELECT count(*) AS cnt FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_schema='public' ORDER BY table_name;" \
     > "$out_dir/postgres_counts.txt"
@@ -101,10 +101,12 @@ case "$cmd" in
         if [ -z "$cname" ] || [ "$cname" = "$pg_container" ]; then
           continue
         fi
+        # shellcheck disable=SC2016 # variables expand inside container after sourcing /secrets/app.env
         c_user="$(docker exec "$cname" sh -c 'if [ -f /secrets/app.env ]; then . /secrets/app.env; fi; printf "%s" "${POSTGRES_USER:-postgres}"')"
-        c_db="$(docker exec "$cname" sh -c 'if [ -f /secrets/app.env ]; then . /secrets/app.env; fi; printf "%s" "${POSTGRES_DB:-$c_user}"')"
+        # shellcheck disable=SC2016
+        c_db="$(docker exec "$cname" sh -c 'if [ -f /secrets/app.env ]; then . /secrets/app.env; fi; printf "%s" "${POSTGRES_DB:-${POSTGRES_USER:-postgres}}"')"
         dump_pg_container "$cname" "$c_user" "$c_db" "$meta_dir/pg/${cname}"
-      done < <(docker ps --format '{{.Names}}' | grep -E 'postgres' || true)
+      done < <(docker ps --format '{{.Names}}' | grep -E 'postgres' | grep -v 'vault-agent' || true)
     fi
     if [ -n "$redis_container" ]; then
       # shellcheck disable=SC2016 # REDIS_PASSWORD expands inside container after sourcing /secrets/app.env
@@ -218,7 +220,7 @@ PY
         eph_name="infra3-pg-verify-$$"
         docker run --rm -d --name "$eph_name" -e POSTGRES_HOST_AUTH_METHOD=trust -e "POSTGRES_USER=${pg_user}" -e "POSTGRES_DB=${pg_db}" postgres:16-alpine >/dev/null
         for _ in $(seq 1 20); do
-          docker exec "$eph_name" pg_isready -U "$pg_user" -d "$pg_db" >/dev/null 2>&1 && break
+          docker exec "$eph_name" pg_isready -h 127.0.0.1 -U "$pg_user" -d "$pg_db" >/dev/null 2>&1 && break
           sleep 1
         done
         verify_target="$eph_name"

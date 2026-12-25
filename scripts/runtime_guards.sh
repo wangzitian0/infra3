@@ -132,13 +132,17 @@ out_path = Path(sys.argv[1])
 disk_pct, oom_count, arp_conflicts = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
 bkp_path = Path(sys.argv[5])
 now = int(time.time())
-daily_age_h = 0
+daily_age_h = 999
 if bkp_path.is_file():
     try:
         last_ok = int(json.loads(bkp_path.read_text(encoding="utf-8"))["last_success_unix"])
         daily_age_h = max(0, (now - last_ok) // 3600)
     except Exception:
         daily_age_h = 999
+elif bkp_path.parent.is_dir():
+    daily_age_h = max(0, (now - int(bkp_path.parent.stat().st_mtime)) // 3600)
+elif Path("/etc/machine-id").is_file():
+    daily_age_h = max(0, (now - int(Path("/etc/machine-id").stat().st_mtime)) // 3600)
 payload = {
     "generated_at_unix": now,
     "disk_pct": disk_pct,
