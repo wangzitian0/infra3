@@ -92,7 +92,7 @@ resource "proxmox_virtual_environment_vm" "persistent" {
     interface    = "ide2"
 
     dns {
-      domain  = local.domain
+      domain  = local.internal_domain
       servers = each.value.dns_servers
     }
 
@@ -212,7 +212,7 @@ resource "proxmox_virtual_environment_vm" "disposable" {
     interface    = "ide2"
 
     dns {
-      domain  = local.domain
+      domain  = local.internal_domain
       servers = each.value.dns_servers
     }
 

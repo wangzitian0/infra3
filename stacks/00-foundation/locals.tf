@@ -3,6 +3,7 @@ locals {
   names = jsondecode(file("${path.module}/../../names.json"))
 
   domain             = local.facts.domain
+  internal_domain    = "in.${local.domain}"
   lan_cidr           = local.facts.networks.lan.cidr
   lan_bridge         = local.facts.networks.lan.bridge
   vm_internal_cidr   = local.facts.networks.vm_internal.cidr

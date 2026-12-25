@@ -516,8 +516,70 @@ def test_iac_workflow_enforces_plan_binding_and_single_stack_apply() -> None:
     assert "confirm_destroy_targets:" in wf
     assert "wave3-prod-bundle may only run plan-summary" in wf
     assert "for check_sha in \"$SHA\" \"$IAC_SHA\"" in wf
-    assert 'cp scripts/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"' in wf
+    assert 'cp .github/actions/iac/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"' in wf
+    assert 'cp scripts/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"' not in wf
     assert 'bash scripts/run_iac_stack.sh "$TARGET_ACTION"' not in wf
+
+
+def test_codeowners_locked_wrappers_and_foundation_firewall_triggers() -> None:
+    co_action = ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"
+    script_iac = ROOT / "scripts" / "run_iac_stack.sh"
+    assert co_action.is_file() and os.access(co_action, os.X_OK)
+    assert co_action.read_bytes() == script_iac.read_bytes(), (
+        ".github/actions/iac/run_iac_stack.sh and scripts/run_iac_stack.sh must stay identical"
+    )
+
+    co_fnd = ROOT / "stacks" / "00-foundation" / "run.sh"
+    script_fnd = ROOT / "scripts" / "run_00_foundation.sh"
+    assert co_fnd.is_file() and os.access(co_fnd, os.X_OK)
+    assert co_fnd.read_bytes() == script_fnd.read_bytes(), (
+        "stacks/00-foundation/run.sh and scripts/run_00_foundation.sh must stay identical"
+    )
+    fnd_text = co_fnd.read_text(encoding="utf-8")
+    assert "-auto-approve" not in fnd_text
+    assert "--expected-plan-digest" in fnd_text
+    assert "--confirm-destroy-targets" in fnd_text
+    assert "verify_pve_vm_firewalls" in fnd_text
+
+    fw_ast = hcl2.loads(
+        (ROOT / "stacks" / "00-foundation" / "firewall.tf").read_text(encoding="utf-8")
+    )
+    fw_res = _extract_resource_map(fw_ast)
+    for rtype, rname in (
+        ("proxmox_virtual_environment_firewall_options", "disposable"),
+        ("proxmox_virtual_environment_firewall_ipset", "disposable_net0"),
+        ("proxmox_virtual_environment_firewall_ipset", "gateway_net1"),
+        ("proxmox_virtual_environment_firewall_rules", "gateway"),
+        ("proxmox_virtual_environment_firewall_rules", "disposable"),
+    ):
+        lc = fw_res[(rtype, rname)].get("lifecycle") or ()
+        assert any(
+            isinstance(b, dict)
+            and "proxmox_virtual_environment_vm.disposable"
+            in str(b.get("replace_triggered_by"))
+            for b in lc
+        ), f"{rtype}.{rname} must bind replace_triggered_by to disposable VM"
+
+    vms_text = (ROOT / "stacks" / "00-foundation" / "vms.tf").read_text(encoding="utf-8")
+    assert "domain  = local.internal_domain" in vms_text
+    assert "domain  = local.domain" not in vms_text
+
+
+def test_validate_workflows_rejects_duplicate_yaml_keys(tmp_path: Path) -> None:
+    from lib.hygiene import validate_workflows
+
+    wf_dir = tmp_path / ".github" / "workflows"
+    wf_dir.mkdir(parents=True)
+    (wf_dir / "dup.yml").write_text(
+        "name: dup\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262\n"
+        "        with:\n"
+        "          persist-credentials: false\n"
+        "          persist-credentials: false\n",
+        encoding="utf-8",
+    )
+    errs = validate_workflows(tmp_path)
+    assert any("duplicate key" in e for e in errs), errs
 
 
 def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) -> None:
