@@ -21,5 +21,5 @@
         <cluster>openpanel_cluster</cluster>
     </macros>
     <background_schedule_pool_size>32</background_schedule_pool_size>
-    <max_server_memory_usage>3000000000</max_server_memory_usage>
+    <max_server_memory_usage>1700000000</max_server_memory_usage>
 </clickhouse>

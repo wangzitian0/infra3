@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Reset staging databases, caches, and object data strictly on ubuntu100 within <= 180s (R-002).
+# Dynamically reset all Dokploy-deployed staging Compose stacks on ubuntu100 within <= 180s (R-002).
+# Scales automatically across any number of onboarded M3 applications without hardcoded container lists.
 # Usage: bash scripts/staging_reset.sh [--remote]
 set -euo pipefail
 
@@ -19,95 +20,69 @@ if [ "$(hostname -s)" != "ubuntu100" ]; then
 fi
 
 start_ts="$(date +%s)"
+deadline=$((start_ts + RESET_SLA_SECONDS))
 
-echo "==> Stopping staging canary and rustfs containers"
-for name in \
-  canary-app-staging-worker \
-  canary-app-staging \
-  canary-postgres-staging \
-  canary-redis-staging \
-  rustfs-app-staging; do
-  if sudo docker ps -a --format '{{.Names}}' | grep -qx "$name"; then
-    sudo docker stop "$name" >/dev/null || true
+rustfs_dirs=()
+app_dirs=()
+while IFS= read -r code_dir; do
+  [ -n "$code_dir" ] || continue
+  if ! sudo test -f "$code_dir/docker-compose.yml" && ! sudo test -f "$code_dir/compose.yaml"; then
+    continue
   fi
+  if sudo grep -q 'rustfs/rustfs' "$code_dir"/docker-compose.yml "$code_dir"/compose.yaml 2>/dev/null; then
+    rustfs_dirs+=("$code_dir")
+  else
+    app_dirs+=("$code_dir")
+  fi
+done < <(sudo find /etc/dokploy/compose -mindepth 2 -maxdepth 2 -type d -name code 2>/dev/null | sort)
+
+if [ "$(( ${#rustfs_dirs[@]} + ${#app_dirs[@]} ))" -eq 0 ]; then
+  echo "ERROR: zero Dokploy staging Compose projects discovered under /etc/dokploy/compose" >&2
+  exit 1
+fi
+
+echo "==> Tearing down staging app and object-store Compose projects"
+for code_dir in "${app_dirs[@]}" "${rustfs_dirs[@]}"; do
+  [ -n "$code_dir" ] || continue
+  (cd "$code_dir" && sudo docker compose down -v --remove-orphans >/dev/null)
 done
 
-echo "==> Clearing staging app database, cache, and object store directories"
-for path in \
-  /srv/infra3-staging/canary/postgres \
-  /srv/infra3-staging/canary/redis \
-  /srv/rustfs-staging; do
-  if [ -d "$path" ]; then
-    sudo find "$path" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-  fi
-done
+echo "==> Clearing /srv/infra3-staging and /srv/rustfs-staging bind-mounted state"
+if [ -d /srv/infra3-staging ]; then
+  for app_root in /srv/infra3-staging/*; do
+    [ -d "$app_root" ] || continue
+    for sub in "$app_root"/*; do
+      [ -d "$sub" ] || continue
+      sudo find "$sub" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+    done
+  done
+fi
 if [ -d /srv/rustfs-staging ]; then
+  sudo find /srv/rustfs-staging -mindepth 1 -maxdepth 1 -exec rm -rf {} +
   sudo chown 10001:10001 /srv/rustfs-staging
 fi
 
-deadline=$((start_ts + RESET_SLA_SECONDS))
-
-wait_until() {
-  local label="$1"
-  shift
-  until "$@" >/dev/null 2>&1; do
-    if [ "$(date +%s)" -ge "$deadline" ]; then
-      echo "ERROR: timed out waiting for ${label} within ${RESET_SLA_SECONDS}s" >&2
-      exit 1
-    fi
-    sleep 2
-  done
+bring_up_stack() {
+  local code_dir="$1"
+  local rem=$((deadline - $(date +%s)))
+  if [ "$rem" -le 5 ]; then
+    echo "ERROR: staging reset exceeded ${RESET_SLA_SECONDS}s budget before starting ${code_dir}" >&2
+    exit 1
+  fi
+  (cd "$code_dir" && sudo docker compose up -d --wait --wait-timeout "$rem" >/dev/null)
 }
 
-echo "==> Starting staging datastore and object store containers"
-for name in \
-  rustfs-app-staging \
-  canary-postgres-staging \
-  canary-redis-staging; do
-  if sudo docker ps -a --format '{{.Names}}' | grep -qx "$name"; then
-    sudo docker start "$name" >/dev/null || true
-  fi
+echo "==> Starting staging RustFS object store first so s3-init jobs succeed"
+for code_dir in "${rustfs_dirs[@]}"; do
+  [ -n "$code_dir" ] || continue
+  bring_up_stack "$code_dir"
 done
 
-if sudo docker ps -a --format '{{.Names}}' | grep -qx 'rustfs-app-staging'; then
-  echo "==> Waiting for staging RustFS live endpoint"
-  wait_until "rustfs-app-staging" sudo docker exec rustfs-app-staging wget -q -O /dev/null http://127.0.0.1:9000/minio/health/live
-fi
-
-if sudo docker ps -a --format '{{.Names}}' | grep -qx 'canary-postgres-staging'; then
-  echo "==> Waiting for staging Postgres readiness"
-  # shellcheck disable=SC2016 # variables expand inside container after sourcing /secrets/app.env
-  wait_until "canary-postgres-staging" sudo docker exec canary-postgres-staging sh -c '. /secrets/app.env && pg_isready -U "${POSTGRES_USER:-todo}" -d "${POSTGRES_DB:-todo}"'
-fi
-
-if sudo docker ps -a --format '{{.Names}}' | grep -qx 'canary-redis-staging'; then
-  echo "==> Waiting for staging Redis readiness"
-  # shellcheck disable=SC2016 # variables expand inside container after sourcing /secrets/app.env
-  wait_until "canary-redis-staging" sudo docker exec canary-redis-staging sh -c '. /secrets/app.env && redis-cli -a "${REDIS_PASSWORD}" --no-auth-warning ping | grep -q PONG'
-fi
-
-s3_init_containers="$(sudo docker ps -a --filter label=com.docker.compose.service=s3-init --format '{{.Names}}' || true)"
-if [ -n "$s3_init_containers" ]; then
-  echo "==> Re-running staging s3-init to recreate bucket"
-  for name in $s3_init_containers; do
-    sudo docker start -a "$name" >/dev/null
-  done
-fi
-
-echo "==> Starting staging canary app and worker"
-for name in \
-  canary-app-staging \
-  canary-app-staging-worker; do
-  if sudo docker ps -a --format '{{.Names}}' | grep -qx "$name"; then
-    sudo docker start "$name" >/dev/null || true
-  fi
+echo "==> Starting all staging application stacks and waiting for healthchecks"
+for code_dir in "${app_dirs[@]}"; do
+  [ -n "$code_dir" ] || continue
+  bring_up_stack "$code_dir"
 done
-
-echo "==> Waiting for staging canary health endpoint and S3 bucket check"
-if sudo docker ps -a --format '{{.Names}}' | grep -qx 'canary-app-staging'; then
-  wait_until "canary-app-staging /health" sudo docker exec canary-app-staging python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read()"
-  wait_until "canary-app-staging S3 bucket" sudo docker exec canary-app-staging sh -c '. /secrets/app.env && python -c "from infra2_sdk.storage import S3; S3.from_env().ensure_bucket()"'
-fi
 
 elapsed=$(($(date +%s) - start_ts))
 if [ "$elapsed" -gt "$RESET_SLA_SECONDS" ]; then

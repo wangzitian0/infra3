@@ -38,6 +38,7 @@ variable "compose_stacks" {
     version             = string
     compose_file        = string
     inline_configs      = optional(map(string), {})
+    image_overrides     = optional(map(string), {})
     server_id           = optional(string)
     deploy_on_change    = optional(bool, true)
     sdk_env = optional(object({

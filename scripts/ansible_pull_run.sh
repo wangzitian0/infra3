@@ -9,11 +9,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_URL="${INFRA3_REPO_URL:-https://github.com/wangzitian0/infra3.git}"
 HOST="${INFRA3_HOSTNAME:-$(hostname -s)}"
 RESOLVE_ONLY=0
+FORCE_RUN=0
 SOURCE_DIR=""
+LOCK_FILE="${INFRA3_ANSIBLE_LOCK_FILE:-/run/lock/infra3-ansible-pull.lock}"
+STATE_FILE="${INFRA3_ANSIBLE_STATE_FILE:-/var/lib/infra3/applied-iac.sha}"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --resolve-only) RESOLVE_ONLY=1 ;;
+    --force) FORCE_RUN=1 ;;
     --source-dir) [ "$#" -ge 2 ] || { echo "ERROR: missing value for $1" >&2; exit 2; }; SOURCE_DIR="$2"; shift ;;
     --host) [ "$#" -ge 2 ] || { echo "ERROR: missing value for $1" >&2; exit 2; }; HOST="$2"; shift ;;
     --repo-url) [ "$#" -ge 2 ] || { echo "ERROR: missing value for $1" >&2; exit 2; }; REPO_URL="$2"; shift ;;
@@ -21,6 +25,18 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+
+if [ "$RESOLVE_ONLY" = "0" ] && [ "${INFRA3_ANSIBLE_LOCKED:-0}" != "1" ] && command -v flock >/dev/null 2>&1; then
+  lock_dir="$(dirname "$LOCK_FILE")"
+  if [ -w "$lock_dir" ] || mkdir -p "$lock_dir" 2>/dev/null; then
+    orig_args=()
+    [ "$FORCE_RUN" = "1" ] && orig_args+=(--force)
+    [ -n "$SOURCE_DIR" ] && orig_args+=(--source-dir "$SOURCE_DIR")
+    orig_args+=(--host "$HOST" --repo-url "$REPO_URL")
+    export INFRA3_ANSIBLE_LOCKED=1
+    exec flock -n "$LOCK_FILE" "$0" "${orig_args[@]}"
+  fi
+fi
 
 tmp_dir=""
 cleanup() {
@@ -131,6 +147,21 @@ if [ "$RESOLVE_ONLY" = "1" ]; then
   exit 0
 fi
 
+# Short-circuit pinned hosts when the exact 40-char .iac SHA already converged cleanly.
+if [ "$FORCE_RUN" = "0" ] && [ "$target_ref" != "main" ] && [ -f "$STATE_FILE" ]; then
+  applied_sha="$(tr -d '[:space:]' < "$STATE_FILE" || true)"
+  if [ "$applied_sha" = "$target_ref" ]; then
+    echo "SKIP: host=${HOST} already converged at iac=${target_ref}"
+    exit 0
+  fi
+fi
+
 # --full --clean avoids shallow-clone failures after main advances.
 # Do not pass -o (failed runs must retry) or --verify-commit (GitHub merge commits differ from owner key).
-exec ansible-pull --full --clean -U "$REPO_URL" -C "$target_ref" -i localhost, "$playbook"
+ansible-pull --full --clean -U "$REPO_URL" -C "$target_ref" -i localhost, "$playbook"
+if [ "$target_ref" != "main" ]; then
+  state_dir="$(dirname "$STATE_FILE")"
+  if mkdir -p "$state_dir" 2>/dev/null && [ -w "$state_dir" ]; then
+    printf '%s\n' "$target_ref" > "$STATE_FILE"
+  fi
+fi

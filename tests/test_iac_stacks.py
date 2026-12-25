@@ -88,14 +88,10 @@ def test_10_base_access_and_hygiene_invariants() -> None:
 
 def test_15_secrets_state_split_and_cross_env_deny_policies() -> None:
     prod_text = _all_tf_text("stacks/15-secrets/prod")
-    nonprod_text = _all_tf_text("stacks/15-secrets/nonprod")
+    assert not (ROOT / "stacks/15-secrets/nonprod").exists()
+    assert "import {" not in prod_text
     assert 'bucket                      = "infra3-state-prod"' in prod_text
     assert 'key                         = "stacks/15-secrets/prod/terraform.tfstate"' in prod_text
-    assert 'bucket                      = "infra3-state-nonprod"' in nonprod_text
-    assert (
-        'key                         = "stacks/15-secrets/nonprod/terraform.tfstate"'
-        in nonprod_text
-    )
     assert 'path "${vault_mount.kv.path}/data/+/staging/*"' in prod_text
     assert 'path "${vault_mount.kv.path}/data/+/production/*"' in prod_text
     assert 'capabilities = ["deny"]' in prod_text
@@ -148,9 +144,6 @@ def _extract_ci_nonprod_policy_rules(prod_res: dict[tuple[str, str], dict]) -> d
 
 def test_15_secrets_ci_nonprod_cannot_write_policies_or_roles() -> None:
     prod_ast = hcl2.loads((ROOT / "stacks/15-secrets/prod/main.tf").read_text(encoding="utf-8"))
-    nonprod_ast = hcl2.loads(
-        (ROOT / "stacks/15-secrets/nonprod/main.tf").read_text(encoding="utf-8")
-    )
 
     prod_res = _extract_resource_map(prod_ast)
     for required in (
@@ -162,17 +155,6 @@ def test_15_secrets_ci_nonprod_cannot_write_policies_or_roles() -> None:
         ("vault_approle_auth_backend_role", "ci_nonprod"),
     ):
         assert required in prod_res, f"missing {required} in stacks/15-secrets/prod/main.tf"
-
-    nonprod_res = _extract_resource_map(nonprod_ast)
-    assert not nonprod_res, f"stacks/15-secrets/nonprod must declare zero resources: {nonprod_res}"
-    removed = {}
-    for block in nonprod_ast.get("removed") or ():
-        raw_from = block.get("from", "")
-        addr = raw_from[2:-1] if raw_from.startswith("${") and raw_from.endswith("}") else raw_from
-        lc = (block.get("lifecycle") or [{}])[0]
-        removed[addr] = lc.get("destroy")
-    assert removed.get("vault_policy.staging_apps") is False
-    assert removed.get("vault_approle_auth_backend_role.staging_apps") is False
 
     rules = _extract_ci_nonprod_policy_rules(prod_res)
 

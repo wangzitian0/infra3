@@ -207,7 +207,14 @@ def test_live_mode_execs_ansible_pull_with_required_r018_flags(tmp_path: Path) -
     stub = fake_bin / "ansible-pull"
     stub.write_text("#!/usr/bin/env bash\nprintf '%s\\n' \"$@\"\n", encoding="utf-8")
     stub.chmod(0o755)
-    env = {**os.environ, "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}"}
+    state_file = tmp_path / "state" / "applied-iac.sha"
+    lock_file = tmp_path / "lock" / "ansible-pull.lock"
+    env = {
+        **os.environ,
+        "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
+        "INFRA3_ANSIBLE_STATE_FILE": str(state_file),
+        "INFRA3_ANSIBLE_LOCK_FILE": str(lock_file),
+    }
     res = subprocess.run(
         ["bash", str(SCRIPT), "--repo-url", repo.as_uri(), "--host", "prod00"],
         capture_output=True,
@@ -221,6 +228,25 @@ def test_live_mode_execs_ansible_pull_with_required_r018_flags(tmp_path: Path) -
     assert "--verify-commit" not in argv
     assert argv[argv.index("-C") + 1] == pinned_sha
     assert argv[-1] == "hosts/prod00/playbook.yml"
+    assert state_file.read_text(encoding="utf-8").strip() == pinned_sha
+
+    # Second run at the same pinned .iac SHA short-circuits without cloning again unless --force.
+    res_skip = subprocess.run(
+        ["bash", str(SCRIPT), "--repo-url", repo.as_uri(), "--host", "prod00"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=True,
+    )
+    assert f"SKIP: host=prod00 already converged at iac={pinned_sha}" in res_skip.stdout
+    res_force = subprocess.run(
+        ["bash", str(SCRIPT), "--force", "--repo-url", repo.as_uri(), "--host", "prod00"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=True,
+    )
+    assert "hosts/prod00/playbook.yml" in res_force.stdout.splitlines()
 
 
 def test_all_host_playbooks_force_handlers_and_use_restart_handlers() -> None:
