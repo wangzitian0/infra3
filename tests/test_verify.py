@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import copy
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from lib.formal import (
@@ -330,6 +332,7 @@ def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
         "    - ansible.builtin.copy:\n"
         "        dest: /etc/openbao/unseal.env\n"
         "        content: |\n"
+        "          UNSEAL_WAN_PROBE_INTERVAL_SEC=5\n"
         "          UNSEAL_BACKOFF_INITIAL_SEC=5\n"
         "          UNSEAL_BACKOFF_MULTIPLIER=2\n"
         "          UNSEAL_BACKOFF_CAP_SEC=1200\n"
@@ -339,6 +342,25 @@ def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
     )
     assert extract_dokploy_unseal_fact(tmp_path / "dk_ok")[0] == "PASS"
 
+    dk_force_false = tmp_path / "dk_force_false" / "hosts" / "dokploy00"
+    dk_force_false.mkdir(parents=True)
+    (dk_force_false / "playbook.yml").write_text(
+        "- tasks:\n"
+        "    - ansible.builtin.copy:\n"
+        "        dest: /etc/openbao/unseal.env\n"
+        "        force: false\n"
+        "        content: |\n"
+        "          UNSEAL_WAN_PROBE_INTERVAL_SEC=5\n"
+        "          UNSEAL_BACKOFF_INITIAL_SEC=5\n"
+        "          UNSEAL_BACKOFF_MULTIPLIER=2\n"
+        "          UNSEAL_BACKOFF_CAP_SEC=1200\n"
+        "    - ansible.builtin.systemd:\n"
+        "        name: infra3-openbao-unseal\n"
+        "        enabled: true\n"
+    )
+    status_ff, detail_ff = extract_dokploy_unseal_fact(tmp_path / "dk_force_false")
+    assert status_ff == "FAIL" and "force: false" in detail_ff
+
     dk_dup = tmp_path / "dk_dup" / "hosts" / "dokploy00"
     dk_dup.mkdir(parents=True)
     (dk_dup / "playbook.yml").write_text(
@@ -346,6 +368,7 @@ def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
         "    - ansible.builtin.copy:\n"
         "        dest: /etc/openbao/unseal.env\n"
         "        content: |\n"
+        "          UNSEAL_WAN_PROBE_INTERVAL_SEC=5\n"
         "          UNSEAL_BACKOFF_INITIAL_SEC=5\n"
         "          UNSEAL_BACKOFF_MULTIPLIER=2\n"
         "          UNSEAL_BACKOFF_CAP_SEC=1200\n"
@@ -365,6 +388,7 @@ def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
         "    - ansible.builtin.copy:\n"
         "        dest: /etc/openbao/unseal.env\n"
         "        content: |\n"
+        "          UNSEAL_WAN_PROBE_INTERVAL_SEC=5\n"
         "          UNSEAL_BACKOFF_INITIAL_SEC=5\n"
         "          UNSEAL_BACKOFF_MULTIPLIER=2\n"
         "          UNSEAL_BACKOFF_CAP_SEC=1200\n"
@@ -452,3 +476,29 @@ def test_production_json_ancestry_check(tmp_path: Path) -> None:
     p_base = tmp_path / "p_base.json"
     p_base.write_text(f'{{"train":"train-0.0.0","iac":"{base_sha}","apps":{{}}}}\n')
     assert validate_production_json(p_base, repo_root=repo) == []
+
+
+def test_unseal_probe_interval_above_limit_fails_formal_cli(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    mutated = tmp_path / "repo"
+    shutil.copytree(
+        repo_root,
+        mutated,
+        ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc", ".pytest_cache"),
+    )
+    pb_path = mutated / "hosts" / "dokploy00" / "playbook.yml"
+    pb_text = pb_path.read_text(encoding="utf-8")
+    assert "UNSEAL_WAN_PROBE_INTERVAL_SEC=5" in pb_text
+    pb_path.write_text(
+        pb_text.replace("UNSEAL_WAN_PROBE_INTERVAL_SEC=5", "UNSEAL_WAN_PROBE_INTERVAL_SEC=30", 1),
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [sys.executable, "-m", "lib.formal", "check"],
+        cwd=str(mutated),
+        env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(mutated)},
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode != 0
+    assert "UNSEAL_WAN_PROBE_INTERVAL_SEC=30" in proc.stdout + proc.stderr
