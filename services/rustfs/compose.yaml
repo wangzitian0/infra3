@@ -36,13 +36,7 @@ services:
           perms = 0444
         }
         HCL
-        cat > /tmp/secrets.ctmpl <<TMPL
-        {{- with secret "kv/data/$${SECRET_PATH}" -}}
-        {{- range $$k, $$v := .Data.data }}
-        export {{ $$k }}='{{ $$v }}'
-        {{- end }}
-        {{- end }}
-        TMPL
+        printf '{{- with secret "kv/data/%s" -}}\n{{- range $$k, $$v := .Data.data }}\nexport {{ $$k }}='\''{{ $$v }}'\''\n{{- end }}\n{{- end }}\n' "$$SECRET_PATH" > /tmp/secrets.ctmpl
         exec bao agent -config=/tmp/vault-agent.hcl
     environment:
       VAULT_ADDR: "${VAULT_ADDR:?VAULT_ADDR is required}"
