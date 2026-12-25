@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import pickle
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -69,11 +71,16 @@ def hcl_unquote(val: Any) -> Any:
     return val
 
 
+@lru_cache(maxsize=256)
+def _parse_hcl(text: str) -> bytes:
+    """Cache by content, as bytes, so that each caller gets its own copy."""
+    return pickle.dumps(hcl2.loads(text))
+
+
 def load_hcl_file(path: Path) -> dict[str, Any]:
     """Parse an HCL/OpenTofu file via python-hcl2 into a Python AST dict."""
     try:
-        with path.open(encoding="utf-8") as fh:
-            data = hcl2.load(fh)
+        data = pickle.loads(_parse_hcl(path.read_text(encoding="utf-8")))
     except Exception as exc:
         raise ValueError(f"{path.name}: HCL parse error: {exc}") from exc
     return data if isinstance(data, dict) else {}

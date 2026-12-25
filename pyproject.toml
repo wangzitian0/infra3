@@ -27,6 +27,7 @@ dev = [
   "packaging>=24.0",
   "pydantic>=2.8",
   "pytest>=8.0",
+  "pytest-xdist>=3.6",
   "python-dotenv>=1.0",
   "python-hcl2>=8.0",
   "ruamel.yaml>=0.18",
