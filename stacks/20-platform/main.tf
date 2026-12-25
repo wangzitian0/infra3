@@ -4,6 +4,7 @@ locals {
 
   otlp_domain      = "${local.names.shared.otlp.public_label}.${local.facts.domain}"
   analytics_domain = "${local.names.shared.analytics.public_label}.${local.facts.domain}"
+  portal_domain    = local.names.instances["portal:production"].domain
 }
 
 module "platform" {
@@ -78,11 +79,11 @@ module "platform" {
         homer_config = file("${path.module}/../../services/homer/config.yml")
       }
       extra_env = {
-        PUBLIC_DOMAIN = "status.${local.facts.domain}"
+        PUBLIC_DOMAIN = local.portal_domain
       }
       domains = {
-        status = {
-          host         = "status.${local.facts.domain}"
+        portal = {
+          host         = local.portal_domain
           service_name = "homer"
           port         = 8080
         }

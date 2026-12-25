@@ -160,18 +160,19 @@ if [ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]; then
   tree_state="dirty:$(git -C "$REPO_ROOT" status --porcelain | sha256sum | awk '{print $1}')"
 fi
 bind_sha="${APPROVED_SHA:-$(git -C "$REPO_ROOT" rev-parse HEAD)}"
-key_json="$(jq -Rn --arg k "${PLAN_ENCRYPTION_KEY}:${bind_sha}:${tree_state}:stacks/00-foundation" '$k')"
-TF_ENCRYPTION="$(printf 'key_provider "pbkdf2" "plan_key" {\n  passphrase = %s\n}\nmethod "aes_gcm" "plan_method" {\n  keys = key_provider.pbkdf2.plan_key\n}\nplan {\n  method   = method.aes_gcm.plan_method\n  enforced = true\n}\n' "$key_json")"
+TF_ENCRYPTION="$(PLAN_BIND_SHA="${bind_sha}:${tree_state}" bash "$IAC_HELPER" print-tf-encryption stacks/00-foundation)"
 export TF_ENCRYPTION
 
 tmp_dir=""
 trap 'if [ -n "$tmp_dir" ] && [ -d "$tmp_dir" ]; then rm -rf "$tmp_dir"; fi' EXIT
 
 verify_pve_vm_firewalls() {
-  python3 - "$REPO_ROOT/facts.yaml" <<'PY'
+  local startup_mode="${1:-strict}"
+  python3 - "$REPO_ROOT/facts.yaml" "$startup_mode" <<'PY'
 import json, os, pathlib, ssl, sys, urllib.request, yaml
 
 facts = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+startup_mode = sys.argv[2]
 endpoint = os.environ["TF_VAR_pve_api_endpoint"].rstrip("/").removesuffix("/api2/json")
 token = os.environ["TF_VAR_pve_api_token"]
 node = os.environ["TF_VAR_pve_node_name"]
@@ -200,6 +201,18 @@ for name, m in sorted((facts.get("machines") or {}).items()):
     opts = pve_get(f"{vmid}/firewall/options") or {}
     rules = pve_get(f"{vmid}/firewall/rules") or []
     ips = pve_get(f"{vmid}/firewall/ipset/{ipset}") or []
+    cfg = pve_get(f"{vmid}/config") or {}
+    startup = str(cfg.get("startup") or "")
+    exp_order = f"order={m.get('boot_order')}"
+    onboot_ok = cfg.get("onboot") == 1
+    order_set = exp_order in startup.split(",")
+    allow_unset_disposable = startup_mode == "post-apply" and not m.get("keep") and startup == ""
+    startup_ok = onboot_ok and (order_set or allow_unset_disposable)
+    if allow_unset_disposable:
+        sys.stderr.write(
+            f"WARN: L1 startup order unset on rebuilt disposable VM {name} (vmid={vmid}); "
+            f"run 'sudo qm set {vmid} --startup {exp_order}' on PVE host.\n"
+        )
     if (
         opts.get("enable") != 1
         or opts.get("macfilter") != 1
@@ -208,16 +221,19 @@ for name, m in sorted((facts.get("machines") or {}).items()):
         or opts.get("policy_out") != exp_pout
         or not rules
         or not ips
+        or not startup_ok
     ):
         failures.append(
             f"{name} (vmid={vmid}): enable={opts.get('enable')} macfilter={opts.get('macfilter')} "
             f"ipfilter={opts.get('ipfilter')} policy_in={opts.get('policy_in')!r} "
-            f"policy_out={opts.get('policy_out')!r} rules={len(rules)} {ipset}={len(ips)}"
+            f"policy_out={opts.get('policy_out')!r} rules={len(rules)} {ipset}={len(ips)} "
+            f"onboot={cfg.get('onboot')} startup={startup!r} (expected {exp_order})"
         )
     else:
         print(
-            f"PASS: PVE firewall active on {name} (vmid={vmid}, enable=1, macfilter=1, "
-            f"ipfilter={exp_ipf}, policy_in=DROP, policy_out={exp_pout}, rules={len(rules)}, {ipset}={len(ips)})"
+            f"PASS: PVE firewall & boot order active on {name} (vmid={vmid}, enable=1, macfilter=1, "
+            f"ipfilter={exp_ipf}, policy_in=DROP, policy_out={exp_pout}, rules={len(rules)}, "
+            f"{ipset}={len(ips)}, startup={startup})"
         )
 
 if checked == 0 or failures:
@@ -247,7 +263,7 @@ case "$CMD" in
     printf 'PLAN_SHA256: %s\n' "$(sha256sum "$PLAN_FILE" | awk '{print $1}')"
     ;;
   verify-firewalls)
-    verify_pve_vm_firewalls
+    verify_pve_vm_firewalls strict
     ;;
   apply)
     tmp_dir="$(mktemp -d)"
@@ -256,7 +272,7 @@ case "$CMD" in
     bash "$IAC_HELPER" verify-formal-plan "stacks/00-foundation" "$tmp_dir/plan.json"
     bash "$IAC_HELPER" verify-destroy-targets "$tmp_dir/plan.json"
     tofu -chdir="$STACK_DIR" apply -input=false "$PLAN_FILE"
-    verify_pve_vm_firewalls
+    verify_pve_vm_firewalls post-apply
     tofu -chdir="$STACK_DIR" plan -input=false -no-color -detailed-exitcode >/dev/null
     echo "PASS: stacks/00-foundation converged with 0 post-apply drift and 6/6 PVE VM firewalls active"
     ;;

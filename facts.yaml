@@ -143,11 +143,16 @@ shared:
     port: 4318
     internal_label: otlp
     public_label: signoz
+    access: human
   analytics:
     at: data00
     port: 3000
     internal_label: analytics
     public_label: openpanel
+    access: human
+
+# Opt-in public route keys from names.json exposed via stacks/10-base (kept empty until M3 cutover).
+public_routes: []
 
 apps:
   finance_report:
@@ -157,6 +162,7 @@ apps:
     stores: [postgres, redis]
     parts: [prefect]
     envs: [staging, production]
+    access: human
   truealpha:
     repo: truealpha
     label: truealpha
@@ -166,18 +172,21 @@ apps:
     stores: [postgres]
     parts: [data_engine]
     envs: [staging, production]
+    access: public
   canary:
     repo: infra2-sdk
     label: todo
     bucket: canary-todo
     stores: [postgres, redis]
     envs: [staging, production]
+    access: human
   canary_vps:
     repo: infra2-sdk
     label: todo-vps
     bucket: canary-vps
     stores: [postgres, redis]
     envs: [production]
+    access: public
     at:
       production: vps00
   rustfs:
@@ -185,15 +194,21 @@ apps:
     internal_label: s3
     port: 9000
     envs: [staging, production]
+    access: human
     at:
       staging: ubuntu100
       production: data00
   portal:
     label: portal
     envs: [staging, production]
+    access: human
+    at:
+      staging: ubuntu100
+      production: data00
   free:
     label: free
     envs: [production]
+    access: public
 
 flows:
   - from: dokploy00

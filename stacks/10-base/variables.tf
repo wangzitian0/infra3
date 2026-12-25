@@ -1,5 +1,5 @@
 variable "cloudflare_api_token" {
-  description = "Cloudflare API token managing Tunnel ingress, Access TCP apps, and non-rescue DNS records."
+  description = "Cloudflare API token managing Tunnel ingress, Access apps, and non-rescue DNS records."
   type        = string
   sensitive   = true
 }
@@ -14,6 +14,27 @@ variable "cloudflare_zone_id" {
   description = "Cloudflare zone ID for the primary domain in facts.yaml."
   type        = string
   sensitive   = true
+}
+
+variable "cloudflare_zone_ids" {
+  description = "Additional root-domain -> Cloudflare zone ID mappings (e.g. truealpha.club)."
+  type        = map(string)
+  sensitive   = true
+  default     = {}
+}
+
+variable "owner_email" {
+  description = "Owner login email authorized for human-gated Cloudflare Access applications."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "ai_email" {
+  description = "AI custodian login email authorized for human-gated Cloudflare Access applications."
+  type        = string
+  sensitive   = true
+  default     = ""
 }
 
 variable "gateway00_tunnel_id" {
@@ -32,7 +53,7 @@ variable "ci_production_service_token_id" {
 }
 
 variable "enabled_public_route_keys" {
-  description = "Explicit opt-in keys from names.json (e.g. 'canary:staging', 'otlp') to expose through the gateway00 Tunnel without disturbing live infra2 subdomains."
+  description = "Optional extra route keys merged with facts.yaml public_routes."
   type        = set(string)
   default     = []
 }
