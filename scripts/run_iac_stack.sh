@@ -66,7 +66,25 @@ with open(plan_path, "r", encoding="utf-8") as fh:
     plan = json.load(fh)
 
 raw_rc = plan.get("resource_changes") or []
-counts = {"create": 0, "update": 0, "replace": 0, "delete": 0, "noop": 0}
+counts = {
+    "create": 0,
+    "update": 0,
+    "replace": 0,
+    "delete": 0,
+    "forget": 0,
+    "import": 0,
+    "noop": 0,
+}
+known_actions = {
+    ("no-op",),
+    ("read",),
+    ("create",),
+    ("update",),
+    ("delete",),
+    ("delete", "create"),
+    ("create", "delete"),
+    ("forget",),
+}
 canon_rc = []
 lines = []
 destroy_or_replace = set()
@@ -74,31 +92,54 @@ destroy_or_replace = set()
 for entry in raw_rc:
     change = entry.get("change") or {}
     actions = change.get("actions") or []
+    act_tuple = tuple(str(a) for a in actions)
     addr = str(entry.get("address") or "")
-    if actions == ["create"]:
+    if act_tuple not in known_actions:
+        print(
+            f"ERROR: unsupported OpenTofu action sequence {actions!r} on {addr}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    importing = change.get("importing")
+    has_import = importing is not None
+    prev_addr = entry.get("previous_address")
+    has_move = bool(prev_addr and str(prev_addr) != addr)
+
+    if has_import:
+        counts["import"] += 1
+
+    if act_tuple == ("create",):
         counts["create"] += 1
-    elif actions == ["update"]:
+    elif act_tuple == ("update",):
         counts["update"] += 1
-    elif actions in (["delete", "create"], ["create", "delete"]):
+    elif act_tuple in (("delete", "create"), ("create", "delete")):
         counts["replace"] += 1
         destroy_or_replace.add(addr)
-    elif actions == ["delete"]:
+    elif act_tuple == ("delete",):
         counts["delete"] += 1
         destroy_or_replace.add(addr)
-    elif actions == ["no-op"]:
-        counts["noop"] += 1
-        continue
-    if actions == ["read"]:
-        continue
+    elif act_tuple == ("forget",):
+        counts["forget"] += 1
+        destroy_or_replace.add(addr)
+    elif act_tuple == ("no-op",):
+        if not has_import and not has_move:
+            counts["noop"] += 1
+            continue
+    elif act_tuple == ("read",):
+        if not has_import and not has_move:
+            continue
+
     canon_rc.append(
         {
             "address": addr,
+            "previous_address": prev_addr,
             "index": entry.get("index"),
             "mode": entry.get("mode"),
             "type": entry.get("type"),
             "name": entry.get("name"),
             "provider_name": entry.get("provider_name"),
             "actions": actions,
+            "importing": importing,
             "before": change.get("before"),
             "after": change.get("after"),
             "after_unknown": change.get("after_unknown"),
@@ -107,7 +148,16 @@ for entry in raw_rc:
             "replace_paths": change.get("replace_paths"),
         }
     )
-    lines.append(f"  {','.join(actions)} {addr}")
+    if has_import and act_tuple == ("no-op",):
+        action_label = "import"
+    elif has_import:
+        action_label = ",".join(["import", *actions])
+    elif has_move and act_tuple == ("no-op",):
+        action_label = "move"
+    else:
+        action_label = ",".join(actions)
+    move_suffix = f" (from {prev_addr})" if has_move else ""
+    lines.append(f"  {action_label} {addr}{move_suffix}")
 
 canon_rc.sort(key=lambda item: (item["address"], json.dumps(item["index"], sort_keys=True)))
 
@@ -138,7 +188,8 @@ targets_csv = ",".join(targets_sorted) if targets_sorted else "none"
 
 print(
     f"SUMMARY: create={counts['create']} update={counts['update']}"
-    f" replace={counts['replace']} delete={counts['delete']} noop={counts['noop']}"
+    f" replace={counts['replace']} delete={counts['delete']}"
+    f" forget={counts['forget']} import={counts['import']} noop={counts['noop']}"
 )
 for ln in sorted(lines):
     print(ln)

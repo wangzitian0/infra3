@@ -305,7 +305,7 @@ def test_run_iac_stack_binds_apply_to_digest_and_destroy_targets(tmp_path: Path)
     # 1. plan-summary prints counts, names, digest, and omits secret attribute values.
     p = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {})
     assert p.returncode == 0, p.stderr
-    assert "SUMMARY: create=1 update=0 replace=0 delete=0 noop=1" in p.stdout
+    assert "SUMMARY: create=1 update=0 replace=0 delete=0 forget=0 import=0 noop=1" in p.stdout
     assert "  create vault_policy.example" in p.stdout
     assert "DESTROY_OR_REPLACE_TARGETS: none" in p.stdout
     assert "secret-attribute-never-print" not in p.stdout + p.stderr
@@ -395,6 +395,117 @@ def test_run_iac_stack_binds_apply_to_digest_and_destroy_targets(tmp_path: Path)
     )
     assert drift.returncode != 0
     assert "post-apply drift detected" in drift.stderr
+
+    # 5. Zero-drift import and moved resource alter PLAN_DIGEST and print explicit lines.
+    noop_only = {
+        "resource_changes": [
+            {
+                "address": "vault_policy.staging_apps[\"canary:staging\"]",
+                "mode": "managed",
+                "type": "vault_policy",
+                "name": "staging_apps",
+                "change": {"actions": ["no-op"], "before": {"name": "x"}, "after": {"name": "x"}},
+            }
+        ]
+    }
+    state_file.write_text(json.dumps({"plan": noop_only}), encoding="utf-8")
+    p_noop = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {})
+    assert p_noop.returncode == 0, p_noop.stderr
+    noop_digest = _extract_digest(p_noop.stdout)
+
+    import_plan = {
+        "resource_changes": [
+            {
+                "address": "vault_policy.staging_apps[\"canary:staging\"]",
+                "mode": "managed",
+                "type": "vault_policy",
+                "name": "staging_apps",
+                "change": {
+                    "actions": ["no-op"],
+                    "importing": {"id": "infra3-staging-canary-secret-id"},
+                    "before": {"name": "x"},
+                    "after": {"name": "x"},
+                },
+            }
+        ]
+    }
+    state_file.write_text(json.dumps({"plan": import_plan}), encoding="utf-8")
+    p_imp = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {})
+    assert p_imp.returncode == 0, p_imp.stderr
+    assert "import=1 noop=0" in p_imp.stdout
+    assert '  import vault_policy.staging_apps["canary:staging"]' in p_imp.stdout
+    assert "infra3-staging-canary-secret-id" not in p_imp.stdout + p_imp.stderr
+    imp_digest = _extract_digest(p_imp.stdout)
+    assert imp_digest != noop_digest
+
+    log_file.write_text("", encoding="utf-8")
+    imp_refused = _run_wrapper(
+        bin_dir, "apply", "stacks/15-secrets/prod", {"EXPECTED_PLAN_DIGEST": noop_digest}
+    )
+    assert imp_refused.returncode != 0
+    assert "plan digest mismatch" in imp_refused.stderr
+    assert "apply " not in log_file.read_text(encoding="utf-8")
+
+    move_plan = {
+        "resource_changes": [
+            {
+                "address": "vault_policy.staging_apps[\"canary:staging\"]",
+                "previous_address": "vault_policy.old_staging_canary",
+                "mode": "managed",
+                "type": "vault_policy",
+                "name": "staging_apps",
+                "change": {"actions": ["no-op"], "before": {"name": "x"}, "after": {"name": "x"}},
+            }
+        ]
+    }
+    state_file.write_text(json.dumps({"plan": move_plan}), encoding="utf-8")
+    p_move = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {})
+    assert p_move.returncode == 0, p_move.stderr
+    assert "(from vault_policy.old_staging_canary)" in p_move.stdout
+    assert _extract_digest(p_move.stdout) != noop_digest
+
+    # 6. Forget requires explicit CONFIRM_DESTROY_TARGETS, and unknown actions fail closed.
+    forget_plan = {
+        "resource_changes": [
+            {
+                "address": "vault_mount.kv",
+                "mode": "managed",
+                "type": "vault_mount",
+                "name": "kv",
+                "change": {"actions": ["forget"], "before": {}, "after": None},
+            }
+        ]
+    }
+    state_file.write_text(json.dumps({"plan": forget_plan}), encoding="utf-8")
+    p_fgt = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {})
+    assert p_fgt.returncode == 0, p_fgt.stderr
+    assert "forget=1" in p_fgt.stdout
+    assert "DESTROY_OR_REPLACE_TARGETS: vault_mount.kv" in p_fgt.stdout
+    fgt_digest = _extract_digest(p_fgt.stdout)
+
+    log_file.write_text("", encoding="utf-8")
+    fgt_refused = _run_wrapper(
+        bin_dir, "apply", "stacks/15-secrets/prod", {"EXPECTED_PLAN_DIGEST": fgt_digest}
+    )
+    assert fgt_refused.returncode != 0
+    assert "confirm_destroy_targets" in fgt_refused.stderr
+    assert "apply " not in log_file.read_text(encoding="utf-8")
+
+    unknown_plan = {
+        "resource_changes": [
+            {
+                "address": "vault_mount.kv",
+                "mode": "managed",
+                "type": "vault_mount",
+                "name": "kv",
+                "change": {"actions": ["teleport"], "before": {}, "after": {}},
+            }
+        ]
+    }
+    state_file.write_text(json.dumps({"plan": unknown_plan}), encoding="utf-8")
+    p_unk = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {})
+    assert p_unk.returncode != 0
+    assert "unsupported OpenTofu action sequence" in p_unk.stderr
 
 
 def test_iac_workflow_enforces_plan_binding_and_single_stack_apply() -> None:
