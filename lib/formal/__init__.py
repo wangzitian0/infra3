@@ -1,21 +1,19 @@
-"""Modular Z3 legislative solver package for infra3."""
+"""3-pillar formal engine: Premises (priors/world/parsers), Engine (prove/verify), and Goals."""
 
-from lib.formal import domains as _domains  # noqa: F401
+from lib.formal import checks as _checks  # noqa: F401
+from lib.formal import models as _models  # noqa: F401
 from lib.formal.cli import main
-from lib.formal.deadlocks import simulate_deadlocks
-from lib.formal.engine import (
-    check_laws,
-    check_repo,
+from lib.formal.laws import (
     compute_impact,
     load_confirmed_laws,
     load_laws,
     load_proposals,
     load_ratchet,
     validate_clause_coverage,
-    validate_law_graph,
+    validate_law_files,
+    validate_laws,
     validate_world_coupling,
 )
-from lib.formal.faults import prove_fault_survival
 from lib.formal.priors import (
     PRIORS_PATH,
     compute_backoff_11th_call_sec,
@@ -23,40 +21,40 @@ from lib.formal.priors import (
     load_priors,
     validate_priors,
 )
-from lib.formal.registry import CLAUSE_SPECS, GATE_B_CHECKS, PREDICATES
+from lib.formal.prove import ProofResult, prove_laws, prove_theorems
+from lib.formal.registry import CHECKS, CLAUSES, PREDICATES
+from lib.formal.verify import Finding, VerifyContext, VerifyResult, verify_repo
 from lib.formal.wiki import render_wiki
 from lib.formal.world import (
     CODEOWNERS_PATH,
     CONFIRMED_PATH,
     PROPOSALS_PATH,
     RATCHET_PATH,
-    WIKI_PILOT_PATH,
-    GateAResult,
-    GateBResult,
-    SymbolicWorld,
+    WIKI_PATH,
+    World,
+    build_axioms,
     build_world,
-    domain_axioms,
 )
 
 __all__ = [
-    "CLAUSE_SPECS",
+    "CHECKS",
+    "CLAUSES",
     "CODEOWNERS_PATH",
     "CONFIRMED_PATH",
-    "GATE_B_CHECKS",
     "PREDICATES",
     "PRIORS_PATH",
     "PROPOSALS_PATH",
     "RATCHET_PATH",
-    "WIKI_PILOT_PATH",
-    "GateAResult",
-    "GateBResult",
-    "SymbolicWorld",
+    "WIKI_PATH",
+    "Finding",
+    "ProofResult",
+    "VerifyContext",
+    "VerifyResult",
+    "World",
+    "build_axioms",
     "build_world",
-    "check_laws",
-    "check_repo",
     "compute_backoff_11th_call_sec",
     "compute_impact",
-    "domain_axioms",
     "effective_outage_c_hr",
     "load_confirmed_laws",
     "load_laws",
@@ -64,11 +62,13 @@ __all__ = [
     "load_priors",
     "load_ratchet",
     "main",
-    "prove_fault_survival",
+    "prove_laws",
+    "prove_theorems",
     "render_wiki",
-    "simulate_deadlocks",
     "validate_clause_coverage",
-    "validate_law_graph",
+    "validate_law_files",
+    "validate_laws",
     "validate_priors",
     "validate_world_coupling",
+    "verify_repo",
 ]

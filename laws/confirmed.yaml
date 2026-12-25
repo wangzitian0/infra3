@@ -77,6 +77,8 @@ laws:
     enforced_by: [MOD-02, MOD-03]
     ratchet_at: V-M2-01
     predicate: r005_rescue_outside_iac
+    params:
+      host_rollback_max_minutes: 10
     sources:
       - "https://pve.proxmox.com/wiki/User_Management"
       - "https://pve.proxmox.com/wiki/Firewall"
@@ -143,7 +145,7 @@ laws:
     predicate: r012_ssot_and_private_dns
     clauses:
       - "`facts.yaml` is the sole human-edited inventory for machines, subnets, environments, apps, shared ports, and flows, prohibiting parallel hardcoded address or port constant tables in code or playbooks."
-      - "Derived multi-copy artifacts (`names.json`, `.claude/skills/*` mirrors, and `docs/wiki/Requirements-Pilot.md`) are generated one-way and verified for exact parity in CI."
+      - "Derived multi-copy artifacts (`names.json`, `.claude/skills/*` mirrors, and `docs/wiki/Requirements.md`) are generated one-way and verified for exact parity in CI."
       - "`lib/names.py` derives resource names bijectively from `(app, env)` with zero collisions and `100%` invertibility (application versions are tracked separately via Git tags and `/production.json`), so adding a standard app edits only `facts.yaml`, `services/<app>/`, and 1Password."
       - "Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with `0` public DNS records, resolved privately only by `gateway00` local DNS and Tailscale Split DNS."
 

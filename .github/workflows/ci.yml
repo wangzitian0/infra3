@@ -35,7 +35,6 @@ jobs:
           .venv/bin/python -m lib.validate
           .venv/bin/python -m lib.formal --check-wiki
           .venv/bin/python -m lib.formal check
-          .venv/bin/python -m lib.formal simulate-deadlocks
           bash -n scripts/*.sh
           shellcheck scripts/*.sh
           .venv/bin/pytest -q

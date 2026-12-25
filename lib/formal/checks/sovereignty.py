@@ -1,4 +1,4 @@
-"""Sovereignty, public-repo trust root, runner retirement, and promotion laws."""
+"""Pure non-Z3 repository conformance checks for L0 sovereignty, trust root, and promotion."""
 
 from __future__ import annotations
 
@@ -7,18 +7,10 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-import z3
-
-from lib.formal.domains._parsers import iter_shell_commands
-from lib.formal.registry import register_clauses, register_gate_b, register_predicate
-from lib.formal.world import (
-    EXPECTED_OWNER_HANDLE,
-    ClauseSpec,
-    GateBFinding,
-    RepoCheckContext,
-    SymbolicWorld,
-    build_world,
-)
+from lib.formal.parsers import iter_shell_commands
+from lib.formal.registry import register_check
+from lib.formal.verify import Finding, VerifyContext
+from lib.formal.world import EXPECTED_OWNER_HANDLE
 from lib.ssot import REPO_ROOT, RETIRED_RUNNER_RE
 from lib.validate import validate_production_json, validate_public_hygiene, validate_workflows
 
@@ -30,83 +22,9 @@ _BOT_FORBIDDEN_REFS = (
     ":9222",
 )
 
-register_clauses(
-    "R-001",
-    (
-        ClauseSpec(1, "live_probe", "V-M1-01"),
-        ClauseSpec(2, "live_probe", "V-M1-01"),
-        ClauseSpec(3, "repo_ast", "V-M2-01"),
-        ClauseSpec(4, "policy_axiom"),
-        ClauseSpec(5, "live_probe", "V-M1-01"),
-    ),
-)
-register_clauses(
-    "R-007",
-    (ClauseSpec(1, "repo_ast", "V-M2-01"),),
-)
-register_clauses(
-    "R-017",
-    (
-        ClauseSpec(1, "live_probe", "V-M1-01"),
-        ClauseSpec(2, "live_probe", "V-M1-01"),
-        ClauseSpec(3, "repo_ast", "V-M1-01"),
-        ClauseSpec(4, "repo_ast", "V-M1-01"),
-        ClauseSpec(5, "repo_ast", "V-M1-01"),
-    ),
-)
-register_clauses(
-    "R-018",
-    (
-        ClauseSpec(1, "repo_ast", "V-M1-01"),
-        ClauseSpec(2, "repo_ast", "V-M1-01"),
-        ClauseSpec(3, "live_probe", "V-M1-01"),
-    ),
-)
 
-
-@register_predicate("r001_sovereignty")
-def r001_sovereignty(w: SymbolicWorld) -> z3.BoolRef:
-    return z3.And(
-        z3.Not(w.owner_cred_on_any_machine),
-        w.ai_holds_infra_custody,
-        z3.Not(w.bot_access_ai_or_prod_vault),
-        z3.Not(w.bot_access_prod_or_backup_r2),
-        z3.Not(w.bot_access_ops_shared_chrome),
-        w.owner_pr_includes_causal_closure,
-        w.owner_can_self_merge,
-    )
-
-
-@register_predicate("r007_no_pool_runner")
-def r007_no_pool_runner(w: SymbolicWorld) -> z3.BoolRef:
-    return z3.Not(w.pool_ci_runner_present)
-
-
-@register_predicate("r017_public_repo_trust_root")
-def r017_public_repo_trust_root(w: SymbolicWorld) -> z3.BoolRef:
-    return z3.And(
-        w.collaborators_only_pr,
-        w.external_wf_approval_required,
-        w.gh_prod_env_requires_owner_on_main,
-        z3.Not(w.repo_secrets_hold_prod_creds),
-        w.public_hygiene_clean,
-        w.actions_sha_pinned,
-        z3.Not(w.ai_can_weaken_own_gate),
-    )
-
-
-@register_predicate("r018_single_iac_promotion")
-def r018_single_iac_promotion(w: SymbolicWorld) -> z3.BoolRef:
-    return z3.And(
-        z3.Not(w.main_merge_mutates_prod),
-        w.single_iac_pointer,
-        z3.Not(w.unapproved_main_facts_read),
-        w.prod_uses_train_tag_and_dual_approval,
-    )
-
-
-@register_gate_b("R-001")
-def check_r001(ctx: RepoCheckContext) -> list[GateBFinding]:
+@register_check("R-001")
+def check_r001(ctx: VerifyContext) -> list[Finding]:
     required = {
         "/production.json",
         "/.github/CODEOWNERS",
@@ -116,7 +34,7 @@ def check_r001(ctx: RepoCheckContext) -> list[GateBFinding]:
     }
     missing = sorted(required - ctx.codeowners_paths)
     findings = [
-        GateBFinding(
+        Finding(
             "PASS" if not missing else "FAIL",
             "CODEOWNERS protects /production.json, /.github/CODEOWNERS, "
             + "/laws/confirmed.yaml, /laws/priors.yaml, and /lib/"
@@ -141,7 +59,7 @@ def check_r001(ctx: RepoCheckContext) -> list[GateBFinding]:
             if hits:
                 leaked.append(f"{p.relative_to(ctx.root).as_posix()}:{hits}")
     findings.append(
-        GateBFinding(
+        Finding(
             "PASS" if not leaked else "FAIL",
             "zero agent/prod/staging/chrome-CDP references in ubuntu102, common, or scripts"
             if not leaked
@@ -152,8 +70,21 @@ def check_r001(ctx: RepoCheckContext) -> list[GateBFinding]:
     return findings
 
 
-@register_gate_b("R-017")
-def check_r017(ctx: RepoCheckContext) -> list[GateBFinding]:
+@register_check("R-007")
+def check_r007(ctx: VerifyContext) -> list[Finding]:
+    runners = sorted(n for n in ctx.facts["machines"] if RETIRED_RUNNER_RE.match(n))
+    return [
+        Finding(
+            "PASS" if not runners else "FAIL",
+            "retired CI runners absent from facts.yaml"
+            if not runners
+            else f"retired CI runner(s) still present in facts.yaml: {runners}",
+        )
+    ]
+
+
+@register_check("R-017")
+def check_r017(ctx: VerifyContext) -> list[Finding]:
     req_co = set(ctx.laws_by_id["R-017"].get("required_codeowners") or ())
     gh_gov = ctx.priors["vendor_and_platform_priors"]["github_public_repo_governance"]
     expected_count = gh_gov["required_trust_root_codeowners_count"]
@@ -166,10 +97,9 @@ def check_r017(ctx: RepoCheckContext) -> list[GateBFinding]:
     actual_paths = set(actual_owners)
     missing_co = sorted(req_co - actual_paths)
     extra_co = sorted(actual_paths - req_co)
+    dup_co = list(ctx.codeowners_duplicates)
     bad_owners = sorted(
-        path
-        for path, owners in actual_owners.items()
-        if owners != (EXPECTED_OWNER_HANDLE,)
+        path for path, owners in actual_owners.items() if owners != (EXPECTED_OWNER_HANDLE,)
     )
     wf_errs = validate_workflows(ctx.root) if (ctx.root / ".github" / "workflows").is_dir() else []
     check_hyg = ctx.root == REPO_ROOT or (ctx.root / "facts.yaml").is_file()
@@ -178,6 +108,7 @@ def check_r017(ctx: RepoCheckContext) -> list[GateBFinding]:
         not count_err
         and not missing_co
         and not extra_co
+        and not dup_co
         and not bad_owners
         and not wf_errs
         and not hyg_errs
@@ -187,16 +118,12 @@ def check_r017(ctx: RepoCheckContext) -> list[GateBFinding]:
         + "actions SHA-pinned, hygiene clean"
         if ok
         else f"trust-root errors: count={count_err} missing={missing_co} extra={extra_co} "
-        + f"bad_owners={bad_owners} wf={wf_errs} hygiene={hyg_errs}"
+        + f"dups={dup_co} bad_owners={bad_owners} wf={wf_errs} hygiene={hyg_errs}"
     )
-    return [GateBFinding("PASS" if ok else "FAIL", detail)]
+    return [Finding("PASS" if ok else "FAIL", detail)]
 
 
-def _check_ansible_pull_behavior(
-    script: Path,
-    production_path: Path,
-    root: Path,
-) -> list[str]:
+def _check_ansible_pull_behavior(script: Path, production_path: Path, root: Path) -> list[str]:
     errs: list[str] = []
     if not (root / "facts.yaml").is_file() or not production_path.is_file():
         return errs
@@ -231,8 +158,8 @@ def _check_ansible_pull_behavior(
     return errs
 
 
-@register_gate_b("R-018")
-def check_r018(ctx: RepoCheckContext) -> list[GateBFinding]:
+@register_check("R-018")
+def check_r018(ctx: VerifyContext) -> list[Finding]:
     git_root = ctx.root if (ctx.root / ".git").exists() else None
     prod_errs = validate_production_json(ctx.production_path, repo_root=git_root)
     script = ctx.root / "scripts" / "ansible_pull_run.sh"
@@ -274,27 +201,12 @@ def check_r018(ctx: RepoCheckContext) -> list[GateBFinding]:
         if not prod_errs and not script_errs:
             script_errs.extend(_check_ansible_pull_behavior(script, ctx.production_path, ctx.root))
     errs = [*prod_errs, *script_errs]
-    ok = not errs
-    detail = (
-        "production.json pins immutable 40-char .iac ancestor SHA "
-        + "and ansible_pull_run.sh passes static + behavioral resolution checks"
-        if ok
-        else f"R-018 violations: {errs}"
-    )
-    return [GateBFinding("PASS" if ok else "FAIL", detail)]
-
-
-@register_gate_b("R-007")
-def check_r007(ctx: RepoCheckContext) -> list[GateBFinding]:
-    runners = sorted(n for n in ctx.facts["machines"] if RETIRED_RUNNER_RE.match(n))
-    runner_present = bool(runners)
-    w7 = build_world("b7_")
-    s7 = z3.Solver()
-    s7.add(w7.pool_ci_runner_present == runner_present, r007_no_pool_runner(w7))
-    ok = s7.check() == z3.sat
-    detail = (
-        "retired CI runners absent from facts.yaml"
-        if not runner_present
-        else f"retired CI runner(s) still present in facts.yaml: {runners}"
-    )
-    return [GateBFinding("PASS" if ok else "FAIL", detail)]
+    return [
+        Finding(
+            "PASS" if not errs else "FAIL",
+            "production.json pins immutable 40-char .iac ancestor SHA "
+            + "and ansible_pull_run.sh passes static + behavioral resolution checks"
+            if not errs
+            else f"R-018 violations: {errs}",
+        )
+    ]

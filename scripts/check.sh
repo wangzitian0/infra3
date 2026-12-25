@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Single-command local pre-flight check matching CI (.github/workflows/ci.yml).
-# Pass --fix to regenerate names.json and docs/wiki/Requirements-Pilot.md first.
+# Pass --fix to regenerate names.json and docs/wiki/Requirements.md first.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,7 +20,6 @@ fi
 "$PY" -m lib.validate
 "$PY" -m lib.formal --check-wiki
 "$PY" -m lib.formal check
-"$PY" -m lib.formal simulate-deadlocks
 bash -n scripts/*.sh
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck scripts/*.sh

@@ -52,4 +52,4 @@ All non-production changes (feature and scaffolding code, `facts.yaml`, `lib/`, 
 | Service compose directory layout | [`services/README.md`](services/README.md) |
 | Host `ansible-pull` layout and version pinning | [`hosts/README.md`](hosts/README.md) |
 | Ratified legislative laws and proposal inbox | [`laws/confirmed.yaml`](laws/confirmed.yaml), [`laws/proposals.yaml`](laws/proposals.yaml) |
-| Generated formal requirements matrix | [`docs/wiki/Requirements-Pilot.md`](docs/wiki/Requirements-Pilot.md) |
+| Generated formal requirements matrix | [`docs/wiki/Requirements.md`](docs/wiki/Requirements.md) |

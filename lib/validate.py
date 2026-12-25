@@ -8,10 +8,10 @@ import json
 import re
 import subprocess
 import sys
-from collections import deque
 from pathlib import Path
 from typing import Any
 
+import networkx as nx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from lib.hygiene import (
@@ -206,24 +206,27 @@ def multihop_can_reach(
     facts: dict[str, Any], src: str, target_dst: str, target_port: int | None = None
 ) -> list[str] | None:
     """Return shortest path if src reaches target_dst(:port) directly or via SSH (22) pivots."""
-    adj: dict[str, list[tuple[str, set[int]]]] = {}
+    pivot_graph = nx.DiGraph()
+    direct_sources: set[str] = set()
     for u, v, ports in flow_edges(facts):
-        if v != "internet" and u != v:
-            adj.setdefault(u, []).append((v, ports))
-    q: deque[list[str]] = deque([[src]])
-    visited = {src}
-    while q:
-        path = q.popleft()
-        for nxt, ports in adj.get(path[-1], ()):
-            if nxt == target_dst and (target_port is None or target_port in ports):
-                return [*path, nxt]
-            if 22 in ports:
-                if nxt == target_dst:
-                    return [*path, nxt]
-                if nxt not in visited:
-                    visited.add(nxt)
-                    q.append([*path, nxt])
-    return None
+        if v == "internet" or u == v:
+            continue
+        if v == target_dst and (target_port is None or target_port in ports or 22 in ports):
+            direct_sources.add(u)
+        if 22 in ports:
+            pivot_graph.add_edge(u, v)
+    if src in direct_sources:
+        return [src, target_dst]
+    if src not in pivot_graph:
+        return None
+    best: list[str] | None = None
+    for mid in sorted(direct_sources):
+        if mid not in pivot_graph or not nx.has_path(pivot_graph, src, mid):
+            continue
+        path = [*nx.shortest_path(pivot_graph, src, mid), target_dst]
+        if best is None or len(path) < len(best):
+            best = path
+    return best
 
 
 def validate_flows(facts: dict[str, Any]) -> list[str]:

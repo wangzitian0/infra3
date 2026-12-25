@@ -1,0 +1,294 @@
+"""Tests for priors derivations, OSS AST parsers (hcl2/bashlex/dotenv), and L3-L5 checks."""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+
+from lib.formal import load_laws, load_priors, load_ratchet, validate_priors, verify_repo
+from lib.formal.parsers import (
+    extract_code_and_alert_facts,
+    extract_hcl_providers,
+    extract_hcl_resources,
+    shell_installs_tailscale,
+)
+from lib.formal.priors import (
+    derive_retry_breaker_k,
+    derived_min_backup_disk_gib,
+    derived_operation_bound_sec,
+    parse_strict_semver,
+)
+from lib.ssot import FACTS_PATH, load_facts
+
+_CO_PATH = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
+
+
+def _copy_base_tree(tmp_path: Path) -> Path:
+    (tmp_path / "scripts").mkdir()
+    src_script = Path(__file__).resolve().parents[1] / "scripts" / "ansible_pull_run.sh"
+    (tmp_path / "scripts" / "ansible_pull_run.sh").write_bytes(src_script.read_bytes())
+    return tmp_path
+
+
+def test_priors_derivations_and_cross_field_guards() -> None:
+    priors = load_priors()
+    assert validate_priors(priors) == []
+
+    ops = priors["measured_baselines"]["operations"]
+    assert derived_operation_bound_sec(ops["lvm_thin_snapshot_rollback"]) == 9
+    assert derived_operation_bound_sec(ops["staging_clean_seed_reset"]) == 180
+    assert derived_operation_bound_sec(ops["ont_optical_cold_sync"]) == 120
+    assert derived_operation_bound_sec(ops["human_async_interception"]) == 600
+    assert derived_operation_bound_sec(ops["cold_host_rebuild_restore"]) == 86400
+    glitch = priors["measured_baselines"]["statistical_breakers"]["transient_api_glitch"]
+    assert derive_retry_breaker_k(glitch) == 3
+    assert (
+        derived_min_backup_disk_gib(priors["measured_baselines"]["backup_staging_footprint"]) == 200
+    )
+
+    bad_budget = copy.deepcopy(priors)
+    bad_budget["sla"]["annual_downtime_budget_c_hr"] = 5000
+    pve_bad = bad_budget["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"]
+    pve_bad["host_measured_usable_ram_gib"] = "bad"
+    perrs = validate_priors(bad_budget)
+    assert any("derived budget" in e for e in perrs)
+    assert any("parse as float" in e for e in perrs)
+
+    bad_cold = copy.deepcopy(priors)
+    bad_cold_ops = bad_cold["measured_baselines"]["operations"]
+    bad_cold_ops["cold_host_rebuild_restore"]["observed_override_sec"] = 21600
+    assert any("nvme_ssd_failure_restore" in e for e in validate_priors(bad_cold))
+
+    bad_ceil = copy.deepcopy(priors)
+    bad_ceil_ops = bad_ceil["measured_baselines"]["operations"]
+    bad_ceil_ops["lvm_thin_snapshot_rollback"]["observed_override_sec"] = 6
+    assert any("exceeds ceiling" in e for e in validate_priors(bad_ceil))
+
+    bad_jit = copy.deepcopy(priors)
+    bad_jit_ops = bad_jit["measured_baselines"]["operations"]
+    bad_jit_ops["lvm_thin_snapshot_rollback"]["jitter_multiplier"] = 1
+    assert any("jitter_multiplier >= 2" in e for e in validate_priors(bad_jit))
+
+    bad_drv = copy.deepcopy(priors)
+    bad_drv["component_capabilities"]["docker_overlay2_cgroupv2_xfs"]["required_driver"] = "overlay"
+    assert any("forbidden_drivers" in e for e in validate_priors(bad_drv))
+
+    bad_glitch = copy.deepcopy(priors)
+    bad_g = bad_glitch["measured_baselines"]["statistical_breakers"]["transient_api_glitch"]
+    bad_g["single_fault_prob_pct"] = 50
+    assert any("no retry count" in e for e in validate_priors(bad_glitch))
+
+
+def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
+    root = _copy_base_tree(tmp_path)
+    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
+    code_cfg = root / "scripts" / "backup_and_crawl.sh"
+    alert_dir = root / "services" / "homer"
+    alert_dir.mkdir(parents=True)
+    alert_cfg = alert_dir / "alerts.yaml"
+
+    code_cfg.write_text(
+        "#!/usr/bin/env bash\nSTORAGE_HALT_PCT=85\nMAX_DAILY_INGEST_GROWTH_PCT=5\n"
+        "RETRY_BREAKER_LIMIT=3\nEGRESS_RECALL_DELAY_SEC=600\nPROD_BACKUP_INTERVAL_HOURS=24\n"
+        "PROD_BACKUP_MAX_RUN_HOURS=2\nNONPROD_BACKUP_INTERVAL_HOURS=168\n"
+        "NONPROD_BACKUP_MAX_RUN_HOURS=4\nAUTO_INTEGRITY_VERIFY_HOURS=168\n"
+    )
+    alert_cfg.write_text(
+        "STORAGE_WARN_PCT: 75\nOPERATOR_REACTION_DAYS: 2\nERROR_PAGE_THRESHOLD: 3\n"
+        "DAILY_BACKUP_STALE_ALERT_HOURS: 36\nWEEKLY_BACKUP_STALE_ALERT_HOURS: 192\n"
+        "WORM_RETENTION_DAYS: 30\n"
+    )
+    vr_ok = verify_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
+    assert any(m.startswith("R-021 [V-M3-03]:") for m in vr_ok.passed_checks)
+    assert any(
+        m.startswith("R-023 [V-M2-09]:") and "respect code facts" in m
+        for m in vr_ok.passed_checks
+    )
+
+    code_cfg.write_text(
+        "#!/usr/bin/env bash\nSTORAGE_HALT_PCT=70\nMAX_DAILY_INGEST_GROWTH_PCT=5\n"
+        "RETRY_BREAKER_LIMIT=3\nEGRESS_RECALL_DELAY_SEC=600\nPROD_BACKUP_INTERVAL_HOURS=24\n"
+        "PROD_BACKUP_MAX_RUN_HOURS=2\nNONPROD_BACKUP_INTERVAL_HOURS=168\n"
+        "NONPROD_BACKUP_MAX_RUN_HOURS=4\nAUTO_INTEGRITY_VERIFY_HOURS=168\n"
+    )
+    alert_cfg.write_text(
+        "STORAGE_WARN_PCT: 75\nOPERATOR_REACTION_DAYS: 2\nERROR_PAGE_THRESHOLD: 1\n"
+        "DAILY_BACKUP_STALE_ALERT_HOURS: 24\nWEEKLY_BACKUP_STALE_ALERT_HOURS: 192\n"
+        "WORM_RETENTION_DAYS: 7\n"
+    )
+    vr_bad = verify_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
+    assert any(e.startswith("R-021 [V-M3-03]:") for e in vr_bad.hard_errors)
+    assert any(e.startswith("R-023 [V-M2-09]:") for e in vr_bad.hard_errors)
+
+    (root / "scripts" / "zz_bad.env").write_text("STORAGE_HALT_PCT=99\n")
+    assert any(
+        "conflicting" in e
+        for e in verify_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root).hard_errors
+    )
+    (root / "scripts" / "zz_bad.env").unlink()
+
+    code_cfg.write_text("EGRESS_RECALL_DELAY_SEC=-10\n")
+    alert_cfg.write_text("")
+    assert any(
+        e.startswith("R-023 [V-M2-09]:") and "non-positive" in e
+        for e in verify_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root).hard_errors
+    )
+    code_cfg.write_text("STORAGE_WARN_PCT=75\n")
+    assert any(
+        "alert keys inside code path" in e
+        for e in verify_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root).hard_errors
+    )
+
+
+def test_r021_capability_interval_and_pr29_compatibility(tmp_path: Path) -> None:
+    root = _copy_base_tree(tmp_path)
+    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
+    svc = root / "services" / "rustfs"
+    svc.mkdir(parents=True)
+    compose = svc / "compose.yaml"
+    compose.write_text(
+        "services:\n  rustfs:\n    image: rustfs/rustfs:1.0.7\n"
+        "    environment:\n      S3_ENDPOINT: http://rustfs:9000\n"
+        '    volumes:\n      - "rustfs:/data"\n'
+    )
+    host_cfg = root / "hosts" / "data00"
+    host_cfg.mkdir(parents=True)
+    (host_cfg / "daemon.json").write_text('{"storage-driver": "overlay2"}\n')
+    assert not any(
+        e.startswith("R-021 ") for e in verify_repo(facts, laws, ratchet, root=root).hard_errors
+    )
+
+    for bad_img in (
+        "rustfs/rustfs:1.0.6", "rustfs/rustfs:2.0.0",
+        "rustfs/rustfs:1.0.7-rc.1", "rustfs/rustfs:latest", "ghcr.io:443/rustfs:1.0.6",
+    ):
+        compose.write_text(f"services:\n  rustfs:\n    image: {bad_img}\n")
+        errs_img = verify_repo(facts, laws, ratchet, root=root).hard_errors
+        assert any("rustfs_outside_interval" in e for e in errs_img)
+
+    (host_cfg / "daemon.json").write_text('{"storage-driver": "overlay"}\n')
+    errs_drv = verify_repo(facts, laws, ratchet, root=root).hard_errors
+    assert any("forbidden_docker_storage_driver" in e for e in errs_drv)
+
+    bad_bo = copy.deepcopy(facts)
+    bad_bo["machines"]["gateway00"]["boot_order"] = 3
+    bad_bo["machines"]["dokploy00"]["boot_order"] = 2
+    errs_bo = verify_repo(bad_bo, laws, ratchet, root=root).hard_errors
+    assert any(e.startswith("R-019 ") for e in errs_bo)
+    bad_keep = copy.deepcopy(facts)
+    bad_keep["machines"]["prod00"]["keep"] = False
+    errs_keep = verify_repo(bad_keep, laws, ratchet, root=root).hard_errors
+    assert any(e.startswith("R-021 ") for e in errs_keep)
+
+    tf_dir = root / "stacks" / "00-foundation"
+    tf_dir.mkdir(parents=True)
+    vms_tf = tf_dir / "vms.tf"
+    vms_tf.write_text(
+        'resource "proxmox_virtual_environment_vm" "persistent" {\n'
+        '  on_boot = true\n  protection = true\n  disk { discard = "on" }\n'
+        "  lifecycle { prevent_destroy = true }\n}\n"
+        'resource "proxmox_virtual_environment_vm" "disposable" {\n'
+        '  on_boot = true\n  protection = false\n  disk { discard = "on" }\n}\n'
+    )
+    bot_dir = root / "hosts" / "ubuntu102"
+    bot_dir.mkdir(parents=True)
+    (bot_dir / "playbook.yml").write_text(
+        "- hosts: localhost\n  tasks:\n"
+        "    - ansible.builtin.apt:\n        name: tailscale\n        state: absent\n"
+        "    - ansible.builtin.shell: apt-get purge -y tailscaled && systemctl disable tailscaled\n"
+    )
+    vr_ok = verify_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
+    assert any(m.startswith("R-019 [V-M2-10]:") for m in vr_ok.passed_checks)
+    assert any(m.startswith("R-021 [V-M2-02]:") for m in vr_ok.passed_checks)
+    assert any(m.startswith("R-024 [V-M2-02]:") for m in vr_ok.passed_checks)
+
+    vms_tf.write_text(
+        'resource "proxmox_virtual_environment_vm" "prod_extra" {\n'
+        '  description = "on_boot = true protection = true prevent_destroy = true"\n'
+        '  on_boot = false\n  protection = false\n  disk { discard = "on" }\n'
+        "  lifecycle { prevent_destroy = false }\n}\n"
+    )
+    vm_dir = root / "hosts" / "ubuntu103"
+    vm_dir.mkdir(parents=True)
+    (vm_dir / "playbook.yml").write_text(
+        "- hosts: localhost\n  tasks:\n"
+        '    - ansible.builtin.apt:\n        name: "{{ item }}"\n        state: present\n'
+        "      with_list: [curl, tailscale]\n"
+        "    - ansible.builtin.raw: dpkg --install tailscale.deb\n"
+        "    - ansible.builtin.shell: nohup tailscaled &\n"
+    )
+    vr_bad = verify_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
+    assert any(e.startswith("R-019 [V-M2-10]:") for e in vr_bad.hard_errors)
+    assert any(e.startswith("R-021 [V-M2-02]:") for e in vr_bad.hard_errors)
+    assert any(
+        e.startswith("R-024 [V-M2-02]:") and "ubuntu103/playbook.yml" in e
+        for e in vr_bad.hard_errors
+    )
+
+
+def test_oss_parsers_bashlex_hcl2_dotenv_and_yaml_edges(tmp_path: Path) -> None:
+    for snippet in (
+        "if true; then tailscale up; fi",
+        "echo $(tailscale up)",
+        "sudo -u root tailscale up",
+        "systemctl --now enable tailscaled",
+        'bash -o pipefail -lc "tailscaled"',
+        'bash -euo pipefail -c "tailscaled --state=/tmp/ts"',
+        'env -S "tailscale up"',
+        "case $x in a) ;; esac; tailscale up",
+        "case $x in\n  a) tailscale up ;;\nesac\n",
+    ):
+        assert shell_installs_tailscale(snippet), f"missed tailscale in {snippet!r}"
+    assert not shell_installs_tailscale("command -v tailscaled")
+
+    assert parse_strict_semver("1.0.7+build.1") is None
+    assert parse_strict_semver("V1.0.7") is None
+    assert parse_strict_semver("v1.0.7") == (1, 0, 7)
+
+    tf = tmp_path / "providers.tf"
+    tf.write_text(
+        'terraform {\n  required_providers {\n    dokploy = { source = "x/y" }\n  }\n}\n'
+        'provider "cloudflare" {}\n'
+        'resource "cloudflare_access_policy" "p" { decision = "allow" }\n'
+    )
+    providers, req_keys, perr = extract_hcl_providers(tf)
+    assert perr is None and providers == ["cloudflare"] and req_keys == ["dokploy"]
+    res, dups, rerr = extract_hcl_resources(tf, {"cloudflare_access_policy"})
+    assert rerr is None and dups == [] and res[0][:2] == ("cloudflare_access_policy", "p")
+
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "services" / "app").mkdir(parents=True)
+    (tmp_path / "scripts" / "a.py").write_text("STORAGE_HALT_PCT = 99\n")
+    (tmp_path / "scripts" / "b.toml").write_text("MAX_DAILY_INGEST_GROWTH_PCT = 10\n")
+    (tmp_path / "scripts" / "c.sh").write_text('STORAGE_HALT_PCT=99; echo "a # b"\n')
+    (tmp_path / "services" / "app" / ".env").write_text("RETRY_BREAKER_LIMIT=5 # inline\n")
+    (tmp_path / "services" / "app" / "compose.yml").write_text(
+        "services:\n  s:\n    env:\n      STORAGE_HALT_PCT: 99\n"
+        "    environment:\n      - EGRESS_RECALL_DELAY_SEC=600\n"
+    )
+    cf, _af, errs = extract_code_and_alert_facts(tmp_path)
+    assert cf == {
+        "STORAGE_HALT_PCT": 99,
+        "MAX_DAILY_INGEST_GROWTH_PCT": 10,
+        "RETRY_BREAKER_LIMIT": 5,
+        "EGRESS_RECALL_DELAY_SEC": 600,
+    }
+    assert errs == []
+
+    bad = tmp_path / "dup"
+    (bad / "services").mkdir(parents=True)
+    (bad / "services" / "dup.yml").write_text("STORAGE_HALT_PCT: 80\nSTORAGE_HALT_PCT: 95\n")
+    (bad / "services" / "dup.json").write_text('{"STORAGE_HALT_PCT": 80, "STORAGE_HALT_PCT": 95}\n')
+    (bad / "services" / "dup.env").write_text("RETRY_BREAKER_LIMIT=2\nRETRY_BREAKER_LIMIT=5\n")
+    (bad / "services" / "unhashable.yml").write_text("[a, b]: 1\n")
+    (bad / "services" / "broken.yml").write_text("a: [1, 2\n")
+    (bad / "services" / "broken.json").write_text("{bad\n")
+    (bad / "services" / "broken.toml").write_text("a = [\n")
+    _cf2, _af2, berrs = extract_code_and_alert_facts(bad)
+    assert any("dup.yml: conflicting duplicate" in e for e in berrs)
+    assert any("dup.json: conflicting duplicate" in e for e in berrs)
+    assert any("dup.env: conflicting duplicate" in e for e in berrs)
+    assert any("unhashable.yml: invalid YAML" in e for e in berrs)
+    assert any("broken.yml: invalid YAML" in e for e in berrs)
+    assert any("broken.json: invalid JSON" in e for e in berrs)
+    assert any("broken.toml: invalid TOML" in e for e in berrs)

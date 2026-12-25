@@ -1,0 +1,328 @@
+"""Pydantic law/ratchet schema validation, NetworkX DAG impact closure, and coupling checks."""
+
+from __future__ import annotations
+
+from dataclasses import fields
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+import networkx as nx
+import yaml
+import z3
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from lib.formal.priors import known_prior_refs, load_priors, validate_priors
+from lib.formal.registry import CLAUSES, PREDICATES, PredicateFn
+from lib.formal.world import (
+    CONFIRMED_PATH,
+    PROPOSALS_PATH,
+    RATCHET_PATH,
+    World,
+    build_axioms,
+    build_world,
+)
+
+
+def _non_empty(val: str) -> str:
+    if not val.strip():
+        raise ValueError("must be non-empty text")
+    return val
+
+
+PosInt = Annotated[int, Field(strict=True, gt=0)]
+NonEmptyStr = Annotated[str, AfterValidator(_non_empty)]
+HttpsUrl = Annotated[str, Field(pattern=r"^https://\S+$")]
+LawId = Annotated[str, Field(pattern=r"^R-\d{3}$")]
+ModId = Annotated[str, Field(pattern=r"^MOD-0[1-8]$")]
+GateId = Annotated[str, Field(pattern=r"^V-M\d+-\d+$")]
+LawStatus = Literal["Proposal", "Confirmed", "Deprecated-Pending", "Deprecated"]
+LawPriority = Literal["P0", "P1", "P2"]
+
+_LAW_PARAM_BOUNDS: dict[str, dict[str, tuple[str, int]]] = {
+    "R-005": {"host_rollback_max_minutes": ("le", 10)},
+}
+
+
+class LawModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: LawId
+    title: NonEmptyStr
+    status: LawStatus
+    priority: LawPriority
+    superseded_by: LawId | None = None
+    depends_on: list[LawId] = Field(default_factory=list)
+    enforced_by: list[ModId] = Field(default_factory=list)
+    ratchet_at: GateId | None = None
+    predicate: NonEmptyStr | None = None
+    prior_refs: list[NonEmptyStr] = Field(default_factory=list)
+    params: dict[NonEmptyStr, PosInt] = Field(default_factory=dict)
+    required_codeowners: list[NonEmptyStr] = Field(default_factory=list)
+    sources: list[HttpsUrl] = Field(default_factory=list)
+    clauses: list[NonEmptyStr] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _check_status_fields(self) -> LawModel:
+        if self.status in {"Deprecated", "Deprecated-Pending"} and not self.superseded_by:
+            raise ValueError("deprecated law must declare valid superseded_by ref")
+        if self.status != "Proposal" and not self.predicate:
+            raise ValueError("non-Proposal law must declare predicate")
+        for key, (op, limit) in _LAW_PARAM_BOUNDS.get(self.id, {}).items():
+            if key not in self.params:
+                continue
+            val = self.params[key]
+            if op == "ge" and val < limit:
+                raise ValueError(f"params.{key} must be >= {limit} (got {val})")
+            if op == "le" and val > limit:
+                raise ValueError(f"params.{key} must be <= {limit} (got {val})")
+        return self
+
+
+class ConfirmedFileModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal[1]
+    laws: list[LawModel]
+
+    @model_validator(mode="after")
+    def _no_proposals(self) -> ConfirmedFileModel:
+        for law in self.laws:
+            if law.status == "Proposal":
+                raise ValueError(f"{law.id}: Proposal status is disallowed in confirmed.yaml")
+        return self
+
+
+class ProposalsFileModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal[1]
+    proposals: list[LawModel]
+
+    @model_validator(mode="after")
+    def _only_proposals(self) -> ProposalsFileModel:
+        for prop in self.proposals:
+            if prop.status != "Proposal":
+                raise ValueError(f"{prop.id}: proposals.yaml only allows status 'Proposal'")
+        return self
+
+
+class RatchetModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal[1]
+    ratcheted_gates: list[GateId] = Field(default_factory=list)
+    pending_gates: list[GateId] = Field(default_factory=list)
+
+
+def law_param(laws: list[dict[str, Any]], law_id: str, key: str, default: int) -> int:
+    """Read a subjective integer param owned by a law, falling back to default."""
+    for law in laws:
+        if law.get("id") == law_id:
+            params = law.get("params")
+            if isinstance(params, dict):
+                val = params.get(key)
+                if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+                    return val
+    return default
+
+
+def load_confirmed_laws(path: Path = CONFIRMED_PATH) -> list[dict[str, Any]]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("laws"), list):
+        raise ValueError(f"{path} must contain a top-level 'laws' list")
+    return data["laws"]
+
+
+def load_proposals(path: Path = PROPOSALS_PATH) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("proposals"), list):
+        raise ValueError(f"{path} must contain a top-level 'proposals' list")
+    return data["proposals"]
+
+
+def load_laws(
+    confirmed_path: Path = CONFIRMED_PATH,
+    proposals_path: Path = PROPOSALS_PATH,
+) -> list[dict[str, Any]]:
+    return [*load_confirmed_laws(confirmed_path), *load_proposals(proposals_path)]
+
+
+def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must be a YAML mapping")
+    return {
+        "ratcheted_gates": list(data.get("ratcheted_gates") or ()),
+        "pending_gates": list(data.get("pending_gates") or ()),
+    }
+
+
+def validate_law_files(
+    confirmed_path: Path = CONFIRMED_PATH,
+    proposals_path: Path = PROPOSALS_PATH,
+    ratchet_path: Path = RATCHET_PATH,
+) -> list[str]:
+    """Validate raw YAML law files strictly via Pydantic schemas."""
+    errors: list[str] = []
+    checks: list[tuple[Path, type[BaseModel]]] = [
+        (confirmed_path, ConfirmedFileModel),
+        (ratchet_path, RatchetModel),
+    ]
+    if proposals_path.is_file():
+        checks.append((proposals_path, ProposalsFileModel))
+    for path, model_cls in checks:
+        try:
+            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+            model_cls.model_validate(raw)
+        except (OSError, yaml.YAMLError, ValidationError) as exc:
+            errors.append(f"{path.name}: {exc}")
+    return errors
+
+
+def collect_symbol_names(exprs: list[z3.ExprRef]) -> set[str]:
+    """Collect all uninterpreted Z3 constant names referenced by exprs."""
+    names: set[str] = set()
+    visited: set[int] = set()
+    stack = list(exprs)
+    while stack:
+        cur = stack.pop()
+        eid = cur.get_id()
+        if eid in visited:
+            continue
+        visited.add(eid)
+        if z3.is_const(cur) and cur.decl().kind() == z3.Z3_OP_UNINTERPRETED:
+            names.add(cur.decl().name())
+        else:
+            stack.extend(cur.children())
+    return names
+
+
+def validate_clause_coverage(
+    laws: list[dict[str, Any]],
+    clause_specs: dict[str, tuple[Any, ...]] | None = None,
+) -> list[str]:
+    """Verify non-Proposal laws map all 1..k clauses cleanly."""
+    specs_map = clause_specs if clause_specs is not None else CLAUSES
+    errors: list[str] = []
+    for law in laws:
+        if law.get("status") not in {"Confirmed", "Deprecated", "Deprecated-Pending"}:
+            continue
+        lid = str(law.get("id", ""))
+        clauses = law.get("clauses") or ()
+        expected = set(range(1, len(clauses) + 1))
+        specs = specs_map.get(lid)
+        if specs is None:
+            errors.append(f"{lid}: missing CLAUSES registration")
+            continue
+        actual = [s.clause for s in specs]
+        if len(actual) != len(set(actual)) or set(actual) != expected:
+            errors.append(
+                f"{lid}: CLAUSES indices {sorted(actual)} do not match 1..{len(clauses)}"
+            )
+    return errors
+
+
+def validate_world_coupling(
+    extra_predicates: dict[str, PredicateFn] | None = None,
+    facts: dict[str, Any] | None = None,
+    priors: dict[str, Any] | None = None,
+    laws: list[dict[str, Any]] | None = None,
+) -> list[str]:
+    """Verify every World symbol is referenced by at least one axiom or predicate."""
+    w = build_world()
+    all_preds = dict(PREDICATES)
+    if extra_predicates:
+        all_preds.update(extra_predicates)
+    exprs: list[z3.ExprRef] = list(build_axioms(w, facts=facts, priors=priors, laws=laws))
+    for fn in all_preds.values():
+        exprs.append(fn(w))
+    referenced = collect_symbol_names(exprs)
+    declared = {f.name for f in fields(World)}
+    orphans = sorted(declared - referenced)
+    return [f"unreferenced World symbols: {orphans}"] if orphans else []
+
+
+def _build_dependency_graph(laws: list[dict[str, Any]]) -> nx.DiGraph:
+    """Build directed graph with edge dep -> dependent for impact closure and cycle detection."""
+    g = nx.DiGraph()
+    ids = {str(law["id"]) for law in laws if law.get("id")}
+    g.add_nodes_from(ids)
+    for law in laws:
+        lid = str(law.get("id", ""))
+        for dep in law.get("depends_on") or ():
+            if dep in ids and lid in ids:
+                g.add_edge(dep, lid)
+    return g
+
+
+def validate_laws(
+    laws: list[dict[str, Any]],
+    extra_predicates: dict[str, PredicateFn] | None = None,
+    facts: dict[str, Any] | None = None,
+    priors: dict[str, Any] | None = None,
+) -> list[str]:
+    """Validate law schemas, refs, NetworkX DAG acyclicity, clause coverage, and coupling."""
+    ref_priors = priors if priors is not None else load_priors()
+    valid_prior_refs = known_prior_refs(ref_priors)
+    known_preds = set(PREDICATES) | set(extra_predicates or {})
+    errors: list[str] = validate_priors(ref_priors)
+    by_id: dict[str, dict[str, Any]] = {}
+    for law in laws:
+        lid = str(law.get("id", "")).strip()
+        if not lid:
+            errors.append("law entry missing id")
+            continue
+        if lid in by_id:
+            errors.append(f"duplicate law id {lid!r}")
+            continue
+        by_id[lid] = law
+        try:
+            model = LawModel.model_validate(law)
+        except ValidationError as exc:
+            for e in exc.errors():
+                loc = ".".join(str(x) for x in e["loc"])
+                errors.append(f"{lid}: {loc}: {e['msg']} (got {e.get('input')!r})")
+            continue
+        if model.predicate is not None and model.predicate not in known_preds:
+            errors.append(f"{lid}: unknown predicate {model.predicate!r}")
+        for pref in model.prior_refs:
+            if pref not in valid_prior_refs:
+                errors.append(f"{lid}: unknown prior_ref {pref!r}")
+
+    for lid, law in by_id.items():
+        for dep in law.get("depends_on") or ():
+            if dep not in by_id:
+                errors.append(f"{lid}: dangling depends_on reference {dep!r}")
+        sup = law.get("superseded_by")
+        if sup is not None and sup not in by_id:
+            errors.append(f"{lid}: invalid superseded_by reference {sup!r}")
+
+    graph = _build_dependency_graph(list(by_id.values()))
+    if not nx.is_directed_acyclic_graph(graph):
+        for u, v, *_ in nx.find_cycle(graph, orientation="original"):
+            errors.append(f"dependency cycle involving {u} -> {v}")
+
+    errors.extend(validate_clause_coverage(laws))
+    errors.extend(
+        validate_world_coupling(
+            extra_predicates=extra_predicates,
+            facts=facts,
+            priors=ref_priors,
+            laws=laws,
+        )
+    )
+    return errors
+
+
+def compute_impact(
+    laws: list[dict[str, Any]], target_id: str
+) -> tuple[list[str], list[str], list[str]]:
+    """Compute 3-hop impact closure (R_delta, MOD_delta, V_delta) via NetworkX DiGraph."""
+    by_id = {law["id"]: law for law in laws}
+    if target_id not in by_id:
+        raise KeyError(f"unknown law id {target_id!r}")
+    graph = _build_dependency_graph(laws)
+    r_delta = sorted({target_id} | nx.descendants(graph, target_id))
+    mods = sorted({m for lid in r_delta for m in (by_id[lid].get("enforced_by") or ())})
+    gates = sorted(
+        {str(by_id[lid]["ratchet_at"]) for lid in r_delta if by_id[lid].get("ratchet_at")}
+    )
+    return r_delta, mods, gates

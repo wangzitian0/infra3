@@ -1,16 +1,19 @@
-"""AST-backed HCL2, Bash, Ansible YAML, and L2/L3 config loaders for Gate B checks."""
+"""Public OSS AST-backed HCL2, Bash, Ansible YAML, dotenv, and config loaders."""
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import shlex
+import tomllib
 from pathlib import Path
 from typing import Any
 
 import bashlex
 import hcl2
 import yaml
+from dotenv import dotenv_values
 
 _RUSTFS_IMG_LINE_RE = re.compile(
     r"(?:image\s*[:=]\s*[\"']?(?:[\w.:-]+/)*rustfs(?:/rustfs)?:([^\s\"',\]}]+)"
@@ -19,18 +22,18 @@ _RUSTFS_IMG_LINE_RE = re.compile(
 )
 _SHELL_WRAPPERS = frozenset({"sudo", "nohup", "setsid", "env", "exec", "command"})
 _TRUTHY_STRS = frozenset({"true", "yes", "1", "on"})
-_PKG_MODULES = frozenset(
-    {"ansible.builtin.apt", "apt", "ansible.builtin.package", "package",
-     "ansible.builtin.dnf", "dnf", "ansible.builtin.yum", "yum"}
-)
-_SVC_MODULES = frozenset(
-    {"ansible.builtin.service", "service", "ansible.builtin.systemd", "systemd",
-     "ansible.builtin.systemd_service", "systemd_service"}
-)
-_SHELL_MODULES = frozenset(
-    {"ansible.builtin.shell", "shell", "ansible.builtin.command", "command",
-     "ansible.builtin.raw", "raw", "ansible.builtin.script", "script"}
-)
+_PKG_MODULES = frozenset({
+    "ansible.builtin.apt", "apt", "ansible.builtin.package", "package",
+    "ansible.builtin.dnf", "dnf", "ansible.builtin.yum", "yum",
+})
+_SVC_MODULES = frozenset({
+    "ansible.builtin.service", "service", "ansible.builtin.systemd", "systemd",
+    "ansible.builtin.systemd_service", "systemd_service",
+})
+_SHELL_MODULES = frozenset({
+    "ansible.builtin.shell", "shell", "ansible.builtin.command", "command",
+    "ansible.builtin.raw", "raw", "ansible.builtin.script", "script",
+})
 _CODE_KV_KEYS = (
     "STORAGE_HALT_PCT", "MAX_DAILY_INGEST_GROWTH_PCT", "PROD_BACKUP_INTERVAL_HOURS",
     "PROD_BACKUP_MAX_RUN_HOURS", "NONPROD_BACKUP_INTERVAL_HOURS", "NONPROD_BACKUP_MAX_RUN_HOURS",
@@ -42,6 +45,28 @@ _ALERT_KV_KEYS = (
 )
 _ALERT_NAME_TOKENS = ("alert", "watchdog", "monitor")
 _META_KEYS = frozenset({"__comments__", "__is_block__"})
+_MEM_UNIT_MULT = {
+    "": 1, "b": 1, "k": 1024, "kb": 1024, "kib": 1024,
+    "m": 1024**2, "mb": 1024**2, "mib": 1024**2,
+    "g": 1024**3, "gb": 1024**3, "gib": 1024**3,
+}
+_MEM_SIZE_RE = re.compile(r"^\s*(\d+)\s*([a-zA-Z]*)\s*\Z")
+_SHELL_FLAGS_WITH_ARG = frozenset({"-u", "-g", "-C", "-D", "--user", "--group"})
+_BASH_FLAGS_WITH_ARG = frozenset({"-o", "+o", "-O", "+O"})
+_SHELL_SEP_TOKENS = frozenset({";", "&&", "||", "|", "&", "\n"})
+_INT_ASSIGN_RE = re.compile(
+    r"(?:^|[\s{,;])([A-Za-z_][A-Za-z0-9_]*)\s*[:=]\s*[\"']?(-?\d+)[\"']?(?=[\s,;}]|$)"
+)
+
+
+def parse_mem_bytes(val: Any) -> int | None:
+    """Parse a byte integer or unit-suffixed memory size string (e.g. '512m', '2GiB')."""
+    if isinstance(val, int) and not isinstance(val, bool):
+        return val
+    if not isinstance(val, str) or not (m := _MEM_SIZE_RE.match(val)):
+        return None
+    mult = _MEM_UNIT_MULT.get(m.group(2).lower())
+    return int(m.group(1)) * mult if mult is not None else None
 
 
 def hcl_unquote(val: Any) -> Any:
@@ -61,34 +86,66 @@ def load_hcl_file(path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def extract_hcl_vm_resources(
-    path: Path,
-) -> tuple[list[tuple[str, dict[str, Any]]], list[str], str | None]:
-    """Return ((label, body_dict) list, duplicate labels, parse_error) for PVE VM resources."""
+def extract_hcl_resources(
+    path: Path, resource_types: frozenset[str] | set[str],
+) -> tuple[list[tuple[str, str, dict[str, Any]]], list[str], str | None]:
+    """Return ((rtype, label, body_dict) list, duplicate labels, parse_error) from HCL2 AST."""
     try:
         data = load_hcl_file(path)
     except ValueError as exc:
         return [], [], str(exc)
-    vms: list[tuple[str, dict[str, Any]]] = []
-    seen: set[str] = set()
+    out: list[tuple[str, str, dict[str, Any]]] = []
+    seen: set[tuple[str, str]] = set()
     dups: list[str] = []
     for block in data.get("resource") or ():
         if not isinstance(block, dict):
             continue
-        for rtype, labels in block.items():
-            if (
-                hcl_unquote(rtype) != "proxmox_virtual_environment_vm"
-                or not isinstance(labels, dict)
-            ):
+        for raw_rtype, labels in block.items():
+            rtype = str(hcl_unquote(raw_rtype))
+            if rtype not in resource_types or not isinstance(labels, dict):
                 continue
             for raw_lbl, body in labels.items():
                 lbl = str(hcl_unquote(raw_lbl))
-                if lbl in seen:
-                    dups.append(lbl)
-                seen.add(lbl)
+                key = (rtype, lbl)
+                if key in seen:
+                    dups.append(f"{rtype}.{lbl}")
+                seen.add(key)
                 if isinstance(body, dict):
-                    vms.append((lbl, body))
-    return vms, dups, None
+                    out.append((rtype, lbl, body))
+    return out, dups, None
+
+
+def extract_hcl_providers(path: Path) -> tuple[list[str], list[str], str | None]:
+    """Return (provider_block_names, terraform.required_providers_keys, parse_error)."""
+    try:
+        data = load_hcl_file(path)
+    except ValueError as exc:
+        return [], [], str(exc)
+    providers: list[str] = []
+    for pblock in data.get("provider") or ():
+        if isinstance(pblock, dict):
+            for key in pblock:
+                if key not in _META_KEYS:
+                    providers.append(str(hcl_unquote(key)))
+    req_keys: list[str] = []
+    for tf_block in data.get("terraform") or ():
+        if not isinstance(tf_block, dict):
+            continue
+        for rp in tf_block.get("required_providers") or ():
+            if isinstance(rp, dict):
+                for key in rp:
+                    if key not in _META_KEYS:
+                        req_keys.append(str(hcl_unquote(key)))
+    return providers, req_keys, None
+
+
+def extract_hcl_vm_resources(
+    path: Path,
+) -> tuple[list[tuple[str, dict[str, Any]]], list[str], str | None]:
+    """Return ((label, body_dict) list, duplicate labels, parse_error) for PVE VM resources."""
+    rows, dups, err = extract_hcl_resources(path, {"proxmox_virtual_environment_vm"})
+    vms = [(lbl, body) for _, lbl, body in rows]
+    return vms, [d.split(".", 1)[-1] for d in dups], err
 
 
 def extract_hcl_disks(vm_body: dict[str, Any]) -> list[dict[str, Any]]:
@@ -118,14 +175,6 @@ def walk_hcl_tokens(obj: Any) -> list[str]:
     elif isinstance(obj, str):
         out.append(str(hcl_unquote(obj)))
     return out
-
-
-_SHELL_FLAGS_WITH_ARG = frozenset({"-u", "-g", "-C", "-D", "--user", "--group"})
-_BASH_FLAGS_WITH_ARG = frozenset({"-o", "+o", "-O", "+O"})
-_SHELL_SEP_TOKENS = frozenset({";", "&&", "||", "|", "&", "\n"})
-_INT_ASSIGN_RE = re.compile(
-    r"(?:^|[\s{,;])([A-Za-z_][A-Za-z0-9_]*)\s*[:=]\s*[\"']?(-?\d+)[\"']?(?=[\s,;}]|$)"
-)
 
 
 def _strip_unquoted_comment(line: str) -> str:
@@ -178,33 +227,24 @@ def _strip_shell_wrappers(words: list[str]) -> list[str]:
         head = out[0]
         if head in _SHELL_WRAPPERS:
             out = out[1:]
-            split_restart = False
             while out and out[0].startswith("-"):
                 flag = out.pop(0)
                 if flag == "--":
                     break
                 if head == "command" and ("v" in flag[1:] or "V" in flag[1:]):
                     return []
-                if head == "env" and flag in {"-S", "--split-string"} and out:
-                    raw = out.pop(0)
+                if head == "env" and (
+                    (flag in {"-S", "--split-string"} and out)
+                    or flag.startswith("--split-string=")
+                ):
+                    raw = out.pop(0) if "=" not in flag else flag.split("=", 1)[1]
                     try:
                         out = [*shlex.split(raw), *out]
                     except ValueError:
                         out = [raw, *out]
-                    split_restart = True
-                    break
-                if head == "env" and flag.startswith("--split-string="):
-                    raw = flag.split("=", 1)[1]
-                    try:
-                        out = [*shlex.split(raw), *out]
-                    except ValueError:
-                        out = [raw, *out]
-                    split_restart = True
                     break
                 if flag in _SHELL_FLAGS_WITH_ARG and out:
                     out.pop(0)
-            if split_restart:
-                continue
             continue
         if "=" in head and not head.startswith("-"):
             out = out[1:]
@@ -228,7 +268,6 @@ def _collect_bashlex_commands(node: Any, out: list[list[str]]) -> None:
             _recurse_shell_c(words, out)
             out.append(words)
         return
-    # Walk all structural child containers in bashlex (CompoundNode.list, Commandsub.command, etc.).
     for attr in ("parts", "list"):
         for child in getattr(node, attr, None) or ():
             _collect_bashlex_commands(child, out)
@@ -386,14 +425,14 @@ def _is_alert_path(rel_posix: str) -> bool:
     )
 
 
-def _walk_nested_kv(obj: Any, rel: str, out: list[tuple[str, Any]], errs: list[str]) -> None:
+def _walk_nested_kv(obj: Any, out: list[tuple[str, Any]]) -> None:
     if isinstance(obj, dict):
         for k, v in obj.items():
             ku = str(k).upper()
             if ku in (*_CODE_KV_KEYS, *_ALERT_KV_KEYS):
                 out.append((ku, v))
             elif isinstance(v, (dict, list)):
-                _walk_nested_kv(v, rel, out, errs)
+                _walk_nested_kv(v, out)
     elif isinstance(obj, list):
         for item in obj:
             if isinstance(item, str) and "=" in item:
@@ -402,7 +441,7 @@ def _walk_nested_kv(obj: Any, rel: str, out: list[tuple[str, Any]], errs: list[s
                 if ku in (*_CODE_KV_KEYS, *_ALERT_KV_KEYS):
                     out.append((ku, v.strip().strip("\"'")))
             else:
-                _walk_nested_kv(item, rel, out, errs)
+                _walk_nested_kv(item, out)
 
 
 def _strict_yaml_load(text: str, rel: str, errs: list[str]) -> Any:
@@ -417,10 +456,8 @@ def _strict_yaml_load(text: str, rel: str, errs: list[str]) -> Any:
                 hash(key)
             except TypeError as exc:
                 raise yaml.constructor.ConstructorError(
-                    "while constructing a mapping",
-                    node.start_mark,
-                    f"found unhashable key {key!r}",
-                    k_node.start_mark,
+                    "while constructing a mapping", node.start_mark,
+                    f"found unhashable key {key!r}", k_node.start_mark,
                 ) from exc
             val = loader.construct_object(v_node, deep=deep)
             if key in mapping and mapping[key] != val:
@@ -436,6 +473,23 @@ def _strict_yaml_load(text: str, rel: str, errs: list[str]) -> Any:
     return yaml.load(text, Loader=_DupSafeLoader)
 
 
+def _extract_dotenv_pairs(text: str, rel: str, errs: list[str]) -> list[tuple[str, Any]]:
+    seen: dict[str, str] = {}
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        parsed_line = dotenv_values(stream=io.StringIO(line))
+        for k, v in parsed_line.items():
+            ku = str(k).upper()
+            if ku not in (*_CODE_KV_KEYS, *_ALERT_KV_KEYS) or v is None:
+                continue
+            if ku in seen and seen[ku] != v:
+                errs.append(f"{rel}: conflicting duplicate values for {ku}: [{seen[ku]}, {v}]")
+            seen[ku] = v
+    return list(seen.items())
+
+
 def _extract_kv_from_file(
     path: Path, text: str
 ) -> tuple[dict[str, int], dict[str, int], list[str]]:
@@ -449,10 +503,10 @@ def _extract_kv_from_file(
             obj = _strict_yaml_load(text, rel, errs)
         except yaml.YAMLError as exc:
             return c_out, a_out, [f"{rel}: invalid YAML: {exc}"]
-        _walk_nested_kv(obj, rel, pairs, errs)
+        _walk_nested_kv(obj, pairs)
     elif path.suffix == ".json":
-        def _json_pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
-            d: dict[str, Any] = {}
+        def _json_pairs(items: list[tuple[str, Any]]) -> dict[Any, Any]:
+            d: dict[Any, Any] = {}
             for k, v in items:
                 if k in d and d[k] != v:
                     errs.append(f"{rel}: conflicting duplicate values for {k}: [{d[k]}, {v}]")
@@ -463,14 +517,20 @@ def _extract_kv_from_file(
             obj = json.loads(text, object_pairs_hook=_json_pairs)
         except json.JSONDecodeError as exc:
             return c_out, a_out, [f"{rel}: invalid JSON: {exc}"]
-        _walk_nested_kv(obj, rel, pairs, errs)
+        _walk_nested_kv(obj, pairs)
+    elif path.suffix == ".toml":
+        try:
+            _walk_nested_kv(tomllib.loads(text), pairs)
+        except tomllib.TOMLDecodeError as exc:
+            return c_out, a_out, [f"{rel}: invalid TOML: {exc}"]
+    elif path.suffix == ".env" or path.name == ".env":
+        pairs.extend(_extract_dotenv_pairs(text, rel, errs))
     else:
         for line in text.splitlines():
             s = line.strip()
             if not s or s.startswith("#"):
                 continue
-            code_part = _strip_unquoted_comment(line)
-            for m in _INT_ASSIGN_RE.finditer(code_part):
+            for m in _INT_ASSIGN_RE.finditer(_strip_unquoted_comment(line)):
                 ku = m.group(1).upper()
                 if ku in (*_CODE_KV_KEYS, *_ALERT_KV_KEYS):
                     pairs.append((ku, m.group(2)))
