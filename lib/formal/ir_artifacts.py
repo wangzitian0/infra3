@@ -971,6 +971,117 @@ def extract_dokploy_unseal_fact(
     return "PASS", "dokploy00 OpenBao unseal service and two-timer unseal.env bounds verified"
 
 
+_EXPECTED_BACKUP_TIMERS = (
+    ("data00", "24h"),
+    ("prod00", "24h"),
+    ("ubuntu100", "168h"),
+)
+
+
+def extract_host_backup_timer_errors(root: Path) -> list[str]:
+    """Verify data00, prod00, and ubuntu100 declare and enable infra3-backup-verify.timer."""
+    hosts_dir = root / "hosts"
+    if root != REPO_ROOT and not all(
+        (hosts_dir / h / "playbook.yml").is_file() for h, _ in _EXPECTED_BACKUP_TIMERS
+    ):
+        return []
+    errs: list[str] = []
+    for host, expected_period in _EXPECTED_BACKUP_TIMERS:
+        pb = hosts_dir / host / "playbook.yml"
+        if not pb.is_file():
+            errs.append(f"missing hosts/{host}/playbook.yml for backup timer check")
+            continue
+        perrs: list[str] = []
+        try:
+            data = strict_yaml_load(pb.read_text(encoding="utf-8"), pb.name, perrs)
+        except Exception as exc:
+            errs.append(f"hosts/{host}/playbook.yml: invalid YAML: {exc}")
+            continue
+        if perrs:
+            errs.extend(f"hosts/{host}/playbook.yml:{e}" for e in perrs)
+            continue
+
+        svc_unit_bodies: list[str] = []
+        timer_unit_bodies: list[str] = []
+        timer_enable_tasks: list[dict[str, Any]] = []
+        for task in iter_ansible_tasks(data):
+            for mod in _COPY_MODULES & set(task):
+                args = task.get(mod)
+                if not isinstance(args, dict):
+                    continue
+                dest = str(args.get("dest") or "")
+                content = args.get("content")
+                if dest == "/etc/systemd/system/infra3-backup-verify.service":
+                    if task.get("when") is False or not isinstance(content, str):
+                        errs.append(f"hosts/{host}: invalid infra3-backup-verify.service task")
+                    else:
+                        svc_unit_bodies.append(content)
+                elif dest == "/etc/systemd/system/infra3-backup-verify.timer":
+                    if task.get("when") is False or not isinstance(content, str):
+                        errs.append(f"hosts/{host}: invalid infra3-backup-verify.timer task")
+                    else:
+                        timer_unit_bodies.append(content)
+            for mod in _SVC_MODULES & set(task):
+                args = task.get(mod)
+                if (
+                    isinstance(args, dict)
+                    and str(args.get("name") or "") == "infra3-backup-verify.timer"
+                ):
+                    timer_enable_tasks.append({"args": args, "when": task.get("when")})
+
+        if len(svc_unit_bodies) != 1:
+            errs.append(
+                f"hosts/{host}: expected 1 infra3-backup-verify.service unit "
+                f"(got {len(svc_unit_bodies)})"
+            )
+        else:
+            sbody = svc_unit_bodies[0]
+            if "ExecStart=/usr/local/sbin/infra3-backup-verify scheduled-run" not in sbody:
+                errs.append(f"hosts/{host}: service missing scheduled-run ExecStart")
+            if "EnvironmentFile=/etc/infra3/backup.env" not in sbody or (
+                "EnvironmentFile=-/etc/infra3/backup.env" in sbody
+            ):
+                errs.append(
+                    f"hosts/{host}: service must require mandatory "
+                    "EnvironmentFile=/etc/infra3/backup.env"
+                )
+        if len(timer_unit_bodies) != 1:
+            errs.append(
+                f"hosts/{host}: expected 1 infra3-backup-verify.timer unit "
+                f"(got {len(timer_unit_bodies)})"
+            )
+        elif f"OnUnitActiveSec={expected_period}" not in timer_unit_bodies[0]:
+            errs.append(
+                f"hosts/{host}: timer missing OnUnitActiveSec={expected_period}"
+            )
+
+        enabled_ok = False
+        for entry in timer_enable_tasks:
+            if entry["when"] is False:
+                errs.append(f"hosts/{host}: backup timer task disabled with when: false")
+                continue
+            sargs = entry["args"]
+            en = sargs.get("enabled")
+            is_true = en is True or (
+                isinstance(en, str) and en.strip().lower() in _TRUTHY_ENABLED
+            )
+            is_false = en is False or (
+                isinstance(en, str) and en.strip().lower() in _FALSY_BOOL
+            )
+            masked = sargs.get("masked")
+            is_masked = masked is True or (
+                isinstance(masked, str) and masked.strip().lower() in _TRUTHY_ENABLED
+            )
+            state = str(sargs.get("state") or "").strip().lower()
+            if is_false or is_masked or state == "stopped":
+                errs.append(f"hosts/{host}: infra3-backup-verify.timer disabled/masked/stopped")
+            elif is_true:
+                enabled_ok = True
+        if not enabled_ok:
+            errs.append(f"hosts/{host}: infra3-backup-verify.timer not enabled")
+    return errs
+
+
 def extract_non_gw_tailscale_hits(root: Path, gw_names: set[str]) -> list[str]:
     """Check declarative host YAML package/service tasks for Tailscale outside net_gateway."""
     hosts_root = root / "hosts"

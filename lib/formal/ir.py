@@ -21,6 +21,7 @@ from lib.formal.ir_artifacts import (
     extract_dokploy_unseal_fact,
     extract_dokploy_unseal_timers,
     extract_foundation_facts,
+    extract_host_backup_timer_errors,
     extract_module_stack_facts,
     extract_non_gw_tailscale_hits,
     extract_rustfs_and_driver_errors,
@@ -514,9 +515,14 @@ def build_repo_ir(
         brk_neg = [
             k for k in (*BREAKER_L2_KEYS, *BREAKER_L3_KEYS) if code_f.get(k, alert_f.get(k, 1)) <= 0
         ]
+        bkp_timer_errs = extract_host_backup_timer_errors(root)
         if bkp_neg:
             record_ir_error(
                 ir, "R-021", "V-M3-03", f"R-021 non-positive backup config value: {bkp_neg}"
+            )
+        elif bkp_timer_errs:
+            record_ir_error(
+                ir, "R-021", "V-M3-03", f"R-021 host backup timer violations: {bkp_timer_errs}"
             )
         else:
             missing_b = [k for k in BACKUP_L2_KEYS if k not in code_f] + [
@@ -528,7 +534,7 @@ def build_repo_ir(
                 )
             else:
                 ir.pass_summaries[("R-021", "V-M3-03")] = (
-                    "backup code/alert ordering and WORM retention hold "
+                    "backup timers, code/alert ordering, and WORM retention hold "
                     + f"(code={code_f}, alert={alert_f})"
                 )
         if brk_neg:

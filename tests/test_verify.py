@@ -564,3 +564,45 @@ def test_ci_nonprod_policy_escalation_fails_formal_check_cli(tmp_path: Path) -> 
         )
         vr_case = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=mutated)
         assert any(e.startswith("R-011 [V-M2-01]:") for e in vr_case.hard_errors), snippet
+
+
+def test_disabled_or_optional_env_host_backup_timer_fails_r021(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    mutated = tmp_path / "repo"
+    shutil.copytree(
+        repo_root,
+        mutated,
+        ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc", ".pytest_cache"),
+    )
+    data_pb = mutated / "hosts" / "data00" / "playbook.yml"
+    orig_text = data_pb.read_text(encoding="utf-8")
+    live_ratchet = load_ratchet()
+
+    # 1. Optional EnvironmentFile=-/etc/infra3/backup.env (silent skip) must fail R-021 [V-M3-03].
+    data_pb.write_text(
+        orig_text.replace(
+            "EnvironmentFile=/etc/infra3/backup.env",
+            "EnvironmentFile=-/etc/infra3/backup.env",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    vr_opt = verify_repo(load_facts(FACTS_PATH), load_laws(), live_ratchet, root=mutated)
+    assert any(
+        e.startswith("R-021 [V-M3-03]:") and "EnvironmentFile" in e for e in vr_opt.hard_errors
+    )
+
+    # 2. Disabling infra3-backup-verify.timer must fail R-021 [V-M3-03].
+    data_pb.write_text(
+        orig_text.replace(
+            "name: infra3-backup-verify.timer\n        daemon_reload: true\n        enabled: true",
+            "name: infra3-backup-verify.timer\n        daemon_reload: true\n        enabled: false",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    vr_dis = verify_repo(load_facts(FACTS_PATH), load_laws(), live_ratchet, root=mutated)
+    assert any(
+        e.startswith("R-021 [V-M3-03]:") and "infra3-backup-verify.timer" in e
+        for e in vr_dis.hard_errors
+    )
