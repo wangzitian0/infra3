@@ -9,17 +9,19 @@ from typing import Any, Literal
 import z3
 
 from lib.formal.ir import EDGE_KINDS, RepoIR, build_repo_ir
+from lib.formal.ir_inventory import DEFAULT_MAX_ASSUMED_FACTS, detect_untracked_ir_literals
+from lib.formal.laws import collect_symbol_names
 from lib.formal.priors import load_priors
 from lib.formal.registry import SPECS, build_axioms
 from lib.formal.world import CODEOWNERS_PATH, World, build_world
 from lib.ssot import PRODUCTION_PATH, REPO_ROOT
 
-VerifyStatus = Literal["PASS", "PENDING", "FAIL"]
+VerifyStatus = Literal["PASS", "ASSUMED", "PENDING", "FAIL"]
 
 
 @dataclass(frozen=True)
 class Finding:
-    """Tri-state conformance finding: FAIL always blocks; PENDING blocks once gate is ratcheted."""
+    """Four-state conformance finding: FAIL blocks; ASSUMED never masquerades as PASS."""
 
     status: VerifyStatus
     detail: str
@@ -30,7 +32,10 @@ class Finding:
 class VerifyResult:
     hard_errors: list[str] = field(default_factory=list)
     pending_findings: list[str] = field(default_factory=list)
+    assumed_checks: list[str] = field(default_factory=list)
     passed_checks: list[str] = field(default_factory=list)
+    assumed_facts: dict[str, str] = field(default_factory=dict)
+    max_assumed_facts: int = DEFAULT_MAX_ASSUMED_FACTS
 
 
 def record_finding(
@@ -44,12 +49,66 @@ def record_finding(
     label = f"{law_id} [{gate}]: {finding.detail}"
     if finding.status == "PASS":
         result.passed_checks.append(label)
+    elif finding.status == "ASSUMED":
+        result.assumed_checks.append(label)
     elif finding.status == "FAIL":
         result.hard_errors.append(label)
     elif gate in ratcheted:
         result.hard_errors.append(f"{label} (ratcheted gate requires artifact)")
     else:
         result.pending_findings.append(label)
+
+
+def _strip_prefix(sym: str, prefix: str) -> str:
+    return sym[len(prefix) :] if prefix and sym.startswith(prefix) else sym
+
+
+def _build_intermediate_axiom_deps(
+    w: World, axioms: list[tuple[str, z3.BoolRef]], bound_scalars: set[str]
+) -> dict[str, set[str]]:
+    """Directed map from unbound derived World symbols to the symbols in their defining RHS."""
+    deps: dict[str, set[str]] = {}
+    for _lbl, ax in axioms:
+        kind = ax.decl().kind()
+        if kind == z3.Z3_OP_EQ and ax.num_args() == 2:
+            lhs_syms = {_strip_prefix(s, w.prefix) for s in collect_symbol_names([ax.arg(0)])}
+            rhs_syms = {_strip_prefix(s, w.prefix) for s in collect_symbol_names([ax.arg(1)])}
+            if len(lhs_syms) == 1:
+                (mid,) = tuple(lhs_syms)
+                if hasattr(w, mid) and mid not in bound_scalars and not mid.startswith("fault_"):
+                    deps.setdefault(mid, set()).update(rhs_syms - {mid})
+        elif kind == z3.Z3_OP_IMPLIES and ax.num_args() == 2:
+            prem_syms = {_strip_prefix(s, w.prefix) for s in collect_symbol_names([ax.arg(0)])}
+            conc_syms = {_strip_prefix(s, w.prefix) for s in collect_symbol_names([ax.arg(1)])}
+            for mid in conc_syms:
+                if hasattr(w, mid) and mid not in bound_scalars and not mid.startswith("fault_"):
+                    deps.setdefault(mid, set()).update(prem_syms - {mid})
+    return deps
+
+
+def _gate_assumed_symbols(
+    w: World,
+    clauses: list[tuple[str, z3.BoolRef]],
+    assumed_facts: dict[str, str],
+    bound_scalars: set[str],
+    inter_deps: dict[str, set[str]],
+) -> list[str]:
+    """Return sorted assumed symbols directly or transitively backing a gate's clauses."""
+    seed = {
+        _strip_prefix(s, w.prefix)
+        for s in collect_symbol_names([expr for _tag, expr in clauses])
+    }
+    seen = set(seed)
+    queue = [s for s in seed if s not in bound_scalars and s in inter_deps]
+    while queue:
+        cur = queue.pop()
+        for nxt in inter_deps.get(cur, ()):
+            if nxt in seen:
+                continue
+            seen.add(nxt)
+            if nxt not in bound_scalars and nxt in inter_deps:
+                queue.append(nxt)
+    return sorted(s for s in seen if s in assumed_facts)
 
 
 def _bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
@@ -107,6 +166,7 @@ def verify_repo(
     """Bind Stage 1 RepoIR onto the single Stage 2b Z3 specs and solve every law gate."""
     ref_priors = priors if priors is not None else load_priors()
     ratcheted = set(ratchet.get("ratcheted_gates") or ())
+    max_assumed = int(ratchet.get("max_assumed_facts", DEFAULT_MAX_ASSUMED_FACTS))
     ir = build_repo_ir(
         facts,
         ref_priors,
@@ -119,8 +179,21 @@ def verify_repo(
     w = build_world("ir_", facts=facts)
     axioms = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w, facts, ref_priors, laws))]
     ir_tracked = _bind_ir_assertions(w, ir)
+    bound_scalars = set(ir.scalar_bindings)
+    inter_deps = _build_intermediate_axiom_deps(w, axioms, bound_scalars)
 
-    result = VerifyResult()
+    result = VerifyResult(
+        assumed_facts=dict(sorted(ir.assumed_facts.items())),
+        max_assumed_facts=max_assumed,
+    )
+    for raw_lit_err in detect_untracked_ir_literals():
+        result.hard_errors.append(f"ASSUMED_BYPASS: {raw_lit_err}")
+    if len(ir.assumed_facts) > max_assumed:
+        result.hard_errors.append(
+            f"ASSUMED_RATCHET: {len(ir.assumed_facts)} assumed literal(s) exceed "
+            f"ratchet ceiling {max_assumed}"
+        )
+
     for law in laws:
         if law.get("status") not in {"Confirmed", "Deprecated-Pending"}:
             continue
@@ -150,7 +223,6 @@ def verify_repo(
                 )
                 continue
 
-            # Solve Axioms + IR bindings + gate clauses (tracked for precise core diagnostics).
             solver = z3.Solver()
             solver.set("random_seed", 0)
             for lbl, expr in axioms:
@@ -172,16 +244,34 @@ def verify_repo(
                         Finding("PENDING", ir.pending_gates[(lid, gate)], gate=gate),
                     )
                 else:
-                    msg = ir.pass_summaries.get(
-                        (lid, gate),
-                        f"Z3 SAT ({len(clauses)} clause(s) verified against RepoIR)",
+                    assumed_syms = _gate_assumed_symbols(
+                        w, clauses, ir.assumed_facts, bound_scalars, inter_deps
                     )
-                    record_finding(
-                        result, ratcheted, default_gate, lid, Finding("PASS", msg, gate=gate)
-                    )
+                    if assumed_syms:
+                        reasons = ", ".join(
+                            f"{sym}: {ir.assumed_facts[sym]}" for sym in assumed_syms
+                        )
+                        record_finding(
+                            result,
+                            ratcheted,
+                            default_gate,
+                            lid,
+                            Finding(
+                                "ASSUMED",
+                                f"{len(assumed_syms)} assumed literal(s) [{reasons}]",
+                                gate=gate,
+                            ),
+                        )
+                    else:
+                        msg = ir.pass_summaries.get(
+                            (lid, gate),
+                            f"Z3 SAT ({len(clauses)} clause(s) verified against RepoIR)",
+                        )
+                        record_finding(
+                            result, ratcheted, default_gate, lid, Finding("PASS", msg, gate=gate)
+                        )
                 continue
 
-            # UNSAT: pinpoint exact violated clauses and offending flow edges.
             violated: list[str] = []
             flow_hits: set[str] = set()
             for tag, expr in clauses:

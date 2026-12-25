@@ -136,15 +136,21 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
     vr_live = verify_repo(facts, laws, ratchet)
     assert vr_live.hard_errors == []
     for prefix in (
-        "R-008 [V-M1-01]:",
         "R-008 [V-M2-05]:",
         "R-009 [V-M2-01]:",
-        "R-015 [V-M2-01]:",
         "R-015 [V-M2-07]:",
-        "R-016 [V-M2-04]:",
         "R-016 [V-M2-07]:",
     ):
         assert any(msg.startswith(prefix) for msg in vr_live.passed_checks), f"missing {prefix}"
+    for assumed_prefix in (
+        "R-008 [V-M1-01]:",
+        "R-015 [V-M2-01]:",
+        "R-016 [V-M2-04]:",
+    ):
+        assert any(
+            msg.startswith(assumed_prefix) for msg in vr_live.assumed_checks
+        ), f"expected ASSUMED for {assumed_prefix}"
+        assert not any(msg.startswith(assumed_prefix) for msg in vr_live.passed_checks)
 
     (tmp_path / "scripts").mkdir()
     login_sh = tmp_path / "scripts" / "login.sh"

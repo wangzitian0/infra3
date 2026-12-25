@@ -14,7 +14,7 @@ In-home `runner00` is retired (`R-007`); CI and deployments use GitHub-hosted ru
 
 ## 2. Digital-worker sandbox (`ubuntu102`)
 
-> Design v2.1 makes `ubuntu102` a disposable `bot_os` sandbox (`keep: false`, `follow: main`, `6 GB` RAM + `4 GB` Swap, `80 GiB` disk), built in M2-2 with an LVM-thin `clean-base` snapshot. `ops00` (8 GB, pool-external) is the L2 operator workstation; its setup steps stay in 1Password.
+> `ubuntu102` is a disposable `bot_os` sandbox (`keep: false`, `follow: main`, `6 GB` RAM + `4 GB` Swap, `80 GiB` disk), built in M2-2 with an LVM-thin `clean-base` snapshot. `ops00` (8 GB, pool-external) is the L2 operator workstation; its setup steps stay in 1Password.
 
 > **Never put the agent-vault 1Password service account token on `ubuntu102`**, or copy it from a workstation to any VM of this repository. `ubuntu102` may only hold the token scoped to the restricted `infra3-bot` (`$OP_VAULT_BOT_NAME`) vault.
 

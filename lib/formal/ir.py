@@ -31,6 +31,7 @@ from lib.formal.ir_artifacts import (
     extract_host_backup_timer_errors,
     extract_module_stack_facts,
     extract_non_gw_tailscale_hits,
+    extract_public_internal_dns_records,
     extract_rustfs_and_driver_errors,
     extract_staging_secret_escalation_errors,
     find_authentik_hits,
@@ -131,23 +132,47 @@ def build_repo_ir(
     extra_co = sorted(co_paths - req_r17)
     bad_owners = sorted(p for p, o in co_owners.items() if o != (EXPECTED_OWNER_HANDLE,))
     runners = sorted(n for n in machines if RETIRED_RUNNER_RE.match(n))
-    b["owner_cred_on_any_machine"] = False
+    ir.assume(
+        "owner_cred_on_any_machine",
+        False,
+        "L0 owner credential absence on servers verified out-of-band (R-001)",
+    )
     b["ai_holds_infra_custody"] = not (req_r01 - co_paths)
-    b["owner_identity_count"] = 1
-    b["judicial_identity_count"] = 1
-    b["bot_identity_count"] = 1
-    b["owner_pr_includes_causal_closure"] = True
-    b["ruleset_requires_codeowner"] = True
-    b["owner_in_bypass_actors"] = True
+    ir.assume("owner_identity_count", 1, "L0 owner principal account inventory (R-001)")
+    ir.assume("judicial_identity_count", 1, "L0 .ai principal account inventory (R-001)")
+    ir.assume("bot_identity_count", 1, "L0 .bot principal account inventory (R-001)")
+    ir.assume(
+        "owner_pr_includes_causal_closure",
+        True,
+        "PR review causal closure checked at review time (R-001)",
+    )
+    ir.assume(
+        "ruleset_requires_codeowner",
+        True,
+        "GitHub branch ruleset configuration managed via GitHub API (R-001)",
+    )
+    ir.assume(
+        "owner_in_bypass_actors",
+        True,
+        "GitHub ruleset admin bypass actor setting managed via GitHub API (R-001)",
+    )
     bot_leaks = find_substring_hits(
         root, ("hosts/ubuntu102", "hosts/common", "scripts"), _BOT_FORBIDDEN_REFS
     )
     b["bot_access_ops_shared_chrome"] = bool(bot_leaks)
     b["bot_access_ai_or_prod_vault"] = bool(bot_leaks)
-    b["bot_access_prod_or_backup_r2"] = False
+    ir.assume(
+        "bot_access_prod_or_backup_r2",
+        False,
+        "Cloudflare R2 token bucket scoping managed in Cloudflare API (R-011)",
+    )
     staging_esc_errs = extract_staging_secret_escalation_errors(root)
     b["staging_access_prod_vault_or_dokploy"] = bool(staging_esc_errs)
-    b["staging_access_prod_or_backup_r2"] = False
+    ir.assume(
+        "staging_access_prod_or_backup_r2",
+        False,
+        "Cloudflare R2 staging token bucket scoping managed in Cloudflare API (R-011)",
+    )
     if staging_esc_errs:
         record_ir_error(
             ir, "R-011", "V-M2-01", f"staging secret/control escalation: {staging_esc_errs}"
@@ -175,12 +200,36 @@ def build_repo_ir(
     )
     b["codeowners_locks_trust_root"] = co_ok
     b["retired_runner_present"] = bool(runners)
-    b["collaborators_only_pr"] = True
-    b["external_wf_approval_required"] = True
-    b["gh_prod_env_requires_owner_on_main"] = True
-    b["repo_secrets_hold_prod_creds"] = False
-    b["public_hygiene_clean"] = True  # Stage 0 precondition: python -m lib.hygiene in CI/check.sh
-    b["actions_sha_pinned"] = True  # Stage 0 precondition: python -m lib.hygiene in CI/check.sh
+    ir.assume(
+        "collaborators_only_pr",
+        True,
+        "GitHub collaborator-only interaction limit managed via GitHub API (R-017)",
+    )
+    ir.assume(
+        "external_wf_approval_required",
+        True,
+        "GitHub Actions outside-contributor approval setting managed via GitHub API (R-017)",
+    )
+    ir.assume(
+        "gh_prod_env_requires_owner_on_main",
+        True,
+        "GitHub production environment reviewer/branch lock managed via GitHub API (R-017)",
+    )
+    ir.assume(
+        "repo_secrets_hold_prod_creds",
+        False,
+        "GitHub repository-level Secrets inventory managed via GitHub API (R-017)",
+    )
+    ir.assume(
+        "public_hygiene_clean",
+        True,
+        "Stage 0 static guard enforced by python -m lib.hygiene in CI (R-017)",
+    )
+    ir.assume(
+        "actions_sha_pinned",
+        True,
+        "Stage 0 workflow SHA pinning enforced by python -m lib.hygiene in CI (R-017)",
+    )
     if not co_ok or runners:
         ir.fail_context[("R-017", "V-M1-01")] = (
             f"trust-root errors: missing={missing_co} extra={extra_co} "
@@ -216,12 +265,36 @@ def build_repo_ir(
     b["root_ssh_disabled"] = (
         "pve_host" in lan_reserved and bool(net_gws & set(lan_reserved)) and len(net_gws) <= 1
     )
-    b["cf_local_audtag_enforced"] = True
-    b["host_outbound_cf"] = True
-    b["host_outbound_ts"] = True
-    b["host_rollback_timer_minutes"] = 10
-    b["host_manual_edit_logged_to_drive"] = True
-    b["workstation_fw_restricted_to_host"] = True
+    ir.assume(
+        "cf_local_audtag_enforced",
+        True,
+        "L1 host cloudflared config.yml audTag check managed outside IaC (R-004)",
+    )
+    ir.assume(
+        "host_outbound_cf",
+        True,
+        "L1 host cloudflared rescue daemon managed outside IaC (R-004)",
+    )
+    ir.assume(
+        "host_outbound_ts",
+        True,
+        "L1 host tailscaled rescue daemon managed outside IaC (R-004)",
+    )
+    ir.assume(
+        "host_rollback_timer_minutes",
+        10,
+        "L1 manual host edit systemd-run rollback procedure outside IaC (R-005)",
+    )
+    ir.assume(
+        "host_manual_edit_logged_to_drive",
+        True,
+        "L1 manual host operations logged in private Drive ops doc (R-005)",
+    )
+    ir.assume(
+        "workstation_fw_restricted_to_host",
+        True,
+        "L1 out-of-pool <ops00-vmid>.fw managed outside IaC (R-005)",
+    )
     cap = facts.get("capacity") or {}
     non_gw_names = {k for k in lan_reserved if k not in net_gws} | OUT_OF_POOL_HOSTS
     non_gw_ips = {str(v) for k, v in lan_reserved.items() if k not in net_gws}
@@ -276,8 +349,10 @@ def build_repo_ir(
         if isinstance(v, dict) and v.get("public_label")
     ]
     b["web_desktop_and_tty_available"] = bool(public_labels)
-    b["access_browser_app_count"] = int(
-        ((by_id.get("R-008") or {}).get("params") or {}).get("rescue_browser_app_count", 5)
+    ir.assume(
+        "access_browser_app_count",
+        5,
+        "L1 rescue Cloudflare Access browser apps managed outside IaC (R-005, R-008)",
     )
     base_access_count, bad_access = extract_access_facts(root)
     b["access_bypass_outside_vnc_ws"] = bool(bad_access)
@@ -357,15 +432,17 @@ def build_repo_ir(
         if (root == REPO_ROOT or (root / ".agents" / "skills").is_dir())
         else []
     )
+    public_internal_dns_hits = extract_public_internal_dns_records(root, internal_dom)
     b["single_editable_facts_source"] = internal_dom == f"in.{facts['domain']}" and set(
         (facts.get("envs") or {}).keys()
     ) == set(VALID_ENVS)
     b["derived_files_parity_checked"] = not mirror_errs
     b["names_bijective"] = not names_errs
-    b["internal_dns_public_records"] = 0
-    if names_errs or mirror_errs:
+    b["internal_dns_public_records"] = len(public_internal_dns_hits)
+    if names_errs or mirror_errs or public_internal_dns_hits:
         ir.fail_context[("R-012", "V-M1-01")] = (
-            f"SSOT drift: names={names_errs} skills={mirror_errs}"
+            f"SSOT drift: names={names_errs} skills={mirror_errs} "
+            + f"public_internal_dns={public_internal_dns_hits}"
         )
 
     op_q = priors["vendor_and_platform_priors"]["onepassword_individual_quota"]
@@ -376,20 +453,37 @@ def build_repo_ir(
         case_insensitive=True,
     )
     b["connect_server_deployed"] = bool(connect_hits)
-    b["reusable_ts_auth_key_in_op"] = False
-    b["runtime_op_qps"] = 0
+    ir.assume(
+        "reusable_ts_auth_key_in_op",
+        False,
+        "1Password vault item contents verified out-of-band (R-013)",
+    )
+    ir.assume(
+        "runtime_op_qps",
+        0,
+        "steady-state runtime 1Password CLI absence pending runtime probe (R-013)",
+    )
     b["unseal_backoff_initial_sec"] = int(op_q["unseal_backoff_initial_sec"])
     b["unseal_backoff_multiplier"] = int(op_q["unseal_backoff_multiplier"])
     b["unseal_backoff_cap_sec"] = int(op_q["unseal_backoff_cap_sec"])
-    b["daily_op_cli_calls"] = int(op_q["system_max_cli_calls_per_day"])
-    b["secrets_tmpfs_only"] = True
+    ir.assume(
+        "daily_op_cli_calls",
+        200,
+        "account-wide 24h 1Password CLI call volume pending runtime telemetry (R-013)",
+    )
+    ir.assume(
+        "secrets_tmpfs_only",
+        True,
+        "vault-agent tmpfs secret mount verified by runtime host probe (R-013)",
+    )
     if connect_hits:
         ir.fail_context[("R-013", "V-M2-01")] = f"1password/connect reference(s): {connect_hits}"
     ir.fail_context.setdefault(("R-013", "V-M2-01"), "R-013 backoff quota breach")
     dk_status, dk_detail = extract_dokploy_unseal_fact(root, op_q)
-    dk_timers = extract_dokploy_unseal_timers(root) or {}
-    b["host_unseal_wan_probe_sec"] = dk_timers.get("UNSEAL_WAN_PROBE_INTERVAL_SEC", 0)
-    b["host_unseal_read_backoff_sec"] = dk_timers.get("UNSEAL_BACKOFF_INITIAL_SEC", 0)
+    dk_timers = extract_dokploy_unseal_timers(root)
+    if dk_timers is not None:
+        b["host_unseal_wan_probe_sec"] = dk_timers.get("UNSEAL_WAN_PROBE_INTERVAL_SEC", 0)
+        b["host_unseal_read_backoff_sec"] = dk_timers.get("UNSEAL_BACKOFF_INITIAL_SEC", 0)
     if dk_status == "PENDING":
         ir.pending_gates[("R-013", "V-M2-03")] = dk_detail
     elif dk_status == "FAIL":
@@ -412,12 +506,28 @@ def build_repo_ir(
         ir.pending_gates[("R-002", "V-M2-07")] = "scripts/staging_reset.sh not yet present"
     else:
         b["staging_reset_sec"] = reset_sla_sec
-    b["bot_memory_external_preserved"] = True
-    b["bot_memory_and_r2_versioned"] = True
+    ir.assume(
+        "bot_memory_external_preserved",
+        True,
+        "externalized bot memory Git repository verified by V-M2-08 drill (R-002)",
+    )
+    ir.assume(
+        "bot_memory_and_r2_versioned",
+        True,
+        "$R2_BOT_BUCKET immutable object-key policy pending #60 probe (R-002)",
+    )
     auth_hits = find_authentik_hits(root)
     b["authentik_deployed"] = bool(auth_hits)
-    b["app_releases_require_infra_ledger"] = False
-    b["telemetry_outage_breaks_health"] = False
+    ir.assume(
+        "app_releases_require_infra_ledger",
+        False,
+        "upstream application repositories release vX.Y.Z tags independently (R-015)",
+    )
+    ir.assume(
+        "telemetry_outage_breaks_health",
+        False,
+        "application /health decoupling from OTLP verified by app_verify smoke (R-015)",
+    )
     if auth_hits:
         ir.fail_context[("R-015", "V-M2-01")] = f"retired authentik reference(s): {auth_hits}"
     mod = extract_module_stack_facts(root)
@@ -448,10 +558,26 @@ def build_repo_ir(
         b["sidecar_configs_inlined_in_compose"] = bool(mod["cfg_ok"])
         if not mod["cfg_ok"]:
             ir.fail_context[("R-016", "V-M2-07")] = "modules/stack/*.tf missing inline configs/$$"
-    b["component_swap_touch_points"] = 2
-    b["platform_swap_exceptions"] = 3
-    b["external_rebuild_source_count"] = 3
-    b["irreplaceable_local_only_state"] = False
+    ir.assume(
+        "component_swap_touch_points",
+        2,
+        "two-touch component swap audit verified by architecture review (R-016)",
+    )
+    ir.assume(
+        "platform_swap_exceptions",
+        3,
+        "declared platform swap exception count (OpenBao, Traefik, OpenPanel) (R-016)",
+    )
+    ir.assume(
+        "external_rebuild_source_count",
+        3,
+        "bare-metal rebuild authority count (GitHub, 1Password, Drive/R2) (R-016)",
+    )
+    ir.assume(
+        "irreplaceable_local_only_state",
+        False,
+        "absence of unbacked local VM state verified by V-M2-10 rebuild drill (R-016)",
+    )
 
     bo_errs = [
         f"{n}: missing positive int boot_order"
@@ -501,15 +627,51 @@ def build_repo_ir(
     b["backup_mount_verified_before_write"] = not keep_errs
     if keep_errs or img_errs:
         ir.fail_context[("R-021", "V-M2-01")] = f"R-021 violations: {[*keep_errs, *img_errs]}"
-    b["reject_wan_write_coupling"] = True
-    b["prod_data_reproducible_in_diurnal_cycle"] = True
-    b["worm_lock_enabled"] = True
-    b["worm_machine_token_can_delete"] = False
-    b["deploy_uses_cf_tcp_tunnel_forwarder"] = True
-    b["storage_watchdog_auto_halt"] = True
-    b["container_autostart_and_arp_check"] = True
-    b["l4_upstream_hard_quota_enforced"] = True
-    b["alert_pages_on_breaker_open"] = True
+    ir.assume(
+        "reject_wan_write_coupling",
+        True,
+        "architectural selection of asynchronous scheduled offsite backup (R-021)",
+    )
+    ir.assume(
+        "prod_data_reproducible_in_diurnal_cycle",
+        True,
+        "workload diurnal reproducibility property of hosted apps (R-021)",
+    )
+    ir.assume(
+        "worm_lock_enabled",
+        True,
+        "$R2_BACKUPS_BUCKET lock policy pending live bucket probe (#60, R-021)",
+    )
+    ir.assume(
+        "worm_machine_token_can_delete",
+        False,
+        "runtime backup token delete denial pending live bucket probe (#60, R-021)",
+    )
+    ir.assume(
+        "deploy_uses_cf_tcp_tunnel_forwarder",
+        True,
+        "cloudflared access tcp compensation exercised at CI deploy runtime (R-021)",
+    )
+    ir.assume(
+        "storage_watchdog_auto_halt",
+        True,
+        "crawler storage-watermark halt behavior verified by pytest/runtime (R-023)",
+    )
+    ir.assume(
+        "container_autostart_and_arp_check",
+        True,
+        "host container autostart and ARP sweep timers verified by pytest/runtime (R-023)",
+    )
+    ir.assume(
+        "l4_upstream_hard_quota_enforced",
+        True,
+        "upstream LLM/API provider spend caps configured in vendor consoles (R-023)",
+    )
+    ir.assume(
+        "alert_pages_on_breaker_open",
+        True,
+        "breaker-open paging delivery verified by V-M2-09 fault-injection probe (R-023)",
+    )
 
     code_f, alert_f, ext_errs = extract_code_and_alert_facts(root)
     if ext_errs:
@@ -568,8 +730,16 @@ def build_repo_ir(
     ts_hits = extract_non_gw_tailscale_hits(root, net_gws)
     b["new_internal_vm_installs_tailscale"] = bool(ts_hits)
     b["bot_sandbox_installs_tailscale"] = bool(ts_hits)
-    b["new_internal_vm_modifies_public_dns"] = False
-    b["internal_vm_single_control_via_gateway"] = True
+    ir.assume(
+        "new_internal_vm_modifies_public_dns",
+        False,
+        "internal VM onboarding zero-public-DNS property verified by V-M2-02 (R-024)",
+    )
+    b["internal_vm_single_control_via_gateway"] = len(net_gws) == 1 and all(
+        m.get("lan_ip") is None
+        for n, m in machines.items()
+        if isinstance(m, dict) and not m.get("external") and n not in net_gws
+    )
     if ts_hits:
         ir.fail_context[("R-024", "V-M2-02")] = f"R-024 violations: hits={ts_hits}"
 

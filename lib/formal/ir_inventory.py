@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import ipaddress
 import json
 import re
@@ -45,6 +46,7 @@ EDGE_KINDS = (
     "ctrl_edge",
     "non_telemetry_data_edge",
 )
+DEFAULT_MAX_ASSUMED_FACTS = 50
 
 
 @dataclass
@@ -54,6 +56,7 @@ class RepoIR:
     facts: dict[str, Any]
     priors: dict[str, Any]
     scalar_bindings: dict[str, bool | int] = field(default_factory=dict)
+    assumed_facts: dict[str, str] = field(default_factory=dict)
     flow_edges_by_kind: dict[str, dict[tuple[str, str], str]] = field(
         default_factory=lambda: {k: {} for k in EDGE_KINDS}
     )
@@ -61,6 +64,52 @@ class RepoIR:
     extraction_errors: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     pass_summaries: dict[tuple[str, str], str] = field(default_factory=dict)
     fail_context: dict[tuple[str, str], str] = field(default_factory=dict)
+
+    def assume(self, symbol: str, value: bool | int, reason: str) -> None:
+        """Bind a placeholder literal explicitly as ASSUMED (never silently reported as PASS)."""
+        if not reason.strip():
+            raise ValueError(f"assumed literal {symbol!r} requires a non-empty reason")
+        self.scalar_bindings[symbol] = value
+        self.assumed_facts[symbol] = reason.strip()
+
+
+def detect_untracked_ir_literals(
+    paths: tuple[Path, ...] | None = None,
+) -> list[str]:
+    """Fail closed if any single-assignment constant literal bypasses RepoIR.assume()."""
+    targets = paths or (
+        Path(__file__).resolve().parent / "ir.py",
+        Path(__file__).resolve(),
+    )
+    assigns: dict[str, list[tuple[str, int, bool]]] = {}
+    for p in targets:
+        tree = ast.parse(p.read_text(encoding="utf-8"), filename=p.name)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign):
+                continue
+            for tgt in node.targets:
+                if (
+                    isinstance(tgt, ast.Subscript)
+                    and isinstance(tgt.value, ast.Name)
+                    and tgt.value.id == "b"
+                    and isinstance(tgt.slice, ast.Constant)
+                    and isinstance(tgt.slice.value, str)
+                ):
+                    is_const = isinstance(node.value, ast.Constant) or (
+                        isinstance(node.value, ast.UnaryOp)
+                        and isinstance(node.value.op, ast.USub)
+                        and isinstance(node.value.operand, ast.Constant)
+                    )
+                    assigns.setdefault(tgt.slice.value, []).append((p.name, node.lineno, is_const))
+    errs: list[str] = []
+    for sym, locs in sorted(assigns.items()):
+        if len(locs) == 1 and locs[0][2]:
+            fname, lineno, _ = locs[0]
+            errs.append(
+                f"{fname}:{lineno}: untracked literal binding b[{sym!r}]; "
+                "use ir.assume(symbol, value, reason)"
+            )
+    return errs
 
 
 def record_ir_error(ir: RepoIR, law_id: str, gate: str, msg: str) -> None:
@@ -193,15 +242,27 @@ def extract_flows(ir: RepoIR, *, r028_confirmed: bool = False) -> None:
 
     b = ir.scalar_bindings
     b["pool_outbound_tcp25_allowed"] = False
-    b["inbound_wan_port_count"] = 0
-    b["host_accepts_public_ipv6_ra"] = False
+    ir.assume("inbound_wan_port_count", 0, "L1 home router WAN port table outside IaC (R-010)")
+    ir.assume(
+        "host_accepts_public_ipv6_ra",
+        False,
+        "L1 PVE host accept_ra=0 sysctl outside IaC (R-010)",
+    )
     b["reverse_prod_or_data_to_nonprod"] = False
     b["inbound_to_bot_sandbox"] = False
     b["vps_flow_exceeds_canary_allowlist"] = False
     b["home_runtime_depends_on_vps"] = False
     b["vps_federation_enabled_in_facts"] = False
-    b["ts_gw_reaches_host_or_ops"] = False
-    b["home_lan_device_reaches_ops"] = False
+    ir.assume(
+        "ts_gw_reaches_host_or_ops",
+        False,
+        "Tailscale ACL policy managed in Tailscale admin console (R-011)",
+    )
+    ir.assume(
+        "home_lan_device_reaches_ops",
+        False,
+        "L1 out-of-pool <ops00-vmid>.fw managed outside IaC (R-005, R-011)",
+    )
 
     has_out_inet_deny25 = False
     r09_bad: list[str] = []
@@ -368,7 +429,11 @@ def extract_capacity(ir: RepoIR) -> None:
     b["thin_pool_gib"] = int(disk["thin_pool_gib"])
     b["thin_pool_max_pct"] = min(int(pve_p["thin_pool_max_pct"]), int(disk["thin_pool_max_pct"]))
     b["host_backup_disk_gib"] = int(cap["host_backup_disk_gib"])
-    b["vps_restore_drills_before_wipe"] = int(pve_p["vps_min_restore_drills_before_wipe"])
+    ir.assume(
+        "vps_restore_drills_before_wipe",
+        2,
+        "M3 VPS cutover restore drills pending V-M3-07 execution (R-026)",
+    )
 
     top_names = machines_by_tier(facts, {"prod_app", "net_gateway"})
     lower_names = [
@@ -405,7 +470,11 @@ def extract_capacity(ir: RepoIR) -> None:
         else False
     )
     b["burst_swap_gb"] = min((int(machines[n].get("swap_gib", 0)) for n in burst), default=0)
-    b["burst_container_dynamic_overcommit"] = False
+    ir.assume(
+        "burst_container_dynamic_overcommit",
+        False,
+        "guest container cgroup dynamic overcommit pending runtime probe (R-026)",
+    )
 
     vm_net = ipaddress.ip_network(facts["networks"]["vm_internal"]["cidr"])
     wg_net = ipaddress.ip_network(facts["networks"]["wireguard"]["cidr"])

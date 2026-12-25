@@ -9,11 +9,15 @@ import sys
 from pathlib import Path
 
 from lib.formal import (
+    DEFAULT_MAX_ASSUMED_FACTS,
+    detect_untracked_ir_literals,
     load_laws,
     load_priors,
     load_ratchet,
     verify_repo,
+    verify_stack_plan,
 )
+from lib.formal import main as formal_cli_main
 from lib.formal.domains.release_train import (
     RELEASE_TRAIN_HOOKS,
     extract_release_train_facts,
@@ -50,25 +54,49 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
 
     vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet())
     assert vr.hard_errors == []
-    for lid in (
-        "R-001", "R-002", "R-003", "R-004", "R-005", "R-010", "R-011",
-        "R-012", "R-013", "R-017", "R-018", "R-019", "R-020", "R-021",
-        "R-022", "R-024", "R-025", "R-026",
-    ):
-        assert any(msg.startswith(f"{lid} ") for msg in vr.passed_checks), f"{lid} not passing"
-    assert any(msg.startswith("R-005 [V-M2-02]:") for msg in vr.passed_checks)
-    assert any(msg.startswith("R-019 [V-M2-10]:") for msg in vr.passed_checks)
-    assert any(msg.startswith("R-020 [V-M2-07]:") for msg in vr.passed_checks)
-    assert any(msg.startswith("R-021 [V-M2-02]:") for msg in vr.passed_checks)
-    assert any(msg.startswith("R-026 [V-M2-02]:") for msg in vr.passed_checks)
-    assert any(msg.startswith("R-002 [V-M2-07]:") for msg in vr.passed_checks)
-    assert any(msg.startswith("R-013 [V-M2-03]:") for msg in vr.passed_checks)
-    assert any(msg.startswith("R-021 [V-M3-03]:") for msg in vr.passed_checks)
-    assert any(msg.startswith("R-022 [V-M2-09]:") for msg in vr.passed_checks)
-    assert any(msg.startswith("R-023 [V-M2-09]:") for msg in vr.passed_checks)
-    assert any(msg.startswith("R-025 [V-M3-07]:") for msg in vr.passed_checks)
     assert vr.pending_findings == []
-    assert any(msg.startswith("R-026 [V-M2-06]:") for msg in vr.passed_checks)
+    assert len(vr.assumed_facts) == DEFAULT_MAX_ASSUMED_FACTS
+    for real_gate in (
+        "R-002 [V-M2-07]:",
+        "R-003 [V-M2-09]:",
+        "R-005 [V-M2-02]:",
+        "R-008 [V-M2-05]:",
+        "R-009 [V-M2-01]:",
+        "R-012 [V-M1-01]:",
+        "R-013 [V-M2-03]:",
+        "R-015 [V-M2-07]:",
+        "R-016 [V-M2-07]:",
+        "R-019 [V-M2-01]:",
+        "R-019 [V-M2-10]:",
+        "R-020 [V-M2-07]:",
+        "R-021 [V-M2-02]:",
+        "R-022 [V-M2-09]:",
+        "R-025 [V-M3-07]:",
+        "R-026 [V-M2-02]:",
+        "R-026 [V-M2-06]:",
+    ):
+        assert any(msg.startswith(real_gate) for msg in vr.passed_checks), f"{real_gate} not PASS"
+        assert not any(msg.startswith(real_gate) for msg in vr.assumed_checks)
+    for assumed_gate in (
+        "R-001 [V-M1-01]:",
+        "R-004 [V-M1-01]:",
+        "R-010 [V-M1-01]:",
+        "R-011 [V-M2-01]:",
+        "R-013 [V-M2-01]:",
+        "R-017 [V-M1-01]:",
+        "R-018 [V-M1-01]:",
+        "R-021 [V-M2-01]:",
+        "R-021 [V-M3-03]:",
+        "R-023 [V-M2-09]:",
+        "R-024 [V-M2-02]:",
+        "R-026 [V-M2-01]:",
+    ):
+        assert any(
+            msg.startswith(assumed_gate) for msg in vr.assumed_checks
+        ), f"{assumed_gate} must report ASSUMED"
+        assert not any(
+            msg.startswith(assumed_gate) for msg in vr.passed_checks
+        ), f"{assumed_gate} must never masquerade as PASS"
 
 
 def _check_cap(facts: dict) -> list[str]:
@@ -862,3 +890,167 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         for e in vr_dup.hard_errors
     )
     dup_sh.unlink()
+
+
+def test_assumed_ratchet_and_untracked_literal_bypass_fail_closed(tmp_path: Path) -> None:
+    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
+
+    # 1. Exceeding max_assumed_facts (or tightening ratchet below current assumed count) fails.
+    tight_ratchet = {**ratchet, "max_assumed_facts": DEFAULT_MAX_ASSUMED_FACTS - 1}
+    vr_tight = verify_repo(facts, laws, tight_ratchet)
+    assert any(e.startswith("ASSUMED_RATCHET:") for e in vr_tight.hard_errors)
+
+    # 2. A raw single-assignment constant literal bypassing RepoIR.assume() fails closed.
+    assert detect_untracked_ir_literals() == []
+    fake_ir = tmp_path / "fake_ir.py"
+    fake_ir.write_text("def f(b):\n    b['sneaky_untracked_bool'] = True\n", encoding="utf-8")
+    bypass_errs = detect_untracked_ir_literals((fake_ir,))
+    assert len(bypass_errs) == 1 and "sneaky_untracked_bool" in bypass_errs[0]
+
+    # 3. Publishing an internal *.in.<domain> record in stacks/ fails R-012 (real HCL extraction).
+    sdir = tmp_path / "stacks" / "10-base"
+    sdir.mkdir(parents=True)
+    (tmp_path / "names.json").write_text(
+        (Path(__file__).resolve().parents[1] / "names.json").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (sdir / "bad_dns.tf").write_text(
+        'resource "cloudflare_dns_record" "leak" {\n'
+        '  zone_id = "z"\n  name = "bao.in.zitian.party"\n  type = "CNAME"\n  content = "x"\n}\n',
+        encoding="utf-8",
+    )
+    vr_dns = verify_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=tmp_path)
+    assert any(
+        e.startswith("R-012 [V-M1-01]:") and "public_internal_dns" in e
+        for e in vr_dns.hard_errors
+    )
+
+
+def test_per_stack_plan_verifier_15_secrets_foundation_and_uncovered(
+    tmp_path: Path, capsys: object
+) -> None:
+    import json
+
+    valid_ci_nonprod = (
+        'path "kv/data/+/staging/*" '
+        '{ capabilities = ["create", "read", "update", "delete", "list"] }\n'
+        'path "kv/metadata/+/staging/*" '
+        '{ capabilities = ["create", "read", "update", "delete", "list"] }\n'
+        'path "sys/mounts" { capabilities = ["read"] }\n'
+        'path "sys/mounts/*" { capabilities = ["read"] }\n'
+        'path "sys/auth" { capabilities = ["read"] }\n'
+        'path "kv/data/+/production/*" { capabilities = ["deny"] }\n'
+        'path "kv/metadata/+/production/*" { capabilities = ["deny"] }\n'
+        'path "sys/policies/*" { capabilities = ["deny"] }\n'
+        'path "auth/approle/role/*" { capabilities = ["deny"] }\n'
+    )
+    normal_secrets_plan = {
+        "planned_values": {
+            "root_module": {
+                "resources": [
+                    {
+                        "address": "vault_mount.kv",
+                        "type": "vault_mount",
+                        "name": "kv",
+                        "values": {"path": "kv", "type": "kv"},
+                    },
+                    {
+                        "address": "vault_auth_backend.approle",
+                        "type": "vault_auth_backend",
+                        "name": "approle",
+                        "values": {"path": "approle", "type": "approle"},
+                    },
+                    {
+                        "address": "vault_policy.ci_nonprod",
+                        "type": "vault_policy",
+                        "name": "ci_nonprod",
+                        "values": {"name": "infra3-ci-nonprod", "policy": valid_ci_nonprod},
+                    },
+                    {
+                        "address": 'vault_policy.staging_apps["canary:staging"]',
+                        "type": "vault_policy",
+                        "name": "staging_apps",
+                        "index": "canary:staging",
+                        "values": {
+                            "name": "infra3-staging-canary",
+                            "policy": (
+                                'path "kv/data/canary/staging/app" { capabilities = ["read"] }\n'
+                                'path "kv/data/+/production/*" { capabilities = ["deny"] }\n'
+                            ),
+                        },
+                    },
+                    {
+                        "address": 'vault_policy.prod_apps["canary:production"]',
+                        "type": "vault_policy",
+                        "name": "prod_apps",
+                        "index": "canary:production",
+                        "values": {
+                            "name": "infra3-production-canary",
+                            "policy": (
+                                'path "kv/data/canary/production/app" { capabilities = ["read"] }\n'
+                                'path "kv/data/+/staging/*" { capabilities = ["deny"] }\n'
+                            ),
+                        },
+                    },
+                ]
+            }
+        },
+        "resource_changes": [],
+    }
+    res_ok = verify_stack_plan("stacks/15-secrets/prod", normal_secrets_plan)
+    assert res_ok.status == "PASS" and res_ok.errors == []
+
+    # Case 1 (#79): plan deletes vault_mount.kv -> rejected by R-021, zero false R-019 error.
+    del_mount_plan = copy.deepcopy(normal_secrets_plan)
+    del_mount_plan["resource_changes"] = [
+        {
+            "address": "vault_mount.kv",
+            "type": "vault_mount",
+            "name": "kv",
+            "change": {"actions": ["delete"], "before": {"path": "kv"}, "after": None},
+        }
+    ]
+    res_del = verify_stack_plan("stacks/15-secrets/prod", del_mount_plan)
+    assert res_del.status == "FAIL"
+    assert any(e.startswith("R-021 [V-M2-02]:") and "vault_mount.kv" in e for e in res_del.errors)
+    assert not any(e.startswith("R-019") for e in res_del.errors)
+
+    # Case 2 (#79): plan has a policy with path "*" -> rejected by R-011, zero R-019, zero leak.
+    star_plan = copy.deepcopy(normal_secrets_plan)
+    secret_canary = "TOP_SECRET_DO_NOT_ECHO_9911"
+    star_plan["planned_values"]["root_module"]["resources"].append(
+        {
+            "address": "vault_policy.backdoor",
+            "type": "vault_policy",
+            "name": "backdoor",
+            "values": {
+                "name": "infra3-production-canary",
+                "secret_token": secret_canary,
+                "policy": (
+                    'path "*" { capabilities = ["create", "read", "update", "delete", "sudo"] }'
+                ),
+            },
+        }
+    )
+    res_star = verify_stack_plan("stacks/15-secrets/prod", star_plan)
+    assert res_star.status == "FAIL"
+    assert any(e.startswith("R-011 [V-M2-01]:") for e in res_star.errors)
+    assert not any(e.startswith("R-019") for e in res_star.errors)
+    assert all(secret_canary not in e for e in res_star.errors)
+
+    # Case 3 (#79): stack without an extractor reports NOT_COVERED (exit 2), never PASS.
+    pfile = tmp_path / "plan.json"
+    pfile.write_text(json.dumps(normal_secrets_plan), encoding="utf-8")
+    assert (
+        formal_cli_main(
+            ["verify-plan", "--stack", "stacks/15-secrets/prod", "--plan-json", str(pfile)]
+        )
+        == 0
+    )
+    assert (
+        formal_cli_main(
+            ["verify-plan", "--stack", "stacks/20-platform", "--plan-json", str(pfile)]
+        )
+        == 2
+    )
+    del capsys
