@@ -183,12 +183,17 @@ def validate_public_hygiene(
     errors: list[str] = []
 
     gitleaks_bin = _tool_bin("gitleaks")
-    if gitleaks_bin is not None and root.is_dir():
-        proc = subprocess.run(
-            [gitleaks_bin, "detect", "--no-git", "--no-banner", "--redact", "--source", str(root)],
-            capture_output=True,
-            text=True,
-        )
+    gitleaks_cfg = REPO_ROOT / ".gitleaks.toml"
+    if gitleaks_bin is None:
+        errors.append("gitleaks binary not found; install gitleaks")
+    elif root.is_dir():
+        gl_cmd = [
+            gitleaks_bin, "detect", "--no-git", "--no-banner",
+            "--redact", "--source", str(root),
+        ]
+        if gitleaks_cfg.is_file():
+            gl_cmd.extend(["--config", str(gitleaks_cfg)])
+        proc = subprocess.run(gl_cmd, capture_output=True, text=True)
         if proc.returncode != 0:
             errors.append(f"gitleaks secret scan failed on {root}: {proc.stderr.strip()}")
 
