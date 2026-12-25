@@ -311,12 +311,34 @@ jobs:
           checks_json="$(curl -fsSL \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-            "https://api.github.com/repos/${REPO}/commits/${SHA}/check-runs?check_name=ci")"
-          echo "$checks_json" | jq -e '[.check_runs[] | select(.name == "ci" and .status == "completed" and .conclusion == "success")] | length > 0' >/dev/null || {
-            echo "FAIL: refusing production apply because required 'ci' check-run is not green on ${SHA}" >&2
+            "https://api.github.com/repos/${REPO}/commits/${SHA}/check-runs?check_name=ci&per_page=100")"
+          echo "$checks_json" | jq -e '
+            [.check_runs[] | select(.app.slug == "github-actions" and .name == "ci")]
+            | sort_by(.id)
+            | (length > 0) and (last | .status == "completed" and .conclusion == "success")
+          ' >/dev/null || {
+            echo "FAIL: refusing production apply because latest github-actions 'ci' check-run is not green on ${SHA}" >&2
             exit 1
           }
-          echo "PASS: required 'ci' check-run succeeded on ${SHA}"
+          echo "PASS: latest github-actions 'ci' check-run succeeded on ${SHA}"
+
+      - name: Check out pinned production.json .iac commit (R-018)
+        if: inputs.stack == 'stacks/15-secrets/prod' || inputs.stack == 'stacks/10-base/nodes' || inputs.stack == 'stacks/20-platform' || inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
+        run: |
+          set -euo pipefail
+          iac_sha="$(jq -r '.iac // empty' production.json)"
+          if ! printf '%s' "$iac_sha" | grep -qE '^[0-9a-f]{40}$'; then
+            echo "FAIL: production.json .iac must be a 40-char lowercase hex SHA (got: ${iac_sha})" >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor "$iac_sha" HEAD || {
+            echo "FAIL: production.json .iac (${iac_sha}) is not an ancestor of HEAD (R-018)" >&2
+            exit 1
+          }
+          cp production.json "$RUNNER_TEMP/production.json"
+          git checkout --detach "$iac_sha"
+          cp "$RUNNER_TEMP/production.json" production.json
+          echo "PASS: checked out pinned .iac commit ${iac_sha}"
 
       - name: Install verified cloudflared CLI for Dokploy TCP access
         if: inputs.stack == 'stacks/10-base/nodes' || inputs.stack == 'stacks/20-platform' || inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
@@ -394,10 +416,36 @@ jobs:
           export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
           bash scripts/run_iac_stack.sh "$TARGET_ACTION" stacks/10-base/nodes
 
-      - name: Run pinned Wave 3 production platform and app stacks
+      - name: Resolve Dokploy remote server IDs for Wave 3 stacks
+        id: nodes
         if: inputs.stack == 'stacks/20-platform' || inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
         env:
-          TARGET_STACK: ${{ inputs.stack }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+        run: |
+          set -euo pipefail
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3; do
+            if [ -z "${!name:-}" ]; then
+              echo "FAIL: missing required secret ${name}" >&2
+              exit 1
+            fi
+          done
+          tofu -chdir=stacks/10-base/nodes init -input=false -no-color >/dev/null
+          nodes_json="$(tofu -chdir=stacks/10-base/nodes output -json remote_server_ids)"
+          data00_id="$(printf '%s' "$nodes_json" | jq -r '.data00 // empty')"
+          prod00_id="$(printf '%s' "$nodes_json" | jq -r '.prod00 // empty')"
+          if [ -z "$data00_id" ] || [ "$data00_id" = "null" ] \
+            || [ -z "$prod00_id" ] || [ "$prod00_id" = "null" ]; then
+            echo "FAIL: missing data00/prod00 server IDs in stacks/10-base/nodes state" >&2
+            exit 1
+          fi
+          echo "data00_id=${data00_id}" >> "$GITHUB_OUTPUT"
+          echo "prod00_id=${prod00_id}" >> "$GITHUB_OUTPUT"
+
+      - name: Run stacks/20-platform (SigNoz and OpenPanel on data00)
+        if: inputs.stack == 'stacks/20-platform' || inputs.stack == 'wave3-prod-bundle'
+        env:
           TARGET_ACTION: ${{ inputs.action }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -405,10 +453,46 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          TF_VAR_data00_server_id: ${{ steps.nodes.outputs.data00_id }}
           TF_VAR_signoz_jwt_secret: ${{ secrets.SIGNOZ_JWT_SECRET }}
           TF_VAR_analytics_pg_password: ${{ secrets.ANALYTICS_PG_PASSWORD }}
           TF_VAR_analytics_redis_password: ${{ secrets.ANALYTICS_REDIS_PASSWORD }}
           TF_VAR_analytics_cookie_secret: ${{ secrets.ANALYTICS_COOKIE_SECRET }}
+        run: |
+          set -euo pipefail
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 \
+            CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET DOKPLOY_API_KEY \
+            TF_VAR_data00_server_id TF_VAR_signoz_jwt_secret TF_VAR_analytics_pg_password \
+            TF_VAR_analytics_redis_password TF_VAR_analytics_cookie_secret; do
+            if [ -z "${!name:-}" ]; then
+              echo "FAIL: missing required secret/input ${name} for stacks/20-platform" >&2
+              exit 1
+            fi
+          done
+          domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
+          export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
+          bash scripts/run_iac_stack.sh "$TARGET_ACTION" stacks/20-platform
+          if [ "$TARGET_ACTION" = "apply" ]; then
+            post_plan="$(bash scripts/run_iac_stack.sh plan-summary stacks/20-platform)"
+            printf '%s\n' "$post_plan"
+            if ! printf '%s\n' "$post_plan" | grep -q '^SUMMARY: create=0 update=0 replace=0 delete=0 '; then
+              echo "FAIL: post-apply drift detected on stacks/20-platform" >&2
+              exit 1
+            fi
+          fi
+
+      - name: Run stacks/30-apps/production (RustFS and Canary pinned by production.json)
+        if: inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
+        env:
+          TARGET_ACTION: ${{ inputs.action }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          TF_VAR_data00_server_id: ${{ steps.nodes.outputs.data00_id }}
+          TF_VAR_prod00_server_id: ${{ steps.nodes.outputs.prod00_id }}
           TF_VAR_rustfs_role_id: ${{ secrets.PROD_RUSTFS_ROLE_ID }}
           TF_VAR_rustfs_secret_id: ${{ secrets.PROD_RUSTFS_SECRET_ID }}
           TF_VAR_canary_role_id: ${{ secrets.PROD_CANARY_ROLE_ID }}
@@ -416,72 +500,24 @@ jobs:
         run: |
           set -euo pipefail
           for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 \
-            CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET DOKPLOY_API_KEY; do
+            CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET DOKPLOY_API_KEY \
+            TF_VAR_data00_server_id TF_VAR_prod00_server_id \
+            TF_VAR_rustfs_role_id TF_VAR_rustfs_secret_id \
+            TF_VAR_canary_role_id TF_VAR_canary_secret_id; do
             if [ -z "${!name:-}" ]; then
-              echo "FAIL: missing required secret ${name}" >&2
+              echo "FAIL: missing required secret/input ${name} for stacks/30-apps/production" >&2
               exit 1
             fi
           done
-
-          iac_sha="$(jq -r '.iac // empty' production.json)"
-          if ! printf '%s' "$iac_sha" | grep -qE '^[0-9a-f]{40}$'; then
-            echo "FAIL: production.json .iac must be a 40-char lowercase hex SHA (got: ${iac_sha})" >&2
-            exit 1
-          fi
-          git merge-base --is-ancestor "$iac_sha" HEAD || {
-            echo "FAIL: production.json .iac (${iac_sha}) is not an ancestor of HEAD (R-018)" >&2
-            exit 1
-          }
-          cp production.json "$RUNNER_TEMP/production.json"
-          git checkout --detach "$iac_sha"
-          cp "$RUNNER_TEMP/production.json" production.json
-
-          tofu -chdir=stacks/10-base/nodes init -input=false -no-color >/dev/null
-          nodes_json="$(tofu -chdir=stacks/10-base/nodes output -json remote_server_ids)"
-          TF_VAR_data00_server_id="$(printf '%s' "$nodes_json" | jq -r '.data00 // empty')"
-          TF_VAR_prod00_server_id="$(printf '%s' "$nodes_json" | jq -r '.prod00 // empty')"
-          if [ -z "$TF_VAR_data00_server_id" ] || [ "$TF_VAR_data00_server_id" = "null" ] \
-            || [ -z "$TF_VAR_prod00_server_id" ] || [ "$TF_VAR_prod00_server_id" = "null" ]; then
-            echo "FAIL: missing data00/prod00 server IDs in stacks/10-base/nodes state" >&2
-            exit 1
-          fi
-          export TF_VAR_data00_server_id TF_VAR_prod00_server_id
-
           domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
           export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
           export TF_VAR_openbao_addr="http://bao.in.${domain}:8200"
-
-          run_stack() {
-            local stack="$1"
-            bash scripts/run_iac_stack.sh "$TARGET_ACTION" "$stack"
-            if [ "$TARGET_ACTION" = "apply" ]; then
-              post_plan="$(bash scripts/run_iac_stack.sh plan-summary "$stack")"
-              printf '%s\n' "$post_plan"
-              if ! printf '%s\n' "$post_plan" | grep -q '^SUMMARY: create=0 update=0 replace=0 delete=0 '; then
-                echo "FAIL: post-apply drift detected on ${stack}" >&2
-                exit 1
-              fi
+          bash scripts/run_iac_stack.sh "$TARGET_ACTION" stacks/30-apps/production
+          if [ "$TARGET_ACTION" = "apply" ]; then
+            post_plan="$(bash scripts/run_iac_stack.sh plan-summary stacks/30-apps/production)"
+            printf '%s\n' "$post_plan"
+            if ! printf '%s\n' "$post_plan" | grep -q '^SUMMARY: create=0 update=0 replace=0 delete=0 '; then
+              echo "FAIL: post-apply drift detected on stacks/30-apps/production" >&2
+              exit 1
             fi
-          }
-
-          if [ "$TARGET_STACK" = "stacks/20-platform" ] || [ "$TARGET_STACK" = "wave3-prod-bundle" ]; then
-            for name in TF_VAR_signoz_jwt_secret TF_VAR_analytics_pg_password \
-              TF_VAR_analytics_redis_password TF_VAR_analytics_cookie_secret; do
-              if [ -z "${!name:-}" ]; then
-                echo "FAIL: missing required secret ${name} for stacks/20-platform" >&2
-                exit 1
-              fi
-            done
-            run_stack stacks/20-platform
-          fi
-
-          if [ "$TARGET_STACK" = "stacks/30-apps/production" ] || [ "$TARGET_STACK" = "wave3-prod-bundle" ]; then
-            for name in TF_VAR_rustfs_role_id TF_VAR_rustfs_secret_id \
-              TF_VAR_canary_role_id TF_VAR_canary_secret_id; do
-              if [ -z "${!name:-}" ]; then
-                echo "FAIL: missing required secret ${name} for stacks/30-apps/production" >&2
-                exit 1
-              fi
-            done
-            run_stack stacks/30-apps/production
           fi
