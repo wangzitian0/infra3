@@ -1,3 +1,9 @@
+resource "cloudflare_zero_trust_access_service_token" "watchdog" {
+  account_id = var.cloudflare_account_id
+  name       = "infra3-watchdog-probe"
+  duration   = "8760h"
+}
+
 resource "cloudflare_zero_trust_access_application" "tcp_endpoints" {
   for_each = local.tcp_access_apps
 
@@ -38,6 +44,75 @@ resource "cloudflare_zero_trust_access_application" "tcp_endpoints" {
   ]
 }
 
+resource "cloudflare_zero_trust_access_application" "browser_endpoints" {
+  for_each = local.browser_access_apps
+
+  account_id = var.cloudflare_account_id
+  name       = each.value.name
+  type       = "self_hosted"
+  domain     = each.value.hostname
+
+  destinations = [
+    {
+      type = "public"
+      uri  = each.value.hostname
+    },
+  ]
+
+  policies = [
+    {
+      name       = "${each.key}-human-allow"
+      decision   = "allow"
+      precedence = 1
+      include = [
+        {
+          email = {
+            email = var.owner_email
+          }
+        },
+        {
+          email = {
+            email = var.ai_email
+          }
+        },
+      ]
+    },
+    {
+      name       = "${each.key}-probe-and-ci-auth"
+      decision   = "non_identity"
+      precedence = 2
+      include = concat(
+        [
+          {
+            service_token = {
+              token_id = cloudflare_zero_trust_access_service_token.watchdog.id
+            }
+          },
+          {
+            service_token = {
+              token_id = var.ci_production_service_token_id
+            }
+          },
+        ],
+        each.value.allow_ci_staging ? [
+          {
+            service_token = {
+              token_id = var.ci_staging_service_token_id
+            }
+          },
+        ] : [],
+      )
+    },
+  ]
+
+  lifecycle {
+    precondition {
+      condition     = trimspace(var.owner_email) != "" && trimspace(var.ai_email) != ""
+      error_message = "owner_email and ai_email are required whenever human-gated L4/L5 public routes are enabled."
+    }
+  }
+}
+
 resource "cloudflare_zero_trust_tunnel_cloudflared_config" "gateway00" {
   account_id = var.cloudflare_account_id
   tunnel_id  = var.gateway00_tunnel_id
@@ -65,7 +140,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "gateway00" {
 resource "cloudflare_dns_record" "tunnel_cnames" {
   for_each = local.zone_cnames
 
-  zone_id = var.cloudflare_zone_id
+  zone_id = each.value.zone_id
   name    = each.value.hostname
   type    = "CNAME"
   content = "${var.gateway00_tunnel_id}.cfargotunnel.com"

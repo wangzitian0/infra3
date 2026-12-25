@@ -43,13 +43,14 @@ configure_plan_encryption() {
   local stack_rel="$1"
   local key="${PLAN_ENCRYPTION_KEY:-${AWS_SECRET_ACCESS_KEY:-}}"
   if [ "${#key}" -lt 16 ]; then
-    echo "ERROR: PLAN_ENCRYPTION_KEY (or AWS_SECRET_ACCESS_KEY) must be at least 16 characters for OpenTofu plan encryption" >&2
+    echo "ERROR: PLAN_ENCRYPTION_KEY (or AWS_SECRET_ACCESS_KEY) must be at least 16 characters for OpenTofu plan/state encryption" >&2
     exit 2
   fi
   local bind_sha="${PLAN_BIND_SHA:-$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo local)}"
-  local key_json
-  key_json="$(jq -Rn --arg k "${key}:${bind_sha}:${stack_rel}" '$k')"
-  TF_ENCRYPTION="$(printf 'key_provider "pbkdf2" "plan_key" {\n  passphrase = %s\n}\nmethod "aes_gcm" "plan_method" {\n  keys = key_provider.pbkdf2.plan_key\n}\nplan {\n  method   = method.aes_gcm.plan_method\n  enforced = true\n}\n' "$key_json")"
+  local plan_key_json state_key_json
+  plan_key_json="$(jq -Rn --arg k "${key}:${bind_sha}:${stack_rel}" '$k')"
+  state_key_json="$(jq -Rn --arg k "${key}:state:${stack_rel}" '$k')"
+  TF_ENCRYPTION="$(printf 'key_provider "pbkdf2" "plan_key" {\n  passphrase = %s\n}\nkey_provider "pbkdf2" "state_key" {\n  passphrase = %s\n}\nmethod "aes_gcm" "plan_method" {\n  keys = key_provider.pbkdf2.plan_key\n}\nmethod "aes_gcm" "state_method" {\n  keys = key_provider.pbkdf2.state_key\n}\nmethod "unencrypted" "migrate" {}\nplan {\n  method   = method.aes_gcm.plan_method\n  enforced = true\n}\nstate {\n  method = method.aes_gcm.state_method\n  fallback {\n    method = method.unencrypted.migrate\n  }\n}\n' "$plan_key_json" "$state_key_json")"
   export TF_ENCRYPTION
 }
 
@@ -151,6 +152,10 @@ verify_formal_plan() {
 }
 
 case "$CMD" in
+  print-tf-encryption)
+    configure_plan_encryption "${ARG2:?stack_dir required}"
+    printf '%s' "$TF_ENCRYPTION"
+    ;;
   fmt-check)
     exec tofu fmt -check -recursive "$REPO_ROOT/modules" "$REPO_ROOT/stacks"
     ;;

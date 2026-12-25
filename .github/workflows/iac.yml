@@ -473,6 +473,8 @@ jobs:
           TF_VAR_gateway00_tunnel_id: ${{ secrets.GATEWAY00_TUNNEL_ID }}
           TF_VAR_ci_staging_service_token_id: ${{ secrets.CI_STAGING_SERVICE_TOKEN_ID }}
           TF_VAR_ci_production_service_token_id: ${{ secrets.CI_PRODUCTION_SERVICE_TOKEN_ID }}
+          TF_VAR_owner_email: ${{ secrets.OWNER_EMAIL }}
+          TF_VAR_ai_email: ${{ secrets.AI_EMAIL }}
         run: |
           set -euo pipefail
           bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/10-base "$RUNNER_TEMP/tfplan/plan.tfplan"
