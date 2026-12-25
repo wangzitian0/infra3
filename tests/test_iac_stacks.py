@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -92,3 +93,10 @@ def test_iac_stacks_tofu_fmt_check() -> None:
         check=False,
     )
     assert res.returncode == 0, f"tofu fmt -check failed:\n{res.stdout}\n{res.stderr}"
+
+
+def test_dokploy_server_omits_description_due_to_null_return() -> None:
+    main_tf = (ROOT / "modules" / "stack" / "main.tf").read_text(encoding="utf-8")
+    m = re.search(r'resource\s+"dokploy_server"\s+"remote"\s*\{(.*?)\n\}', main_tf, re.DOTALL)
+    assert m is not None
+    assert "description" not in m.group(1), "dokploy_server must omit description (returns null)"
