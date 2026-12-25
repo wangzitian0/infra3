@@ -510,12 +510,21 @@ _OPENBAO_FORBIDDEN_PROD_PATTERNS = (
     "kv/metadata/+/production",
     "kv/metadata/+/production/*",
 )
+_OPENBAO_FORBIDDEN_STAGING_PATTERNS = (
+    "kv/data/+/staging",
+    "kv/data/+/staging/*",
+    "kv/metadata/+/staging",
+    "kv/metadata/+/staging/*",
+)
 _OPENBAO_ALLOWED_CI_SYS_READ_PATHS = frozenset({"sys/mounts", "sys/mounts/*", "sys/auth"})
 _OPENBAO_ALLOWED_CI_STAGING_KV_RE = re.compile(
     r"^kv/(?:data|metadata)/(?:[A-Za-z0-9_.-]+|\+)/staging/.+$"
 )
 _OPENBAO_ALLOWED_APP_STAGING_KV_RE = re.compile(
     r"^kv/(?:data|metadata)/[A-Za-z0-9_.-]+/staging/.+$"
+)
+_OPENBAO_ALLOWED_APP_PROD_KV_RE = re.compile(
+    r"^kv/(?:data|metadata)/[A-Za-z0-9_.-]+/production/.+$"
 )
 _OPENBAO_PATH_HEADER_RE = re.compile(r'path\s+"[^"]+"\s*\{')
 
@@ -617,21 +626,22 @@ def _strip_hcl_heredoc(raw: str) -> str:
     return m.group(2) if m else s
 
 
-def _normalize_openbao_policy_hcl(raw: str) -> str:
+def _normalize_openbao_policy_hcl(raw: str, *, is_prod_app: bool = False) -> str:
+    sample_sp = "app/production/secret" if is_prod_app else "app/staging/secret"
     return (
         raw.replace("${vault_mount.kv.path}", "kv")
         .replace("${vault_auth_backend.approle.path}", "approle")
-        .replace("${sp}", "app/staging/secret")
+        .replace("${sp}", sample_sp)
     )
 
 
 def _parse_openbao_policy_rules(
-    raw_policy: Any, label: str
+    raw_policy: Any, label: str, *, is_prod_app: bool = False
 ) -> tuple[dict[str, set[str]], set[str], list[str]]:
     if not isinstance(raw_policy, str):
         return {}, set(), [f"{label}:non_string_policy"]
     stripped = _strip_hcl_heredoc(raw_policy)
-    normalized = _normalize_openbao_policy_hcl(stripped)
+    normalized = _normalize_openbao_policy_hcl(stripped, is_prod_app=is_prod_app)
     try:
         ast = hcl2.loads(normalized)
         path_blocks = ast.get("path") or ()
@@ -661,6 +671,144 @@ def _parse_openbao_policy_rules(
                 tainted_non_deny.add(pkey)
     pure_denies = {p for p in merged if p not in tainted_non_deny and merged[p] == {"deny"}}
     return merged, pure_denies, []
+
+
+def validate_openbao_policy_least_privilege(
+    policy_name: str,
+    raw_policy: Any,
+    label: str,
+    resource_lbl: str = "",
+    *,
+    facts: dict[str, Any] | None = None,
+) -> list[str]:
+    """Validate an OpenBao policy (HCL template or planned JSON) against least-privilege bounds."""
+    del facts
+    name_low = policy_name.strip().lower()
+    lbl_low = resource_lbl.strip().lower()
+    is_ci_nonprod = lbl_low == "ci_nonprod" or name_low == "infra3-ci-nonprod"
+    is_prod_app = not is_ci_nonprod and (
+        lbl_low == "prod_apps" or name_low.startswith("infra3-production-")
+    )
+    is_staging_app = (
+        not is_ci_nonprod
+        and not is_prod_app
+        and (
+            lbl_low == "staging_apps"
+            or name_low.startswith("infra3-staging-")
+            or "nonprod" in lbl_low
+            or "staging" in lbl_low
+            or "nonprod" in name_low
+            or "staging" in name_low
+        )
+    )
+    rules, pure_denies, errs = _parse_openbao_policy_rules(
+        raw_policy, label, is_prod_app=is_prod_app
+    )
+    if not (is_ci_nonprod or is_staging_app or is_prod_app):
+        errs.append(f"{label}:unauthorized_vault_policy({resource_lbl or name_low})")
+
+    expected_app: str | None = None
+    if name_low.startswith("infra3-staging-") and "${" not in name_low:
+        expected_app = name_low.removeprefix("infra3-staging-")
+    elif name_low.startswith("infra3-production-") and "${" not in name_low:
+        expected_app = name_low.removeprefix("infra3-production-")
+
+    if is_ci_nonprod:
+        for req_deny in _OPENBAO_REQUIRED_CI_NONPROD_DENIES:
+            if req_deny not in pure_denies:
+                errs.append(f"{label}:missing_deny:{req_deny}")
+
+    for pkey, caps in rules.items():
+        non_deny = caps - {"deny"}
+        if not non_deny:
+            continue
+        if (non_deny & _OPENBAO_MUTATING_CAPS) and any(
+            _openbao_glob_overlaps(pkey, target) for target in _OPENBAO_FORBIDDEN_WRITE_PATTERNS
+        ):
+            errs.append(f"{label}:policy_escalation_write({pkey}:{sorted(non_deny)})")
+        if is_prod_app:
+            if any(
+                _openbao_glob_overlaps(pkey, target)
+                for target in _OPENBAO_FORBIDDEN_STAGING_PATTERNS
+            ):
+                errs.append(f"{label}:prod_policy_covers_staging({pkey}:{sorted(non_deny)})")
+            if not (
+                _OPENBAO_ALLOWED_APP_PROD_KV_RE.match(pkey) and non_deny <= _OPENBAO_READONLY_CAPS
+            ):
+                errs.append(f"{label}:disallowed_prod_grant({pkey}:{sorted(non_deny)})")
+            elif expected_app and pkey.split("/")[2] != expected_app:
+                errs.append(f"{label}:cross_app_prod_grant({pkey}!=app:{expected_app})")
+        elif is_ci_nonprod:
+            if any(
+                _openbao_glob_overlaps(pkey, target) for target in _OPENBAO_FORBIDDEN_PROD_PATTERNS
+            ):
+                errs.append(f"{label}:policy_covers_production({pkey}:{sorted(non_deny)})")
+            ok_kv = bool(_OPENBAO_ALLOWED_CI_STAGING_KV_RE.match(pkey)) and (
+                non_deny <= _OPENBAO_STAGING_KV_RW_CAPS
+            )
+            ok_sys = (
+                pkey in _OPENBAO_ALLOWED_CI_SYS_READ_PATHS and non_deny <= _OPENBAO_READONLY_CAPS
+            )
+            if not (ok_kv or ok_sys):
+                errs.append(f"{label}:disallowed_nonprod_grant({pkey}:{sorted(non_deny)})")
+        else:
+            if any(
+                _openbao_glob_overlaps(pkey, target) for target in _OPENBAO_FORBIDDEN_PROD_PATTERNS
+            ):
+                errs.append(f"{label}:policy_covers_production({pkey}:{sorted(non_deny)})")
+            if not (
+                _OPENBAO_ALLOWED_APP_STAGING_KV_RE.match(pkey)
+                and non_deny <= _OPENBAO_READONLY_CAPS
+            ):
+                errs.append(f"{label}:disallowed_nonprod_grant({pkey}:{sorted(non_deny)})")
+            elif expected_app and pkey.split("/")[2] != expected_app:
+                errs.append(f"{label}:cross_app_staging_grant({pkey}!=app:{expected_app})")
+    return errs
+
+
+def extract_public_internal_dns_records(root: Path, internal_domain: str) -> list[str]:
+    """Scan stacks/**/*.tf for any public DNS record or public ingress publishing *.in.<domain>."""
+    stacks_dir = root / "stacks"
+    if not stacks_dir.is_dir():
+        return []
+    hits: list[str] = []
+    markers = (f".{internal_domain.lower()}", ".${local.internal_domain}", ".in.")
+
+    def _walk_public_hostnames(obj: Any, rel: str, in_dns: bool = False) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if k == "__comments__":
+                    continue
+                key = str(hcl_unquote(k))
+                if (in_dns and key == "name") or key == "hostname":
+                    tok_text = " ".join(walk_hcl_tokens(v)).lower()
+                    if any(m in tok_text for m in markers):
+                        hits.append(f"{rel}:{key}")
+                else:
+                    _walk_public_hostnames(v, rel, in_dns=in_dns)
+        elif isinstance(obj, list):
+            for item in obj:
+                _walk_public_hostnames(item, rel, in_dns=in_dns)
+
+    for tf in sorted(stacks_dir.rglob("*.tf")):
+        rel = tf.relative_to(root).as_posix()
+        try:
+            ast_data = load_hcl_file(tf)
+        except ValueError as exc:
+            hits.append(f"{rel}:{exc}")
+            continue
+        for block in ast_data.get("resource") or ():
+            if not isinstance(block, dict):
+                continue
+            for raw_rt, entries in block.items():
+                rt = str(hcl_unquote(raw_rt))
+                if rt == "cloudflare_dns_record":
+                    _walk_public_hostnames(entries, rel, in_dns=True)
+                elif rt == "cloudflare_zero_trust_tunnel_cloudflared_config":
+                    _walk_public_hostnames(entries, rel, in_dns=False)
+        for loc_blk in ast_data.get("locals") or ():
+            _walk_public_hostnames(loc_blk, rel, in_dns=False)
+    return hits
 
 
 def extract_staging_secret_escalation_errors(root: Path) -> list[str]:
@@ -709,66 +857,16 @@ def extract_staging_secret_escalation_errors(root: Path) -> list[str]:
                 continue
             for _rt, raw_lbl, body in rows:
                 lbl = str(hcl_unquote(raw_lbl))
-                name_val = str(hcl_unquote(body.get("name") or "")).lower()
+                name_val = str(hcl_unquote(body.get("name") or ""))
                 if lbl == "ci_nonprod":
                     found_ci_nonprod = True
                 if lbl == "staging_apps":
                     found_staging_apps = True
-                is_nonprod = (
-                    "nonprod" in lbl.lower()
-                    or "staging" in lbl.lower()
-                    or "nonprod" in name_val
-                    or "staging" in name_val
+                errs.extend(
+                    validate_openbao_policy_least_privilege(
+                        name_val, body.get("policy"), f"{rel}:{lbl}", lbl
+                    )
                 )
-                if not is_nonprod:
-                    continue
-                rules, pure_denies, perrs = _parse_openbao_policy_rules(
-                    body.get("policy"), f"{rel}:{lbl}"
-                )
-                errs.extend(perrs)
-                if lbl == "ci_nonprod":
-                    for req_deny in _OPENBAO_REQUIRED_CI_NONPROD_DENIES:
-                        if req_deny not in pure_denies:
-                            errs.append(f"{rel}:{lbl}:missing_deny:{req_deny}")
-                for pkey, caps in rules.items():
-                    non_deny = caps - {"deny"}
-                    if not non_deny:
-                        continue
-                    if (non_deny & _OPENBAO_MUTATING_CAPS) and any(
-                        _openbao_glob_overlaps(pkey, target)
-                        for target in _OPENBAO_FORBIDDEN_WRITE_PATTERNS
-                    ):
-                        errs.append(
-                            f"{rel}:{lbl}:policy_escalation_write({pkey}:{sorted(non_deny)})"
-                        )
-                    if any(
-                        _openbao_glob_overlaps(pkey, target)
-                        for target in _OPENBAO_FORBIDDEN_PROD_PATTERNS
-                    ):
-                        errs.append(
-                            f"{rel}:{lbl}:policy_covers_production({pkey}:{sorted(non_deny)})"
-                        )
-                    # Enforce strict nonprod path + capability allowlist.
-                    if lbl == "ci_nonprod":
-                        ok_kv = bool(_OPENBAO_ALLOWED_CI_STAGING_KV_RE.match(pkey)) and (
-                            non_deny <= _OPENBAO_STAGING_KV_RW_CAPS
-                        )
-                        ok_sys = (
-                            pkey in _OPENBAO_ALLOWED_CI_SYS_READ_PATHS
-                            and non_deny <= _OPENBAO_READONLY_CAPS
-                        )
-                        if not (ok_kv or ok_sys):
-                            errs.append(
-                                f"{rel}:{lbl}:disallowed_nonprod_grant({pkey}:{sorted(non_deny)})"
-                            )
-                    else:
-                        if not (
-                            _OPENBAO_ALLOWED_APP_STAGING_KV_RE.match(pkey)
-                            and non_deny <= _OPENBAO_READONLY_CAPS
-                        ):
-                            errs.append(
-                                f"{rel}:{lbl}:disallowed_nonprod_grant({pkey}:{sorted(non_deny)})"
-                            )
         if not found_ci_nonprod:
             errs.append("missing vault_policy.ci_nonprod in stacks/15-secrets/prod")
         if not found_staging_apps:

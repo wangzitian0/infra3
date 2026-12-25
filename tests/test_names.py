@@ -4,7 +4,7 @@ import copy
 
 import pytest
 
-from lib.names import build_names_table, decode, encode
+from lib.names import build_names_table, decode, encode, encode_instance
 from lib.ssot import FACTS_PATH, NAMES_PATH, load_facts
 
 
@@ -13,15 +13,15 @@ def test_counts_and_round_trip() -> None:
     table = build_names_table(facts)
     assert len(facts["apps"]) == 7
     assert len(table["instances"]) == 12
-    assert len(table["reverse"]) > 0
+    assert len(table["reverse"]) == 117
     for name, coord in table["reverse"].items():
-        assert decode(name, table) == coord
+        assert decode(name, coord["kind"], facts=facts) == {**coord, "version": None}
 
 
 def test_infra2_live_name_parity() -> None:
     facts = load_facts(FACTS_PATH)
 
-    fr_prod = encode("finance_report", "production", facts)
+    fr_prod = encode_instance("finance_report", "production", facts)
     assert fr_prod["domain"] == "report.zitian.party"
     assert fr_prod["container"] == "finance_report-app"
     assert fr_prod["store_containers"] == {
@@ -30,7 +30,7 @@ def test_infra2_live_name_parity() -> None:
     }
     assert fr_prod["secret_paths"]["app"] == "finance_report/production/app"
 
-    fr_staging = encode("finance_report", "staging", facts)
+    fr_staging = encode_instance("finance_report", "staging", facts)
     assert fr_staging["domain"] == "report-staging.zitian.party"
     assert fr_staging["container"] == "finance_report-app-staging"
     assert fr_staging["store_containers"] == {
@@ -39,36 +39,111 @@ def test_infra2_live_name_parity() -> None:
     }
     assert fr_staging["secret_paths"]["app"] == "finance_report/staging/app"
 
-    ta_prod = encode("truealpha", "production", facts)
+    ta_prod = encode_instance("truealpha", "production", facts)
     assert ta_prod["domain"] == "truealpha.club"
     assert ta_prod["container"] == "truealpha-app"
     assert ta_prod["store_containers"] == {"postgres": "truealpha-postgres"}
     assert ta_prod["secret_paths"]["app"] == "truealpha/production/app"
 
-    ta_staging = encode("truealpha", "staging", facts)
+    ta_staging = encode_instance("truealpha", "staging", facts)
     assert ta_staging["domain"] == "truealpha-staging.truealpha.club"
     assert ta_staging["container"] == "truealpha-app-staging"
     assert ta_staging["store_containers"] == {"postgres": "truealpha-postgres-staging"}
     assert ta_staging["secret_paths"]["app"] == "truealpha/staging/app"
 
 
-def test_canary_todo_and_two_env_contract() -> None:
+def test_four_arg_encode_and_two_arg_decode_across_envs_and_versions() -> None:
+    facts = load_facts(FACTS_PATH)
+
+    # Preview requires an explicit vX.Y.Z version and round-trips across all separator grammars.
+    with pytest.raises(ValueError, match="requires an explicit vX.Y.Z"):
+        encode("canary", "preview", None, "domain", facts=facts)
+    with pytest.raises(ValueError, match="vX.Y.Z"):
+        encode("canary", "preview", "1.2.3", "domain", facts=facts)
+
+    cases = [
+        ("canary", "preview", "v1.2.3", "domain", "todo-preview-v1-2-3.zitian.party"),
+        ("canary", "staging", "v1.2.3", "domain", "todo-staging-v1-2-3.zitian.party"),
+        ("canary", "production", "v1.2.3", "domain", "todo-v1-2-3.zitian.party"),
+        ("truealpha", "production", None, "domain", "truealpha.club"),
+        ("truealpha", "production", "v2.0.1", "domain", "truealpha-v2-0-1.truealpha.club"),
+        ("rustfs", "preview", "v1.0.7", "internal_host", "s3-preview-v1-0-7.in.zitian.party"),
+        ("canary", "preview", "v1.2.3", "container", "canary-app-preview-v1-2-3"),
+        ("canary", "preview", "v1.2.3", "store:postgres", "canary-postgres-preview-v1-2-3"),
+        ("canary", "preview", "v1.2.3", "volume:postgres", "canary-postgres-vol-preview-v1-2-3"),
+        (
+            "finance_report",
+            "preview",
+            "v0.4.0",
+            "part:prefect",
+            "finance_report-prefect-preview-v0-4-0",
+        ),
+        (
+            "canary",
+            "staging",
+            "v1.2.3",
+            "vault_agent:app",
+            "canary-app-vault-agent-staging-v1-2-3",
+        ),
+        ("canary", "preview", "v1.2.3", "secret_path:app", "canary/preview/v1.2.3/app"),
+        (
+            "canary",
+            "preview",
+            "v1.2.3",
+            "state_key",
+            "stacks/30-apps/preview/canary/v1.2.3/terraform.tfstate",
+        ),
+        (
+            "canary",
+            "preview",
+            "v1.2.3",
+            "s3_target",
+            "s3-staging.in.zitian.party/canary-todo-preview-v1-2-3",
+        ),
+        (
+            "canary",
+            "production",
+            "v1.2.3",
+            "backup_dir",
+            "/srv/backup/services/canary/production/v1.2.3",
+        ),
+    ]
+    seen_by_kind: dict[str, set[str]] = {}
+    for app, env, ver, kind, expected in cases:
+        actual = encode(app, env, ver, kind, facts=facts)
+        assert actual == expected
+        bucket = seen_by_kind.setdefault(kind, set())
+        assert actual not in bucket, f"collision on {kind}: {actual}"
+        bucket.add(actual)
+        assert decode(actual, kind, facts=facts) == {
+            "app": app,
+            "env": env,
+            "version": ver,
+            "kind": kind,
+        }
+
+    # Wrong kind grammar fails closed instead of guessing across separators.
+    with pytest.raises(KeyError):
+        decode("todo-preview-v1-2-3.zitian.party", "container", facts=facts)
+
+
+def test_canary_todo_and_resident_table_contract() -> None:
     facts = load_facts(FACTS_PATH)
 
     with pytest.raises(ValueError, match="unknown environment"):
-        encode("canary", "preview", facts)
+        encode_instance("canary", "preview", facts)
 
-    canary_staging = encode("canary", "staging", facts)
+    canary_staging = encode_instance("canary", "staging", facts)
     assert canary_staging["domain"] == "todo-staging.zitian.party"
     assert canary_staging["container"] == "canary-app-staging"
     assert canary_staging["s3_target"] == "s3-staging.in.zitian.party/canary-todo"
 
-    canary_prod = encode("canary", "production", facts)
+    canary_prod = encode_instance("canary", "production", facts)
     assert canary_prod["domain"] == "todo.zitian.party"
     assert canary_prod["container"] == "canary-app"
     assert canary_prod["s3_target"] == "s3.in.zitian.party/canary-todo"
 
-    canary_vps = encode("canary_vps", "production", facts)
+    canary_vps = encode_instance("canary_vps", "production", facts)
     assert canary_vps["domain"] == "todo-vps.zitian.party"
     assert canary_vps["container"] == "canary_vps-app"
     assert canary_vps["s3_target"] == "s3.in.zitian.party/canary-vps"

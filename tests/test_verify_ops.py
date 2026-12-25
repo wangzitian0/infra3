@@ -98,11 +98,10 @@ def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
         "WORM_RETENTION_DAYS: 30\n"
     )
     vr_ok = verify_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
-    assert any(m.startswith("R-021 [V-M3-03]:") for m in vr_ok.passed_checks)
-    assert any(
-        m.startswith("R-023 [V-M2-09]:") and "respect code facts" in m
-        for m in vr_ok.passed_checks
-    )
+    assert vr_ok.hard_errors == []
+    assert any(m.startswith("R-021 [V-M3-03]:") for m in vr_ok.assumed_checks)
+    assert any(m.startswith("R-023 [V-M2-09]:") for m in vr_ok.assumed_checks)
+    assert not any(m.startswith("R-023 [V-M2-09]:") for m in vr_ok.passed_checks)
 
     code_cfg.write_text(
         "#!/usr/bin/env bash\nSTORAGE_HALT_PCT=70\nMAX_DAILY_INGEST_GROWTH_PCT=5\n"
@@ -199,7 +198,8 @@ def test_r021_capability_interval_and_pr29_compatibility(tmp_path: Path) -> None
     vr_ok = verify_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
     assert any(m.startswith("R-019 [V-M2-10]:") for m in vr_ok.passed_checks)
     assert any(m.startswith("R-021 [V-M2-02]:") for m in vr_ok.passed_checks)
-    assert any(m.startswith("R-024 [V-M2-02]:") for m in vr_ok.passed_checks)
+    assert any(m.startswith("R-024 [V-M2-02]:") for m in vr_ok.assumed_checks)
+    assert not any(m.startswith("R-024 [V-M2-02]:") for m in vr_ok.passed_checks)
 
     vms_tf.write_text(
         'resource "proxmox_virtual_environment_vm" "prod_extra" {\n'

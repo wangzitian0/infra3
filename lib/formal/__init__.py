@@ -14,6 +14,7 @@ from lib.formal.derivation import (
     effective_outage_c_hr,
 )
 from lib.formal.ir import RepoIR, build_repo_ir
+from lib.formal.ir_inventory import DEFAULT_MAX_ASSUMED_FACTS, detect_untracked_ir_literals
 from lib.formal.laws import (
     compute_impact,
     load_confirmed_laws,
@@ -24,6 +25,7 @@ from lib.formal.laws import (
     validate_laws,
     validate_world_coupling,
 )
+from lib.formal.plan_verify import COVERED_PLAN_STACKS, StackPlanVerifyResult, verify_stack_plan
 from lib.formal.priors import load_priors, validate_priors
 from lib.formal.prove import prove_laws, prove_theorems
 from lib.formal.registry import PREDICATES, SPECS, build_axioms
@@ -32,11 +34,14 @@ from lib.formal.wiki import render_wiki
 from lib.formal.world import WIKI_PATH, build_world
 
 __all__ = [
+    "COVERED_PLAN_STACKS",
+    "DEFAULT_MAX_ASSUMED_FACTS",
     "DerivedThresholds",
     "Finding",
     "PREDICATES",
     "RepoIR",
     "SPECS",
+    "StackPlanVerifyResult",
     "VerifyResult",
     "WIKI_PATH",
     "build_axioms",
@@ -48,6 +53,7 @@ __all__ = [
     "derive_retry_breaker_k",
     "derived_min_backup_disk_gib",
     "derived_operation_bound_sec",
+    "detect_untracked_ir_literals",
     "effective_outage_c_hr",
     "load_confirmed_laws",
     "load_laws",
@@ -63,4 +69,5 @@ __all__ = [
     "validate_priors",
     "validate_world_coupling",
     "verify_repo",
+    "verify_stack_plan",
 ]

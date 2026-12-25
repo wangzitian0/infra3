@@ -12,7 +12,7 @@ Use this skill when setting up, connecting to, or verifying the `ubuntu102` remo
 1. Never put the agent-vault 1Password service account token on `ubuntu102`. It may only get a token limited to the restricted `infra3-bot` (`$OP_VAULT_BOT_NAME`) digital-worker vault.
 2. Never enable SSH `ForwardAgent` to `ubuntu102`; operator SSH keys must stay off remote agent sessions.
 3. `ubuntu102` must not reach `prod00`, prod object storage (`data00:9000`), or OpenBao (`dokploy00:8200`).
-4. Design v2.1 makes `ubuntu102` a disposable `bot_os` sandbox (`keep: false`, `follow: main`, `6 GB` RAM + `4 GB` Swap, `80 GiB` disk) backed by an LVM-thin `clean-base` snapshot in M2-2.
+4. `ubuntu102` is a disposable `bot_os` sandbox (`keep: false`, `follow: main`, `6 GB` RAM + `4 GB` Swap, `80 GiB` disk) backed by an LVM-thin `clean-base` snapshot in M2-2.
 
 ## Procedures
 
