@@ -51,6 +51,10 @@ async function runWatchdog(env, sendCronAlerts) {
     }
   }
 
+  if (sendCronAlerts && env.WATCHDOG_STATE) {
+    await recordOutage(env.WATCHDOG_STATE, currentFailures.length > 0, Date.now());
+  }
+
   let failures = [];
   if (sendCronAlerts) {
     failures = currentFailures;
@@ -72,13 +76,18 @@ async function runWatchdog(env, sendCronAlerts) {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        service: "infra3-watchdog",
-        status: "RED",
-        failures,
-        timestamp: new Date().toISOString(),
+        msg_type: "text",
+        content: {
+          text: [
+            "[infra3] RED: watchdog cannot reach",
+            ...failures.map((f) => `${f.url} (${f.status ?? f.error})`),
+          ].join("\n"),
+        },
       }),
-    }).then((r) => {
-      if (!r.ok) throw new Error(`webhook_http_${r.status}`);
+    }).then(async (r) => {
+      // Feishu reports a rejected message as HTTP 200 with a non-zero code.
+      const reply = r.ok ? await r.json() : { code: `http_${r.status}` };
+      if (reply.code) throw new Error(`webhook_rejected_${reply.code}`);
     });
   }
 
@@ -89,4 +98,20 @@ async function runWatchdog(env, sendCronAlerts) {
     );
   }
   return { checked: targets.length, failures: currentFailures, notified: failures.length };
+}
+
+// Append each finished outage to the "incidents" key, one JSON object per line. This is the
+// input format of scripts/availability_ledger.py (R-003).
+async function recordOutage(kv, down, nowMs) {
+  const since = await kv.get("outage_since_ms");
+  if (down && !since) {
+    await kv.put("outage_since_ms", String(nowMs));
+  } else if (!down && since) {
+    const line = JSON.stringify({
+      timestamp: new Date(Number(since)).toISOString(),
+      duration_minutes: Math.round((nowMs - Number(since)) / 60000),
+    });
+    await kv.put("incidents", `${(await kv.get("incidents")) ?? ""}${line}\n`);
+    await kv.delete("outage_since_ms");
+  }
 }

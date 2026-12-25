@@ -1,0 +1,52 @@
+- name: Install alert evaluator
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../scripts/homer_alert_evaluator.py"
+    dest: /usr/local/sbin/infra3-alert-eval
+    mode: "0755"
+
+- name: Install Homer alert thresholds configuration
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../services/homer/alerts.yaml"
+    dest: /etc/infra3/alerts.yaml
+    mode: "0644"
+
+- name: Install infra3-alert-eval systemd service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/infra3-alert-eval.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Evaluate Infra3 operational snapshot against services/homer/alerts.yaml
+      After=infra3-runtime-guards.service
+
+      [Service]
+      Type=oneshot
+      EnvironmentFile=/etc/infra3/alert.env
+      # 2 = RED and 3 = UNKNOWN are results, not crashes.
+      SuccessExitStatus=2 3
+      ExecStart=/usr/local/sbin/infra3-alert-eval --snapshot /run/infra3/snapshot.json --alerts /etc/infra3/alerts.yaml --notify-state /var/lib/infra3/alert-state.json
+  notify: Reload systemd daemon
+
+- name: Install infra3-alert-eval systemd timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/infra3-alert-eval.timer
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Run Infra3 alert snapshot evaluation every 2 minutes
+
+      [Timer]
+      OnBootSec=2min
+      OnUnitActiveSec=2min
+      Persistent=false
+
+      [Install]
+      WantedBy=timers.target
+  notify: Reload systemd daemon
+
+- name: Enable infra3-alert-eval timer
+  ansible.builtin.systemd:
+    name: infra3-alert-eval.timer
+    daemon_reload: true
+    enabled: true
+    state: started

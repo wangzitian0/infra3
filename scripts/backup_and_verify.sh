@@ -149,7 +149,8 @@ PY
 
     if [ -n "$r2_dest" ]; then
       command -v rclone >/dev/null 2>&1 || { echo "ERROR: rclone required for --r2-dest" >&2; exit 1; }
-      rclone sync "$repo" "${r2_dest}/restic-repo"
+      # The bucket is object-locked: "sync" fails as soon as a prune drops a locked pack, so only add.
+      rclone copy --exclude "locks/**" "$repo" "${r2_dest}/restic-repo"
       rclone copy "$manifest" "$r2_dest"
     fi
     if [ -n "$drive_dest" ]; then
@@ -248,6 +249,11 @@ PY
     eph_pg="${BACKUP_EPHEMERAL_PG_VERIFY:-1}"
     status_file="${BACKUP_STATUS_FILE:-/var/lib/infra3/backup-status.json}"
     [ -n "${BACKUP_PASSPHRASE:-}" ] || { echo "ERROR: BACKUP_PASSPHRASE is required for scheduled-run" >&2; exit 1; }
+
+    if [ "${BACKUP_REQUIRE_OFFSITE:-0}" = "1" ] && { [ -z "${BACKUP_R2_DEST:-}" ] || [ -z "${BACKUP_DRIVE_DEST:-}" ]; }; then
+      echo "ERROR: BACKUP_R2_DEST and BACKUP_DRIVE_DEST are both required on this host" >&2
+      exit 1
+    fi
 
     b_args=(backup --dest "$dest")
     [ "$req_mp" = "1" ] && b_args+=(--require-mountpoint)

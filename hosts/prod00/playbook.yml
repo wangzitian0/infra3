@@ -138,6 +138,9 @@
         - { path: /srv/backups, mode: "0700" }
         - { path: /var/lib/infra3, mode: "0755" }
 
+    - name: Evaluate the guard snapshot and send alerts
+      ansible.builtin.import_tasks: ../common/alert_eval.yml
+
     - name: Install infra3-backup-verify systemd service
       ansible.builtin.copy:
         dest: /etc/systemd/system/infra3-backup-verify.service
@@ -150,6 +153,7 @@
 
           [Service]
           Type=oneshot
+          Environment=BACKUP_REQUIRE_OFFSITE=1
           EnvironmentFile=/etc/infra3/backup.env
           ExecStart=/usr/local/sbin/infra3-backup-verify scheduled-run
       notify: Reload systemd daemon

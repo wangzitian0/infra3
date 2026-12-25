@@ -363,6 +363,7 @@
 
           [Service]
           Type=oneshot
+          Environment=BACKUP_REQUIRE_OFFSITE=1
           EnvironmentFile=/etc/infra3/backup.env
           ExecStart=/usr/local/sbin/infra3-backup-verify scheduled-run
       notify: Reload systemd daemon

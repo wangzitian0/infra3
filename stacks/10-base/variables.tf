@@ -57,3 +57,10 @@ variable "enabled_public_route_keys" {
   type        = set(string)
   default     = []
 }
+
+variable "alert_webhook_url" {
+  description = "Feishu bot webhook for watchdog alerts. Empty: the watchdog is not deployed."
+  type        = string
+  sensitive   = true
+  default     = ""
+}
