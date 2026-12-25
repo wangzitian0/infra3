@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 from lib.formal.derivation import derive_l1_thresholds, effective_outage_c_hr
 from lib.formal.laws import compute_impact
+from lib.formal.live import LIVE_FACTS_REL, load_live_facts
 from lib.formal.priors import load_priors
 from lib.formal.prove import prove_laws
 from lib.formal.registry import PREDICATES, SPECS
-from lib.ssot import load_facts
+from lib.formal.verify import verify_repo
+from lib.ssot import REPO_ROOT, load_facts
 
 
 def _fmt_witness(witness: dict[str, str], *, max_items: int = 4) -> str:
@@ -19,6 +22,40 @@ def _fmt_witness(witness: dict[str, str], *, max_items: int = 4) -> str:
     shown = [f"`{k}={v}`" for k, v in items[:max_items]]
     extra = f" (+{len(items) - max_items} more)" if len(items) > max_items else ""
     return ", ".join(shown) + extra
+
+
+_BOARD_WORDS = {"PASS": "proved", "ASSUMED": "assumed", "PENDING": "not built", "FAIL": "broken"}
+
+
+def _status_board(
+    laws: list[dict[str, Any]],
+    ratchet: dict[str, Any],
+    priors: dict[str, Any],
+    facts: dict[str, Any],
+) -> list[str]:
+    """Render one status per gate, judged on the day of the newest live reading."""
+    readings = load_live_facts(REPO_ROOT / LIVE_FACTS_REL)
+    as_of = max((r.observed_on for r in readings.values()), default=None)
+    vr = verify_repo(facts, laws, ratchet, priors=priors, as_of=as_of)
+    count = Counter(status for _law, _gate, status, _rests in vr.board)
+    lines = [
+        "## Status Board",
+        "",
+        " · ".join(f"{word}: {count[key]}" for key, word in _BOARD_WORDS.items()),
+        "",
+        f"Assumed literals: {len(vr.assumed_facts)} (limit {vr.max_assumed_facts}), "
+        + f"of which {len(vr.live_facts)} have a live reading. "
+        + f"Judged as of {as_of or 'today'}; `python3 -m lib.formal check` uses today's date.",
+        "",
+        "| Law | Gate | Status | Rests on |",
+        "| --- | --- | --- | --- |",
+    ]
+    for law, gate, status, rests in vr.board:
+        shown = ", ".join(f"`{r}`" for r in rests) or "-"
+        lines.append(f"| `{law}` | `{gate}` | {_BOARD_WORDS[status]} | {shown} |")
+    lines += ["", "| Live reading | Observed on |", "| --- | --- |"]
+    lines += [f"| `{sym}` | {day} |" for sym, day in vr.live_facts.items()]
+    return [*lines, ""]
 
 
 def render_wiki(
@@ -41,10 +78,12 @@ def render_wiki(
         "# Formal Requirements Matrix (`R-*` × `MOD-*` × `V-*`)",
         "",
         "This page is deterministically generated from `laws/confirmed.yaml`, "
-        + "`laws/proposals.yaml`, `laws/priors.yaml`, and `laws/ratchet.yaml`.",
+        + "`laws/proposals.yaml`, `laws/priors.yaml`, and `laws/ratchet.yaml`. "
+        + "The status board also judges the files of this repository.",
         "",
         f"Active ratcheted gates: {', '.join(sorted(ratcheted)) or 'none'}.",
         "",
+        *_status_board(all_laws, ratchet, ref_priors, ref_facts),
         "## Confirmed & Deprecated Laws (`laws/confirmed.yaml`)",
         "",
     ]

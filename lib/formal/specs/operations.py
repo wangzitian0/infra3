@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import z3
 
-from lib.formal.prove import law_assertions, prove_non_vacuous
-from lib.formal.registry import build_axioms, register_spec, register_theorems
-from lib.formal.world import World, build_world
+from lib.formal.registry import register_spec
+from lib.formal.world import World
 
 
 @register_spec("R-002", "r002_reversion_sla")
@@ -216,99 +213,3 @@ def r025_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     ]
 
 
-@register_theorems
-def operations_theorems(
-    laws: list[dict[str, Any]],
-    facts: dict[str, Any],
-    priors: dict[str, Any],
-    ctx: z3.Context | None = None,
-) -> dict[str, dict[str, Any]]:
-    confirmed = [law for law in laws if law.get("status") == "Confirmed"]
-    out: dict[str, dict[str, Any]] = {}
-
-    w11 = build_world("t_r21_", facts=facts, ctx=ctx)
-    ax11 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w11, facts, priors, laws))]
-    out["F-R021-RANSOMWARE-AND-UNMOUNTED-BACKUP-SURVIVAL"] = prove_non_vacuous(
-        [
-            *ax11,
-            *law_assertions(w11, confirmed, {"R-021"}),
-            ("fault_ransomware", w11.fault_root_compromised_ransomware),
-            ("fault_unmounted_lv", w11.fault_backup_lv_unmounted),
-        ],
-        (
-            "neg_backup_survival",
-            z3.Or(w11.offsite_worm_backup_destroyed, w11.host_root_fs_filled_by_backup),
-        ),
-        required_laws={"R-021"},
-        world=w11,
-    )
-
-    w12 = build_world("t_r02_r23_", facts=facts, ctx=ctx)
-    ax12 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w12, facts, priors, laws))]
-    out["F-R002-R023-BOT-PROMPT-INJECTION-CONTAINED"] = prove_non_vacuous(
-        [
-            *ax12,
-            *law_assertions(w12, confirmed, {"R-002", "R-023"}),
-            ("fault_prompt_injection", w12.fault_bot_prompt_injection),
-        ],
-        (
-            "neg_containment",
-            z3.Or(w12.unbounded_wallet_or_egress_damage, w12.bot_reversion_exceeds_sync_ceiling),
-        ),
-        required_laws={"R-002", "R-023"},
-        world=w12,
-    )
-
-    w13 = build_world("t_r13_r19_", facts=facts, ctx=ctx)
-    ax13 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w13, facts, priors, laws))]
-    out["F-R013-R019-POWER-CUT-SLOW-ONT-ZERO-TOUCH-BOOT"] = prove_non_vacuous(
-        [
-            *ax13,
-            *law_assertions(w13, confirmed, {"R-013", "R-019"}),
-            ("fault_power_cut", w13.fault_power_cut_slow_ont),
-        ],
-        ("neg_zero_touch", w13.cold_boot_requires_human_or_hits_op_ban),
-        required_laws={"R-013", "R-019"},
-        world=w13,
-    )
-
-    w15 = build_world("t_r15_16_", facts=facts, ctx=ctx)
-    ax15 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w15, facts, priors, laws))]
-    out["F-R015-R016-ZERO-REWRITE-SWAP-AND-BARE-REBUILD"] = prove_non_vacuous(
-        [
-            *ax15,
-            *law_assertions(w15, confirmed, {"R-012", "R-013", "R-015", "R-016"}),
-            ("fault_wipe_and_swap", w15.fault_host_wiped_and_component_swapped),
-        ],
-        ("neg_swap_or_rebuild", w15.rebuild_or_swap_blocked),
-        required_laws={"R-012", "R-013", "R-015", "R-016"},
-        world=w15,
-    )
-
-    w22 = build_world("t_r22_r23_", facts=facts, ctx=ctx)
-    ax22 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w22, facts, priors, laws))]
-    out["F-R022-R023-BLACKOUT-AND-STALE-COLLECTOR-DETECTION"] = prove_non_vacuous(
-        [
-            *ax22,
-            *law_assertions(w22, confirmed, {"R-022", "R-023"}),
-            ("fault_blackout_or_hung", w22.fault_home_wan_blackout_or_collector_hung),
-        ],
-        ("neg_visibility", w22.silent_blind_outage_or_false_green),
-        required_laws={"R-022", "R-023"},
-        world=w22,
-    )
-
-    w25 = build_world("t_r16_r25_", facts=facts, ctx=ctx)
-    ax25 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w25, facts, priors, laws))]
-    out["F-R016-R025-CONTROL-PLANE-GLUE-BLOAT-BOUNDED"] = prove_non_vacuous(
-        [
-            *ax25,
-            *law_assertions(w25, confirmed, {"R-016", "R-025"}),
-            ("compose_baseline", w25.declarative_compose_lines == 1000),
-            ("fault_glue_sprawl", w25.fault_imperative_glue_sprawl),
-        ],
-        ("neg_glue_ceiling", w25.unmaintainable_control_plane_glue),
-        required_laws={"R-016", "R-025"},
-        world=w25,
-    )
-    return out

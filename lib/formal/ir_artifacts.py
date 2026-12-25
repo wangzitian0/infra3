@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-import ast
 import hashlib
 import io
+import json
 import re
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
 import hcl2
+import yaml
 from dotenv import dotenv_values
 
 from lib.formal.parsers import (
@@ -1297,17 +1301,26 @@ def find_substring_hits(
     return hits
 
 
-_REQUIRED_HOMER_ALERT_CODES = frozenset(
-    {
-        "DISK_WARN",
-        "CONTAINER_OOM",
-        "DAILY_BACKUP_STALE",
-        "WEEKLY_BACKUP_STALE",
-        "ARP_CONFLICT",
-        "L4_BREAKER_OPEN",
-        "RESCUE_DOOR_DOWN",
-    }
-)
+_HEALTHY_SNAPSHOT = {
+    "disk_pct": 0,
+    "oom_count": 0,
+    "daily_backup_age_hours": 0,
+    "weekly_backup_age_hours": 0,
+    "arp_conflicts": 0,
+    "open_breakers": 0,
+    "retry_errors": 0,
+    "cf_rescue_ok": True,
+    "ts_rescue_ok": True,
+}
+_ALERT_FAULTS: dict[str, dict[str, Any]] = {
+    "DISK_WARN": {"disk_pct": 100},
+    "CONTAINER_OOM": {"oom_count": 2},
+    "DAILY_BACKUP_STALE": {"daily_backup_age_hours": 24 * 365},
+    "WEEKLY_BACKUP_STALE": {"weekly_backup_age_hours": 24 * 365},
+    "ARP_CONFLICT": {"arp_conflicts": 1},
+    "L4_BREAKER_OPEN": {"open_breakers": 1},
+    "RESCUE_DOOR_DOWN": {"cf_rescue_ok": False},
+}
 _REQUIRED_HOMER_SECTION_TAGS = frozenset(
     {"R-002", "R-003", "R-004", "R-012", "R-017", "R-018", "R-021", "R-023"}
 )
@@ -1350,19 +1363,62 @@ def _strip_js_comments_and_strings(src: str) -> str:
     return "".join(out)
 
 
-def _ast_int_literal(node: ast.AST) -> int | None:
-    if isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(
-        node.value, bool
-    ):
-        return node.value
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-        inner = _ast_int_literal(node.operand)
-        return -inner if inner is not None else None
-    return None
+# The script runs in its own process, so that it cannot change the engine that judges it.
+_EVALUATOR_RUNNER = """
+import json, sys
+job = json.load(sys.stdin)
+ns = {"__name__": "evaluator", "__file__": "/nonexistent/scripts/evaluator.py"}
+exec(compile(job["source"], "evaluator.py", "exec"), ns)
+out = [ns["evaluate_snapshot"](s, job["alerts"], now_ts=job["now"]) for s in job["snapshots"]]
+print(json.dumps({"max_age": ns["DEFAULT_MAX_AGE_SEC"], "results": out}))
+"""
+
+
+def _run_alert_evaluator(eval_py: Path, alerts_yaml: Path) -> tuple[int, set[str], bool, list[str]]:
+    """Run evaluate_snapshot: return (max age, codes raised, status follows the data, errors)."""
+    now = 1_000_000
+    good = {"generated_at_unix": now, **_HEALTHY_SNAPSHOT}
+    faults = [{**good, **fault} for fault in _ALERT_FAULTS.values()]
+    no_data = [{**good, "generated_at_unix": now - 901}] + [
+        {k: v for k, v in good.items() if k != metric} for metric in good
+    ]
+    try:
+        job = {
+            "source": eval_py.read_text(encoding="utf-8"),
+            "alerts": yaml.safe_load(alerts_yaml.read_text(encoding="utf-8")),
+            "now": now,
+            "snapshots": [good, *faults, *no_data],
+        }
+        with tempfile.TemporaryDirectory() as empty:
+            done = subprocess.run(
+                [sys.executable, "-I", "-c", _EVALUATOR_RUNNER],
+                input=json.dumps(job),
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=20,
+                cwd=empty,
+            )
+        reply = json.loads(done.stdout)
+        max_age, results = reply["max_age"], reply["results"]
+        if len(results) != len(job["snapshots"]) or type(max_age) is not int:
+            raise ValueError("incomplete result")
+        statuses = [r["status"] for r in results]
+        raised = [{x["code"] for x in r["alerts"]} for r in results[1 : 1 + len(faults)]]
+    except Exception as exc:
+        return 0, set(), False, [f"homer_alert_evaluator.py does not run: {exc!r}"]
+    codes = {code for code, got in zip(_ALERT_FAULTS, raised, strict=True) if code in got}
+    errs = [f"evaluator raises no {c} alert" for c in sorted(_ALERT_FAULTS.keys() - codes)]
+    wrong = sum(s != "UNKNOWN" for s in statuses[1 + len(faults) :])
+    if wrong:
+        errs.append(f"{wrong} stale or incomplete snapshot(s) are not UNKNOWN")
+    if statuses[0] != "GREEN":
+        errs.append("a healthy snapshot is not GREEN")
+    return max_age, codes, not wrong and statuses[0] == "GREEN", errs
 
 
 def extract_homer_and_watchdog_facts(root: Path) -> dict[str, Any]:
-    """Extract Stage 1 Homer dashboard, evaluator AST, and out-of-band Watchdog facts (R-022)."""
+    """Extract Homer dashboard, evaluator behavior, and out-of-band Watchdog facts (R-022)."""
     homer_compose = root / "services" / "homer" / "compose.yaml"
     homer_cfg = root / "services" / "homer" / "config.yml"
     eval_py = root / "scripts" / "homer_alert_evaluator.py"
@@ -1429,89 +1485,14 @@ def extract_homer_and_watchdog_facts(root: Path) -> dict[str, Any]:
         if not cfg_unknown_subtitle:
             errs.append("services/homer/config.yml subtitle must declare stale UNKNOWN display")
 
-    max_age_sec = 0
-    eval_returns_unknown = False
-    found_codes: set[str] = set()
+    max_age_sec, found_codes, eval_returns_unknown = 0, set(), False
     if not eval_py.is_file():
         errs.append("missing scripts/homer_alert_evaluator.py")
     else:
-        try:
-            tree = ast.parse(eval_py.read_text(encoding="utf-8"), filename=str(eval_py))
-        except SyntaxError as exc:
-            errs.append(f"scripts/homer_alert_evaluator.py syntax error: {exc}")
-            tree = None
-        if tree is not None:
-            max_age_assignments: list[int | None] = []
-            eval_fns: list[ast.FunctionDef] = []
-            for stmt in tree.body:
-                if isinstance(stmt, ast.Assign):
-                    for tgt in stmt.targets:
-                        if isinstance(tgt, ast.Name) and tgt.id == "DEFAULT_MAX_AGE_SEC":
-                            max_age_assignments.append(_ast_int_literal(stmt.value))
-                elif (
-                    isinstance(stmt, ast.AnnAssign)
-                    and isinstance(stmt.target, ast.Name)
-                    and stmt.target.id == "DEFAULT_MAX_AGE_SEC"
-                ):
-                    max_age_assignments.append(
-                        _ast_int_literal(stmt.value) if stmt.value is not None else None
-                    )
-                elif (
-                    isinstance(stmt, ast.AugAssign)
-                    and isinstance(stmt.target, ast.Name)
-                    and stmt.target.id == "DEFAULT_MAX_AGE_SEC"
-                ):
-                    max_age_assignments.append(None)
-                elif isinstance(stmt, ast.FunctionDef) and stmt.name == "evaluate_snapshot":
-                    eval_fns.append(stmt)
-            if len(eval_fns) != 1:
-                errs.append(
-                    f"homer_alert_evaluator.py must define exactly 1 evaluate_snapshot "
-                    f"(got {len(eval_fns)})"
-                )
-            else:
-                for sub in ast.walk(eval_fns[0]):
-                    if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Dict):
-                        kv = {
-                            k.value: v.value
-                            for k, v in zip(sub.value.keys, sub.value.values, strict=False)
-                            if isinstance(k, ast.Constant)
-                            and isinstance(k.value, str)
-                            and isinstance(v, ast.Constant)
-                            and isinstance(v.value, str)
-                        }
-                        if kv.get("status") == "UNKNOWN":
-                            eval_returns_unknown = True
-                    elif isinstance(sub, ast.Call):
-                        for arg in sub.args:
-                            if not isinstance(arg, ast.Dict):
-                                continue
-                            kv = {
-                                k.value: v.value
-                                for k, v in zip(arg.keys, arg.values, strict=False)
-                                if isinstance(k, ast.Constant)
-                                and isinstance(k.value, str)
-                                and isinstance(v, ast.Constant)
-                                and isinstance(v.value, str)
-                            }
-                            code_val = kv.get("code")
-                            if code_val in _REQUIRED_HOMER_ALERT_CODES:
-                                found_codes.add(code_val)
-            if len(max_age_assignments) == 1 and max_age_assignments[0] is not None:
-                max_age_sec = max_age_assignments[0]
-            else:
-                max_age_sec = 0
-                errs.append(
-                    "DEFAULT_MAX_AGE_SEC must have exactly one integer literal assignment "
-                    f"(got {max_age_assignments})"
-                )
-            if max_age_sec <= 0:
-                errs.append(f"invalid or missing DEFAULT_MAX_AGE_SEC={max_age_sec}")
-            if not eval_returns_unknown:
-                errs.append("evaluate_snapshot must return status='UNKNOWN' on missing/stale data")
-            missing_codes = sorted(_REQUIRED_HOMER_ALERT_CODES - found_codes)
-            if missing_codes:
-                errs.append(f"homer_alert_evaluator.py missing alert codes: {missing_codes}")
+        max_age_sec, found_codes, eval_returns_unknown, eval_errs = _run_alert_evaluator(
+            eval_py, homer_cfg.with_name("alerts.yaml")
+        )
+        errs.extend(eval_errs)
 
     oob_watchdog_ok = False
     im_fault_only_ok = False

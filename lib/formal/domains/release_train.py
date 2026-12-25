@@ -14,9 +14,8 @@ import z3
 
 from lib.formal.parsers import hcl_unquote, load_hcl_file, strict_yaml_load, walk_hcl_tokens
 from lib.formal.priors import parse_strict_semver
-from lib.formal.prove import law_assertions, prove_non_vacuous
-from lib.formal.registry import build_axioms, register_axioms, register_spec, register_theorems
-from lib.formal.world import World, build_world
+from lib.formal.registry import register_axioms, register_spec
+from lib.formal.world import World
 
 TrainEnv = Literal["preview", "staging", "production"]
 TrainEvent = Literal["deploy", "benchmark", "audit", "reset"]
@@ -524,22 +523,6 @@ def release_train_axioms(
     return [
         w.release_train_max_active_runs >= 1,
         w.prod_hook_mutating_task_count >= 0,
-        w.untested_or_mutating_train_reaches_prod_or_tears_lock
-        == z3.And(
-            w.fault_concurrent_app_releases_with_one_red,
-            z3.Or(
-                w.release_train_max_active_runs > 1,
-                w.release_train_cancel_in_progress,
-                z3.Not(w.dual_mode_triggers_all_envs),
-                z3.Not(w.preview_ephemeral_destroyed_after_run),
-                w.red_or_empty_preview_mints_train,
-                z3.Not(w.red_candidate_rollback_ge_prod),
-                z3.Not(w.train_manifest_digest_identical_across_envs),
-                w.staging_holds_full_prod_dump,
-                w.prod_hook_mutating_task_count > 0,
-                w.main_merge_mutates_prod,
-            ),
-        ),
     ]
 
 
@@ -572,28 +555,3 @@ def r020_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     ]
 
 
-@register_theorems
-def release_train_theorems(
-    laws: list[dict[str, Any]],
-    facts: dict[str, Any],
-    priors: dict[str, Any],
-    ctx: z3.Context | None = None,
-) -> dict[str, dict[str, Any]]:
-    confirmed = [law for law in laws if law.get("status") == "Confirmed"]
-    w = build_world("t_r18_r20_", facts=facts, ctx=ctx)
-    ax = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w, facts, priors, laws))]
-    return {
-        "F-R020-RELEASE-TRAIN-SERIAL-SAME-DIGEST-READONLY": prove_non_vacuous(
-            [
-                *ax,
-                *law_assertions(w, confirmed, {"R-018", "R-020"}),
-                ("fault_concurrent_with_red", w.fault_concurrent_app_releases_with_one_red),
-            ],
-            (
-                "neg_train_safety",
-                w.untested_or_mutating_train_reaches_prod_or_tears_lock,
-            ),
-            required_laws={"R-018", "R-020"},
-            world=w,
-        )
-    }

@@ -20,7 +20,6 @@ from lib.formal import (
     load_proposals,
     load_ratchet,
     prove_laws,
-    prove_theorems,
     render_wiki,
     validate_law_files,
     validate_laws,
@@ -60,7 +59,7 @@ def test_laws_prove_consistent_non_redundant_and_necessary() -> None:
     assert pr.consistent is True
     assert pr.errors == []
     assert pr.unsat_core == []
-    assert len(pr.theorem_proofs) == 20
+    assert len(pr.theorem_proofs) == 7
     for tid, info in pr.theorem_proofs.items():
         assert info["proven"] is True, f"{tid} failed: {info}"
         assert info["vacuous"] is False, f"{tid} vacuous"
@@ -194,25 +193,18 @@ def test_dead_weight_law_detection_and_r028_promotion_stays_proven() -> None:
     assert res["proven"] is False
     assert res["dead_weight_laws"] == ["R-B"]
 
-    # Promoting R-028 and R-030 from Proposal -> Confirmed keeps F-R028 and F-R030 enforced.
+    # Promoting R-028 and R-030, or tightening an R-005 param, keeps the laws consistent.
     promoted = [
         {**law, "status": "Confirmed"} if law["id"] in {"R-028", "R-030"} else law
         for law in load_laws()
     ]
-    proofs = prove_theorems(promoted)
-    assert proofs["F-R028-COMPROMISED-EXTERNAL-VPS"]["proven"] is True
-    assert proofs["F-R028-COMPROMISED-EXTERNAL-VPS"]["advisory"] is False
-    assert proofs["F-R030-COMPROMISED-FIXED-EGRESS-PROXY"]["proven"] is True
-    assert proofs["F-R030-COMPROMISED-FIXED-EGRESS-PROXY"]["advisory"] is False
-
-    # Tightening R-005 params.host_rollback_max_minutes flows into both predicate and F-R005.
     tighter_r5 = [
         {**law, "params": {"host_rollback_max_minutes": 5}} if law["id"] == "R-005" else law
         for law in load_laws()
     ]
-    pr_r5 = prove_laws(tighter_r5)
-    assert pr_r5.consistent is True and pr_r5.errors == []
-    assert pr_r5.theorem_proofs["F-R005-IAC-OR-HOST-FW-FAULT"]["proven"] is True
+    for changed in (promoted, tighter_r5):
+        pr = prove_laws(changed)
+        assert pr.consistent is True and pr.errors == []
 
 
 def test_networkx_impact_closure_and_cycle_detection() -> None:

@@ -294,35 +294,6 @@ class World:
     large_object_hairpins_home_uplink: z3.BoolRef
 
     # 5. Causal Fault Triggers & Physical Consequences (eliminates A |- A tautologies)
-    fault_compromised_collaborator_pushes_main: z3.BoolRef
-    unauthorized_prod_takeover: z3.BoolRef
-    fault_ai_or_host_compromised: z3.BoolRef
-    owner_personal_or_prod_approval_breached: z3.BoolRef
-    fault_bad_iac_apply_or_host_fw_edit: z3.BoolRef
-    permanent_rescue_lockout: z3.BoolRef
-    fault_bot_sandbox_compromised: z3.BoolRef
-    sandbox_lateral_compromise: z3.BoolRef
-    fault_external_vps_compromised: z3.BoolRef
-    vps_pivots_into_home_or_wan: z3.BoolRef
-    fault_root_compromised_ransomware: z3.BoolRef
-    fault_backup_lv_unmounted: z3.BoolRef
-    offsite_worm_backup_destroyed: z3.BoolRef
-    host_root_fs_filled_by_backup: z3.BoolRef
-    fault_bot_prompt_injection: z3.BoolRef
-    unbounded_wallet_or_egress_damage: z3.BoolRef
-    bot_reversion_exceeds_sync_ceiling: z3.BoolRef
-    fault_power_cut_slow_ont: z3.BoolRef
-    cold_boot_requires_human_or_hits_op_ban: z3.BoolRef
-    fault_host_wiped_and_component_swapped: z3.BoolRef
-    rebuild_or_swap_blocked: z3.BoolRef
-    fault_concurrent_app_releases_with_one_red: z3.BoolRef
-    untested_or_mutating_train_reaches_prod_or_tears_lock: z3.BoolRef
-    fault_home_wan_blackout_or_collector_hung: z3.BoolRef
-    silent_blind_outage_or_false_green: z3.BoolRef
-    fault_imperative_glue_sprawl: z3.BoolRef
-    unmaintainable_control_plane_glue: z3.BoolRef
-    fault_egress_proxy_vm_compromised: z3.BoolRef
-    egress_proxy_pivots_into_prod_or_lan: z3.BoolRef
 
     # 6. Dynamic Z3 EnumSort + TransitiveClosure Network Graph (non-scalar metadata)
     prefix: str

@@ -253,7 +253,11 @@ def build_repo_ir(
     r18_errs = [*prod_errs, *script_errs, *pin_errs]
     b["single_iac_pointer"] = not r18_errs
     b["unapproved_main_facts_read"] = bool(script_errs or pin_errs)
-    b["prod_uses_train_tag_and_dual_approval"] = not prod_errs
+    ir.proxy(
+        "prod_uses_train_tag_and_dual_approval",
+        not prod_errs,
+        "only the production.json format is checked, not the two approvals (#114, R-018)",
+    )
     if r18_errs:
         ir.fail_context[("R-018", "V-M1-01")] = f"R-018 violations: {r18_errs}"
 
@@ -604,7 +608,11 @@ def build_repo_ir(
                     (earlier_t == "prod_app" and bu > bv) or (earlier_t != "prod_app" and bu >= bv)
                 ):
                     bo_errs.append(f"boot_order violation: {u}({bu}) vs {v}({bv})")
-    b["openbao_boot_retries_until_wan"] = not bo_errs
+    ir.proxy(
+        "openbao_boot_retries_until_wan",
+        not bo_errs,
+        "only the declared boot order is checked, not the retry itself (R-019)",
+    )
     if bo_errs:
         ir.fail_context[("R-019", "V-M2-01")] = f"boot_order violations: {bo_errs}"
 
@@ -634,7 +642,11 @@ def build_repo_ir(
     b["docker_driver_has_cgroupv2_xfs_safety"] = not any(
         "forbidden_docker_storage_driver" in e for e in img_errs
     )
-    b["backup_mount_verified_before_write"] = not keep_errs
+    ir.proxy(
+        "backup_mount_verified_before_write",
+        not keep_errs,
+        "only the keep flags are checked, not the mount guard (#116, R-021)",
+    )
     if keep_errs or img_errs:
         ir.fail_context[("R-021", "V-M2-01")] = f"R-021 violations: {[*keep_errs, *img_errs]}"
     ir.assume(
@@ -791,7 +803,11 @@ def build_repo_ir(
         b["homer_evaluator_alert_code_count"] = hw["alert_code_count"]
         b["homer_snapshot_max_age_sec"] = hw["max_age_sec"]
         b["homer_stale_renders_unknown"] = hw["stale_renders_unknown"]
-        b["oob_watchdog_independent_of_home"] = hw["oob_watchdog_ok"]
+        ir.proxy(
+            "oob_watchdog_independent_of_home",
+            hw["oob_watchdog_ok"],
+            "only the Worker source text is checked, not that it is deployed (#117, R-022)",
+        )
         b["im_channel_alerts_only_on_real_fault"] = hw["im_fault_only_ok"]
         if hw["errors"]:
             ir.fail_context[("R-022", "V-M2-09")] = f"R-022 violations: {hw['errors']}"

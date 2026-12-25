@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 
 from lib.formal import (
-    DEFAULT_MAX_ASSUMED_FACTS,
     detect_untracked_ir_literals,
     load_laws,
     load_priors,
@@ -55,10 +54,9 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
     vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet())
     assert vr.hard_errors == []
     assert vr.pending_findings == []
-    assert len(vr.assumed_facts) == DEFAULT_MAX_ASSUMED_FACTS
+    assert len(vr.assumed_facts) == vr.max_assumed_facts
     for real_gate in (
         "R-002 [V-M2-07]:",
-        "R-003 [V-M2-09]:",
         "R-005 [V-M2-02]:",
         "R-008 [V-M2-05]:",
         "R-009 [V-M2-01]:",
@@ -66,10 +64,8 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         "R-013 [V-M2-03]:",
         "R-015 [V-M2-07]:",
         "R-016 [V-M2-07]:",
-        "R-019 [V-M2-01]:",
         "R-019 [V-M2-10]:",
         "R-021 [V-M2-02]:",
-        "R-022 [V-M2-09]:",
         "R-025 [V-M3-07]:",
         "R-026 [V-M2-02]:",
         "R-026 [V-M2-06]:",
@@ -78,6 +74,9 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         assert not any(msg.startswith(real_gate) for msg in vr.assumed_checks)
     for assumed_gate in (
         "R-001 [V-M1-01]:",
+        "R-003 [V-M2-09]:",
+        "R-019 [V-M2-01]:",
+        "R-022 [V-M2-09]:",
         "R-004 [V-M1-01]:",
         "R-010 [V-M1-01]:",
         "R-011 [V-M2-01]:",
@@ -194,16 +193,19 @@ def test_r003_and_r013_priors_mutations_fail_closed(tmp_path: Path) -> None:
             for e in vr_lag.hard_errors
         ), vr_lag.hard_errors
 
+    # This small root lacks other artifacts, so compare with the errors of a valid schedule.
+    baseline = set(verify_repo(facts, laws, ratchet, _CO_PATH, root=r_alt).hard_errors)
     # Domain-invalid unseal.env values scope strictly to R-013/R-019 [V-M2-03] (no 36-gate blowup).
     for idx, kw in enumerate(
         ({"probe": -1}, {"initial": 0}, {"mult": 0}, {"cap": 0})
     ):
         r_dom = _make_unseal_root(f"bad_dom_{idx}", **kw)
         vr_dom = verify_repo(facts, laws, ratchet, _CO_PATH, root=r_dom)
-        assert vr_dom.hard_errors, kw
+        new_errors = [e for e in vr_dom.hard_errors if e not in baseline]
+        assert new_errors, kw
         assert all(
-            e.startswith(("R-013 [V-M2-03]:", "R-019 [V-M2-03]:")) for e in vr_dom.hard_errors
-        ), vr_dom.hard_errors
+            e.startswith(("R-013 [V-M2-03]:", "R-019 [V-M2-03]:")) for e in new_errors
+        ), new_errors
 
 
 def test_r012_single_point_perturbation() -> None:
@@ -244,10 +246,10 @@ def test_r012_single_point_perturbation() -> None:
     assert not any(e.startswith("R-026 ") for e in vr.hard_errors)
 
 
-def test_codeowners_9_paths_owners_and_duplicates_enforced(tmp_path: Path) -> None:
+def test_codeowners_10_paths_owners_and_duplicates_enforced(tmp_path: Path) -> None:
     laws, facts, ratchet = load_laws(), load_facts(FACTS_PATH), load_ratchet()
     co_lines = _CO_PATH.read_text(encoding="utf-8").splitlines()
-    assert len(co_lines) == 9
+    assert len(co_lines) == 10
 
     bad_owner = tmp_path / "CO_owner"
     bad_owner.write_text(
@@ -277,14 +279,17 @@ def test_codeowners_9_paths_owners_and_duplicates_enforced(tmp_path: Path) -> No
 
 
 def test_tristate_ratchet_and_multihop_isolation_checks(tmp_path: Path) -> None:
-    laws = load_laws()
+    laws, limits = load_laws(), load_ratchet()
     facts = copy.deepcopy(load_facts(FACTS_PATH))
+
+    def gates(*names: str) -> dict[str, object]:
+        return {**limits, "ratcheted_gates": list(names)}
 
     bad_facts = copy.deepcopy(facts)
     bad_facts["machines"]["runner00"] = {"tier": "nonprod_app", "ip": "10.73.1.10", "ram_gb": 1}
     assert any(
         e.startswith("R-017 [V-M1-01]:") and "runner00" in e
-        for e in verify_repo(bad_facts, laws, {"ratcheted_gates": ["V-M1-01"]}).hard_errors
+        for e in verify_repo(bad_facts, laws, gates("V-M1-01")).hard_errors
     )
 
     bad_prod = tmp_path / "production.json"
@@ -294,23 +299,23 @@ def test_tristate_ratchet_and_multihop_isolation_checks(tmp_path: Path) -> None:
         for e in verify_repo(facts, laws, load_ratchet(), _CO_PATH, bad_prod).hard_errors
     )
 
-    assert verify_repo(facts, laws, {"ratcheted_gates": ["V-M1-01", "V-M2-02"]}).hard_errors == []
+    assert verify_repo(facts, laws, gates("V-M1-01", "V-M2-02")).hard_errors == []
     empty_root = tmp_path / "empty"
     empty_root.mkdir()
     vr_empty = verify_repo(
-        facts, laws, {"ratcheted_gates": ["V-M1-01", "V-M2-02"]}, _CO_PATH, root=empty_root
+        facts, laws, gates("V-M1-01", "V-M2-02"), _CO_PATH, root=empty_root
     )
     assert any("R-005 [V-M2-02]:" in e for e in vr_empty.hard_errors)
     assert any("R-026 [V-M2-02]:" in e for e in vr_empty.hard_errors)
-    assert verify_repo(facts, laws, {"ratcheted_gates": ["V-M1-01", "V-M2-03"]}).hard_errors == []
+    assert verify_repo(facts, laws, gates("V-M1-01", "V-M2-03")).hard_errors == []
     assert any(
         "R-013 [V-M2-03]:" in e
         for e in verify_repo(
-            facts, laws, {"ratcheted_gates": ["V-M1-01", "V-M2-03"]}, _CO_PATH, root=empty_root
+            facts, laws, gates("V-M1-01", "V-M2-03"), _CO_PATH, root=empty_root
         ).hard_errors
     )
 
-    ratchet = {"ratcheted_gates": ["V-M1-01", "V-M2-01"]}
+    ratchet = gates("V-M1-01", "V-M2-01")
     ssh_pivot = copy.deepcopy(facts)
     ssh_pivot["flows"].append({"from": "ubuntu102", "to": "dokploy00", "ports": [22]})
     assert any(
@@ -885,9 +890,20 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     )
     vr_overwrite = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
     assert any(
-        e.startswith("R-022 [V-M2-09]:") and "homer_max_age_positive" in e
+        e.startswith("R-022 [V-M2-09]:") and "homer_max_age_le_900s" in e
         for e in vr_overwrite.hard_errors
     )
+    # The check runs the evaluator, so a rule that is in the text but not in effect fails.
+    for old, new, clause in (
+        ('"UNKNOWN" if missing else "GREEN"', '"GREEN"', "homer_stale_renders_unknown"),
+        ('"oom_count", 0)) >= 2', '"oom_count", 0)) >= 200', "homer_seven_alert_codes"),
+    ):
+        assert orig_eval.count(old) == 1
+        eval_py.write_text(orig_eval.replace(old, new), encoding="utf-8")
+        vr_eval = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+        assert any(
+            e.startswith("R-022 [V-M2-09]:") and clause in e for e in vr_eval.hard_errors
+        ), clause
     eval_py.write_text(orig_eval, encoding="utf-8")
 
     wd_js = mutated / "services" / "watchdog" / "worker.js"
@@ -952,12 +968,12 @@ def test_assumed_ratchet_and_untracked_literal_bypass_fail_closed(tmp_path: Path
     ratchet_file = tmp_path / "ratchet.yaml"
     ratchet_file.write_text(
         f"schema_version: 1\nratcheted_gates:\n  - V-M1-01\n"
-        f"max_assumed_facts: {DEFAULT_MAX_ASSUMED_FACTS - 1}\n",
+        f"max_assumed_facts: {ratchet['max_assumed_facts'] - 1}\n",
         encoding="utf-8",
     )
     assert validate_law_files(ratchet_path=ratchet_file) == []
     tight_ratchet = load_ratchet(ratchet_file)
-    assert tight_ratchet["max_assumed_facts"] == DEFAULT_MAX_ASSUMED_FACTS - 1
+    assert tight_ratchet["max_assumed_facts"] == ratchet["max_assumed_facts"] - 1
     vr_tight = verify_repo(facts, laws, tight_ratchet)
     assert any(e.startswith("ASSUMED_RATCHET:") for e in vr_tight.hard_errors)
 

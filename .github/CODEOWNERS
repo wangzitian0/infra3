@@ -4,6 +4,7 @@
 /laws/confirmed.yaml @wangzitian0
 /laws/priors.yaml @wangzitian0
 /laws/ratchet.yaml @wangzitian0
+/lib/formal/verify.py @wangzitian0
 /production.json @wangzitian0
 /scripts/ansible_pull_run.sh @wangzitian0
 /stacks/00-foundation/ @wangzitian0

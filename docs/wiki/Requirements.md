@@ -2,9 +2,60 @@
 
 # Formal Requirements Matrix (`R-*` × `MOD-*` × `V-*`)
 
-This page is deterministically generated from `laws/confirmed.yaml`, `laws/proposals.yaml`, `laws/priors.yaml`, and `laws/ratchet.yaml`.
+This page is deterministically generated from `laws/confirmed.yaml`, `laws/proposals.yaml`, `laws/priors.yaml`, and `laws/ratchet.yaml`. The status board also judges the files of this repository.
 
 Active ratcheted gates: V-M1-01.
+
+## Status Board
+
+proved: 14 · assumed: 22 · not built: 0 · broken: 0
+
+Assumed literals: 55 (limit 55), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.formal check` uses today's date.
+
+| Law | Gate | Status | Rests on |
+| --- | --- | --- | --- |
+| `R-001` | `V-M1-01` | assumed | `owner_cred_on_any_machine`, `owner_in_bypass_actors`, `owner_pr_includes_causal_closure` |
+| `R-001` | `V-M2-01` | assumed | `bot_access_prod_or_backup_r2` |
+| `R-002` | `V-M2-08` | assumed | `bot_memory_and_r2_versioned`, `bot_memory_external_preserved`, `R-002:bot_rollback_le_derived` |
+| `R-002` | `V-M2-07` | proved | - |
+| `R-003` | `V-M2-09` | assumed | `R-003:costly_mitigation_saves_floor` |
+| `R-004` | `V-M1-01` | assumed | `cf_local_audtag_enforced`, `host_outbound_cf`, `host_outbound_ts`, `inbound_wan_port_count` |
+| `R-005` | `V-M2-01` | assumed | `host_manual_edit_logged_to_drive`, `host_rollback_timer_minutes`, `workstation_fw_restricted_to_host` |
+| `R-005` | `V-M2-02` | proved | - |
+| `R-008` | `V-M1-01` | assumed | `access_browser_app_count` |
+| `R-008` | `V-M2-05` | proved | - |
+| `R-009` | `V-M2-01` | proved | - |
+| `R-010` | `V-M1-01` | assumed | `host_accepts_public_ipv6_ra`, `inbound_wan_port_count` |
+| `R-011` | `V-M2-01` | assumed | `bot_access_prod_or_backup_r2`, `home_lan_device_reaches_ops`, `staging_access_prod_or_backup_r2`, `ts_gw_reaches_host_or_ops` |
+| `R-012` | `V-M1-01` | proved | - |
+| `R-013` | `V-M2-01` | assumed | `daily_op_cli_calls`, `reusable_ts_auth_key_in_op`, `runtime_op_qps`, `secrets_tmpfs_only` |
+| `R-013` | `V-M2-03` | proved | - |
+| `R-015` | `V-M2-01` | assumed | `app_releases_require_infra_ledger`, `telemetry_outage_breaks_health` |
+| `R-015` | `V-M2-07` | proved | - |
+| `R-016` | `V-M2-04` | assumed | `component_swap_touch_points`, `external_rebuild_source_count`, `irreplaceable_local_only_state`, `platform_swap_exceptions` |
+| `R-016` | `V-M2-07` | proved | - |
+| `R-017` | `V-M1-01` | assumed | `actions_sha_pinned`, `collaborators_only_pr`, `external_wf_approval_required`, `public_hygiene_clean` |
+| `R-018` | `V-M1-01` | assumed | `prod_uses_train_tag_and_dual_approval` |
+| `R-019` | `V-M2-01` | assumed | `openbao_boot_retries_until_wan` |
+| `R-019` | `V-M2-03` | proved | - |
+| `R-019` | `V-M2-10` | proved | - |
+| `R-020` | `V-M2-07` | assumed | `red_or_empty_preview_mints_train` |
+| `R-021` | `V-M2-01` | assumed | `backup_mount_verified_before_write`, `deploy_uses_cf_tcp_tunnel_forwarder`, `reject_wan_write_coupling`, `worm_lock_enabled`, `worm_machine_token_can_delete` |
+| `R-021` | `V-M2-02` | proved | - |
+| `R-021` | `V-M3-03` | assumed | `prod_data_reproducible_in_diurnal_cycle`, `reject_wan_write_coupling` |
+| `R-022` | `V-M2-09` | assumed | `oob_watchdog_independent_of_home` |
+| `R-023` | `V-M2-09` | assumed | `alert_pages_on_breaker_open`, `container_autostart_and_arp_check`, `l4_upstream_hard_quota_enforced`, `storage_watchdog_auto_halt` |
+| `R-024` | `V-M2-02` | assumed | `new_internal_vm_modifies_public_dns` |
+| `R-025` | `V-M3-07` | proved | - |
+| `R-026` | `V-M2-01` | assumed | `burst_container_dynamic_overcommit`, `vps_restore_drills_before_wipe` |
+| `R-026` | `V-M2-02` | proved | - |
+| `R-026` | `V-M2-06` | proved | - |
+
+| Live reading | Observed on |
+| --- | --- |
+| `gh_prod_env_requires_owner_on_main` | 2026-12-25 |
+| `repo_secrets_hold_prod_creds` | 2026-12-25 |
+| `ruleset_requires_codeowner` | 2026-12-25 |
 
 ## Confirmed & Deprecated Laws (`laws/confirmed.yaml`)
 
@@ -25,7 +76,7 @@ Sources: https://docs.github.com/en/repositories/managing-your-repositorys-setti
 
 Depends on: R-001 · Enforced by: MOD-04, MOD-07, MOD-08
 Verification: predicate `r002_reversion_sla` · Repo check: unified Z3 spec
-Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_snapshot_rollback_sec=0`, `code_egress_recall_delay_sec=600`, `derived_recall_min_sec=600` (+3 more)
+Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_snapshot_rollback_sec=10`, `code_egress_recall_delay_sec=600`, `derived_recall_min_sec=600` (+3 more)
 Priors: measured_baselines
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
@@ -50,7 +101,7 @@ Sources: https://controlplane.com/blog/post/cloud-outage-tracker, https://www.to
 
 Depends on: R-001 · Enforced by: MOD-02, MOD-03
 Verification: predicate `r004_dual_rescue` · Repo check: unified Z3 spec
-Omission witness (without `R-004`): `cf_local_audtag_enforced=False`, `cf_up=True`, `gw_up=False`, `rescue_via_cf=False`, `rescue_via_ts=False` (+4 more)
+Omission witness (without `R-004`): `cf_local_audtag_enforced=False`, `cf_up=False`, `gw_up=False`, `rescue_via_cf=False`, `rescue_via_ts=False` (+4 more)
 Priors: tailscale_free_plan
 Sources: https://tailscale.com/pricing, https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/, https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
 
@@ -62,7 +113,7 @@ Sources: https://tailscale.com/pricing, https://developers.cloudflare.com/cloudf
 
 Depends on: R-004 · Enforced by: MOD-02, MOD-03
 Verification: predicate `r005_rescue_outside_iac` · Repo check: unified Z3 spec
-Omission witness (without `R-005`): `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=11`, `iac_token_scoped_to_pool=False`, `rescue_managed_by_iac=False` (+1 more)
+Omission witness (without `R-005`): `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=0`, `iac_token_scoped_to_pool=False`, `rescue_managed_by_iac=False` (+1 more)
 Sources: https://pve.proxmox.com/wiki/User_Management, https://pve.proxmox.com/wiki/Firewall, https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html
 
 1. `$HOST_NODE_NAME` networking (`host.fw`), dual rescue channels, and out-of-pool `ops00` at `$OPS_LAN_IP` (`<ops00-vmid>.fw` allowing inbound `$HOST_LAN_IP` `TCP 22/8443` and `ICMP` only) stay excluded from automated IaC management.
@@ -202,7 +253,7 @@ Sources: https://docs.github.com/en/actions/managing-workflow-runs-and-deploymen
 2. The GitHub `production` environment locks deployments to `main` with `$OWNER_GITHUB` required reviewer approval, and repository-level Secrets hold zero `production` credentials.
 3. Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts.
 4. Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs.
-5. `.github/CODEOWNERS` locks the exact 9-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/priors.yaml`, `/laws/ratchet.yaml`, `/production.json`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`.
+5. `.github/CODEOWNERS` locks the exact 10-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/priors.yaml`, `/laws/ratchet.yaml`, `/lib/formal/verify.py`, `/production.json`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`.
 
 ### `R-018` Single Production Pointer, Tagging, and Zero Production Touch on Merge to main (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
@@ -397,26 +448,13 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 
 | Theorem | Scope | Premise | Proof | Active Laws in Core | Drop-Law Counterexample Witness |
 | --- | --- | --- | --- | --- | --- |
-| `F-R020-RELEASE-TRAIN-SERIAL-SAME-DIGEST-READONLY` | enforced | SAT | PROVEN (UNSAT) | `R-018`, `R-020` | drop `R-018`: `main_merge_mutates_prod=True`, `prod_uses_train_tag_and_dual_approval=False`, `single_iac_pointer=False` (+2 more); drop `R-020`: `derived_staging_reset_sla_sec=180`, `dokploy_provider_outside_stack_module=0`, `dual_mode_triggers_all_envs=False` (+10 more) |
 | `F-R013-COLD-BOOT-OUTAGE-QUOTA` | enforced | SAT | PROVEN (UNSAT) | `R-013` | drop `R-013`: `connect_server_deployed=False`, `daily_op_cli_calls=334`, `op_account_daily_http_limit=1000` (+8 more) |
 | `F-R003-PRIORS-SHOCK-AND-PRUNING` | enforced | SAT | PROVEN (UNSAT) | `R-003` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=1655`, `black_swan_fiber_c_hr=2000` (+5 more) |
 | `F-R026-CONCURRENT-BURST-NO-DOUBLE-PAGING` | enforced | SAT | PROVEN (UNSAT) | `R-026` | drop `R-026`: `all_disks_discard_enabled=False`, `burst_balloon=True`, `burst_container_dynamic_overcommit=False` (+20 more) |
-| `F-R021-RANSOMWARE-AND-UNMOUNTED-BACKUP-SURVIVAL` | enforced | SAT | PROVEN (UNSAT) | `R-021` | drop `R-021`: `alert_daily_backup_stale_hours=1`, `alert_weekly_backup_stale_hours=1`, `backup_mount_verified_before_write=False` (+23 more) |
-| `F-R002-R023-BOT-PROMPT-INJECTION-CONTAINED` | enforced | SAT | PROVEN (UNSAT) | `R-002`, `R-023` | drop `R-002`: `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_reversion_exceeds_sync_ceiling=True` (+7 more); drop `R-023`: `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1` (+13 more) |
-| `F-R013-R019-POWER-CUT-SLOW-ONT-ZERO-TOUCH-BOOT` | enforced | SAT | PROVEN (UNSAT) | `R-013`, `R-019` | drop `R-013`: `cold_boot_requires_human_or_hits_op_ban=True`, `connect_server_deployed=False`, `daily_op_cli_calls=0` (+8 more); drop `R-019`: `all_vms_onboot_and_ordered=False`, `cold_boot_requires_human_or_hits_op_ban=True`, `ont_cold_sync_derived_sec=120` (+4 more) |
-| `F-R015-R016-ZERO-REWRITE-SWAP-AND-BARE-REBUILD` | enforced | SAT | PROVEN (UNSAT) | `R-012`, `R-013`, `R-015`, `R-016` | drop `R-012`: `derived_files_parity_checked=False`, `internal_dns_public_records=0`, `names_bijective=False` (+2 more); drop `R-013`: `connect_server_deployed=False`, `daily_op_cli_calls=0`, `op_account_daily_http_limit=1000` (+8 more); drop `R-015`: `app_releases_require_infra_ledger=False`, `authentik_deployed=False`, `rebuild_or_swap_blocked=True` (+2 more); drop `R-016`: `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=4` (+7 more) |
-| `F-R022-R023-BLACKOUT-AND-STALE-COLLECTOR-DETECTION` | enforced | SAT | PROVEN (UNSAT) | `R-022`, `R-023` | drop `R-022`: `homer_dashboard_sections_count=0`, `homer_evaluator_alert_code_count=0`, `homer_snapshot_max_age_sec=0` (+4 more); drop `R-023`: `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1` (+12 more) |
-| `F-R016-R025-CONTROL-PLANE-GLUE-BLOAT-BOUNDED` | enforced | SAT | PROVEN (UNSAT) | `R-016`, `R-025` | drop `R-016`: `component_swap_touch_points=3`, `dokploy_provider_outside_stack_module=1`, `external_rebuild_source_count=1` (+7 more); drop `R-025`: `control_plane_glue_lines=3001`, `declarative_compose_lines=1000`, `infra_duplicates_app_test_glue=False` (+2 more) |
 | `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_up=True`, `gw_up=False` (+7 more) |
 | `F-R004-EDGE-ACCESS-DELETED` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_rescue_unauthed_exposed=True`, `cf_up=False` (+7 more) |
-| `F-R005-IAC-OR-HOST-FW-FAULT` | enforced | SAT | PROVEN (UNSAT) | `R-005` | drop `R-005`: `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=11` (+4 more) |
-| `F-R011-COMPROMISED-SANDBOX-LATERAL-PIVOT` | enforced | SAT | PROVEN (UNSAT) | `R-001`, `R-011` | drop `R-001`: `ai_holds_infra_custody=False`, `bot_access_ai_or_prod_vault=False`, `bot_access_ops_shared_chrome=True` (+6 more); drop `R-011`: `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=True`, `bot_reaches_prod_multihop=False` (+16 more) |
-| `F-R028-COMPROMISED-EXTERNAL-VPS` | advisory | SAT | PROVEN (UNSAT) | `R-010`, `R-028` | drop `R-010`: `host_accepts_public_ipv6_ra=False`, `inbound_wan_port_count=1`, `pool_outbound_tcp25_allowed=False` (+1 more); drop `R-028`: `vps_initiates_to_home_or_ctrl=False`, `vps_pivots_into_home_or_wan=True`, `vps_public_non_wg_open_ports=1` (+1 more) |
-| `F-R030-COMPROMISED-FIXED-EGRESS-PROXY` | advisory | SAT | PROVEN (UNSAT) | `R-011`, `R-030` | drop `R-011`: `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=False`, `bot_reaches_prod_multihop=True` (+16 more); drop `R-030`: `egress_proxy_pivots_into_prod_or_lan=True`, `egress_vm_outbound_via_vps_only=False`, `egress_vm_reaches_prod_or_ctrl_or_lan=False` (+2 more) |
 | `F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN` | enforced | SAT | PROVEN (UNSAT) | `R-004`, `R-008` | drop `R-004`: `access_browser_app_count=5`, `browser_rescue_locally_verified=False`, `cf_local_audtag_enforced=False` (+12 more); drop `R-008`: `access_browser_app_count=0`, `access_bypass_outside_vnc_ws=False`, `browser_rescue_locally_verified=True` (+5 more) |
 | `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=True`, `total_expected_downtime_c_hr=3000` (+3 more) |
-| `F-R017-R018-COMPROMISED-COLLABORATOR-MAIN-MERGE` | enforced | SAT | PROVEN (UNSAT) | `R-017`, `R-018` | drop `R-017`: `actions_sha_pinned=False`, `ai_can_weaken_own_gate=True`, `collaborators_only_pr=False` (+6 more); drop `R-018`: `main_merge_mutates_prod=True`, `prod_uses_train_tag_and_dual_approval=False`, `single_iac_pointer=False` (+2 more) |
-| `F-MOD01-EXTREME-HOST-OR-AI-COMPROMISE` | enforced | SAT | PROVEN (UNSAT) | `R-001`, `R-017` | drop `R-001`: `ai_holds_infra_custody=False`, `bot_access_ai_or_prod_vault=False`, `bot_access_ops_shared_chrome=False` (+6 more); drop `R-017`: `actions_sha_pinned=False`, `ai_can_weaken_own_gate=False`, `collaborators_only_pr=False` (+6 more) |
 
 ## Three-Hop Impact Closure
 
