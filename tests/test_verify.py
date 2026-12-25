@@ -502,3 +502,42 @@ def test_unseal_probe_interval_above_limit_fails_formal_cli(tmp_path: Path) -> N
     )
     assert proc.returncode != 0
     assert "UNSEAL_WAN_PROBE_INTERVAL_SEC=30" in proc.stdout + proc.stderr
+
+
+def test_ci_nonprod_policy_escalation_fails_formal_check_cli(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    mutated = tmp_path / "repo"
+    shutil.copytree(
+        repo_root,
+        mutated,
+        ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc", ".pytest_cache"),
+    )
+    prod_tf = mutated / "stacks" / "15-secrets" / "prod" / "main.tf"
+    old_text = prod_tf.read_text(encoding="utf-8")
+    target = '    path "sys/policies/*" {\n      capabilities = ["deny"]\n    }'
+    assert target in old_text
+    injected = (
+        '    path "sys/policies/acl/infra3-staging-*" {\n'
+        '      capabilities = ["create", "read", "update", "delete", "list"]\n'
+        "    }\n"
+        '    path "auth/approle/role/infra3-staging-*" {\n'
+        '      capabilities = ["create", "read", "update", "delete", "list"]\n'
+        "    }"
+    )
+    prod_tf.write_text(old_text.replace(target, injected, 1), encoding="utf-8")
+
+    vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=mutated)
+    assert any(
+        e.startswith("R-011 [V-M2-01]:") and "policy_escalation_write" in e
+        for e in vr.hard_errors
+    )
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "lib.formal", "check"],
+        cwd=str(mutated),
+        env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(mutated)},
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode != 0
+    assert "R-011 [V-M2-01]" in proc.stdout + proc.stderr

@@ -24,6 +24,7 @@ from lib.formal.ir_artifacts import (
     extract_module_stack_facts,
     extract_non_gw_tailscale_hits,
     extract_rustfs_and_driver_errors,
+    extract_staging_secret_escalation_errors,
     find_authentik_hits,
     find_substring_hits,
     parse_codeowners,
@@ -136,8 +137,13 @@ def build_repo_ir(
     b["bot_access_ops_shared_chrome"] = bool(bot_leaks)
     b["bot_access_ai_or_prod_vault"] = bool(bot_leaks)
     b["bot_access_prod_or_backup_r2"] = False
-    b["staging_access_prod_vault_or_dokploy"] = False
+    staging_esc_errs = extract_staging_secret_escalation_errors(root)
+    b["staging_access_prod_vault_or_dokploy"] = bool(staging_esc_errs)
     b["staging_access_prod_or_backup_r2"] = False
+    if staging_esc_errs:
+        record_ir_error(
+            ir, "R-011", "V-M2-01", f"staging secret/control escalation: {staging_esc_errs}"
+        )
     if bot_leaks:
         ir.fail_context[("R-001", "V-M2-01")] = f"forbidden bot-sandbox refs: {bot_leaks}"
     entry_hits = find_substring_hits(

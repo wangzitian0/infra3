@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import hcl2
 from dotenv import dotenv_values
 
 from lib.formal.parsers import (
@@ -471,6 +472,186 @@ def extract_rustfs_and_driver_errors(root: Path, priors: dict[str, Any]) -> list
                 )
         if drv_re is not None and drv_re.search(cleaned):
             errs.append(f"{rel}:forbidden_docker_storage_driver")
+    return errs
+
+
+_NONPROD_FORBIDDEN_NONPROD_STACK_TYPES = frozenset(
+    {
+        "vault_policy",
+        "vault_approle_auth_backend_role",
+        "vault_mount",
+        "vault_auth_backend",
+    }
+)
+_OPENBAO_MUTATING_CAPS = frozenset({"create", "update", "delete", "patch", "sudo"})
+_OPENBAO_REQUIRED_CI_NONPROD_DENIES = (
+    "sys/policies/*",
+    "auth/approle/role/*",
+    "kv/data/+/production/*",
+    "kv/metadata/+/production/*",
+)
+_OPENBAO_WILDCARD_COVERS_PROD = frozenset(
+    {"*", "kv/*", "kv/data/*", "kv/metadata/*", "kv/data/+/*", "kv/metadata/+/*"}
+)
+_OPENBAO_PATH_BLOCK_RE = re.compile(r'path\s+"[^"]+"\s*\{[^{}]*\}', re.DOTALL)
+
+
+def _strip_hcl_heredoc(raw: str) -> str:
+    s = str(hcl_unquote(raw)).strip()
+    m = re.match(r"^<<-?([A-Za-z_][A-Za-z0-9_]*)\n(.*)\n\s*\1$", s, re.DOTALL)
+    return m.group(2) if m else s
+
+
+def _normalize_openbao_policy_hcl(raw: str) -> str:
+    text = (
+        raw.replace("${vault_mount.kv.path}", "kv")
+        .replace("${vault_auth_backend.approle.path}", "approle")
+        .replace("${sp}", "app/staging/secret")
+    )
+    return text
+
+
+def _parse_openbao_policy_rules(
+    raw_policy: Any, label: str
+) -> tuple[dict[str, set[str]], list[str]]:
+    if not isinstance(raw_policy, str):
+        return {}, [f"{label}:non_string_policy"]
+    stripped = _strip_hcl_heredoc(raw_policy)
+    normalized = _normalize_openbao_policy_hcl(stripped)
+    rules: dict[str, set[str]] = {}
+    try:
+        ast = hcl2.loads(normalized)
+        path_blocks = ast.get("path") or ()
+    except Exception:
+        # Handle Terraform string expressions (e.g. join/concat) containing path heredocs.
+        matches = _OPENBAO_PATH_BLOCK_RE.findall(normalized)
+        if not matches:
+            return {}, [f"{label}:unparseable_policy"]
+        try:
+            ast = hcl2.loads("\n\n".join(matches))
+            path_blocks = ast.get("path") or ()
+        except Exception as exc:
+            return {}, [f"{label}:unparseable_policy:{exc}"]
+    if not path_blocks:
+        return {}, [f"{label}:empty_policy_paths"]
+    for block in path_blocks:
+        if not isinstance(block, dict):
+            continue
+        for raw_path, body in block.items():
+            if raw_path.startswith("__") or not isinstance(body, dict):
+                continue
+            pkey = str(hcl_unquote(raw_path))
+            caps = {str(hcl_unquote(c)).lower() for c in (body.get("capabilities") or ())}
+            rules[pkey] = caps
+    return rules, []
+
+
+def extract_staging_secret_escalation_errors(root: Path) -> list[str]:
+    """Verify nonprod/staging Vault policies and Dokploy Access cannot reach prod."""
+    secrets_dir = root / "stacks" / "15-secrets"
+    if not secrets_dir.is_dir() and root != REPO_ROOT:
+        return []
+    errs: list[str] = []
+
+    nonprod_dir = secrets_dir / "nonprod"
+    if nonprod_dir.is_dir():
+        for tf in sorted(nonprod_dir.rglob("*.tf")):
+            rel = tf.relative_to(root).as_posix()
+            try:
+                ast = load_hcl_file(tf)
+            except ValueError as exc:
+                errs.append(f"{rel}:{exc}")
+                continue
+            for block in ast.get("resource") or ():
+                if not isinstance(block, dict):
+                    continue
+                for raw_rt, entries in block.items():
+                    if raw_rt.startswith("__") or not isinstance(entries, dict):
+                        continue
+                    rt = str(hcl_unquote(raw_rt))
+                    for raw_lbl, body in entries.items():
+                        if raw_lbl.startswith("__"):
+                            continue
+                        lbl = str(hcl_unquote(raw_lbl))
+                        if rt in _NONPROD_FORBIDDEN_NONPROD_STACK_TYPES:
+                            errs.append(f"{rel}:nonprod_declares_{rt}.{lbl}")
+                        elif "production" in "\n".join(walk_hcl_tokens(body)).lower():
+                            errs.append(f"{rel}:{rt}.{lbl}:references_production")
+
+    prod_dir = secrets_dir / "prod"
+    if not prod_dir.is_dir():
+        errs.append("missing stacks/15-secrets/prod")
+    else:
+        found_ci_nonprod = False
+        found_staging_apps = False
+        for tf in sorted(prod_dir.rglob("*.tf")):
+            rel = tf.relative_to(root).as_posix()
+            rows, dups, perr = extract_hcl_resources(tf, frozenset({"vault_policy"}))
+            if perr or dups:
+                errs.append(f"{rel}:{perr or dups}")
+                continue
+            for _rt, raw_lbl, body in rows:
+                lbl = str(hcl_unquote(raw_lbl))
+                name_val = str(hcl_unquote(body.get("name") or "")).lower()
+                if lbl == "ci_nonprod":
+                    found_ci_nonprod = True
+                if lbl == "staging_apps":
+                    found_staging_apps = True
+                is_nonprod = (
+                    "nonprod" in lbl.lower()
+                    or "staging" in lbl.lower()
+                    or "nonprod" in name_val
+                    or "staging" in name_val
+                )
+                if not is_nonprod:
+                    continue
+                rules, perrs = _parse_openbao_policy_rules(body.get("policy"), f"{rel}:{lbl}")
+                errs.extend(perrs)
+                if lbl == "ci_nonprod":
+                    for req_deny in _OPENBAO_REQUIRED_CI_NONPROD_DENIES:
+                        if rules.get(req_deny) != {"deny"}:
+                            errs.append(f"{rel}:{lbl}:missing_deny:{req_deny}")
+                for pkey, caps in rules.items():
+                    non_deny = caps - {"deny"}
+                    if not non_deny:
+                        continue
+                    if (
+                        pkey.startswith(("sys/policies", "sys/policy"))
+                        or (pkey.startswith("auth/") and "/role" in pkey)
+                        or pkey in {"*", "sys/*", "auth/*"}
+                    ) and (non_deny & _OPENBAO_MUTATING_CAPS):
+                        errs.append(
+                            f"{rel}:{lbl}:policy_escalation_write({pkey}:{sorted(non_deny)})"
+                        )
+                    if "production" in pkey.lower() or pkey in _OPENBAO_WILDCARD_COVERS_PROD:
+                        errs.append(
+                            f"{rel}:{lbl}:policy_covers_production({pkey}:{sorted(non_deny)})"
+                        )
+        if not found_ci_nonprod:
+            errs.append("missing vault_policy.ci_nonprod in stacks/15-secrets/prod")
+        if not found_staging_apps:
+            errs.append("missing vault_policy.staging_apps in stacks/15-secrets/prod")
+
+    base_dir = root / "stacks" / "10-base"
+    if base_dir.is_dir():
+        for tf in sorted(base_dir.glob("*.tf")):
+            rel = tf.relative_to(root).as_posix()
+            try:
+                ast = load_hcl_file(tf)
+            except ValueError as exc:
+                errs.append(f"{rel}:{exc}")
+                continue
+            for loc_blk in ast.get("locals") or ():
+                if not isinstance(loc_blk, dict):
+                    continue
+                tcp_apps = loc_blk.get("tcp_access_apps")
+                if not isinstance(tcp_apps, dict):
+                    continue
+                for app_key, app_cfg in tcp_apps.items():
+                    if app_key.startswith("__") or not isinstance(app_cfg, dict):
+                        continue
+                    if "staging" not in app_key.lower() and app_cfg.get("allow_ci_staging") is True:
+                        errs.append(f"{rel}:tcp_access_apps.{app_key}:allow_ci_staging_true")
     return errs
 
 
