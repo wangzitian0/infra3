@@ -124,3 +124,43 @@ def test_rustfs_mount_guard_subdir_and_no_create_host_path() -> None:
     ]
     assert len(bare_dir) == 1
     assert bare_dir[0]["ansible.builtin.file"]["owner"] == "root"
+
+
+def test_compose_traefik_routers_declare_explicit_service_labels() -> None:
+    rule_re = re.compile(r"^traefik\.http\.routers\.([^.]+)\.rule=")
+    service_count = 0
+    for cf in sorted((ROOT / "services").glob("*/compose.yaml")):
+        data = yaml.safe_load(cf.read_text(encoding="utf-8"))
+        for svc_name, svc in (data.get("services") or {}).items():
+            labels = svc.get("labels") or []
+            if isinstance(labels, dict):
+                entries = [f"{k}={v}" for k, v in labels.items()]
+            else:
+                entries = [str(x) for x in labels]
+            routers = [m.group(1) for entry in entries if (m := rule_re.match(entry))]
+            for router in routers:
+                service_count += 1
+                prefix = f"traefik.http.routers.{router}.service="
+                assert any(e.startswith(prefix) and len(e) > len(prefix) for e in entries), (
+                    f"{cf.relative_to(ROOT)}:{svc_name} router {router!r} missing .service="
+                )
+    assert service_count >= 6
+
+
+def test_remote_worker_playbooks_configure_dokploy_and_traefik() -> None:
+    worker_path = ROOT / "hosts/common/dokploy_worker.yml"
+    assert worker_path.is_file()
+    worker_txt = worker_path.read_text(encoding="utf-8")
+    assert "groups: docker" in worker_txt
+    assert "name: zitian" in worker_txt
+    assert "/etc/dokploy" in worker_txt
+    assert "traefik:v3.8.3" in worker_txt
+    assert "dokploy-network" in worker_txt
+    assert "swarm:" not in worker_txt.lower()
+    assert "certresolver" not in worker_txt.lower()
+
+    for host in ("data00", "prod00"):
+        pb_txt = (ROOT / "hosts" / host / "playbook.yml").read_text(encoding="utf-8")
+        assert "import_tasks: ../common/dokploy_worker.yml" in pb_txt
+        assert "name: Restart dokploy-traefik" in pb_txt
+

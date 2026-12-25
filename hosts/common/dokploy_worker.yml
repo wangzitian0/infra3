@@ -1,0 +1,106 @@
+- name: Add zitian to the docker group for rootless-sudo Dokploy remote deploys
+  ansible.builtin.user:
+    name: zitian
+    groups: docker
+    append: true
+
+- name: Ensure /etc/dokploy working directories exist and are owned by zitian
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: zitian
+    group: zitian
+    mode: "0755"
+  loop:
+    - /etc/dokploy
+    - /etc/dokploy/applications
+    - /etc/dokploy/compose
+    - /etc/dokploy/logs
+    - /etc/dokploy/schedules
+    - /etc/dokploy/traefik
+    - /etc/dokploy/traefik/dynamic
+    - /etc/dokploy/traefik/dynamic/certificates
+    - /etc/dokploy/volume-backups
+
+- name: Ensure /etc/dokploy/ssh exists with restricted permissions for zitian
+  ansible.builtin.file:
+    path: /etc/dokploy/ssh
+    state: directory
+    owner: zitian
+    group: zitian
+    mode: "0700"
+
+- name: Write worker-safe Traefik static configuration (no Swarm provider or ACME)
+  ansible.builtin.copy:
+    dest: /etc/dokploy/traefik/traefik.yml
+    owner: zitian
+    group: zitian
+    mode: "0644"
+    content: |
+      global:
+        sendAnonymousUsage: false
+      providers:
+        docker:
+          exposedByDefault: false
+          watch: true
+          network: dokploy-network
+        file:
+          directory: /etc/dokploy/traefik/dynamic
+          watch: true
+      entryPoints:
+        web:
+          address: :80
+        websecure:
+          address: :443
+          http3:
+            advertisedPort: 443
+          http:
+            tls: {}
+  notify: Restart dokploy-traefik
+
+- name: Seed default Traefik dynamic middlewares without overwriting updates
+  ansible.builtin.copy:
+    dest: /etc/dokploy/traefik/dynamic/middlewares.yml
+    owner: zitian
+    group: zitian
+    mode: "0644"
+    force: false
+    content: |
+      http:
+        middlewares:
+          redirect-to-https:
+            redirectScheme:
+              scheme: https
+              permanent: true
+
+- name: Ensure standalone dokploy-traefik container is running on dokploy-network
+  ansible.builtin.shell: |
+    set -euo pipefail
+    changed=0
+    if ! docker container inspect dokploy-traefik >/dev/null 2>&1; then
+      docker run -d \
+        --name dokploy-traefik \
+        --restart always \
+        -p 80:80 \
+        -p 443:443 \
+        -p 443:443/udp \
+        -v /etc/dokploy/traefik/traefik.yml:/etc/traefik/traefik.yml:ro \
+        -v /etc/dokploy/traefik/dynamic:/etc/dokploy/traefik/dynamic \
+        -v /var/run/docker.sock:/var/run/docker.sock:ro \
+        traefik:v3.8.3 >/dev/null
+      changed=1
+    elif [ "$(docker container inspect -f '{{ '{{' }}.State.Running{{ '}}' }}' dokploy-traefik)" != "true" ]; then
+      docker start dokploy-traefik >/dev/null
+      changed=1
+    fi
+    if ! docker container inspect -f '{{ '{{' }}json .NetworkSettings.Networks{{ '}}' }}' dokploy-traefik | grep -q '"dokploy-network"'; then
+      docker network connect dokploy-network dokploy-traefik
+      changed=1
+    fi
+    if [ "$changed" -eq 1 ]; then
+      echo "changed"
+    fi
+  args:
+    executable: /bin/bash
+  register: dokploy_traefik_state
+  changed_when: "'changed' in dokploy_traefik_state.stdout"
