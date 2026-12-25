@@ -64,6 +64,7 @@ if [ "$do_storage" = "1" ]; then
     fi
     echo "STATUS=HALT pct=${pct} threshold=${STORAGE_HALT_PCT} flag=${halt_flag}"
   else
+    rm -f "$halt_flag"
     echo "STATUS=OK pct=${pct} threshold=${STORAGE_HALT_PCT}"
   fi
 fi
@@ -83,11 +84,14 @@ if [ "$do_autostart" = "1" ]; then
       if printf '%s' "$cname" | grep -qE '(init|migrator)'; then
         continue
       fi
+      if [ -f "$halt_flag" ] && printf '%s' "$cname" | grep -qE '(crawler|data_engine)'; then
+        continue
+      fi
       if [ "$status" = "exited" ]; then
         docker start "$cname" >/dev/null || true
         restarted=$((restarted + 1))
       fi
-    done < <(docker ps -a --format '{{.ID}}' | xargs -r docker inspect --format '{{.Name}}\t{{.State.Status}}\t{{.HostConfig.RestartPolicy.Name}}\t{{.State.OOMKilled}}' | sed 's|^/||')
+    done < <(docker ps -a --format '{{.ID}}' | xargs -r docker inspect --format '{{.Name}}{{"\t"}}{{.State.Status}}{{"\t"}}{{.HostConfig.RestartPolicy.Name}}{{"\t"}}{{.State.OOMKilled}}' | sed 's|^/||')
   fi
   echo "AUTOSTART_DONE restarted=${restarted} OOM_COUNT=${oom_count}"
 fi
