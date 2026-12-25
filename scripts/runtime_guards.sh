@@ -143,17 +143,18 @@ elif bkp_path.parent.is_dir():
     daily_age_h = max(0, (now - int(bkp_path.parent.stat().st_mtime)) // 3600)
 elif Path("/etc/machine-id").is_file():
     daily_age_h = max(0, (now - int(Path("/etc/machine-id").stat().st_mtime)) // 3600)
+# null = not measured on this host. The evaluator shows it as UNKNOWN, never as healthy.
 payload = {
     "generated_at_unix": now,
     "disk_pct": disk_pct,
     "oom_count": oom_count,
     "daily_backup_age_hours": daily_age_h,
-    "weekly_backup_age_hours": 0,
+    "weekly_backup_age_hours": None,
     "arp_conflicts": arp_conflicts,
-    "open_breakers": 0,
-    "retry_errors": 0,
-    "cf_rescue_ok": True,
-    "ts_rescue_ok": True,
+    "open_breakers": None,
+    "retry_errors": None,
+    "cf_rescue_ok": None,
+    "ts_rescue_ok": None,
 }
 tmp = out_path.with_suffix(".tmp")
 tmp.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")

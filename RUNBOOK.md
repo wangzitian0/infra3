@@ -43,7 +43,25 @@ When rebuilding stateless VMs or recovering from cold storage, inject only machi
 2. `dokploy00`: `infra3-prod` 1Password service account token for automated OpenBao unseal retries (no Connect Server, `R-014`).
 3. `ubuntu102`: service account token limited to the restricted `infra3-bot` (`$OP_VAULT_BOT_NAME`) vault (never the agent-vault token), and its fixed SSH host key.
 
-## 4. Rebuild from zero order
+## 4. Host files for backups and alerts
+
+Create these files by hand **before** a release first brings the timers to the host. Owner `root`, mode `0600`, values from 1Password. Without them the service fails.
+
+`/etc/infra3/backup.env` on `prod00`, `data00`, `dokploy00` (and `ubuntu100`):
+
+| Key | Value |
+|---|---|
+| `BACKUP_PASSPHRASE` | restic password, a different one per environment |
+| `BACKUP_DEST`, `BACKUP_REQUIRE_MOUNTPOINT` | `/srv/backups`, and `0` while that path is not a separate disk |
+| `BACKUP_DATA_DIR`, `BACKUP_PG_*`, `BACKUP_REDIS_CONTAINER` | what this host stores |
+| `BACKUP_R2_DEST`, `BACKUP_DRIVE_DEST` | rclone targets. Both are mandatory on the three production hosts |
+| `RCLONE_CONFIG_*` | credentials of the two rclone remotes |
+
+`/etc/infra3/alert.env` on the three production hosts: `ALERT_WEBHOOK_URL`, the Feishu bot webhook.
+
+Check: `systemctl start infra3-backup-verify` succeeds, and `/var/lib/infra3/backup-status.json` holds the current time.
+
+## 5. Rebuild from zero order
 
 1. Install PVE host and configure L1 rescue access (1Password runbook).
 2. Apply `stacks/00-foundation` from `ops00`.

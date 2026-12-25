@@ -32,6 +32,11 @@ locals {
       hostname = "bao.${local.domain}"
       service  = "http://${local.names.shared.bao.internal_host}:${local.names.shared.bao.port}"
     }
+    # Answered by the tunnel connector at home itself: proves that home is up, exposes no service.
+    home_health = {
+      hostname = "home-health.${local.domain}"
+      service  = "http_status:200"
+    }
     ssh_bot = {
       hostname = "ssh-bot.${local.domain}"
       service  = "ssh://ubuntu102.${local.internal_domain}:22"
