@@ -95,3 +95,8 @@ module "platform" {
     }
   }
 }
+
+moved {
+  from = module.platform.dokploy_domain.route["homer:status"]
+  to   = module.platform.dokploy_domain.route["homer:portal"]
+}

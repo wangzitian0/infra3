@@ -836,3 +836,141 @@ def test_tf_encryption_migrates_and_encrypts_state_across_commits(tmp_path: Path
         capture_output=True,
     )
     assert wrong_res.returncode != 0
+
+
+def test_run_iac_stack_state_encryption_key_fallback_and_pr_plan(tmp_path: Path) -> None:
+    state_file = tmp_path / "state.json"
+    log_file = tmp_path / "tofu.log"
+    tfcmt_log = tmp_path / "tfcmt.log"
+    secret_val = "NEVER_LEAK_PR_PLAN_ATTRIBUTE"
+    valid_plan = {
+        "resource_changes": [
+            {
+                "address": 'vault_policy.staging_apps["canary:staging"]',
+                "mode": "managed",
+                "type": "vault_policy",
+                "name": "staging_apps",
+                "index": "canary:staging",
+                "change": {
+                    "actions": ["create"],
+                    "before": None,
+                    "after": {
+                        "name": "infra3-staging-canary",
+                        "policy": (
+                            'path "kv/data/canary/staging/*" {\n'
+                            '  capabilities = ["read"]\n'
+                            f"}}\n# {secret_val}\n"
+                        ),
+                    },
+                },
+            }
+        ]
+    }
+    state_file.write_text(json.dumps({"plan": valid_plan}), encoding="utf-8")
+    bin_dir = _make_stub_tofu(tmp_path, state_file, log_file)
+    tfcmt_stub = bin_dir / "tfcmt"
+    tfcmt_stub.write_text(
+        f"""#!/usr/bin/env python3
+import subprocess, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+Path({str(tfcmt_log)!r}).write_text(" ".join(args) + "\\n", encoding="utf-8")
+if "--" in args:
+    cmd = args[args.index("--") + 1:]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    # Mirror real tfcmt: echoes wrapped command stdout to stdout.
+    sys.stdout.write(proc.stdout)
+    sys.exit(proc.returncode)
+sys.exit(0)
+""",
+        encoding="utf-8",
+    )
+    tfcmt_stub.chmod(0o755)
+
+    env = dict(os.environ)
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    env.pop("PLAN_ENCRYPTION_KEY", None)
+    env.pop("AWS_SECRET_ACCESS_KEY", None)
+    env["STATE_ENCRYPTION_KEY"] = "s" * 32
+    env["GITHUB_TOKEN"] = "ghp_dummy"
+    env["TFCMT_REPO_OWNER"] = "wangzitian0"
+    env["TFCMT_REPO_NAME"] = "infra3"
+    env["TFCMT_PR_NUMBER"] = "133"
+
+    wrapper = ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"
+    res = subprocess.run(
+        ["bash", str(wrapper), "pr-plan", "stacks/15-secrets/prod"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "-lock=false" in log_file.read_text(encoding="utf-8")
+    assert secret_val not in res.stdout + res.stderr
+    recorded_tfcmt = tfcmt_log.read_text(encoding="utf-8")
+    assert "-var target:stacks/15-secrets/prod" in recorded_tfcmt
+    assert "-var formal_status:PASS" in recorded_tfcmt
+    assert "-var destroy_targets:none" in recorded_tfcmt
+    assert "plan --patch --disable-label --" in recorded_tfcmt
+
+    # Formal plan check failure exits non-zero and posts a sanitized :x: comment.
+    bad_plan = {
+        "resource_changes": [
+            {
+                "address": "vault_mount.kv",
+                "mode": "managed",
+                "type": "vault_mount",
+                "name": "kv",
+                "change": {"actions": ["delete"], "before": {}, "after": None},
+            }
+        ]
+    }
+    state_file.write_text(json.dumps({"plan": bad_plan}), encoding="utf-8")
+    tfcmt_log.write_text("", encoding="utf-8")
+    bad_res = subprocess.run(
+        ["bash", str(wrapper), "pr-plan", "stacks/15-secrets/prod"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert bad_res.returncode != 0
+    bad_tfcmt = tfcmt_log.read_text(encoding="utf-8")
+    assert "-var formal_status:FAIL" in bad_tfcmt
+    assert "-var destroy_targets:vault_mount.kv" in bad_tfcmt
+
+
+def test_tfcmt_merge_to_apply_contracts() -> None:
+    tfcmt_path = ROOT / ".github" / "actions" / "iac" / "tfcmt.yaml"
+    assert tfcmt_path.is_file()
+    assert not (ROOT / ".github" / "tfcmt.yaml").exists()
+    tfcmt_cfg = tfcmt_path.read_text(encoding="utf-8")
+    assert "when_parse_error:" in tfcmt_cfg
+    assert "when_plan_error:" in tfcmt_cfg
+    for forbidden in (
+        "CombinedOutput",
+        "ChangeOutsideTerraform",
+        ".Stdout",
+        ".Stderr",
+        ".ErrorMessages",
+    ):
+        assert forbidden not in tfcmt_cfg
+    assert "if and (eq .ExitCode 0) .Result" in tfcmt_cfg
+
+    plat_tf = (ROOT / "stacks" / "20-platform" / "main.tf").read_text(encoding="utf-8")
+    assert 'from = module.platform.dokploy_domain.route["homer:status"]' in plat_tf
+    assert 'to   = module.platform.dokploy_domain.route["homer:portal"]' in plat_tf
+
+    iac_wf = (ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8")
+    assert "plan_production_pr:" in iac_wf
+    assert "environment: production-plan" in iac_wf
+    assert "github.event.pull_request.user.login == 'wangzitian0'" in iac_wf
+    assert (
+        "github.event_name == 'push' && needs.validate.outputs.prod_pin_changed == 'true'"
+        in iac_wf
+    )
+    assert "missing required secret ${name} for stacks/10-base" in iac_wf
+    assert "Mint release train tag on production.json push" in iac_wf
+    assert "git/ref/tags/" in iac_wf
+    assert "workflow_run" not in iac_wf
+    assert "pull_request_target" not in iac_wf

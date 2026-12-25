@@ -11,10 +11,10 @@ Apps publish their own self-verified `vX.Y.Z` release tags and immutable image d
 
 ## Rules
 
-1. Promotion to `production.json` is a production change and follows the Root `Production reservation` (`AGENTS.md`). Stop and obtain live approval naming the exact `train-X.Y.Z` release train tag or commit SHA before merging a `production.json` promotion.
+1. Promotion to `production.json` is a production change and follows the Root `Production reservation` (`AGENTS.md`). Review the sanitized `tfcmt` OpenTofu plan comments posted on the PR by `plan_production_pr` and obtain live approval naming the exact `train-X.Y.Z` release train tag or commit SHA before merging. Merging the `production.json` PR to `main` is the sole human approval: it automatically triggers `iac.yml` `jobs.production` (applying all 5 production stacks with `CONFIRM_DESTROY_TARGETS=""` and minting `train-X.Y.Z`) and unlocks host `ansible-pull` timers.
 2. Keep `iac` and `apps` promotions synchronized in `production.json` so rollbacks revert compose, host configuration, and digests together (`R-018`).
 3. Verify each App `vX.Y.Z` release passed `staging` with the exact same image digest before preparing a production promotion PR.
-4. Tag `train-X.Y.Z` on `infra3` `main` when the approved promotion PR merges. Roll back by reverting the promotion PR and cutting `train-X.Y.Z+1` so image digests, compose, and host config revert together without mutating historical tags.
+4. `iac.yml` `jobs.production` automatically mints tag `train-X.Y.Z` on `infra3` `main` after all 5 production stacks apply cleanly on push (verified via REST API; idempotent if the tag already points to that commit). Roll back by reverting the promotion PR and cutting `train-X.Y.Z+1` so image digests, compose, and host config revert together without mutating historical tags.
 
 ## Checks before preparing a promotion PR
 

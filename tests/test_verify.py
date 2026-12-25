@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import shutil
 import subprocess
 import sys
@@ -824,7 +825,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         encoding="utf-8",
     )
     # Give mutated a minimal git repo with production.json's .iac snapshot so .iac lookup succeeds.
-    iac_sha = "9637c46d4e592cc3564eafbb5d3897468ca9ffaf"
+    iac_sha = json.loads(orig_prod)["iac"]
     git_dir = tmp_path / "git_probe"
     shutil.copytree(mutated, git_dir)
     (git_dir / "services" / "canary" / "compose.yaml").write_text(orig_canary, encoding="utf-8")

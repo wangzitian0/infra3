@@ -3,6 +3,7 @@
 # Usage:
 #   bash .github/actions/iac/run_iac_stack.sh <fmt-check|validate-all>
 #   bash .github/actions/iac/run_iac_stack.sh plan-summary <stack_dir> [plan_out]
+#   bash .github/actions/iac/run_iac_stack.sh pr-plan <stack_dir> [plan_out]
 #   bash .github/actions/iac/run_iac_stack.sh apply <stack_dir> <plan_file>
 #   bash .github/actions/iac/run_iac_stack.sh <summarize-plan-json|verify-destroy-targets> <plan_json>
 #   bash .github/actions/iac/run_iac_stack.sh verify-formal-plan <stack_dir> <plan_json>
@@ -28,6 +29,8 @@ ARG3="${3:-}"
 
 cf_pid=""
 tmp_dir=""
+LAST_FORMAL_STATUS="PASS"
+FORMAL_NO_EXIT=0
 cleanup() {
   if [ -n "$cf_pid" ] && kill -0 "$cf_pid" 2>/dev/null; then
     kill "$cf_pid" 2>/dev/null || true
@@ -41,9 +44,9 @@ trap cleanup EXIT
 
 configure_plan_encryption() {
   local stack_rel="$1"
-  local key="${PLAN_ENCRYPTION_KEY:-${AWS_SECRET_ACCESS_KEY:-}}"
+  local key="${STATE_ENCRYPTION_KEY:-${PLAN_ENCRYPTION_KEY:-${AWS_SECRET_ACCESS_KEY:-}}}"
   if [ "${#key}" -lt 16 ]; then
-    echo "ERROR: PLAN_ENCRYPTION_KEY (or AWS_SECRET_ACCESS_KEY) must be at least 16 characters for OpenTofu plan/state encryption" >&2
+    echo "ERROR: STATE_ENCRYPTION_KEY/PLAN_ENCRYPTION_KEY (or AWS_SECRET_ACCESS_KEY) must be at least 16 characters for OpenTofu plan/state encryption" >&2
     exit 2
   fi
   local bind_sha="${PLAN_BIND_SHA:-$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo local)}"
@@ -141,14 +144,43 @@ verify_formal_plan() {
   PYTHONSAFEPATH=1 PYTHONPATH="${formal_root}${PYTHONPATH:+:$PYTHONPATH}" \
     "$py_bin" -P -m lib.engine verify-plan --stack "$stack_rel" --plan-json "$plan_json" || rc=$?
   if [ "$rc" -eq 0 ]; then
+    LAST_FORMAL_STATUS="PASS"
     return 0
   fi
   if [ "$rc" -eq 2 ]; then
+    LAST_FORMAL_STATUS="NOT_COVERED"
     echo "FORMAL_PLAN_CHECK: NOT_COVERED (${stack_rel})"
     return 0
   fi
+  LAST_FORMAL_STATUS="FAIL"
   echo "ERROR: formal plan check failed for ${stack_rel} (exit ${rc})" >&2
+  if [ "${FORMAL_NO_EXIT:-0}" -eq 1 ]; then
+    return "$rc"
+  fi
   exit "$rc"
+}
+
+post_tfcmt_failure_comment() {
+  local stack_rel="$1" formal_status="$2" destroy_targets="${3:-unknown}"
+  if ! command -v tfcmt >/dev/null 2>&1 || [ -z "${GITHUB_TOKEN:-}" ] || [ -z "${TFCMT_PR_NUMBER:-}" ]; then
+    return 0
+  fi
+  if [ -z "${TFCMT_REPO_OWNER:-}" ] || [ -z "${TFCMT_REPO_NAME:-}" ]; then
+    return 0
+  fi
+  tfcmt \
+    -owner "$TFCMT_REPO_OWNER" \
+    -repo "$TFCMT_REPO_NAME" \
+    -pr "$TFCMT_PR_NUMBER" \
+    -config "${TFCMT_CONFIG:-$REPO_ROOT/.github/actions/iac/tfcmt.yaml}" \
+    -var "target:${stack_rel}" \
+    -var "formal_status:${formal_status}" \
+    -var "destroy_targets:${destroy_targets}" \
+    plan --patch --disable-label -- bash -c 'echo "Plan: failed."; exit 1' >/dev/null || true
+}
+
+destroy_targets_csv() {
+  jq -r '[ (.resource_changes // [])[] | select((.change.actions // []) | (. == ["delete"] or . == ["forget"] or . == ["delete","create"] or . == ["create","delete"])) | .address ] | unique | sort | if length == 0 then "none" else join(",") end' "$1"
 }
 
 case "$CMD" in
@@ -204,6 +236,44 @@ case "$CMD" in
     verify_formal_plan "$ARG2" "$tmp_dir/plan.json"
     printf 'PLAN_SHA256: %s\n' "$(sha256sum "$plan_out" | awk '{print $1}')"
     ;;
+  pr-plan)
+    [ -n "$ARG2" ] || { echo "ERROR: pr-plan requires <stack_dir> [plan_out]" >&2; exit 2; }
+    configure_plan_encryption "$ARG2"
+    start_dokploy_tcp_tunnel
+    tmp_dir="$(mktemp -d)"
+    chmod 700 "$tmp_dir"
+    plan_out="${ARG3:-$tmp_dir/plan.tfplan}"
+    mkdir -p "$(dirname "$plan_out")"
+    tofu -chdir="$REPO_ROOT/$ARG2" init -input=false -no-color >/dev/null
+    plan_rc=0
+    tofu -chdir="$REPO_ROOT/$ARG2" plan -lock=false -input=false -no-color -out="$plan_out" >/dev/null 2>"$tmp_dir/plan.err" || plan_rc=$?
+    if [ "$plan_rc" -ne 0 ]; then
+      grep -E '^(Error:|  on )' "$tmp_dir/plan.err" >&2 || true
+      post_tfcmt_failure_comment "$ARG2" "SKIPPED" "unknown"
+      exit "$plan_rc"
+    fi
+    chmod 600 "$plan_out" 2>/dev/null || true
+    tofu -chdir="$REPO_ROOT/$ARG2" show -json "$plan_out" > "$tmp_dir/plan.json"
+    summarize_plan_json "$tmp_dir/plan.json"
+    d_targets="$(destroy_targets_csv "$tmp_dir/plan.json")"
+    formal_rc=0
+    FORMAL_NO_EXIT=1 verify_formal_plan "$ARG2" "$tmp_dir/plan.json" || formal_rc=$?
+    if [ "$formal_rc" -ne 0 ]; then
+      post_tfcmt_failure_comment "$ARG2" "FAIL" "$d_targets"
+      exit "$formal_rc"
+    fi
+    if command -v tfcmt >/dev/null 2>&1 && [ -n "${GITHUB_TOKEN:-}" ] && [ -n "${TFCMT_PR_NUMBER:-}" ]; then
+      tfcmt \
+        -owner "${TFCMT_REPO_OWNER:?TFCMT_REPO_OWNER required}" \
+        -repo "${TFCMT_REPO_NAME:?TFCMT_REPO_NAME required}" \
+        -pr "${TFCMT_PR_NUMBER}" \
+        -config "${TFCMT_CONFIG:-$REPO_ROOT/.github/actions/iac/tfcmt.yaml}" \
+        -var "target:${ARG2}" \
+        -var "formal_status:${LAST_FORMAL_STATUS}" \
+        -var "destroy_targets:${d_targets:-none}" \
+        plan --patch --disable-label -- tofu -chdir="$REPO_ROOT/$ARG2" show -no-color "$plan_out" >/dev/null
+    fi
+    ;;
   apply)
     if [ -z "$ARG2" ] || [ ! -s "$ARG3" ]; then
       echo "ERROR: apply requires <stack_dir> <existing_plan_file>" >&2
@@ -226,7 +296,20 @@ case "$CMD" in
     tofu -chdir="$REPO_ROOT/$ARG2" show -json "$ARG3" > "$tmp_dir/plan.json"
     verify_formal_plan "$ARG2" "$tmp_dir/plan.json"
     verify_destroy_targets "$tmp_dir/plan.json"
-    if ! tofu -chdir="$REPO_ROOT/$ARG2" apply -input=false -no-color "$ARG3"; then
+    apply_ok=1
+    if command -v tfcmt >/dev/null 2>&1 && [ -n "${GITHUB_TOKEN:-}" ] && [ -n "${TFCMT_SHA:-}" ]; then
+      tfcmt \
+        -owner "${TFCMT_REPO_OWNER:?TFCMT_REPO_OWNER required}" \
+        -repo "${TFCMT_REPO_NAME:?TFCMT_REPO_NAME required}" \
+        -sha "${TFCMT_SHA}" \
+        -config "${TFCMT_CONFIG:-$REPO_ROOT/.github/actions/iac/tfcmt.yaml}" \
+        -var "target:${ARG2}" \
+        -var "formal_status:${LAST_FORMAL_STATUS}" \
+        apply -- tofu -chdir="$REPO_ROOT/$ARG2" apply -input=false -no-color "$ARG3" >/dev/null || apply_ok=0
+    else
+      tofu -chdir="$REPO_ROOT/$ARG2" apply -input=false -no-color "$ARG3" || apply_ok=0
+    fi
+    if [ "$apply_ok" -ne 1 ]; then
       echo "ERROR: INCOMPLETE APPLY on ${ARG2}; inspect state and run a fresh plan-summary before retrying" >&2
       exit 1
     fi
@@ -242,7 +325,7 @@ case "$CMD" in
     echo "PASS: post-apply zero-change plan verified on ${ARG2}"
     ;;
   *)
-    echo "Usage: bash .github/actions/iac/run_iac_stack.sh <fmt-check|validate-all|plan-summary|apply> [stack_dir] [plan_file]" >&2
+    echo "Usage: bash .github/actions/iac/run_iac_stack.sh <fmt-check|validate-all|plan-summary|pr-plan|apply> [stack_dir] [plan_file]" >&2
     exit 2
     ;;
 esac
