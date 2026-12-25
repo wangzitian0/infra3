@@ -95,6 +95,10 @@ class World:
     burst_swap_gb: z3.ArithRef
     burst_container_dynamic_overcommit: z3.BoolRef
     host_reserved_ram_gb: z3.ArithRef
+    ops00_ram_gb: z3.ArithRef
+    pool_ram_budget_gb: z3.ArithRef
+    pool_min_ram_gb: z3.ArithRef
+    pool_max_ram_gb: z3.ArithRef
     guest_min_ram_gb: z3.ArithRef
     guest_max_ram_gb: z3.ArithRef
     total_min_ram_gb: z3.ArithRef
@@ -193,7 +197,8 @@ class World:
     reusable_ts_auth_key_in_op: z3.BoolRef
     runtime_op_qps: z3.ArithRef
     host_unseal_wan_probe_sec: z3.ArithRef
-    host_unseal_read_backoff_sec: z3.ArithRef
+    post_wan_unseal_lag_sec: z3.ArithRef
+    post_wan_recovery_ceiling_sec: z3.ArithRef
     unseal_backoff_initial_sec: z3.ArithRef
     unseal_backoff_multiplier: z3.ArithRef
     unseal_backoff_cap_sec: z3.ArithRef

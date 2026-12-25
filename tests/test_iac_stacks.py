@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import hcl2
@@ -341,18 +342,26 @@ def test_run_iac_stack_binds_apply_to_plan_sha256_and_destroy_targets(tmp_path: 
     state_file = tmp_path / "state.json"
     log_file = tmp_path / "tofu.log"
     plan_file = tmp_path / "saved.tfplan"
+    valid_staging_policy = (
+        'path "kv/data/canary/staging/*" {\n  capabilities = ["read"]\n}\n'
+        "# secret-attribute-never-print\n"
+    )
     base_plan = {
         "resource_changes": [
             {
-                "address": "vault_policy.example",
+                "address": 'vault_policy.staging_apps["canary:staging"]',
                 "mode": "managed",
                 "type": "vault_policy",
-                "name": "example",
+                "name": "staging_apps",
+                "index": "canary:staging",
                 "provider_name": "registry.opentofu.org/hashicorp/vault",
                 "change": {
                     "actions": ["create"],
                     "before": None,
-                    "after": {"policy": "secret-attribute-never-print"},
+                    "after": {
+                        "name": "infra3-staging-canary",
+                        "policy": valid_staging_policy,
+                    },
                 },
             },
             {
@@ -375,7 +384,7 @@ def test_run_iac_stack_binds_apply_to_plan_sha256_and_destroy_targets(tmp_path: 
         "SUMMARY: create=1 update=0 replace=0 delete=0 forget=0 import=0 move=0 noop=1"
         in p.stdout
     )
-    assert "  create vault_policy.example" in p.stdout
+    assert '  create vault_policy.staging_apps["canary:staging"]' in p.stdout
     assert "DESTROY_OR_REPLACE_TARGETS: none" in p.stdout
     assert "secret-attribute-never-print" not in p.stdout + p.stderr
     sha = _extract_sha256(p.stdout)
@@ -395,14 +404,16 @@ def test_run_iac_stack_binds_apply_to_plan_sha256_and_destroy_targets(tmp_path: 
     assert "plan sha256 mismatch" in bad.stderr
     assert "apply " not in log_file.read_text(encoding="utf-8")
 
-    # 3. Delete/replace/forget requires exact CONFIRM_DESTROY_TARGETS.
+    # 3. Delete/replace/forget of replaceable stateless resource requires CONFIRM_DESTROY_TARGETS.
+    del_target = 'vault_policy.staging_apps["canary:staging"]'
     del_plan = {
         "resource_changes": [
             {
-                "address": "vault_mount.kv",
+                "address": del_target,
                 "mode": "managed",
-                "type": "vault_mount",
-                "name": "kv",
+                "type": "vault_policy",
+                "name": "staging_apps",
+                "index": "canary:staging",
                 "change": {"actions": ["delete"], "before": {}, "after": None},
             }
         ]
@@ -410,7 +421,7 @@ def test_run_iac_stack_binds_apply_to_plan_sha256_and_destroy_targets(tmp_path: 
     state_file.write_text(json.dumps({"plan": del_plan}), encoding="utf-8")
     dp = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {}, plan_file)
     assert dp.returncode == 0, dp.stderr
-    assert "DESTROY_OR_REPLACE_TARGETS: vault_mount.kv" in dp.stdout
+    assert f"DESTROY_OR_REPLACE_TARGETS: {del_target}" in dp.stdout
     del_sha = _extract_sha256(dp.stdout)
 
     log_file.write_text("", encoding="utf-8")
@@ -429,7 +440,7 @@ def test_run_iac_stack_binds_apply_to_plan_sha256_and_destroy_targets(tmp_path: 
         bin_dir,
         "apply",
         "stacks/15-secrets/prod",
-        {"EXPECTED_PLAN_SHA256": del_sha, "CONFIRM_DESTROY_TARGETS": "vault_mount.kv"},
+        {"EXPECTED_PLAN_SHA256": del_sha, "CONFIRM_DESTROY_TARGETS": del_target},
         plan_file,
     )
     assert ok.returncode == 0, ok.stdout + ok.stderr
@@ -445,7 +456,7 @@ def test_run_iac_stack_binds_apply_to_plan_sha256_and_destroy_targets(tmp_path: 
         bin_dir,
         "apply",
         "stacks/15-secrets/prod",
-        {"EXPECTED_PLAN_SHA256": del_sha, "CONFIRM_DESTROY_TARGETS": "vault_mount.kv"},
+        {"EXPECTED_PLAN_SHA256": del_sha, "CONFIRM_DESTROY_TARGETS": del_target},
         plan_file,
     )
     assert inc.returncode != 0
@@ -458,7 +469,7 @@ def test_run_iac_stack_binds_apply_to_plan_sha256_and_destroy_targets(tmp_path: 
         bin_dir,
         "apply",
         "stacks/15-secrets/prod",
-        {"EXPECTED_PLAN_SHA256": del_sha, "CONFIRM_DESTROY_TARGETS": "vault_mount.kv"},
+        {"EXPECTED_PLAN_SHA256": del_sha, "CONFIRM_DESTROY_TARGETS": del_target},
         plan_file,
     )
     assert drift.returncode != 0
@@ -485,6 +496,47 @@ def test_run_iac_stack_binds_apply_to_plan_sha256_and_destroy_targets(tmp_path: 
     assert "  import vault_policy.imp" in p_im.stdout
     assert "  move vault_policy.new (from vault_policy.old)" in p_im.stdout
     assert "secret-import-id" not in p_im.stdout + p_im.stderr
+
+    # 6. Formal plan check in run_iac_stack.sh blocks stateful mount deletion and path "*" policy.
+    kv_del_plan = {
+        "resource_changes": [
+            {
+                "address": "vault_mount.kv",
+                "mode": "managed",
+                "type": "vault_mount",
+                "name": "kv",
+                "change": {"actions": ["delete"], "before": {}, "after": None},
+            }
+        ]
+    }
+    state_file.write_text(json.dumps({"plan": kv_del_plan}), encoding="utf-8")
+    p_kv = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {}, plan_file)
+    assert p_kv.returncode != 0
+    assert "R-021 [V-M2-02]" in p_kv.stdout + p_kv.stderr
+
+    star_pol_plan = {
+        "resource_changes": [
+            {
+                "address": 'vault_policy.staging_apps["canary:staging"]',
+                "mode": "managed",
+                "type": "vault_policy",
+                "name": "staging_apps",
+                "index": "canary:staging",
+                "change": {
+                    "actions": ["update"],
+                    "before": {},
+                    "after": {
+                        "name": "infra3-staging-canary",
+                        "policy": 'path "*" {\n  capabilities = ["read"]\n}\n',
+                    },
+                },
+            }
+        ]
+    }
+    state_file.write_text(json.dumps({"plan": star_pol_plan}), encoding="utf-8")
+    p_star = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {}, plan_file)
+    assert p_star.returncode != 0
+    assert "R-011 [V-M2-01]" in p_star.stdout + p_star.stderr
 
     unknown_plan = {
         "resource_changes": [
@@ -577,7 +629,13 @@ def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) ->
 
     state_file = tmp_path / "state.json"
     log_file = tmp_path / "tofu.log"
-    state_file.write_text(json.dumps({"plan": {"resource_changes": []}}), encoding="utf-8")
+    noop_kv = {
+        "address": "vault_mount.kv",
+        "type": "vault_mount",
+        "name": "kv",
+        "change": {"actions": ["no-op"], "before": {}, "after": {}},
+    }
+    state_file.write_text(json.dumps({"plan": {"resource_changes": [noop_kv]}}), encoding="utf-8")
     bin_dir = _make_stub_tofu(tmp_path, state_file, log_file)
 
     env = dict(os.environ)
@@ -594,6 +652,52 @@ def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) ->
     )
     assert res.returncode == 0, res.stderr
     assert f"-chdir={ROOT / 'stacks/15-secrets/prod'}" in log_file.read_text(encoding="utf-8")
+
+    # Poisoned cwd/lib/formal (detached .iac checkout) must not shadow INFRA3_FORMAL_ROOT.
+    detached_cwd = tmp_path / "detached_iac"
+    (detached_cwd / "lib" / "formal").mkdir(parents=True)
+    (detached_cwd / "lib" / "formal" / "__init__.py").write_text(
+        'raise RuntimeError("cwd shadowed INFRA3_FORMAL_ROOT")\n', encoding="utf-8"
+    )
+    plan_json_path = tmp_path / "noop_plan.json"
+    plan_json_path.write_text(
+        json.dumps({"resource_changes": [noop_kv]}), encoding="utf-8"
+    )
+    env_shadow = dict(env)
+    env_shadow["INFRA3_FORMAL_ROOT"] = str(ROOT)
+    env_shadow["INFRA3_FORMAL_PYTHON"] = sys.executable
+    res_shadow = subprocess.run(
+        [
+            "bash",
+            str(copied),
+            "verify-formal-plan",
+            "stacks/15-secrets/prod",
+            str(plan_json_path),
+        ],
+        cwd=str(detached_cwd),
+        env=env_shadow,
+        capture_output=True,
+        text=True,
+    )
+    assert res_shadow.returncode == 0, res_shadow.stdout + res_shadow.stderr
+
+    # Custom REPO_ROOT without lib/ or .venv (e.g. isolated stack test) resolves wrapper repo .venv.
+    bare_repo = tmp_path / "bare_repo"
+    (bare_repo / "stacks" / "99-enc").mkdir(parents=True)
+    res_bare = subprocess.run(
+        [
+            "bash",
+            str(ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"),
+            "verify-formal-plan",
+            "stacks/99-enc",
+            str(plan_json_path),
+        ],
+        env={"PATH": "/usr/bin:/bin", "REPO_ROOT": str(bare_repo)},
+        capture_output=True,
+        text=True,
+    )
+    assert res_bare.returncode == 0, res_bare.stdout + res_bare.stderr
+    assert "FORMAL_PLAN_CHECK: NOT_COVERED (stacks/99-enc)" in res_bare.stdout
 
 
 def test_15_secrets_stateful_mounts_prevent_destroy_and_exhaustive_check(tmp_path: Path) -> None:

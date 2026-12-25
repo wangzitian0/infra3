@@ -244,6 +244,22 @@ def test_openbao_unseal_rejects_weak_backoff_parameters(
     assert var_name in res.stderr
 
 
+def test_openbao_unseal_accepts_alternative_valid_quota_schedule(tmp_path: Path) -> None:
+    state = _FakeBaoState(initialized=True, sealed=False, expected_key="unused")
+    server, url = _start_fake_bao(state)
+    try:
+        env, _, op_log, _ = _make_stub_env(tmp_path, url)
+        env["UNSEAL_WAN_PROBE_INTERVAL_SEC"] = "3"
+        env["UNSEAL_BACKOFF_INITIAL_SEC"] = "2"
+        env["UNSEAL_BACKOFF_MULTIPLIER"] = "3"
+        env["UNSEAL_BACKOFF_CAP_SEC"] = "1500"
+        res = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
+        assert res.returncode == 0, res.stderr
+        assert not op_log.exists()
+    finally:
+        server.shutdown()
+
+
 def test_openbao_unseal_op_read_failures_backoff_to_1200_seconds(tmp_path: Path) -> None:
     state = _FakeBaoState(initialized=True, sealed=True, expected_key="unused")
     server, url = _start_fake_bao(state)

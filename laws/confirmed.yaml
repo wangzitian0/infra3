@@ -196,7 +196,7 @@ laws:
     clauses:
       - "`facts.yaml` is the sole human-edited inventory for machines, subnets, environments, apps, shared ports, and flows, prohibiting parallel hardcoded address or port constant tables in code or playbooks."
       - "Derived multi-copy artifacts (`names.json`, `.claude/skills/*` mirrors, and `docs/wiki/Requirements.md`) are generated one-way and verified for exact parity in CI."
-      - "`lib/names.py` derives resource names bijectively from `(app, env)` with zero collisions and `100%` invertibility (application versions are tracked separately via Git tags and `/production.json`), so adding a standard app edits only `facts.yaml`, `services/<app>/`, and 1Password."
+      - "`lib/names.py` provides the global bijective name codec `encode(app, env, version, kind)` and `decode(name, kind)` across `preview`, `staging`, and `production` with zero collisions and `100%` invertibility per resource kind separator grammar, so adding a standard app edits only `facts.yaml`, `services/<app>/`, and 1Password."
       - "Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with `0` public DNS records, resolved privately only by `gateway00` local DNS and Tailscale Split DNS."
 
   - id: R-013
@@ -214,7 +214,7 @@ laws:
     clauses:
       - "Four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) serve as the sole secret SSOT with strict `1:1` Service Accounts, zero Connect Server, and zero reusable Tailscale auth keys stored in 1Password."
       - "Steady-state workloads and health checks execute `0` 1Password API calls (`runtime_op_qps == 0`); API calls occur only during cold-boot unseal, secret-rotation deploys, and initial sandbox bootstrap."
-      - "OpenBao uses an encrypted persistent volume on `dokploy00`, verifies WAN reachability before `op read` unseal retries, and enforces exponential backoff (`initial >= 5s`, `multiplier >= 2`, `cap >= 1200s`) bounding calls to `<= 10`/hr/host and `<= 200` CLI calls/day (`<= 600` HTTP requests/day against 1Password Individual's `1,000` requests/24h account-wide limit)."
+      - "OpenBao uses an encrypted persistent volume on `dokploy00` and bounds automated unseal 1Password API retries under any outage or reboot sequence to `<= 10` CLI calls/hr/host and `<= 200` CLI calls/day (`<= 600` HTTP requests/day against 1Password Individual's `1,000` requests/24h account-wide limit)."
       - "Application containers receive runtime secrets exclusively via `vault-agent` `tmpfs` mounts (retrying continuously until OpenBao unseals), with zero plaintext secrets on persistent server disks or in Git."
 
   - id: R-014
@@ -331,7 +331,7 @@ laws:
       - "https://pve.proxmox.com/pve-docs/qm.1.html"
     clauses:
       - "Every pool VM enables `on_boot = true` and follows monotonic `boot_order` (`gateway00 < dokploy00 < data00 < prod00 <= nonprod/bot`)."
-      - "OpenBao and dependent services retry unsealing autonomously via WAN-gated exponential backoff until network connectivity returns after power loss."
+      - "OpenBao and dependent services retry unsealing autonomously until network connectivity returns after power loss, bounding post-WAN-restoration discovery lag within `post_wan_recovery_ceiling_sec` (`<= 15s`) without burning 1Password API calls while WAN is down."
       - "Unseal retry horizon strictly exceeds `ont_optical_cold_sync` (`60s * 2 = 120s`); multi-cycle cold-boot drill counts live in `V-M2-10` verification fixtures rather than physical axioms."
 
   - id: R-020
@@ -455,7 +455,7 @@ laws:
       - "The `net_gateway` role locks `min_ram == max_ram` on the host, disables ballooning, and sets VM `swap == 0`."
       - "Stateful roles (`prod_app`, `shared_data`, `deploy_ctrl`) lock `min_ram == max_ram` on the host, disable ballooning, permit memory bounding only at the inner container layer, and disable swap on database containers (`memswap_limit == mem_limit`)."
       - "Elastic burst roles (`nonprod_app`, `bot_sandbox`) require VM swap (`>= 2 GiB`) and permit host ballooning with `min_ram < max_ram`."
-      - "Guaranteed RAM floor: host reservation plus `ops00` and all pool VM `min_ram` values must satisfy `<= HOST_USABLE_RAM_GB * 2 / 3` (`<= 40 GB`)."
-      - "Overcommit RAM ceiling: host reservation plus `ops00` and all pool VM `max_ram` values must satisfy `<= HOST_USABLE_RAM_GB * 4 / 3` (`<= 80 GB`)."
+      - "Net pool guaranteed RAM floor: define `POOL_RAM_BUDGET_GB = HOST_USABLE_RAM_GB - HOST_RESERVED_RAM_GB - OPS00_RAM_GB` (`60 - 4 - 8 = 48 GB`); the sum of all pool VM `min_ram` values must satisfy `<= floor(POOL_RAM_BUDGET_GB * 2 / 3)` (`<= 32 GB`)."
+      - "Net pool overcommit RAM ceiling: the sum of all pool VM `max_ram` values must satisfy `<= floor(POOL_RAM_BUDGET_GB * 4 / 3)` (`<= 64 GB`)."
       - "Thin-pool disk limit: total virtual disks plus `ops00` (`40 GiB`) and host backup volume (`200 GiB`) must not exceed `85%` of thin-pool capacity (`1216 / 1630 GiB = 74.6%`), and every virtual disk enables `discard`."
       - "User-upload buckets maintain live R2 sync copies while crawl buckets use home RustFS plus encrypted `T-1` offsite backups, and VPS cutover migrates apps sequentially while retaining old VPS copies until `>= 2` restore drills pass."

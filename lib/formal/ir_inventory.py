@@ -485,10 +485,9 @@ def extract_capacity(ir: RepoIR) -> None:
         val = cap.get(key)
         if not is_strict_int(val) or val <= 0:
             cap_errs.append(f"capacity.{key} must be an explicit positive integer (got {val!r})")
-    ops_min = cap.get("ops00_min_ram_gb")
-    if ops_min is not None and (not is_strict_int(ops_min) or ops_min < 0):
+    if "ops00_min_ram_gb" in cap:
         cap_errs.append(
-            f"capacity.ops00_min_ram_gb must be a non-negative integer (got {ops_min!r})"
+            "capacity.ops00_min_ram_gb is retired; ops00 is fixed out-of-pool overhead (R-026)"
         )
     b = ir.scalar_bindings
     if cap_errs:
@@ -511,6 +510,9 @@ def extract_capacity(ir: RepoIR) -> None:
     b["prior_host_cluster_vcpu"] = int(pve_p["host_cluster_vcpu_const"])
     b["max_vm_vcpu"] = ram["max_vm_vcpu"]
     b["host_reserved_ram_gb"] = ram["host_ram_gb"]
+    b["ops00_ram_gb"] = ram["ops00_ram_gb"]
+    b["pool_min_ram_gb"] = ram["pool_min_ram_gb"]
+    b["pool_max_ram_gb"] = ram["pool_max_ram_gb"]
     b["guest_min_ram_gb"] = ram["guest_min_ram_gb"]
     b["guest_max_ram_gb"] = ram["guest_max_ram_gb"]
     b["total_min_ram_gb"] = ram["total_min_ram_gb"]
@@ -539,21 +541,21 @@ def extract_capacity(ir: RepoIR) -> None:
     b["net_gw_balloon"] = any(
         bool(machines[n].get("balloon"))
         or int(machines[n].get("min_ram_gb", machines[n].get("ram_gb", 0)))
-        != int(machines[n].get("max_ram_gb", machines[n].get("ram_gb", 0)))
+        != int(machines[n].get("ram_gb", 0))
         for n in net_gws
     )
     b["net_gw_swap_gb"] = max((int(machines[n].get("swap_gib", 0)) for n in net_gws), default=0)
     b["data_ctrl_balloon"] = any(
         bool(machines[n].get("balloon"))
         or int(machines[n].get("min_ram_gb", machines[n].get("ram_gb", 0)))
-        != int(machines[n].get("max_ram_gb", machines[n].get("ram_gb", 0)))
+        != int(machines[n].get("ram_gb", 0))
         for n in stateful
     )
     b["burst_balloon"] = (
         all(
             bool(machines[n].get("balloon"))
             and int(machines[n].get("min_ram_gb", machines[n].get("ram_gb", 0)))
-            < int(machines[n].get("max_ram_gb", machines[n].get("ram_gb", 0)))
+            < int(machines[n].get("ram_gb", 0))
             for n in burst
         )
         if burst
@@ -609,6 +611,30 @@ def extract_capacity(ir: RepoIR) -> None:
             seen_wg[wg_ip] = name
         if m.get("external"):
             continue
+        m_ram = m.get("ram_gb")
+        if not is_strict_int(m_ram) or m_ram < 1:
+            record_ir_error(
+                ir,
+                "R-026",
+                "V-M2-01",
+                f"machine {name!r} ram_gb must be an integer >= 1 (got {m_ram!r})",
+            )
+        if "max_ram_gb" in m:
+            record_ir_error(
+                ir,
+                "R-026",
+                "V-M2-01",
+                f"machine {name!r} must use ram_gb (not max_ram_gb) to match OpenTofu locals.tf",
+            )
+        if "min_ram_gb" in m:
+            m_min = m.get("min_ram_gb")
+            if not is_strict_int(m_min) or m_min < 1 or (is_strict_int(m_ram) and m_min > m_ram):
+                record_ir_error(
+                    ir,
+                    "R-026",
+                    "V-M2-01",
+                    f"machine {name!r} min_ram_gb must be in [1, ram_gb] (got {m_min!r})",
+                )
         vm_ip = ipaddress.ip_address(str(m["ip"]))
         if vm_ip in seen_vm:
             record_ir_error(

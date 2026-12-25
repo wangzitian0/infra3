@@ -70,9 +70,14 @@ def r019_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     return [
         ("V-M2-01", "openbao_retries_until_wan", w.openbao_boot_retries_until_wan),
         (
-            "V-M2-01",
+            "V-M2-03",
             "unseal_horizon_gt_ont_sync",
             w.unseal_11th_call_elapsed_sec > w.ont_cold_sync_derived_sec,
+        ),
+        (
+            "V-M2-03",
+            "post_wan_unseal_lag_within_ceiling",
+            w.post_wan_unseal_lag_sec <= w.post_wan_recovery_ceiling_sec,
         ),
         ("V-M2-10", "all_vms_onboot_and_ordered", w.all_vms_onboot_and_ordered),
     ]

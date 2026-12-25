@@ -156,6 +156,18 @@ jobs:
           tofu_version: "1.13.13"
           tofu_wrapper: false
 
+      - name: Set up formal plan verifier environment
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Install formal plan verifier dependencies
+        run: |
+          set -euo pipefail
+          uv venv --python 3.12 "$RUNNER_TEMP/formal_venv"
+          uv pip install --python "$RUNNER_TEMP/formal_venv/bin/python" ".[formal]"
+          echo "INFRA3_FORMAL_PYTHON=$RUNNER_TEMP/formal_venv/bin/python" >> "$GITHUB_ENV"
+
       - name: Validate staging target inputs
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -332,6 +344,21 @@ jobs:
         with:
           tofu_version: "1.13.13"
           tofu_wrapper: false
+
+      - name: Set up formal plan verifier environment
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Snapshot CODEOWNERS-locked formal verifier from main
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/formal_root"
+          cp -R README.md pyproject.toml facts.yaml names.json laws lib "$RUNNER_TEMP/formal_root/"
+          uv venv --python 3.12 "$RUNNER_TEMP/formal_venv"
+          uv pip install --python "$RUNNER_TEMP/formal_venv/bin/python" "${RUNNER_TEMP}/formal_root[formal]"
+          echo "INFRA3_FORMAL_PYTHON=$RUNNER_TEMP/formal_venv/bin/python" >> "$GITHUB_ENV"
+          echo "INFRA3_FORMAL_ROOT=$RUNNER_TEMP/formal_root" >> "$GITHUB_ENV"
 
       - name: Validate production target inputs
         env:

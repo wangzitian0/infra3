@@ -242,6 +242,7 @@ case "$CMD" in
     chmod 600 "$PLAN_FILE"
     tofu -chdir="$STACK_DIR" show -json "$PLAN_FILE" > "$tmp_dir/plan.json"
     bash "$IAC_HELPER" summarize-plan-json "$tmp_dir/plan.json"
+    bash "$IAC_HELPER" verify-formal-plan "stacks/00-foundation" "$tmp_dir/plan.json"
     printf 'PLAN_FILE: %s\n' "$PLAN_FILE"
     printf 'PLAN_SHA256: %s\n' "$(sha256sum "$PLAN_FILE" | awk '{print $1}')"
     ;;
@@ -252,6 +253,7 @@ case "$CMD" in
     tmp_dir="$(mktemp -d)"
     chmod 700 "$tmp_dir"
     tofu -chdir="$STACK_DIR" show -json "$PLAN_FILE" > "$tmp_dir/plan.json"
+    bash "$IAC_HELPER" verify-formal-plan "stacks/00-foundation" "$tmp_dir/plan.json"
     bash "$IAC_HELPER" verify-destroy-targets "$tmp_dir/plan.json"
     tofu -chdir="$STACK_DIR" apply -input=false "$PLAN_FILE"
     verify_pve_vm_firewalls

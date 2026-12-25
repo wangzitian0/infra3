@@ -8,7 +8,7 @@ Active ratcheted gates: V-M1-01.
 
 ## Status Board
 
-proved: 13 · assumed: 22 · not built: 0 · broken: 0
+proved: 14 · assumed: 22 · not built: 0 · broken: 0
 
 Assumed literals: 55 (limit 55), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.formal check` uses today's date.
 
@@ -37,6 +37,7 @@ Assumed literals: 55 (limit 55), of which 3 have a live reading. Judged as of 20
 | `R-017` | `V-M1-01` | assumed | `actions_sha_pinned`, `collaborators_only_pr`, `external_wf_approval_required`, `public_hygiene_clean` |
 | `R-018` | `V-M1-01` | assumed | `prod_uses_train_tag_and_dual_approval` |
 | `R-019` | `V-M2-01` | assumed | `openbao_boot_retries_until_wan` |
+| `R-019` | `V-M2-03` | proved | - |
 | `R-019` | `V-M2-10` | proved | - |
 | `R-020` | `V-M2-07` | assumed | `red_or_empty_preview_mints_train` |
 | `R-021` | `V-M2-01` | assumed | `backup_mount_verified_before_write`, `deploy_uses_cf_tcp_tunnel_forwarder`, `reject_wan_write_coupling`, `worm_lock_enabled`, `worm_machine_token_can_delete` |
@@ -88,7 +89,7 @@ Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
 Depends on: - · Enforced by: MOD-02, MOD-08
 Verification: predicate `r003_downtime_budget` · Repo check: unified Z3 spec
-Omission witness (without `R-003`): `annual_downtime_budget_c_hr=1`, `baseline_expected_downtime_c_hr=0`, `black_swan_fiber_c_hr=2000`, `mitigation_downtime_only=True`, `mitigation_has_cost=True` (+3 more)
+Omission witness (without `R-003`): `annual_downtime_budget_c_hr=1`, `baseline_expected_downtime_c_hr=0`, `black_swan_fiber_c_hr=2000`, `mitigation_downtime_only=False`, `mitigation_has_cost=False` (+3 more)
 Priors: sla, outage_priors, rejected_mitigations
 Sources: https://controlplane.com/blog/post/cloud-outage-tracker, https://www.tomshardware.com/news/backblaze-ssd-annual-stats-for-2022
 
@@ -191,20 +192,20 @@ Omission witness (without `R-012`): `derived_files_parity_checked=False`, `inter
 
 1. `facts.yaml` is the sole human-edited inventory for machines, subnets, environments, apps, shared ports, and flows, prohibiting parallel hardcoded address or port constant tables in code or playbooks.
 2. Derived multi-copy artifacts (`names.json`, `.claude/skills/*` mirrors, and `docs/wiki/Requirements.md`) are generated one-way and verified for exact parity in CI.
-3. `lib/names.py` derives resource names bijectively from `(app, env)` with zero collisions and `100%` invertibility (application versions are tracked separately via Git tags and `/production.json`), so adding a standard app edits only `facts.yaml`, `services/<app>/`, and 1Password.
+3. `lib/names.py` provides the global bijective name codec `encode(app, env, version, kind)` and `decode(name, kind)` across `preview`, `staging`, and `production` with zero collisions and `100%` invertibility per resource kind separator grammar, so adding a standard app edits only `facts.yaml`, `services/<app>/`, and 1Password.
 4. Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with `0` public DNS records, resolved privately only by `gateway00` local DNS and Tailscale Split DNS.
 
 ### `R-013` Four-Vault Secret SSOT, tmpfs Injection, and 1Password Backoff Quota Guard (`Confirmed`, P0, `V-M2-03`: pending)
 
 Depends on: R-001 · Enforced by: MOD-01, MOD-04
 Verification: predicate `r013_secrets_and_op_quota` · Repo check: unified Z3 spec
-Omission witness (without `R-013`): `connect_server_deployed=False`, `daily_op_cli_calls=201`, `host_unseal_read_backoff_sec=0`, `host_unseal_wan_probe_sec=6`, `op_account_daily_http_limit=1000` (+11 more)
+Omission witness (without `R-013`): `connect_server_deployed=False`, `daily_op_cli_calls=201`, `op_account_daily_http_limit=1000`, `op_cli_http_fanout=3`, `op_host_unseal_max_per_hr=10` (+5 more)
 Priors: onepassword_individual_quota
 Sources: https://developer.1password.com/docs/service-accounts/rate-limits/, https://openbao.org/docs/agent-and-proxy/agent/
 
 1. Four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) serve as the sole secret SSOT with strict `1:1` Service Accounts, zero Connect Server, and zero reusable Tailscale auth keys stored in 1Password.
 2. Steady-state workloads and health checks execute `0` 1Password API calls (`runtime_op_qps == 0`); API calls occur only during cold-boot unseal, secret-rotation deploys, and initial sandbox bootstrap.
-3. OpenBao uses an encrypted persistent volume on `dokploy00`, verifies WAN reachability before `op read` unseal retries, and enforces exponential backoff (`initial >= 5s`, `multiplier >= 2`, `cap >= 1200s`) bounding calls to `<= 10`/hr/host and `<= 200` CLI calls/day (`<= 600` HTTP requests/day against 1Password Individual's `1,000` requests/24h account-wide limit).
+3. OpenBao uses an encrypted persistent volume on `dokploy00` and bounds automated unseal 1Password API retries under any outage or reboot sequence to `<= 10` CLI calls/hr/host and `<= 200` CLI calls/day (`<= 600` HTTP requests/day against 1Password Individual's `1,000` requests/24h account-wide limit).
 4. Application containers receive runtime secrets exclusively via `vault-agent` `tmpfs` mounts (retrying continuously until OpenBao unseals), with zero plaintext secrets on persistent server disks or in Git.
 
 ### `R-014` Prohibit Connect Server and Fifth Bootstrap Vault on Deploy Controller (`Deprecated`, P1, `V-M2-03`: pending)
@@ -231,7 +232,7 @@ Sources: https://12factor.net/config, https://developers.cloudflare.com/cloudfla
 
 Depends on: R-012, R-013 · Enforced by: MOD-02, MOD-04, MOD-06
 Verification: predicate `r016_replaceability_and_rebuild` · Repo check: unified Z3 spec
-Omission witness (without `R-016`): `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1`, `irreplaceable_local_only_state=False`, `max_external_rebuild_sources=3` (+4 more)
+Omission witness (without `R-016`): `component_swap_touch_points=3`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1`, `irreplaceable_local_only_state=False`, `max_external_rebuild_sources=3` (+4 more)
 Sources: https://docs.docker.com/reference/compose-file/configs/, https://opentofu.org/docs/language/modules/develop/
 
 1. Outside at most `3` declared platform exceptions (OpenBao, Traefik, OpenPanel), replacing any service component edits at most `2` locations (`services/<component>/` and one `facts.yaml` entry).
@@ -269,12 +270,12 @@ Sources: https://docs.ansible.com/ansible/latest/cli/ansible-pull.html, https://
 
 Depends on: R-013 · Enforced by: MOD-02, MOD-04, MOD-08
 Verification: predicate `r019_cold_boot_self_healing` · Repo check: unified Z3 spec
-Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `unseal_11th_call_elapsed_sec=12000`
+Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=16` (+1 more)
 Priors: measured_baselines, component_capabilities
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
 1. Every pool VM enables `on_boot = true` and follows monotonic `boot_order` (`gateway00 < dokploy00 < data00 < prod00 <= nonprod/bot`).
-2. OpenBao and dependent services retry unsealing autonomously via WAN-gated exponential backoff until network connectivity returns after power loss.
+2. OpenBao and dependent services retry unsealing autonomously until network connectivity returns after power loss, bounding post-WAN-restoration discovery lag within `post_wan_recovery_ceiling_sec` (`<= 15s`) without burning 1Password API calls while WAN is down.
 3. Unseal retry horizon strictly exceeds `ont_optical_cold_sync` (`60s * 2 = 120s`); multi-cycle cold-boot drill counts live in `V-M2-10` verification fixtures rather than physical axioms.
 
 ### `R-020` Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks (`Confirmed`, P1, `V-M2-07`: pending)
@@ -361,8 +362,8 @@ Sources: https://pve.proxmox.com/wiki/Dynamic_Memory_Management, https://pve.pro
 4. The `net_gateway` role locks `min_ram == max_ram` on the host, disables ballooning, and sets VM `swap == 0`.
 5. Stateful roles (`prod_app`, `shared_data`, `deploy_ctrl`) lock `min_ram == max_ram` on the host, disable ballooning, permit memory bounding only at the inner container layer, and disable swap on database containers (`memswap_limit == mem_limit`).
 6. Elastic burst roles (`nonprod_app`, `bot_sandbox`) require VM swap (`>= 2 GiB`) and permit host ballooning with `min_ram < max_ram`.
-7. Guaranteed RAM floor: host reservation plus `ops00` and all pool VM `min_ram` values must satisfy `<= HOST_USABLE_RAM_GB * 2 / 3` (`<= 40 GB`).
-8. Overcommit RAM ceiling: host reservation plus `ops00` and all pool VM `max_ram` values must satisfy `<= HOST_USABLE_RAM_GB * 4 / 3` (`<= 80 GB`).
+7. Net pool guaranteed RAM floor: define `POOL_RAM_BUDGET_GB = HOST_USABLE_RAM_GB - HOST_RESERVED_RAM_GB - OPS00_RAM_GB` (`60 - 4 - 8 = 48 GB`); the sum of all pool VM `min_ram` values must satisfy `<= floor(POOL_RAM_BUDGET_GB * 2 / 3)` (`<= 32 GB`).
+8. Net pool overcommit RAM ceiling: the sum of all pool VM `max_ram` values must satisfy `<= floor(POOL_RAM_BUDGET_GB * 4 / 3)` (`<= 64 GB`).
 9. Thin-pool disk limit: total virtual disks plus `ops00` (`40 GiB`) and host backup volume (`200 GiB`) must not exceed `85%` of thin-pool capacity (`1216 / 1630 GiB = 74.6%`), and every virtual disk enables `discard`.
 10. User-upload buckets maintain live R2 sync copies while crawl buckets use home RustFS plus encrypted `T-1` offsite backups, and VPS cutover migrates apps sequentially while retaining old VPS copies until `>= 2` restore drills pass.
 
@@ -447,10 +448,10 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 
 | Theorem | Scope | Premise | Proof | Active Laws in Core | Drop-Law Counterexample Witness |
 | --- | --- | --- | --- | --- | --- |
-| `F-R013-COLD-BOOT-OUTAGE-QUOTA` | enforced | SAT | PROVEN (UNSAT) | `R-013` | drop `R-013`: `connect_server_deployed=False`, `daily_op_cli_calls=334`, `host_unseal_read_backoff_sec=0` (+13 more) |
+| `F-R013-COLD-BOOT-OUTAGE-QUOTA` | enforced | SAT | PROVEN (UNSAT) | `R-013` | drop `R-013`: `connect_server_deployed=False`, `daily_op_cli_calls=334`, `op_account_daily_http_limit=1000` (+8 more) |
 | `F-R003-PRIORS-SHOCK-AND-PRUNING` | enforced | SAT | PROVEN (UNSAT) | `R-003` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=1655`, `black_swan_fiber_c_hr=2000` (+5 more) |
 | `F-R026-CONCURRENT-BURST-NO-DOUBLE-PAGING` | enforced | SAT | PROVEN (UNSAT) | `R-026` | drop `R-026`: `all_disks_discard_enabled=False`, `burst_balloon=True`, `burst_container_dynamic_overcommit=False` (+20 more) |
-| `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_up=False`, `gw_up=False` (+7 more) |
+| `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_up=True`, `gw_up=False` (+7 more) |
 | `F-R004-EDGE-ACCESS-DELETED` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_rescue_unauthed_exposed=True`, `cf_up=False` (+7 more) |
 | `F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN` | enforced | SAT | PROVEN (UNSAT) | `R-004`, `R-008` | drop `R-004`: `access_browser_app_count=5`, `browser_rescue_locally_verified=False`, `cf_local_audtag_enforced=False` (+12 more); drop `R-008`: `access_browser_app_count=0`, `access_bypass_outside_vnc_ws=False`, `browser_rescue_locally_verified=True` (+5 more) |
 | `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=True`, `total_expected_downtime_c_hr=3000` (+3 more) |

@@ -119,12 +119,11 @@ def vps_canary_allowlist(facts: dict[str, Any]) -> dict[str, frozenset[int]]:
 
 
 def compute_ram_summary(facts: dict[str, Any]) -> dict[str, int]:
-    """Single calculation of host, ops00, pool min/max RAM, and vCPU bounds from facts.yaml."""
+    """Single calculation of host, ops00, net pool budget, min/max RAM, and vCPU bounds."""
     cap = facts["capacity"]
     machines = facts["machines"]
     host_ram = int(cap["host_ram_gb"])
-    ops_max = int(cap.get("ops00_ram_gb", 0))
-    ops_min = int(cap.get("ops00_min_ram_gb", ops_max))
+    ops_ram = int(cap.get("ops00_ram_gb", 0))
     usable_ram = int(cap["total_ram_gb"])
     cluster_vcpu = int(cap.get("cluster_vcpu_limit", 8))
 
@@ -134,22 +133,25 @@ def compute_ram_summary(facts: dict[str, Any]) -> dict[str, int]:
     for spec in machines.values():
         if spec.get("external"):
             continue
-        m_max = int(spec.get("max_ram_gb", spec.get("ram_gb", 0)))
-        m_min = int(spec.get("min_ram_gb", spec.get("ram_gb", m_max)))
+        m_max = int(spec.get("ram_gb", 0))
+        m_min = int(spec.get("min_ram_gb", m_max)) if spec.get("balloon") else m_max
         pool_min += m_min
         pool_max += m_max
         max_vcpu = max(max_vcpu, int(spec.get("cpu", 0)))
 
+    pool_budget = usable_ram - host_ram - ops_ram
     return {
         "host_ram_gb": host_ram,
-        "ops00_min_ram_gb": ops_min,
-        "ops00_max_ram_gb": ops_max,
+        "ops00_ram_gb": ops_ram,
+        "pool_ram_budget_gb": pool_budget,
+        "pool_floor_limit_gb": (pool_budget * 2) // 3,
+        "pool_ceil_limit_gb": (pool_budget * 4) // 3,
         "pool_min_ram_gb": pool_min,
         "pool_max_ram_gb": pool_max,
-        "guest_min_ram_gb": ops_min + pool_min,
-        "guest_max_ram_gb": ops_max + pool_max,
-        "total_min_ram_gb": host_ram + ops_min + pool_min,
-        "total_max_ram_gb": host_ram + ops_max + pool_max,
+        "guest_min_ram_gb": ops_ram + pool_min,
+        "guest_max_ram_gb": ops_ram + pool_max,
+        "total_min_ram_gb": host_ram + ops_ram + pool_min,
+        "total_max_ram_gb": host_ram + ops_ram + pool_max,
         "usable_ram_gb": usable_ram,
         "cluster_vcpu_limit": cluster_vcpu,
         "max_vm_vcpu": max_vcpu,
