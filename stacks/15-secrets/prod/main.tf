@@ -5,6 +5,11 @@ locals {
     for k, inst in local.names.instances : k => inst
     if inst.env == "production" && length(inst.secret_paths) > 0
   }
+
+  staging_instances = {
+    for k, inst in local.names.instances : k => inst
+    if inst.env == "staging" && length(inst.secret_paths) > 0
+  }
 }
 
 resource "vault_mount" "kv" {
@@ -53,8 +58,54 @@ resource "vault_approle_auth_backend_role" "prod_apps" {
   token_max_ttl  = 14400
 }
 
-# Scoped AppRole for GitHub staging CI driving stacks/15-secrets/nonprod without root token.
-# OpenBao/Vault ACLs only allow '*' as a trailing suffix, so env prefixes the role/policy name.
+# Staging policies and AppRoles live in prod state (#58) so infra3-ci-nonprod
+# holds zero policy or role write capabilities.
+import {
+  for_each = var.adopt_existing_staging_roles ? local.staging_instances : {}
+  to       = vault_policy.staging_apps[each.key]
+  id       = "infra3-staging-${each.value.app}"
+}
+
+import {
+  for_each = var.adopt_existing_staging_roles ? local.staging_instances : {}
+  to       = vault_approle_auth_backend_role.staging_apps[each.key]
+  id       = "auth/approle/role/infra3-staging-${each.value.app}"
+}
+
+resource "vault_policy" "staging_apps" {
+  for_each = local.staging_instances
+
+  name = "infra3-staging-${each.value.app}"
+  policy = join("\n\n", concat(
+    [
+      for _, sp in each.value.secret_paths : <<-EOT
+        path "${vault_mount.kv.path}/data/${sp}" {
+          capabilities = ["read"]
+        }
+      EOT
+    ],
+    [
+      <<-EOT
+        path "${vault_mount.kv.path}/data/+/production/*" {
+          capabilities = ["deny"]
+        }
+      EOT
+    ],
+  ))
+}
+
+resource "vault_approle_auth_backend_role" "staging_apps" {
+  for_each = local.staging_instances
+
+  backend        = vault_auth_backend.approle.path
+  role_name      = "infra3-staging-${each.value.app}"
+  token_policies = [vault_policy.staging_apps[each.key].name]
+  token_ttl      = 3600
+  token_max_ttl  = 14400
+}
+
+# Scoped AppRole for GitHub staging CI (KV staging/* data/metadata only;
+# policies and AppRoles are owned exclusively by stacks/15-secrets/prod, #58).
 resource "vault_policy" "ci_nonprod" {
   name   = "infra3-ci-nonprod"
   policy = <<-EOT
@@ -62,12 +113,6 @@ resource "vault_policy" "ci_nonprod" {
       capabilities = ["create", "read", "update", "delete", "list"]
     }
     path "${vault_mount.kv.path}/metadata/+/staging/*" {
-      capabilities = ["create", "read", "update", "delete", "list"]
-    }
-    path "sys/policies/acl/infra3-staging-*" {
-      capabilities = ["create", "read", "update", "delete", "list"]
-    }
-    path "auth/${vault_auth_backend.approle.path}/role/infra3-staging-*" {
       capabilities = ["create", "read", "update", "delete", "list"]
     }
     path "sys/mounts" {
@@ -85,10 +130,10 @@ resource "vault_policy" "ci_nonprod" {
     path "${vault_mount.kv.path}/metadata/+/production/*" {
       capabilities = ["deny"]
     }
-    path "sys/policies/acl/infra3-production-*" {
+    path "sys/policies/*" {
       capabilities = ["deny"]
     }
-    path "auth/${vault_auth_backend.approle.path}/role/infra3-production-*" {
+    path "auth/${vault_auth_backend.approle.path}/role/*" {
       capabilities = ["deny"]
     }
   EOT
