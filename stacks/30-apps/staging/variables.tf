@@ -1,40 +1,35 @@
 variable "openbao_addr" {
   description = "Internal or Access-protected OpenBao endpoint URL."
   type        = string
+  default     = ""
 }
 
-variable "rustfs_role_id" {
-  description = "AppRole role_id for infra3-staging-rustfs."
-  type        = string
-  sensitive   = true
-}
+variable "approle_credentials" {
+  description = "Map of app name => { role_id, secret_id } for staging OpenBao AppRoles."
+  type = map(object({
+    role_id   = string
+    secret_id = string
+  }))
+  sensitive = true
+  default   = {}
 
-variable "rustfs_secret_id" {
-  description = "AppRole secret_id for infra3-staging-rustfs."
-  type        = string
-  sensitive   = true
-}
-
-variable "canary_role_id" {
-  description = "AppRole role_id for infra3-staging-canary."
-  type        = string
-  sensitive   = true
-}
-
-variable "canary_secret_id" {
-  description = "AppRole secret_id for infra3-staging-canary."
-  type        = string
-  sensitive   = true
+  validation {
+    condition = alltrue([
+      for k, v in var.approle_credentials :
+      trimspace(v.role_id) != "" && trimspace(v.secret_id) != ""
+    ])
+    error_message = "Every entry in approle_credentials must provide non-empty role_id and secret_id."
+  }
 }
 
 variable "canary_version" {
-  description = "Autonomous release tag vX.Y.Z for canary staging."
+  description = "Staging candidate semver tag for canary (defaults to services/canary/compose.yaml pin)."
   type        = string
   default     = "v4.18.4"
 }
 
 variable "canary_image_digest" {
-  description = "Verified GHCR digest for canary_version."
+  description = "Staging candidate sha256 image digest for canary."
   type        = string
   default     = "sha256:10ad105ca374b6c6fa9e9022cc7c30c1c2842480c13796ea0fdfd172d5dc1b7a"
 }

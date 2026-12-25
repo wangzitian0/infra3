@@ -100,11 +100,4 @@ locals {
       if z_id != "" && (r.hostname == z_dom || endswith(r.hostname, ".${z_dom}"))
     ]
   }
-
-  zone_cnames = {
-    for k, r in local.managed_routes : k => merge(r, {
-      zone_id = local.route_zone_matches[k][0]
-    })
-    if length(local.route_zone_matches[k]) > 0
-  }
 }

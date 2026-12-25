@@ -11,30 +11,23 @@ variable "prod00_server_id" {
 variable "openbao_addr" {
   description = "Internal or Access-protected OpenBao endpoint URL."
   type        = string
-}
-
-variable "rustfs_role_id" {
-  description = "AppRole role_id for infra3-production-rustfs."
-  type        = string
-  sensitive   = true
-}
-
-variable "rustfs_secret_id" {
-  description = "AppRole secret_id for infra3-production-rustfs."
-  type        = string
-  sensitive   = true
-}
-
-variable "canary_role_id" {
-  description = "AppRole role_id for infra3-production-canary."
-  type        = string
-  sensitive   = true
   default     = ""
 }
 
-variable "canary_secret_id" {
-  description = "AppRole secret_id for infra3-production-canary."
-  type        = string
-  sensitive   = true
-  default     = ""
+variable "approle_credentials" {
+  description = "Map of app name => { role_id, secret_id } for production OpenBao AppRoles."
+  type = map(object({
+    role_id   = string
+    secret_id = string
+  }))
+  sensitive = true
+  default   = {}
+
+  validation {
+    condition = alltrue([
+      for k, v in var.approle_credentials :
+      trimspace(v.role_id) != "" && trimspace(v.secret_id) != ""
+    ])
+    error_message = "Every entry in approle_credentials must provide non-empty role_id and secret_id."
+  }
 }

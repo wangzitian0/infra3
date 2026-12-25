@@ -68,18 +68,6 @@ resource "vault_approle_auth_backend_role" "prod_apps" {
 
 # Staging policies and AppRoles live in prod state (#58) so infra3-ci-nonprod
 # holds zero policy or role write capabilities.
-import {
-  for_each = var.adopt_existing_staging_roles ? local.staging_instances : {}
-  to       = vault_policy.staging_apps[each.key]
-  id       = "infra3-staging-${each.value.app}"
-}
-
-import {
-  for_each = var.adopt_existing_staging_roles ? local.staging_instances : {}
-  to       = vault_approle_auth_backend_role.staging_apps[each.key]
-  id       = "auth/approle/role/infra3-staging-${each.value.app}"
-}
-
 resource "vault_policy" "staging_apps" {
   for_each = local.staging_instances
 

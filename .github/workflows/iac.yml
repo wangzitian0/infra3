@@ -10,8 +10,7 @@ on:
       - "names.json"
       - "modules/**"
       - "stacks/**"
-      - "services/rustfs/**"
-      - "services/canary/**"
+      - "services/**"
       - ".github/actions/**"
       - ".github/workflows/iac.yml"
   push:
@@ -21,8 +20,7 @@ on:
       - "names.json"
       - "modules/**"
       - "stacks/**"
-      - "services/rustfs/**"
-      - "services/canary/**"
+      - "services/**"
       - ".github/actions/**"
       - ".github/workflows/iac.yml"
   workflow_dispatch:
@@ -42,7 +40,6 @@ on:
           - stacks/10-base
           - stacks/10-base/nodes
           - stacks/15-secrets/prod
-          - stacks/15-secrets/nonprod
           - stacks/20-platform
           - stacks/30-apps/staging
           - stacks/30-apps/production
@@ -111,7 +108,7 @@ jobs:
               base="HEAD~1"
             fi
             if git rev-parse --verify "$base" >/dev/null 2>&1; then
-              if git diff --name-only "$base" HEAD | grep -qE '^(stacks/15-secrets/nonprod/|stacks/30-apps/staging/|services/(rustfs|canary)/|facts\.yaml$|names\.json$)'; then
+              if git diff --name-only "$base" HEAD | grep -qE '^(stacks/30-apps/staging/|modules/stack/|services/|facts\.yaml$|names\.json$)'; then
                 nonprod_changed="true"
               fi
             fi
@@ -184,8 +181,8 @@ jobs:
             *) echo "ERROR: unsupported action: ${TARGET_ACTION}" >&2; exit 2 ;;
           esac
           case "$TARGET_STACK" in
-            stacks/15-secrets/nonprod|stacks/30-apps/staging) ;;
-            *) echo "ERROR: staging job only permits stacks/15-secrets/nonprod or stacks/30-apps/staging" >&2; exit 2 ;;
+            stacks/30-apps/staging) ;;
+            *) echo "ERROR: staging job only permits stacks/30-apps/staging" >&2; exit 2 ;;
           esac
           if [ "$TARGET_ACTION" = "apply" ]; then
             [ "$TARGET_SHA" = "$CURRENT_SHA" ] || { echo "ERROR: apply target_sha (${TARGET_SHA}) must equal current commit (${CURRENT_SHA})" >&2; exit 2; }
@@ -226,7 +223,6 @@ jobs:
           done
 
       - name: Install verified cloudflared CLI for staging Dokploy TCP access
-        if: github.event_name != 'workflow_dispatch' || inputs.stack == 'stacks/30-apps/staging'
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/bin"
@@ -235,40 +231,7 @@ jobs:
           chmod 755 "$RUNNER_TEMP/bin/cloudflared"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
-      - name: Run nonprod OpenBao secrets stack when AppRole is configured
-        if: github.event_name != 'workflow_dispatch' || inputs.stack == 'stacks/15-secrets/nonprod'
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          TARGET_ACTION: ${{ inputs.action }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
-          PLAN_BIND_SHA: ${{ github.sha }}
-          EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
-          CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
-          TF_VAR_vault_role_id: ${{ secrets.VAULT_ROLE_ID }}
-          TF_VAR_vault_secret_id: ${{ secrets.VAULT_SECRET_ID }}
-          TF_VAR_cf_access_client_id: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-          TF_VAR_cf_access_client_secret: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-        run: |
-          set -euo pipefail
-          if [ -z "${TF_VAR_vault_role_id:-}" ] || [ -z "${TF_VAR_vault_secret_id:-}" ]; then
-            [ "$EVENT_NAME" != "workflow_dispatch" ] || { echo "FAIL: VAULT_ROLE_ID/VAULT_SECRET_ID missing for explicit staging dispatch" >&2; exit 1; }
-            echo "SKIP: VAULT_ROLE_ID/VAULT_SECRET_ID not yet populated in staging environment"
-            exit 0
-          fi
-          action="plan-summary"
-          plan_arg=""
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            action="$TARGET_ACTION"
-            plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
-          fi
-          domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
-          export TF_VAR_openbao_addr="https://bao.${domain}"
-          bash .github/actions/iac/run_iac_stack.sh "$action" stacks/15-secrets/nonprod ${plan_arg:+"$plan_arg"}
-
       - name: Run staging app stacks (stacks/30-apps/staging)
-        if: github.event_name != 'workflow_dispatch' || inputs.stack == 'stacks/30-apps/staging'
         env:
           EVENT_NAME: ${{ github.event_name }}
           TARGET_ACTION: ${{ inputs.action }}
@@ -281,33 +244,66 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
-          TF_VAR_rustfs_role_id: ${{ secrets.STAGING_RUSTFS_ROLE_ID }}
-          TF_VAR_rustfs_secret_id: ${{ secrets.STAGING_RUSTFS_SECRET_ID }}
-          TF_VAR_canary_role_id: ${{ secrets.STAGING_CANARY_ROLE_ID }}
-          TF_VAR_canary_secret_id: ${{ secrets.STAGING_CANARY_SECRET_ID }}
+          STAGING_APPROLE_CREDENTIALS_JSON: ${{ secrets.STAGING_APPROLE_CREDENTIALS_JSON }}
+          STAGING_RUSTFS_ROLE_ID: ${{ secrets.STAGING_RUSTFS_ROLE_ID }}
+          STAGING_RUSTFS_SECRET_ID: ${{ secrets.STAGING_RUSTFS_SECRET_ID }}
+          STAGING_CANARY_ROLE_ID: ${{ secrets.STAGING_CANARY_ROLE_ID }}
+          STAGING_CANARY_SECRET_ID: ${{ secrets.STAGING_CANARY_SECRET_ID }}
         run: |
           set -euo pipefail
           missing=""
-          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 \
-            DOKPLOY_API_KEY TF_VAR_rustfs_role_id TF_VAR_rustfs_secret_id \
-            TF_VAR_canary_role_id TF_VAR_canary_secret_id; do
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 DOKPLOY_API_KEY; do
             [ -n "${!name:-}" ] || missing="${missing} ${name}"
           done
+          if [ -z "${STAGING_APPROLE_CREDENTIALS_JSON:-}" ] && [ -z "${STAGING_RUSTFS_ROLE_ID:-}" ] && [ -z "${STAGING_CANARY_ROLE_ID:-}" ]; then
+            missing="${missing} STAGING_APPROLE_CREDENTIALS_JSON"
+          fi
           if [ -n "$missing" ]; then
             [ "$EVENT_NAME" != "workflow_dispatch" ] || { echo "FAIL: missing required staging secrets:${missing}" >&2; exit 1; }
             echo "SKIP: staging app secrets not yet populated:${missing}"
             exit 0
           fi
-          action="plan-summary"
-          plan_arg=""
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            action="$TARGET_ACTION"
-            plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
-          fi
+          TF_VAR_approle_credentials="$(python3 - <<'PY'
+          import json, os, re, sys
+          raw = os.environ.get("STAGING_APPROLE_CREDENTIALS_JSON") or "{}"
+          creds = json.loads(raw)
+          if not isinstance(creds, dict):
+              sys.stderr.write("FAIL: STAGING_APPROLE_CREDENTIALS_JSON must decode to a JSON object\n")
+              sys.exit(1)
+          for app, env_p in (("rustfs", "STAGING_RUSTFS"), ("canary", "STAGING_CANARY")):
+              rid = (os.environ.get(f"{env_p}_ROLE_ID") or "").strip()
+              sid = (os.environ.get(f"{env_p}_SECRET_ID") or "").strip()
+              if rid and sid and app not in creds:
+                  creds[app] = {"role_id": rid, "secret_id": sid}
+          names = json.load(open("names.json", encoding="utf-8"))
+          stg_tf = open("stacks/30-apps/staging/main.tf", encoding="utf-8").read()
+          required_apps = sorted({
+              app for app in re.findall(r'"services/([a-z0-9_]+)/compose\.yaml"', stg_tf)
+              if f"{app}:staging" in names.get("instances", {})
+          })
+          bad = [
+              app for app in required_apps
+              if not isinstance(creds.get(app), dict)
+              or not str(creds[app].get("role_id") or "").strip()
+              or not str(creds[app].get("secret_id") or "").strip()
+          ]
+          if bad:
+              sys.stderr.write(f"FAIL: missing non-empty staging AppRole credentials for active apps: {bad}\n")
+              sys.exit(1)
+          print(json.dumps(creds))
+          PY
+          )"
+          export TF_VAR_approle_credentials
           domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export DOKPLOY_TCP_HOSTNAME="dokploy-staging-tcp.${domain}"
           export TF_VAR_openbao_addr="http://bao.in.${domain}:8200"
-          bash .github/actions/iac/run_iac_stack.sh "$action" stacks/30-apps/staging ${plan_arg:+"$plan_arg"}
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            bash .github/actions/iac/run_iac_stack.sh "$TARGET_ACTION" stacks/30-apps/staging "$RUNNER_TEMP/tfplan/plan.tfplan"
+          else
+            bash .github/actions/iac/run_iac_stack.sh plan-summary stacks/30-apps/staging "$RUNNER_TEMP/tfplan/plan.tfplan"
+            EXPECTED_PLAN_SHA256="$(sha256sum "$RUNNER_TEMP/tfplan/plan.tfplan" | awk '{print $1}')" \
+              bash .github/actions/iac/run_iac_stack.sh apply stacks/30-apps/staging "$RUNNER_TEMP/tfplan/plan.tfplan"
+          fi
 
       - name: Upload encrypted staging tfplan artifact
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'plan-summary'
@@ -569,25 +565,23 @@ jobs:
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
           TF_VAR_data00_server_id: ${{ steps.nodes.outputs.data00_id }}
-          TF_VAR_signoz_jwt_secret: ${{ secrets.SIGNOZ_JWT_SECRET }}
-          TF_VAR_analytics_pg_password: ${{ secrets.ANALYTICS_PG_PASSWORD }}
-          TF_VAR_analytics_redis_password: ${{ secrets.ANALYTICS_REDIS_PASSWORD }}
-          TF_VAR_analytics_cookie_secret: ${{ secrets.ANALYTICS_COOKIE_SECRET }}
+          TF_VAR_portal_role_id: ${{ secrets.PROD_PORTAL_ROLE_ID }}
+          TF_VAR_portal_secret_id: ${{ secrets.PROD_PORTAL_SECRET_ID }}
         run: |
           set -euo pipefail
           for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 \
             CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET DOKPLOY_API_KEY \
-            TF_VAR_data00_server_id TF_VAR_signoz_jwt_secret TF_VAR_analytics_pg_password \
-            TF_VAR_analytics_redis_password TF_VAR_analytics_cookie_secret; do
+            TF_VAR_data00_server_id TF_VAR_portal_role_id TF_VAR_portal_secret_id; do
             [ -n "${!name:-}" ] || { echo "FAIL: missing required secret/input ${name} for stacks/20-platform" >&2; exit 1; }
           done
           domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
+          export TF_VAR_openbao_addr="http://bao.in.${domain}:8200"
           plan_arg=""
           [ "$TARGET_STACK" = "wave3-prod-bundle" ] || plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
           bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/20-platform ${plan_arg:+"$plan_arg"}
 
-      - name: Run stacks/30-apps/production (RustFS and Canary pinned by production.json)
+      - name: Run stacks/30-apps/production (apps pinned by production.json)
         if: inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
         env:
           TARGET_STACK: ${{ inputs.stack }}
@@ -602,19 +596,49 @@ jobs:
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
           TF_VAR_data00_server_id: ${{ steps.nodes.outputs.data00_id }}
           TF_VAR_prod00_server_id: ${{ steps.nodes.outputs.prod00_id }}
-          TF_VAR_rustfs_role_id: ${{ secrets.PROD_RUSTFS_ROLE_ID }}
-          TF_VAR_rustfs_secret_id: ${{ secrets.PROD_RUSTFS_SECRET_ID }}
-          TF_VAR_canary_role_id: ${{ secrets.PROD_CANARY_ROLE_ID }}
-          TF_VAR_canary_secret_id: ${{ secrets.PROD_CANARY_SECRET_ID }}
+          PROD_APPROLE_CREDENTIALS_JSON: ${{ secrets.PROD_APPROLE_CREDENTIALS_JSON }}
+          PROD_RUSTFS_ROLE_ID: ${{ secrets.PROD_RUSTFS_ROLE_ID }}
+          PROD_RUSTFS_SECRET_ID: ${{ secrets.PROD_RUSTFS_SECRET_ID }}
+          PROD_CANARY_ROLE_ID: ${{ secrets.PROD_CANARY_ROLE_ID }}
+          PROD_CANARY_SECRET_ID: ${{ secrets.PROD_CANARY_SECRET_ID }}
         run: |
           set -euo pipefail
           for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 \
             CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET DOKPLOY_API_KEY \
-            TF_VAR_data00_server_id TF_VAR_prod00_server_id \
-            TF_VAR_rustfs_role_id TF_VAR_rustfs_secret_id \
-            TF_VAR_canary_role_id TF_VAR_canary_secret_id; do
+            TF_VAR_data00_server_id TF_VAR_prod00_server_id; do
             [ -n "${!name:-}" ] || { echo "FAIL: missing required secret/input ${name} for stacks/30-apps/production" >&2; exit 1; }
           done
+          TF_VAR_approle_credentials="$(python3 - <<'PY'
+          import json, os, sys
+          raw = os.environ.get("PROD_APPROLE_CREDENTIALS_JSON") or "{}"
+          creds = json.loads(raw)
+          if not isinstance(creds, dict):
+              sys.stderr.write("FAIL: PROD_APPROLE_CREDENTIALS_JSON must decode to a JSON object\n")
+              sys.exit(1)
+          for app, env_p in (("rustfs", "PROD_RUSTFS"), ("canary", "PROD_CANARY")):
+              rid = (os.environ.get(f"{env_p}_ROLE_ID") or "").strip()
+              sid = (os.environ.get(f"{env_p}_SECRET_ID") or "").strip()
+              if rid and sid and app not in creds:
+                  creds[app] = {"role_id": rid, "secret_id": sid}
+          names = json.load(open("names.json", encoding="utf-8"))
+          prod_pin = json.load(open("production.json", encoding="utf-8"))
+          required_apps = sorted({
+              app for app in ("rustfs", *(prod_pin.get("apps") or {}).keys())
+              if f"{app}:production" in names.get("instances", {})
+          })
+          bad = [
+              app for app in required_apps
+              if not isinstance(creds.get(app), dict)
+              or not str(creds[app].get("role_id") or "").strip()
+              or not str(creds[app].get("secret_id") or "").strip()
+          ]
+          if bad:
+              sys.stderr.write(f"FAIL: missing non-empty production AppRole credentials for active apps: {bad}\n")
+              sys.exit(1)
+          print(json.dumps(creds))
+          PY
+          )"
+          export TF_VAR_approle_credentials
           domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
           export TF_VAR_openbao_addr="http://bao.in.${domain}:8200"

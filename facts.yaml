@@ -95,7 +95,7 @@ machines:
     min_ram_gb: 2
     balloon: true
     disk_gib: 160
-    swap_gib: 2
+    swap_gib: 4
     weight: 50
     keep: false
     follow: main
@@ -257,8 +257,8 @@ flows:
     purpose: staging_s3
   - from: ubuntu102
     to: data00
-    ports: [4318, 3000]
-    purpose: telemetry_and_analytics
+    ports: [4318]
+    purpose: telemetry_only
   - from: ubuntu102
     to: ubuntu100
     ports: [9000]

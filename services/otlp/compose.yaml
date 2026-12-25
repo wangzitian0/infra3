@@ -74,8 +74,8 @@ services:
     image: zookeeper:3.9@sha256:0601c90128c8031369f926c6c8e65700434ab2b1bb25718f86636202ca23c5d6
     container_name: otlp-zookeeper
     restart: unless-stopped
-    mem_limit: 1024m
-    memswap_limit: 1024m
+    mem_limit: 512m
+    memswap_limit: 512m
     cpus: 1.0
     cpu_shares: 512
     environment:
@@ -98,8 +98,8 @@ services:
     restart: unless-stopped
     init: true
     pids_limit: 2048
-    mem_limit: 3584m
-    memswap_limit: 3584m
+    mem_limit: 2048m
+    memswap_limit: 2048m
     cpus: 2.0
     cpu_shares: 512
     depends_on:
@@ -172,7 +172,7 @@ services:
     container_name: otlp-signoz
     hostname: otlp-signoz
     restart: unless-stopped
-    mem_limit: 1536m
+    mem_limit: 1024m
     cpus: 1.5
     cpu_shares: 512
     depends_on:
@@ -224,7 +224,7 @@ services:
     image: signoz/signoz-otel-collector:v0.129.12@sha256:84df7d9786ce12ee5983fc8460225371a204bca6320c85717801bf110b84ed65
     container_name: otlp-collector
     restart: unless-stopped
-    mem_limit: 1024m
+    mem_limit: 512m
     cpus: 1.0
     cpu_shares: 512
     depends_on:
