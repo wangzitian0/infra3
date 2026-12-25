@@ -8,9 +8,11 @@ on:
     paths:
       - "facts.yaml"
       - "names.json"
+      - "production.json"
       - "modules/**"
       - "stacks/**"
       - "services/**"
+      - ".github/tfcmt.yaml"
       - ".github/actions/**"
       - ".github/workflows/iac.yml"
   push:
@@ -18,9 +20,11 @@ on:
     paths:
       - "facts.yaml"
       - "names.json"
+      - "production.json"
       - "modules/**"
       - "stacks/**"
       - "services/**"
+      - ".github/tfcmt.yaml"
       - ".github/actions/**"
       - ".github/workflows/iac.yml"
   workflow_dispatch:
@@ -77,7 +81,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: iac-${{ inputs.environment || 'nonprod' }}-${{ github.ref }}
+  group: iac-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -87,6 +91,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       nonprod_changed: ${{ steps.changes.outputs.nonprod_changed }}
+      prod_pin_changed: ${{ steps.changes.outputs.prod_pin_changed }}
+      prod_pr_plan: ${{ steps.changes.outputs.prod_pr_plan }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -94,26 +100,50 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Detect staging stack changes
+      - name: Detect stack changes
         id: changes
         env:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           nonprod_changed="false"
+          prod_pin_changed="false"
+          prod_pr_plan="false"
+          changed_files=""
           if [ "$EVENT_NAME" = "push" ]; then
             base="$BEFORE_SHA"
             if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
               base="HEAD~1"
             fi
             if git rev-parse --verify "$base" >/dev/null 2>&1; then
-              if git diff --name-only "$base" HEAD | grep -qE '^(stacks/30-apps/staging/|modules/stack/|services/|facts\.yaml$|names\.json$)'; then
-                nonprod_changed="true"
-              fi
+              changed_files="$(git diff --name-only "$base" HEAD)"
+            fi
+            if printf '%s\n' "$changed_files" | grep -qE '^(stacks/30-apps/staging/|modules/stack/|services/|facts\.yaml$|names\.json$)'; then
+              nonprod_changed="true"
+            fi
+            if printf '%s\n' "$changed_files" | grep -qE '^production\.json$'; then
+              prod_pin_changed="true"
+            fi
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -n "$BASE_SHA" ] && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+              changed_files="$(git diff --name-only "${BASE_SHA}...HEAD")"
+            elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              changed_files="$(git diff --name-only HEAD~1 HEAD)"
+            fi
+            if printf '%s\n' "$changed_files" | grep -qE '^production\.json$'; then
+              prod_pin_changed="true"
+            fi
+            if printf '%s\n' "$changed_files" | grep -qE '^(production\.json$|stacks/|modules/|services/|facts\.yaml$|names\.json$|\.github/tfcmt\.yaml$|\.github/actions/iac/run_iac_stack\.sh$|\.github/workflows/iac\.yml$)'; then
+              prod_pr_plan="true"
             fi
           fi
-          echo "nonprod_changed=${nonprod_changed}" >> "$GITHUB_OUTPUT"
+          {
+            echo "nonprod_changed=${nonprod_changed}"
+            echo "prod_pin_changed=${prod_pin_changed}"
+            echo "prod_pr_plan=${prod_pr_plan}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up OpenTofu
         uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
@@ -126,6 +156,289 @@ jobs:
           set -euo pipefail
           bash .github/actions/iac/run_iac_stack.sh fmt-check
           bash .github/actions/iac/run_iac_stack.sh validate-all
+
+  plan_production_pr:
+    name: plan_production_pr
+    needs: [validate]
+    if: >-
+      github.event_name == 'pull_request' &&
+      !github.event.pull_request.head.repo.fork &&
+      (github.actor == 'wangzitian0' || github.actor == 'wangzitian-ai') &&
+      needs.validate.outputs.prod_pr_plan == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      pull-requests: write
+    environment: production-plan
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up OpenTofu
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: "1.13.13"
+          tofu_wrapper: false
+
+      - name: Set up formal plan verifier environment
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Snapshot formal verifier from PR head
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/formal_root"
+          cp -R README.md pyproject.toml facts.yaml names.json laws lib "$RUNNER_TEMP/formal_root/"
+          uv venv --python 3.12 "$RUNNER_TEMP/formal_venv"
+          uv pip install --python "$RUNNER_TEMP/formal_venv/bin/python" "${RUNNER_TEMP}/formal_root[formal]"
+          echo "INFRA3_FORMAL_PYTHON=$RUNNER_TEMP/formal_venv/bin/python" >> "$GITHUB_ENV"
+          echo "INFRA3_FORMAL_ROOT=$RUNNER_TEMP/formal_root" >> "$GITHUB_ENV"
+
+      - name: Resolve target commit and tfcmt environment
+        env:
+          PROD_PIN_CHANGED: ${{ needs.validate.outputs.prod_pin_changed }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          cp production.json "$RUNNER_TEMP/production.json"
+          cp .github/actions/iac/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"
+          cp .github/tfcmt.yaml "$RUNNER_TEMP/tfcmt.yaml"
+          chmod 755 "$RUNNER_TEMP/run_iac_stack.sh"
+          plan_bind_sha="$CURRENT_SHA"
+          if [ "$PROD_PIN_CHANGED" = "true" ]; then
+            iac_sha="$(jq -r '.iac // empty' "$RUNNER_TEMP/production.json")"
+            [[ "$iac_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "FAIL: production.json .iac must be a 40-char lowercase hex SHA (got: ${iac_sha})" >&2; exit 1; }
+            git cat-file -e "${iac_sha}^{commit}" 2>/dev/null || { echo "FAIL: production.json .iac (${iac_sha}) not reachable in repository history" >&2; exit 1; }
+            git checkout --detach "$iac_sha"
+            cp "$RUNNER_TEMP/production.json" production.json
+            plan_bind_sha="$iac_sha"
+            echo "PASS: checked out candidate .iac commit ${iac_sha} for PR plan"
+          else
+            echo "PASS: planning PR head commit ${CURRENT_SHA}"
+          fi
+          {
+            echo "PLAN_BIND_SHA=${plan_bind_sha}"
+            echo "TFCMT_REPO_OWNER=${REPO%/*}"
+            echo "TFCMT_REPO_NAME=${REPO#*/}"
+            echo "TFCMT_PR_NUMBER=${PR_NUMBER}"
+            echo "TFCMT_CONFIG=$RUNNER_TEMP/tfcmt.yaml"
+          } >> "$GITHUB_ENV"
+
+      - name: Install verified cloudflared and tfcmt CLIs
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64" -o "$RUNNER_TEMP/bin/cloudflared"
+          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  $RUNNER_TEMP/bin/cloudflared" | sha256sum -c -
+          chmod 755 "$RUNNER_TEMP/bin/cloudflared"
+          curl -fsSL "https://github.com/suzuki-shunsuke/tfcmt/releases/download/v4.14.21/tfcmt_linux_amd64.tar.gz" -o "$RUNNER_TEMP/tfcmt.tar.gz"
+          echo "9e1b5cabdc0c2a203b39c7451dca8a132e6a4ac6bfe1514c12a54a9aa89bb965  $RUNNER_TEMP/tfcmt.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/tfcmt.tar.gz" -C "$RUNNER_TEMP/bin" tfcmt
+          chmod 755 "$RUNNER_TEMP/bin/tfcmt"
+          rm -f "$RUNNER_TEMP/tfcmt.tar.gz"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Check production-plan secret availability
+        id: secrets_check
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${R2_ACCESS_KEY_ID:-}" ]; then
+            echo "SKIP: production-plan secrets not yet populated"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: PR plan stacks/10-base (Cloudflare Tunnel, DNS, and Access)
+        if: steps.secrets_check.outputs.ready == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TF_VAR_cloudflare_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TF_VAR_cloudflare_zone_id: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+          TF_VAR_gateway00_tunnel_id: ${{ secrets.GATEWAY00_TUNNEL_ID }}
+          TF_VAR_ci_staging_service_token_id: ${{ secrets.CI_STAGING_SERVICE_TOKEN_ID }}
+          TF_VAR_ci_production_service_token_id: ${{ secrets.CI_PRODUCTION_SERVICE_TOKEN_ID }}
+          TF_VAR_owner_email: ${{ secrets.OWNER_EMAIL }}
+          TF_VAR_ai_email: ${{ secrets.AI_EMAIL }}
+          TF_VAR_cloudflare_zone_ids: ${{ secrets.CLOUDFLARE_ZONE_IDS_JSON || '{}' }}
+        run: |
+          set -euo pipefail
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3 \
+            TF_VAR_cloudflare_api_token TF_VAR_cloudflare_account_id TF_VAR_cloudflare_zone_id \
+            TF_VAR_gateway00_tunnel_id TF_VAR_ci_staging_service_token_id TF_VAR_ci_production_service_token_id \
+            TF_VAR_owner_email TF_VAR_ai_email; do
+            [ -n "${!name:-}" ] || { echo "FAIL: missing required production-plan secret ${name} for stacks/10-base" >&2; exit 1; }
+          done
+          bash "$RUNNER_TEMP/run_iac_stack.sh" pr-plan stacks/10-base
+
+      - name: PR plan stacks/15-secrets/prod (OpenBao KV, policies, and AppRoles)
+        if: steps.secrets_check.outputs.ready == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          TF_VAR_openbao_token: ${{ secrets.OPENBAO_TOKEN }}
+          TF_VAR_cf_access_client_id: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          TF_VAR_cf_access_client_secret: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3 \
+            TF_VAR_openbao_token TF_VAR_cf_access_client_id TF_VAR_cf_access_client_secret; do
+            [ -n "${!name:-}" ] || { echo "FAIL: missing required production-plan secret ${name} for stacks/15-secrets/prod" >&2; exit 1; }
+          done
+          domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
+          export TF_VAR_openbao_addr="https://bao.${domain}"
+          bash "$RUNNER_TEMP/run_iac_stack.sh" pr-plan stacks/15-secrets/prod
+
+      - name: PR plan stacks/10-base/nodes (Dokploy remote Swarm worker registration)
+        if: steps.secrets_check.outputs.ready == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+        run: |
+          set -euo pipefail
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3 \
+            CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET DOKPLOY_API_KEY; do
+            [ -n "${!name:-}" ] || { echo "FAIL: missing required production-plan secret ${name} for stacks/10-base/nodes" >&2; exit 1; }
+          done
+          domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
+          export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
+          bash "$RUNNER_TEMP/run_iac_stack.sh" pr-plan stacks/10-base/nodes
+
+      - name: Resolve Dokploy remote server IDs for PR plans
+        id: nodes
+        if: steps.secrets_check.outputs.ready == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+        run: |
+          set -euo pipefail
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3; do
+            [ -n "${!name:-}" ] || { echo "FAIL: missing required production-plan secret ${name}" >&2; exit 1; }
+          done
+          export TF_ENCRYPTION
+          TF_ENCRYPTION="$(bash "$RUNNER_TEMP/run_iac_stack.sh" print-tf-encryption stacks/10-base/nodes)"
+          tofu -chdir=stacks/10-base/nodes init -input=false -no-color >/dev/null
+          nodes_json="$(tofu -chdir=stacks/10-base/nodes output -json remote_server_ids)"
+          data00_id="$(printf '%s' "$nodes_json" | jq -r '.data00 // empty')"
+          prod00_id="$(printf '%s' "$nodes_json" | jq -r '.prod00 // empty')"
+          if [ -z "$data00_id" ] || [ "$data00_id" = "null" ] || [ -z "$prod00_id" ] || [ "$prod00_id" = "null" ]; then
+            echo "FAIL: missing data00/prod00 server IDs in stacks/10-base/nodes state" >&2
+            exit 1
+          fi
+          echo "data00_id=${data00_id}" >> "$GITHUB_OUTPUT"
+          echo "prod00_id=${prod00_id}" >> "$GITHUB_OUTPUT"
+
+      - name: PR plan stacks/20-platform (SigNoz, OpenPanel, and Homer on data00)
+        if: steps.secrets_check.outputs.ready == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          TF_VAR_data00_server_id: ${{ steps.nodes.outputs.data00_id }}
+          TF_VAR_portal_role_id: ${{ secrets.PROD_PORTAL_ROLE_ID }}
+          TF_VAR_portal_secret_id: ${{ secrets.PROD_PORTAL_SECRET_ID }}
+        run: |
+          set -euo pipefail
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3 \
+            CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET DOKPLOY_API_KEY \
+            TF_VAR_data00_server_id TF_VAR_portal_role_id TF_VAR_portal_secret_id; do
+            [ -n "${!name:-}" ] || { echo "FAIL: missing required production-plan secret/input ${name} for stacks/20-platform" >&2; exit 1; }
+          done
+          domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
+          export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
+          export TF_VAR_openbao_addr="http://bao.in.${domain}:8200"
+          bash "$RUNNER_TEMP/run_iac_stack.sh" pr-plan stacks/20-platform
+
+      - name: PR plan stacks/30-apps/production (apps pinned by production.json)
+        if: steps.secrets_check.outputs.ready == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          TF_VAR_data00_server_id: ${{ steps.nodes.outputs.data00_id }}
+          TF_VAR_prod00_server_id: ${{ steps.nodes.outputs.prod00_id }}
+          PROD_APPROLE_CREDENTIALS_JSON: ${{ secrets.PROD_APPROLE_CREDENTIALS_JSON }}
+          PROD_RUSTFS_ROLE_ID: ${{ secrets.PROD_RUSTFS_ROLE_ID }}
+          PROD_RUSTFS_SECRET_ID: ${{ secrets.PROD_RUSTFS_SECRET_ID }}
+          PROD_CANARY_ROLE_ID: ${{ secrets.PROD_CANARY_ROLE_ID }}
+          PROD_CANARY_SECRET_ID: ${{ secrets.PROD_CANARY_SECRET_ID }}
+        run: |
+          set -euo pipefail
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3 \
+            CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET DOKPLOY_API_KEY \
+            TF_VAR_data00_server_id TF_VAR_prod00_server_id; do
+            [ -n "${!name:-}" ] || { echo "FAIL: missing required production-plan secret/input ${name} for stacks/30-apps/production" >&2; exit 1; }
+          done
+          TF_VAR_approle_credentials="$(python3 - <<'PY'
+          import json, os, sys
+          raw = os.environ.get("PROD_APPROLE_CREDENTIALS_JSON") or "{}"
+          creds = json.loads(raw)
+          if not isinstance(creds, dict):
+              sys.stderr.write("FAIL: PROD_APPROLE_CREDENTIALS_JSON must decode to a JSON object\n")
+              sys.exit(1)
+          for app, env_p in (("rustfs", "PROD_RUSTFS"), ("canary", "PROD_CANARY")):
+              rid = (os.environ.get(f"{env_p}_ROLE_ID") or "").strip()
+              sid = (os.environ.get(f"{env_p}_SECRET_ID") or "").strip()
+              if rid and sid and app not in creds:
+                  creds[app] = {"role_id": rid, "secret_id": sid}
+          names = json.load(open("names.json", encoding="utf-8"))
+          prod_pin = json.load(open("production.json", encoding="utf-8"))
+          required_apps = sorted({
+              app for app in ("rustfs", *(prod_pin.get("apps") or {}).keys())
+              if f"{app}:production" in names.get("instances", {})
+          })
+          bad = [
+              app for app in required_apps
+              if not isinstance(creds.get(app), dict)
+              or not str(creds[app].get("role_id") or "").strip()
+              or not str(creds[app].get("secret_id") or "").strip()
+          ]
+          if bad:
+              sys.stderr.write(f"FAIL: missing non-empty production AppRole credentials for active apps: {bad}\n")
+              sys.exit(1)
+          print(json.dumps(creds))
+          PY
+          )"
+          export TF_VAR_approle_credentials
+          domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
+          export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
+          export TF_VAR_openbao_addr="http://bao.in.${domain}:8200"
+          bash "$RUNNER_TEMP/run_iac_stack.sh" pr-plan stacks/30-apps/production
 
   staging:
     name: staging
@@ -318,13 +631,15 @@ jobs:
     name: production
     needs: [validate]
     if: >-
-      github.event_name == 'workflow_dispatch' &&
-      inputs.environment == 'production' &&
-      github.ref == 'refs/heads/main'
+      github.ref == 'refs/heads/main' && (
+        (github.event_name == 'push' && needs.validate.outputs.prod_pin_changed == 'true') ||
+        (github.event_name == 'workflow_dispatch' && inputs.environment == 'production')
+      )
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     permissions:
-      contents: read
+      contents: write
+      pull-requests: write
       checks: read
       actions: read
     environment: production
@@ -357,6 +672,7 @@ jobs:
           echo "INFRA3_FORMAL_ROOT=$RUNNER_TEMP/formal_root" >> "$GITHUB_ENV"
 
       - name: Validate production target inputs
+        if: github.event_name == 'workflow_dispatch'
         env:
           TARGET_STACK: ${{ inputs.stack }}
           TARGET_ACTION: ${{ inputs.action }}
@@ -384,6 +700,7 @@ jobs:
       - name: Resolve pinned production.json .iac commit (R-018)
         id: pin
         env:
+          EVENT_NAME: ${{ github.event_name }}
           TARGET_ACTION: ${{ inputs.action }}
           TARGET_SHA: ${{ inputs.target_sha }}
         run: |
@@ -391,14 +708,14 @@ jobs:
           iac_sha="$(jq -r '.iac // empty' production.json)"
           [[ "$iac_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "FAIL: production.json .iac must be a 40-char lowercase hex SHA (got: ${iac_sha})" >&2; exit 1; }
           git merge-base --is-ancestor "$iac_sha" HEAD || { echo "FAIL: production.json .iac (${iac_sha}) is not an ancestor of HEAD (R-018)" >&2; exit 1; }
-          if [ "$TARGET_ACTION" = "apply" ] && [ "$TARGET_SHA" != "$iac_sha" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$TARGET_ACTION" = "apply" ] && [ "$TARGET_SHA" != "$iac_sha" ]; then
             echo "ERROR: apply target_sha (${TARGET_SHA}) must equal pinned production.json .iac (${iac_sha})" >&2
             exit 2
           fi
           echo "iac_sha=${iac_sha}" >> "$GITHUB_OUTPUT"
 
       - name: Verify CI green on dispatch and pinned commits before production apply
-        if: inputs.action == 'apply'
+        if: github.event_name == 'push' || inputs.action == 'apply'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -407,23 +724,38 @@ jobs:
         run: |
           set -euo pipefail
           for check_sha in "$SHA" "$IAC_SHA"; do
-            checks_json="$(curl -fsSL \
-              -H "Accept: application/vnd.github+json" \
-              -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-              "https://api.github.com/repos/${REPO}/commits/${check_sha}/check-runs?check_name=ci&per_page=100")"
-            echo "$checks_json" | jq -e '
-              [.check_runs[] | select(.app.slug == "github-actions" and .name == "ci")]
-              | sort_by(.id)
-              | (length > 0) and (last | .status == "completed" and .conclusion == "success")
-            ' >/dev/null || {
-              echo "FAIL: refusing production apply because latest github-actions 'ci' check-run is not green on ${check_sha}" >&2
-              exit 1
-            }
-            echo "PASS: latest github-actions 'ci' check-run succeeded on ${check_sha}"
+            for attempt in $(seq 1 30); do
+              checks_json="$(curl -fsSL \
+                -H "Accept: application/vnd.github+json" \
+                -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+                "https://api.github.com/repos/${REPO}/commits/${check_sha}/check-runs?check_name=ci&per_page=100")"
+              state="$(echo "$checks_json" | jq -r '
+                [.check_runs[] | select(.app.slug == "github-actions" and .name == "ci")]
+                | sort_by(.id)
+                | if length == 0 then "missing" else (last | if .status == "completed" then (.conclusion // "unknown") else "pending" end) end
+              ')"
+              case "$state" in
+                success)
+                  echo "PASS: latest github-actions 'ci' check-run succeeded on ${check_sha}"
+                  break
+                  ;;
+                missing|pending)
+                  if [ "$attempt" -eq 30 ]; then
+                    echo "FAIL: timed out waiting for github-actions 'ci' check-run on ${check_sha} (state=${state})" >&2
+                    exit 1
+                  fi
+                  sleep 10
+                  ;;
+                *)
+                  echo "FAIL: refusing production apply because latest github-actions 'ci' check-run is '${state}' on ${check_sha}" >&2
+                  exit 1
+                  ;;
+              esac
+            done
           done
 
       - name: Download encrypted tfplan artifact for production apply
-        if: inputs.action == 'apply'
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'apply'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: tfplan-production
@@ -438,14 +770,26 @@ jobs:
           set -euo pipefail
           cp production.json "$RUNNER_TEMP/production.json"
           cp .github/actions/iac/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"
+          cp .github/tfcmt.yaml "$RUNNER_TEMP/tfcmt.yaml"
           chmod 755 "$RUNNER_TEMP/run_iac_stack.sh"
           git checkout --detach "$IAC_SHA"
           cp "$RUNNER_TEMP/production.json" production.json
           echo "PASS: checked out pinned .iac commit ${IAC_SHA} (using CODEOWNERS-locked run_iac_stack.sh wrapper)"
           echo "PLAN_BIND_SHA=${IAC_SHA}" >> "$GITHUB_ENV"
 
+      - name: Install verified tfcmt CLI
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL "https://github.com/suzuki-shunsuke/tfcmt/releases/download/v4.14.21/tfcmt_linux_amd64.tar.gz" -o "$RUNNER_TEMP/tfcmt.tar.gz"
+          echo "9e1b5cabdc0c2a203b39c7451dca8a132e6a4ac6bfe1514c12a54a9aa89bb965  $RUNNER_TEMP/tfcmt.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/tfcmt.tar.gz" -C "$RUNNER_TEMP/bin" tfcmt
+          chmod 755 "$RUNNER_TEMP/bin/tfcmt"
+          rm -f "$RUNNER_TEMP/tfcmt.tar.gz"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
       - name: Install verified cloudflared CLI for Dokploy TCP access
-        if: inputs.stack == 'stacks/10-base/nodes' || inputs.stack == 'stacks/20-platform' || inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
+        if: github.event_name == 'push' || inputs.stack == 'stacks/10-base/nodes' || inputs.stack == 'stacks/20-platform' || inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/bin"
@@ -455,9 +799,13 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: Run stacks/10-base (Cloudflare Tunnel, DNS, and Access)
-        if: inputs.stack == 'stacks/10-base'
+        if: github.event_name == 'push' || inputs.stack == 'stacks/10-base'
         env:
+          EVENT_NAME: ${{ github.event_name }}
           TARGET_ACTION: ${{ inputs.action }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
@@ -474,13 +822,30 @@ jobs:
           TF_VAR_cloudflare_zone_ids: ${{ secrets.CLOUDFLARE_ZONE_IDS_JSON || '{}' }}
         run: |
           set -euo pipefail
-          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/10-base "$RUNNER_TEMP/tfplan/plan.tfplan"
+          if [ "$EVENT_NAME" = "push" ]; then
+            mkdir -p "$RUNNER_TEMP/tfplan"
+            plan_file="$RUNNER_TEMP/tfplan/10-base.tfplan"
+            bash "$RUNNER_TEMP/run_iac_stack.sh" plan-summary stacks/10-base "$plan_file"
+            EXPECTED_PLAN_SHA256="$(sha256sum "$plan_file" | awk '{print $1}')" \
+            CONFIRM_DESTROY_TARGETS="" \
+            TFCMT_REPO_OWNER="${REPO%/*}" \
+            TFCMT_REPO_NAME="${REPO#*/}" \
+            TFCMT_SHA="$SHA" \
+            TFCMT_CONFIG="$RUNNER_TEMP/tfcmt.yaml" \
+              bash "$RUNNER_TEMP/run_iac_stack.sh" apply stacks/10-base "$plan_file"
+          else
+            bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/10-base "$RUNNER_TEMP/tfplan/plan.tfplan"
+          fi
 
       - name: Run stacks/15-secrets/prod (OpenBao KV, policies, and AppRoles)
-        if: inputs.stack == 'stacks/15-secrets/prod' || inputs.stack == 'wave3-prod-bundle'
+        if: github.event_name == 'push' || inputs.stack == 'stacks/15-secrets/prod' || inputs.stack == 'wave3-prod-bundle'
         env:
+          EVENT_NAME: ${{ github.event_name }}
           TARGET_STACK: ${{ inputs.stack }}
           TARGET_ACTION: ${{ inputs.action }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
@@ -497,15 +862,32 @@ jobs:
           done
           domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export TF_VAR_openbao_addr="https://bao.${domain}"
-          plan_arg=""
-          [ "$TARGET_STACK" = "wave3-prod-bundle" ] || plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
-          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/15-secrets/prod ${plan_arg:+"$plan_arg"}
+          if [ "$EVENT_NAME" = "push" ]; then
+            mkdir -p "$RUNNER_TEMP/tfplan"
+            plan_file="$RUNNER_TEMP/tfplan/15-secrets-prod.tfplan"
+            bash "$RUNNER_TEMP/run_iac_stack.sh" plan-summary stacks/15-secrets/prod "$plan_file"
+            EXPECTED_PLAN_SHA256="$(sha256sum "$plan_file" | awk '{print $1}')" \
+            CONFIRM_DESTROY_TARGETS="" \
+            TFCMT_REPO_OWNER="${REPO%/*}" \
+            TFCMT_REPO_NAME="${REPO#*/}" \
+            TFCMT_SHA="$SHA" \
+            TFCMT_CONFIG="$RUNNER_TEMP/tfcmt.yaml" \
+              bash "$RUNNER_TEMP/run_iac_stack.sh" apply stacks/15-secrets/prod "$plan_file"
+          else
+            plan_arg=""
+            [ "$TARGET_STACK" = "wave3-prod-bundle" ] || plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
+            bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/15-secrets/prod ${plan_arg:+"$plan_arg"}
+          fi
 
       - name: Run stacks/10-base/nodes (Dokploy remote Swarm worker registration)
-        if: inputs.stack == 'stacks/10-base/nodes' || inputs.stack == 'wave3-prod-bundle'
+        if: github.event_name == 'push' || inputs.stack == 'stacks/10-base/nodes' || inputs.stack == 'wave3-prod-bundle'
         env:
+          EVENT_NAME: ${{ github.event_name }}
           TARGET_STACK: ${{ inputs.stack }}
           TARGET_ACTION: ${{ inputs.action }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
@@ -522,13 +904,26 @@ jobs:
           done
           domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
-          plan_arg=""
-          [ "$TARGET_STACK" = "wave3-prod-bundle" ] || plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
-          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/10-base/nodes ${plan_arg:+"$plan_arg"}
+          if [ "$EVENT_NAME" = "push" ]; then
+            mkdir -p "$RUNNER_TEMP/tfplan"
+            plan_file="$RUNNER_TEMP/tfplan/10-base-nodes.tfplan"
+            bash "$RUNNER_TEMP/run_iac_stack.sh" plan-summary stacks/10-base/nodes "$plan_file"
+            EXPECTED_PLAN_SHA256="$(sha256sum "$plan_file" | awk '{print $1}')" \
+            CONFIRM_DESTROY_TARGETS="" \
+            TFCMT_REPO_OWNER="${REPO%/*}" \
+            TFCMT_REPO_NAME="${REPO#*/}" \
+            TFCMT_SHA="$SHA" \
+            TFCMT_CONFIG="$RUNNER_TEMP/tfcmt.yaml" \
+              bash "$RUNNER_TEMP/run_iac_stack.sh" apply stacks/10-base/nodes "$plan_file"
+          else
+            plan_arg=""
+            [ "$TARGET_STACK" = "wave3-prod-bundle" ] || plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
+            bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/10-base/nodes ${plan_arg:+"$plan_arg"}
+          fi
 
       - name: Resolve Dokploy remote server IDs for Wave 3 stacks
         id: nodes
-        if: inputs.stack == 'stacks/20-platform' || inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
+        if: github.event_name == 'push' || inputs.stack == 'stacks/20-platform' || inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -552,10 +947,14 @@ jobs:
           echo "prod00_id=${prod00_id}" >> "$GITHUB_OUTPUT"
 
       - name: Run stacks/20-platform (SigNoz and OpenPanel on data00)
-        if: inputs.stack == 'stacks/20-platform' || inputs.stack == 'wave3-prod-bundle'
+        if: github.event_name == 'push' || inputs.stack == 'stacks/20-platform' || inputs.stack == 'wave3-prod-bundle'
         env:
+          EVENT_NAME: ${{ github.event_name }}
           TARGET_STACK: ${{ inputs.stack }}
           TARGET_ACTION: ${{ inputs.action }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
@@ -577,15 +976,32 @@ jobs:
           domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
           export TF_VAR_openbao_addr="http://bao.in.${domain}:8200"
-          plan_arg=""
-          [ "$TARGET_STACK" = "wave3-prod-bundle" ] || plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
-          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/20-platform ${plan_arg:+"$plan_arg"}
+          if [ "$EVENT_NAME" = "push" ]; then
+            mkdir -p "$RUNNER_TEMP/tfplan"
+            plan_file="$RUNNER_TEMP/tfplan/20-platform.tfplan"
+            bash "$RUNNER_TEMP/run_iac_stack.sh" plan-summary stacks/20-platform "$plan_file"
+            EXPECTED_PLAN_SHA256="$(sha256sum "$plan_file" | awk '{print $1}')" \
+            CONFIRM_DESTROY_TARGETS="" \
+            TFCMT_REPO_OWNER="${REPO%/*}" \
+            TFCMT_REPO_NAME="${REPO#*/}" \
+            TFCMT_SHA="$SHA" \
+            TFCMT_CONFIG="$RUNNER_TEMP/tfcmt.yaml" \
+              bash "$RUNNER_TEMP/run_iac_stack.sh" apply stacks/20-platform "$plan_file"
+          else
+            plan_arg=""
+            [ "$TARGET_STACK" = "wave3-prod-bundle" ] || plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
+            bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/20-platform ${plan_arg:+"$plan_arg"}
+          fi
 
       - name: Run stacks/30-apps/production (apps pinned by production.json)
-        if: inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
+        if: github.event_name == 'push' || inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
         env:
+          EVENT_NAME: ${{ github.event_name }}
           TARGET_STACK: ${{ inputs.stack }}
           TARGET_ACTION: ${{ inputs.action }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
@@ -642,15 +1058,73 @@ jobs:
           domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
           export TF_VAR_openbao_addr="http://bao.in.${domain}:8200"
-          plan_arg=""
-          [ "$TARGET_STACK" = "wave3-prod-bundle" ] || plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
-          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/30-apps/production ${plan_arg:+"$plan_arg"}
+          if [ "$EVENT_NAME" = "push" ]; then
+            mkdir -p "$RUNNER_TEMP/tfplan"
+            plan_file="$RUNNER_TEMP/tfplan/30-apps-production.tfplan"
+            bash "$RUNNER_TEMP/run_iac_stack.sh" plan-summary stacks/30-apps/production "$plan_file"
+            EXPECTED_PLAN_SHA256="$(sha256sum "$plan_file" | awk '{print $1}')" \
+            CONFIRM_DESTROY_TARGETS="" \
+            TFCMT_REPO_OWNER="${REPO%/*}" \
+            TFCMT_REPO_NAME="${REPO#*/}" \
+            TFCMT_SHA="$SHA" \
+            TFCMT_CONFIG="$RUNNER_TEMP/tfcmt.yaml" \
+              bash "$RUNNER_TEMP/run_iac_stack.sh" apply stacks/30-apps/production "$plan_file"
+          else
+            plan_arg=""
+            [ "$TARGET_STACK" = "wave3-prod-bundle" ] || plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
+            bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/30-apps/production ${plan_arg:+"$plan_arg"}
+          fi
 
       - name: Upload encrypted production tfplan artifact
-        if: inputs.action == 'plan-summary' && inputs.stack != 'wave3-prod-bundle'
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'plan-summary' && inputs.stack != 'wave3-prod-bundle'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tfplan-production
           path: ${{ runner.temp }}/tfplan/plan.tfplan
           retention-days: 1
           if-no-files-found: error
+
+      - name: Mint release train tag on production.json push
+        if: github.event_name == 'push'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          train_tag="$(jq -r '.train // empty' "$RUNNER_TEMP/production.json")"
+          [[ "$train_tag" =~ ^train-[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "FAIL: invalid production.json .train tag: ${train_tag}" >&2
+            exit 1
+          }
+          ref_url="https://api.github.com/repos/${REPO}/git/ref/tags/${train_tag}"
+          http_code="$(curl -sS -o "$RUNNER_TEMP/tag_ref.json" -w '%{http_code}' \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            "$ref_url")"
+          if [ "$http_code" = "200" ]; then
+            obj_type="$(jq -r '.object.type // empty' "$RUNNER_TEMP/tag_ref.json")"
+            obj_sha="$(jq -r '.object.sha // empty' "$RUNNER_TEMP/tag_ref.json")"
+            if [ "$obj_type" = "tag" ]; then
+              obj_sha="$(curl -fsSL \
+                -H "Accept: application/vnd.github+json" \
+                -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+                "https://api.github.com/repos/${REPO}/git/tags/${obj_sha}" | jq -r '.object.sha // empty')"
+            fi
+            if [ "$obj_sha" = "$SHA" ]; then
+              echo "PASS: tag ${train_tag} already points to ${SHA}"
+              exit 0
+            fi
+            echo "FAIL: tag ${train_tag} already exists and points to ${obj_sha} (expected ${SHA})" >&2
+            exit 1
+          elif [ "$http_code" = "404" ]; then
+            curl -fsSL -X POST \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+              "https://api.github.com/repos/${REPO}/git/refs" \
+              -d "$(jq -n --arg ref "refs/tags/${train_tag}" --arg sha "$SHA" '{ref: $ref, sha: $sha}')" >/dev/null
+            echo "PASS: created tag ${train_tag} at ${SHA}"
+          else
+            echo "FAIL: unexpected HTTP ${http_code} checking tag ${train_tag}" >&2
+            exit 1
+          fi

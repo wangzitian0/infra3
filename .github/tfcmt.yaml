@@ -1,0 +1,40 @@
+templates:
+  plan_title: "## {{if ne .ExitCode 0}}:x: {{end}}Plan: `{{.Vars.target}}`"
+  plan_result: "{{if .Result}}<pre><code>{{ .Result }}</code></pre>{{end}}"
+  updated_resources: |
+    {{if .CreatedResources}}
+    * Create ({{len .CreatedResources}})
+    {{range .CreatedResources}}  * `{{avoidHTMLEscape .}}`
+    {{end}}{{end}}{{if .UpdatedResources}}
+    * Update ({{len .UpdatedResources}})
+    {{range .UpdatedResources}}  * `{{avoidHTMLEscape .}}`
+    {{end}}{{end}}{{if .ReplacedResources}}
+    * Replace ({{len .ReplacedResources}})
+    {{range .ReplacedResources}}  * `{{avoidHTMLEscape .}}`
+    {{end}}{{end}}{{if .DeletedResources}}
+    * Delete ({{len .DeletedResources}})
+    {{range .DeletedResources}}  * `{{avoidHTMLEscape .}}`
+    {{end}}{{end}}
+  deletion_warning: |
+    {{if .HasDestroy}}
+    ### :warning: Resource Deletion / Replacement Detected
+    Unattended `push` auto-apply refuses deletions; explicit `workflow_dispatch` `confirm_destroy_targets` is required.
+    {{end}}
+
+terraform:
+  plan:
+    disable_label: true
+    template: |
+      {{template "plan_title" .}}
+      - Formal plan check: `{{.Vars.formal_status}}`
+      - Destroy/replace targets: `{{.Vars.destroy_targets}}`
+
+      {{template "deletion_warning" .}}
+      {{template "plan_result" .}}
+      {{template "updated_resources" .}}
+  apply:
+    template: |
+      ## {{if eq .ExitCode 0}}:white_check_mark:{{else}}:x:{{end}} Apply: `{{.Vars.target}}`
+      - Formal plan check: `{{.Vars.formal_status}}`
+
+      {{if .Result}}<pre><code>{{ .Result }}</code></pre>{{end}}
