@@ -27,8 +27,8 @@ for name in \
   canary-postgres-staging \
   canary-redis-staging \
   rustfs-app-staging; do
-  if docker ps -a --format '{{.Names}}' | grep -qx "$name"; then
-    docker stop "$name" >/dev/null || true
+  if sudo docker ps -a --format '{{.Names}}' | grep -qx "$name"; then
+    sudo docker stop "$name" >/dev/null || true
   fi
 done
 
@@ -49,15 +49,15 @@ for name in \
   canary-redis-staging \
   canary-app-staging \
   canary-app-staging-worker; do
-  if docker ps -a --format '{{.Names}}' | grep -qx "$name"; then
-    docker start "$name" >/dev/null || true
+  if sudo docker ps -a --format '{{.Names}}' | grep -qx "$name"; then
+    sudo docker start "$name" >/dev/null || true
   fi
 done
 
 echo "==> Waiting for staging canary health endpoint"
 deadline=$((start_ts + RESET_SLA_SECONDS))
-if docker ps -a --format '{{.Names}}' | grep -qx 'canary-app-staging'; then
-  until docker exec canary-app-staging python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read()" >/dev/null 2>&1; do
+if sudo docker ps -a --format '{{.Names}}' | grep -qx 'canary-app-staging'; then
+  until sudo docker exec canary-app-staging python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read()" >/dev/null 2>&1; do
     now="$(date +%s)"
     if [ "$now" -ge "$deadline" ]; then
       echo "ERROR: staging canary failed to become healthy within ${RESET_SLA_SECONDS}s" >&2

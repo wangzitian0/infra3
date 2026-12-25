@@ -93,6 +93,14 @@
       register: rustfs_mount
       changed_when: "'mounted' in rustfs_mount.stdout"
 
+    - name: Ensure /srv/rustfs is owned by rustfs container UID 10001
+      ansible.builtin.file:
+        path: /srv/rustfs
+        state: directory
+        owner: "10001"
+        group: "10001"
+        mode: "0755"
+
     - name: Install Docker Engine with overlay2 and bounded logs
       ansible.builtin.import_tasks: ../common/docker.yml
 
