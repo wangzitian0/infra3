@@ -68,6 +68,9 @@ def test_wave3_no_certresolver_no_authentik_no_hardcoded_ips() -> None:
 def test_wave3_rustfs_semver_and_stacks_split_state() -> None:
     rustfs_txt = (ROOT / "services/rustfs/compose.yaml").read_text(encoding="utf-8")
     assert "image: rustfs/rustfs:1.1.0\n" in rustfs_txt
+    rustfs = yaml.safe_load(rustfs_txt)
+    assert "entrypoint" in rustfs["services"]["s3"]
+    assert "command" not in rustfs["services"]["s3"]
     p20 = (ROOT / "stacks/20-platform/backend.tf").read_text(encoding="utf-8")
     p30_s = (ROOT / "stacks/30-apps/staging/backend.tf").read_text(encoding="utf-8")
     p30_p = (ROOT / "stacks/30-apps/production/backend.tf").read_text(encoding="utf-8")
@@ -85,6 +88,9 @@ def test_staging_reset_script_guards_ubuntu100_and_180s_sla() -> None:
     txt = rs.read_text(encoding="utf-8")
     assert "RESET_SLA_SECONDS=180" in txt
     assert '"$(hostname -s)" != "ubuntu100"' in txt
+    assert "com.docker.compose.service=s3-init" in txt
+    assert "pg_isready" in txt
+    assert "ensure_bucket" in txt
 
 
 def test_ubuntu102_playbook_configures_otlp_heartbeat() -> None:

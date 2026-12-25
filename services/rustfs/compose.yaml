@@ -70,7 +70,7 @@ services:
       RUSTFS_SCANNER_SPEED: "slowest"
       RUSTFS_SCANNER_CYCLE: "3600"
       RUSTFS_SCANNER_IDLE_MODE: "true"
-    command:
+    entrypoint:
       - sh
       - -c
       - |
