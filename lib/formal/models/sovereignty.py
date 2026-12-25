@@ -35,6 +35,25 @@ def sovereignty_axioms(
             z3.Not(w.gh_prod_env_requires_owner_on_main),
             w.repo_secrets_hold_prod_creds,
         ),
+        w.owner_identity_count >= 0,
+        w.judicial_identity_count >= 0,
+        w.bot_identity_count >= 0,
+        w.entry_only_identity_count >= 0,
+        w.total_identity_count
+        == (
+            w.owner_identity_count
+            + w.judicial_identity_count
+            + w.bot_identity_count
+            + w.entry_only_identity_count
+        ),
+        z3.Implies(
+            w.ai_holds_infra_custody,
+            z3.And(
+                w.owner_identity_count >= 1,
+                w.judicial_identity_count >= 1,
+                w.bot_identity_count >= 1,
+            ),
+        ),
     ]
 
 

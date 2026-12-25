@@ -60,7 +60,7 @@ def test_laws_prove_consistent_non_redundant_and_necessary() -> None:
     assert pr.consistent is True
     assert pr.errors == []
     assert pr.unsat_core == []
-    assert len(pr.theorem_proofs) == 13
+    assert len(pr.theorem_proofs) == 16
     for tid, info in pr.theorem_proofs.items():
         assert info["proven"] is True, f"{tid} failed: {info}"
         assert info["vacuous"] is False, f"{tid} vacuous"
@@ -210,7 +210,7 @@ def test_dead_weight_law_detection_and_r028_promotion_stays_proven() -> None:
 def test_networkx_impact_closure_and_cycle_detection() -> None:
     laws = load_laws()
     assert compute_impact(laws, "R-004") == (
-        ["R-004", "R-005", "R-010", "R-028"],
+        ["R-004", "R-005", "R-008", "R-010", "R-028"],
         ["MOD-02", "MOD-03", "MOD-04", "MOD-06"],
         ["V-M1-01", "V-M2-01", "V-M4-01"],
     )

@@ -7,9 +7,13 @@ from pathlib import Path
 
 from lib.formal.parsers import (
     extract_code_and_alert_facts,
+    extract_hcl_providers,
     extract_hcl_vm_resources,
     extract_rustfs_image_tags,
+    hcl_unquote,
+    load_hcl_file,
     shell_installs_tailscale,
+    walk_hcl_tokens,
     yaml_installs_tailscale,
 )
 from lib.formal.priors import (
@@ -74,6 +78,155 @@ def check_r002(ctx: VerifyContext) -> list[Finding]:
         )
     else:
         findings.append(Finding("PASS", "scripts/staging_reset.sh present", gate="V-M2-07"))
+    return findings
+
+
+_AUTHENTIK_RE = re.compile(r"authentik", re.IGNORECASE)
+_SCAN_SUFFIXES = frozenset({".yml", ".yaml", ".tf", ".py", ".sh"})
+_SDK_REQUIRED_ENV_TOKENS = (
+    "DATABASE_URL", "REDIS_URL", "S3_ENDPOINT", "S3_PUBLIC_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_ENDPOINT", "OPENPANEL_API_URL", "LLM_API_KEY", "PORT",
+    "ENVIRONMENT", "SERVICE_VERSION", "GIT_COMMIT_SHA", "IMAGE_DIGEST",
+    "CONFIGURATION_SHA256", "RELEASE_ID", "INFRA_SERVICE_ID",
+)
+
+
+def _has_dokploy_ast(tf_path: Path) -> tuple[bool, str | None]:
+    providers, req_keys, perr = extract_hcl_providers(tf_path)
+    if perr:
+        return False, perr
+    if any(p.lower() == "dokploy" for p in (*providers, *req_keys)):
+        return True, None
+    data = load_hcl_file(tf_path)
+    for sec in ("resource", "data"):
+        for blk in data.get(sec) or ():
+            if isinstance(blk, dict) and any(
+                str(hcl_unquote(k)).lower().startswith("dokploy_") for k in blk
+            ):
+                return True, None
+    return False, None
+
+
+@register_check("R-015")
+def check_r015(ctx: VerifyContext) -> list[Finding]:
+    targets = [
+        p
+        for d in ("services", "modules", "stacks", "hosts", "scripts")
+        if (ctx.root / d).is_dir()
+        for p in sorted((ctx.root / d).rglob("*"))
+        if p.is_file() and p.suffix.lower() in _SCAN_SUFFIXES
+    ]
+    if (ctx.root / "facts.yaml").is_file():
+        targets.append(ctx.root / "facts.yaml")
+    auth_hits = [
+        p.relative_to(ctx.root).as_posix()
+        for p in targets
+        if _AUTHENTIK_RE.search(p.read_text(encoding="utf-8", errors="ignore"))
+    ]
+    findings = [
+        Finding(
+            "PASS" if not auth_hits else "FAIL",
+            "zero authentik references across tracked runtime configs"
+            if not auth_hits else f"retired authentik reference(s) found: {auth_hits}",
+            gate="V-M2-01",
+        )
+    ]
+    mod_dir = ctx.root / "modules" / "stack"
+    mod_tfs = sorted(mod_dir.rglob("*.tf")) if mod_dir.is_dir() else []
+    if not mod_tfs:
+        findings.append(
+            Finding(
+                "PENDING",
+                "modules/stack/*.tf pending for infra2-sdk env contract",
+                gate="V-M2-07",
+            )
+        )
+        return findings
+    tokens, parse_errs = [], []
+    for tf in mod_tfs:
+        try:
+            tokens.extend(walk_hcl_tokens(load_hcl_file(tf)))
+        except ValueError as exc:
+            parse_errs.append(str(exc))
+    tok_text = "\n".join(tokens)
+    missing = [
+        t for t in _SDK_REQUIRED_ENV_TOKENS if not re.search(rf"\b{re.escape(t)}\b", tok_text)
+    ]
+    ok = not parse_errs and not missing
+    findings.append(
+        Finding(
+            "PASS" if ok else "FAIL",
+            "modules/stack/*.tf exposes full infra2-sdk env contract"
+            if ok
+            else f"modules/stack/*.tf SDK contract errs={parse_errs} missing={missing}",
+            gate="V-M2-07",
+        )
+    )
+    return findings
+
+
+@register_check("R-016")
+def check_r016(ctx: VerifyContext) -> list[Finding]:
+    mod_dir = ctx.root / "modules" / "stack"
+    mod_tfs = sorted(mod_dir.rglob("*.tf")) if mod_dir.is_dir() else []
+    all_tfs = [
+        p
+        for d in ("stacks", "modules")
+        if (ctx.root / d).is_dir()
+        for p in sorted((ctx.root / d).rglob("*.tf"))
+        if p.is_file()
+    ]
+    leaks = []
+    for tf in all_tfs:
+        rel = tf.relative_to(ctx.root).as_posix()
+        if rel.startswith("modules/stack/"):
+            continue
+        found, perr = _has_dokploy_ast(tf)
+        if perr or found:
+            leaks.append(f"{rel}:{perr}" if perr else rel)
+    findings: list[Finding] = []
+    if leaks:
+        findings.append(
+            Finding("FAIL", f"Dokploy declared outside modules/stack/: {leaks}", gate="V-M2-04")
+        )
+    elif not mod_tfs:
+        findings.append(
+            Finding("PENDING", "modules/stack/*.tf pending for Dokploy lock", gate="V-M2-04")
+        )
+    else:
+        mod_errs = [perr for tf in mod_tfs if (perr := _has_dokploy_ast(tf)[1])]
+        ok_mod = not mod_errs and any(_has_dokploy_ast(tf)[0] for tf in mod_tfs)
+        findings.append(
+            Finding(
+                "PASS" if ok_mod else "FAIL",
+                "Dokploy provider encapsulated strictly inside modules/stack/"
+                if ok_mod
+                else f"modules/stack/*.tf Dokploy err: {mod_errs or 'missing provider'}",
+                gate="V-M2-04",
+            )
+        )
+    if not mod_tfs:
+        findings.append(
+            Finding("PENDING", "modules/stack/*.tf pending for configs: check", gate="V-M2-07")
+        )
+        return findings
+    toks, perrs = [], []
+    for tf in mod_tfs:
+        try:
+            toks.extend(walk_hcl_tokens(load_hcl_file(tf)))
+        except ValueError as exc:
+            perrs.append(str(exc))
+    tok_text = "\n".join(toks)
+    ok_cfg = not perrs and "configs" in tok_text and "$$" in tok_text
+    findings.append(
+        Finding(
+            "PASS" if ok_cfg else "FAIL",
+            "modules/stack/*.tf supports inline Compose configs: with $$ escaping"
+            if ok_cfg
+            else f"modules/stack/*.tf inline configs err: {perrs or 'missing configs/$$'}",
+            gate="V-M2-07",
+        )
+    )
     return findings
 
 

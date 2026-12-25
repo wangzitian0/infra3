@@ -8,7 +8,7 @@ from typing import Any
 
 import networkx as nx
 
-from lib.formal.parsers import load_hcl_file, walk_hcl_tokens
+from lib.formal.parsers import extract_hcl_resources, hcl_unquote, load_hcl_file, walk_hcl_tokens
 from lib.formal.registry import register_check
 from lib.formal.verify import Finding, VerifyContext
 from lib.ssot import (
@@ -23,6 +23,137 @@ from lib.ssot import (
 )
 
 _HCL_FORBIDDEN_TOKENS = (*sorted(OUT_OF_POOL_HOSTS), "Sys.Modify", "Perm.Modify")
+_ACCESS_RESOURCE_TYPES = frozenset({
+    "cloudflare_zero_trust_access_application",
+    "cloudflare_access_application",
+    "cloudflare_zero_trust_access_policy",
+    "cloudflare_access_policy",
+})
+_PVE_VNC_REGEX = "^/api2/json/nodes/[^/]+/(qemu|lxc)/[0-9]+/vncwebsocket$"
+_ACCESS_PATH_KEYS = ("path", "domain", "destinations", "self_hosted_domains")
+
+
+def _audit_access_ast(obj: Any, has_vnc_regex: bool, rel: str, bad: list[str]) -> None:
+    if isinstance(obj, dict):
+        raw_dec = obj.get("decision")
+        dec = str(hcl_unquote(raw_dec)).lower() if isinstance(raw_dec, str) else ""
+        if dec == "bypass" and not has_vnc_regex:
+            bad.append(f"{rel}:unrestricted_bypass")
+        elif dec == "non_identity" and "service_token" not in walk_hcl_tokens(obj.get("include")):
+            bad.append(f"{rel}:non_identity_without_service_token")
+        for k, v in obj.items():
+            if k != "__comments__":
+                _audit_access_ast(v, has_vnc_regex, rel, bad)
+    elif isinstance(obj, list):
+        for item in obj:
+            _audit_access_ast(item, has_vnc_regex, rel, bad)
+
+
+@register_check("R-008")
+def check_r008(ctx: VerifyContext) -> list[Finding]:
+    shared = ctx.facts.get("shared") or {}
+    public_labels = [k for k, v in shared.items() if isinstance(v, dict) and v.get("public_label")]
+    findings = [
+        Finding(
+            "PASS" if public_labels else "FAIL",
+            f"zero-client HTTPS browser rescue public_labels={sorted(public_labels)}"
+            if public_labels
+            else "R-008 missing public_label entries in facts.yaml shared services",
+            gate="V-M1-01",
+        )
+    ]
+    tf_files = sorted((ctx.root / "stacks").rglob("*.tf")) if (ctx.root / "stacks").is_dir() else []
+    bad_access: list[str] = []
+    base_access_count = 0
+    for tf in tf_files:
+        rel = tf.relative_to(ctx.root).as_posix()
+        rows, dups, perr = extract_hcl_resources(tf, _ACCESS_RESOURCE_TYPES)
+        if perr or dups:
+            bad_access.append(f"{rel}:{perr or dups}")
+            continue
+        if not rows:
+            continue
+        if "10-base/" in rel:
+            base_access_count += len(rows)
+        for _rtype, _lbl, body in rows:
+            path_vals = [body[k] for k in _ACCESS_PATH_KEYS if k in body]
+            has_vnc = _PVE_VNC_REGEX in walk_hcl_tokens(path_vals)
+            _audit_access_ast(body, has_vnc, rel, bad_access)
+    if bad_access:
+        findings.append(Finding("FAIL", f"unsafe Access policy in {bad_access}", gate="V-M2-05"))
+    elif base_access_count == 0:
+        findings.append(
+            Finding(
+                "PENDING",
+                "stacks/10-base/*.tf Access resources not yet present to audit ingress policies",
+                gate="V-M2-05",
+            )
+        )
+    else:
+        findings.append(
+            Finding(
+                "PASS",
+                f"audited {base_access_count} Access resource(s): all enforce auth/service_token",
+                gate="V-M2-05",
+            )
+        )
+    return findings
+
+
+@register_check("R-009")
+def check_r009(ctx: VerifyContext) -> list[Finding]:
+    facts = ctx.facts
+    machines = facts.get("machines") or {}
+    vps_hosts = set(machines_by_tier(facts, "external_vps"))
+    deploy_ctrls = set(machines_by_tier(facts, "deploy_ctrl"))
+    wg_net = ipaddress.ip_network(facts["networks"]["wireguard"]["cidr"])
+    violations: list[str] = []
+
+    for env_name, env_spec in (facts.get("envs") or {}).items():
+        host = env_spec.get("at")
+        if host not in machines or machines[host].get("external"):
+            violations.append(f"env {env_name!r} maps to external/missing host {host!r}")
+    for svc_name, svc_spec in (facts.get("shared") or {}).items():
+        host = svc_spec.get("at")
+        if host not in machines or machines[host].get("external"):
+            violations.append(f"shared {svc_name!r} maps to external/missing host {host!r}")
+    for app_name, app_spec in (facts.get("apps") or {}).items():
+        if app_name == "canary_vps" or not isinstance(app_spec, dict):
+            continue
+        for env_name, host in (app_spec.get("at") or {}).items():
+            if host not in machines or machines[host].get("external"):
+                violations.append(f"app {app_name}[{env_name}] maps to external host {host!r}")
+
+    for vps in sorted(vps_hosts):
+        spec = machines[vps]
+        if not spec.get("external"):
+            violations.append(f"external_vps {vps!r} must set external: true")
+        wg_raw = spec.get("wg_ip")
+        try:
+            if wg_raw is None or ipaddress.ip_address(str(wg_raw)) not in wg_net:
+                violations.append(f"external_vps {vps!r} wg_ip {wg_raw!r} outside {wg_net}")
+        except ValueError:
+            violations.append(f"external_vps {vps!r} invalid wg_ip {wg_raw!r}")
+
+    r028_confirmed = (ctx.laws_by_id.get("R-028") or {}).get("status") == "Confirmed"
+    for flow in facts.get("flows") or ():
+        if not flow.get("enabled", True):
+            continue
+        src, dst = str(flow.get("from", "")), str(flow.get("to", ""))
+        if dst in vps_hosts and src not in deploy_ctrls:
+            violations.append(f"enabled home runtime flow {src}->{dst} couples to external_vps")
+        if src in vps_hosts and not r028_confirmed:
+            violations.append(f"enabled inbound VPS flow {src}->{dst} before R-028 ratification")
+
+    return [
+        Finding(
+            "PASS" if not violations else "FAIL",
+            "home envs/shared/rustfs run strictly on local VMs with zero runtime VPS flows"
+            if not violations
+            else f"VPS decoupling violations: {violations}",
+            gate="V-M2-01",
+        )
+    ]
 
 
 def flow_edges(facts: dict[str, Any]) -> list[tuple[str, str, set[int]]]:

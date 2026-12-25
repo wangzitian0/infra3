@@ -40,6 +40,14 @@ LawPriority = Literal["P0", "P1", "P2"]
 
 _LAW_PARAM_BOUNDS: dict[str, dict[str, tuple[str, int]]] = {
     "R-005": {"host_rollback_max_minutes": ("le", 10)},
+    "R-008": {"rescue_browser_app_count": ("ge", 5)},
+    "R-009": {"min_vps_offline_autonomy_days": ("ge", 7)},
+    "R-015": {"sdk_contract_env_var_count": ("ge", 12)},
+    "R-016": {
+        "max_component_swap_touch_points": ("le", 2),
+        "max_platform_swap_exceptions": ("le", 3),
+        "max_external_rebuild_sources": ("le", 3),
+    },
 }
 
 
@@ -70,7 +78,7 @@ class LawModel(BaseModel):
             raise ValueError("Deprecated tombstone law must not declare an active Z3 predicate")
         for key, (op, limit) in _LAW_PARAM_BOUNDS.get(self.id, {}).items():
             if key not in self.params:
-                continue
+                raise ValueError(f"missing required params.{key}")
             val = self.params[key]
             if op == "ge" and val < limit:
                 raise ValueError(f"params.{key} must be >= {limit} (got {val})")

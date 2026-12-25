@@ -37,6 +37,8 @@ _BOT_FORBIDDEN_REFS = (
     "op://infra3-staging/",
     ":9222",
 )
+_FOURTH_ACCOUNT_TOKENS = ("entry_email", "fourth_account", "op://infra3-entry")
+_SCAN_SUFFIXES = frozenset({".yml", ".yaml", ".tf", ".py", ".sh"})
 
 
 class _AppPin(BaseModel):
@@ -170,6 +172,31 @@ def check_r001(ctx: VerifyContext) -> list[Finding]:
             if not leaked
             else f"forbidden bot-sandbox credential/dev_env refs: {leaked}",
             gate="V-M2-01",
+        )
+    )
+    # Enforce retired R-006 tombstone (no dedicated fourth entry-only Google account).
+    entry_targets = [
+        p
+        for d in ("stacks", "hosts", "services", "scripts")
+        if (ctx.root / d).is_dir()
+        for p in sorted((ctx.root / d).rglob("*"))
+        if p.is_file() and p.suffix.lower() in _SCAN_SUFFIXES
+    ]
+    if (ctx.root / "facts.yaml").is_file():
+        entry_targets.append(ctx.root / "facts.yaml")
+    entry_hits = []
+    for p in entry_targets:
+        low = p.read_text(encoding="utf-8", errors="ignore").lower()
+        found = [t for t in _FOURTH_ACCOUNT_TOKENS if t in low]
+        if found:
+            entry_hits.append(f"{p.relative_to(ctx.root).as_posix()}:{found}")
+    findings.append(
+        Finding(
+            "PASS" if not entry_hits else "FAIL",
+            "zero dedicated fourth entry-account references across repo runtime artifacts"
+            if not entry_hits
+            else f"fourth entry-account reference(s) found: {entry_hits}",
+            gate="V-M1-01",
         )
     )
     return findings

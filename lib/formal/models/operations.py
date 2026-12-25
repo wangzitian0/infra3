@@ -6,6 +6,7 @@ from typing import Any
 
 import z3
 
+from lib.formal.laws import law_param
 from lib.formal.priors import (
     derive_retry_breaker_k,
     derived_min_backup_disk_gib,
@@ -28,7 +29,10 @@ def operations_axioms(
     priors: dict[str, Any],
     laws: list[dict[str, Any]],
 ) -> list[z3.BoolRef]:
-    del facts, laws
+    del facts
+    max_touch = law_param(laws, "R-016", "max_component_swap_touch_points", 2)
+    max_exc = law_param(laws, "R-016", "max_platform_swap_exceptions", 3)
+    max_src = law_param(laws, "R-016", "max_external_rebuild_sources", 3)
     cycles = priors["replication_topologies"]["workload_cycles"]
     caps = priors["component_capabilities"]
     mb = priors["measured_baselines"]
@@ -87,6 +91,13 @@ def operations_axioms(
         w.nonprod_derived_rpo_hours == w.code_nonprod_backup_period_hours,
         w.deploy_zero_trust_authenticated
         == z3.Or(w.dokploy_provider_supports_cf_headers, w.deploy_uses_cf_tcp_tunnel_forwarder),
+        w.component_swap_touch_points >= 1,
+        w.max_swap_touch_points == max_touch,
+        w.platform_swap_exceptions >= 0,
+        w.max_platform_exceptions == max_exc,
+        w.dokploy_provider_outside_stack_module >= 0,
+        w.external_rebuild_source_count >= 1,
+        w.max_external_rebuild_sources == max_src,
     ]
 
 
@@ -98,6 +109,28 @@ def r002_reversion_sla(w: World) -> z3.BoolRef:
         w.bot_memory_and_r2_versioned,
         w.staging_reset_sec <= w.derived_staging_reset_sla_sec,
         w.code_egress_recall_delay_sec >= w.derived_recall_min_sec,
+    )
+
+
+@register_predicate("r015_sdk_contract_compat")
+def r015_sdk_contract_compat(w: World) -> z3.BoolRef:
+    return z3.And(
+        z3.Not(w.sdk_requires_app_code_rewrite),
+        z3.Not(w.app_releases_require_infra_ledger),
+        z3.Not(w.authentik_deployed),
+        z3.Not(w.telemetry_outage_breaks_health),
+    )
+
+
+@register_predicate("r016_replaceability_and_rebuild")
+def r016_replaceability_and_rebuild(w: World) -> z3.BoolRef:
+    return z3.And(
+        w.component_swap_touch_points <= w.max_swap_touch_points,
+        w.platform_swap_exceptions <= w.max_platform_exceptions,
+        w.dokploy_provider_outside_stack_module == 0,
+        w.sidecar_configs_inlined_in_compose,
+        w.external_rebuild_source_count <= w.max_external_rebuild_sources,
+        z3.Not(w.irreplaceable_local_only_state),
     )
 
 
@@ -227,5 +260,25 @@ def operations_theorems(
             ),
         ),
         required_laws={"R-013", "R-019"},
+    )
+
+    w15 = build_world("t_r15_16_")
+    ax15 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w15, facts, priors, laws))]
+    out["F-R015-R016-ZERO-REWRITE-SWAP-AND-BARE-REBUILD"] = prove_non_vacuous(
+        [*ax15, *law_assertions(w15, confirmed, {"R-012", "R-013", "R-015", "R-016"})],
+        (
+            "neg_swap_or_rebuild",
+            z3.Or(
+                w15.sdk_requires_app_code_rewrite,
+                w15.dokploy_provider_outside_stack_module > 0,
+                w15.component_swap_touch_points > w15.max_swap_touch_points,
+                w15.external_rebuild_source_count > w15.max_external_rebuild_sources,
+                z3.Not(w15.sidecar_configs_inlined_in_compose),
+                w15.irreplaceable_local_only_state,
+                z3.Not(w15.secrets_tmpfs_only),
+                z3.Not(w15.single_editable_facts_source),
+            ),
+        ),
+        required_laws={"R-012", "R-013", "R-015", "R-016"},
     )
     return out
