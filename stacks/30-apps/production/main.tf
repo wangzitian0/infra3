@@ -29,7 +29,7 @@ locals {
         VAULT_ADDR            = var.openbao_addr
         VAULT_ROLE_ID         = var.rustfs_role_id
         VAULT_SECRET_ID       = var.rustfs_secret_id
-        DATA_PATH             = "/srv/rustfs"
+        DATA_PATH             = "/srv/rustfs/data"
       }
       domains = {
         s3 = {

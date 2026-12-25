@@ -16,6 +16,9 @@
       ansible.builtin.systemd:
         name: docker
         state: restarted
+    - name: Reload systemd daemon
+      ansible.builtin.systemd:
+        daemon_reload: true
   tasks:
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
@@ -98,13 +101,36 @@
       register: rustfs_mount
       changed_when: "'mounted' in rustfs_mount.stdout"
 
-    - name: Ensure /srv/rustfs is owned by rustfs container UID 10001
+    - name: Verify /srv/rustfs is actively mounted before touching subdirectory
+      ansible.builtin.command: findmnt -rn -M /srv/rustfs
+      changed_when: false
+
+    - name: Create /srv/rustfs/data subdirectory on mounted XFS volume for UID 10001
       ansible.builtin.file:
-        path: /srv/rustfs
+        path: /srv/rustfs/data
         state: directory
         owner: "10001"
         group: "10001"
         mode: "0755"
+
+    - name: Ensure Docker systemd drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/systemd/system/docker.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Order Docker start after /srv/rustfs mount attempt without requiring it
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/docker.service.d/10-infra3-rustfs-mount.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          After=srv-rustfs.mount
+      notify: Reload systemd daemon
 
     - name: Install Docker Engine with overlay2 and bounded logs
       ansible.builtin.import_tasks: ../common/docker.yml
