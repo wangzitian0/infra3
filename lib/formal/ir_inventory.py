@@ -46,7 +46,51 @@ EDGE_KINDS = (
     "ctrl_edge",
     "non_telemetry_data_edge",
 )
-DEFAULT_MAX_ASSUMED_FACTS = 50
+DEFAULT_MAX_ASSUMED_FACTS = 51
+_UNSET = object()
+
+
+def _eval_const_expr(node: ast.AST) -> Any:
+    """Return constant bool/int/str value if node is compile-time constant, else _UNSET."""
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, ast.UnaryOp):
+        sub = _eval_const_expr(node.operand)
+        if sub is _UNSET:
+            return _UNSET
+        if isinstance(node.op, ast.Not):
+            return not sub
+        if isinstance(node.op, ast.USub) and isinstance(sub, (int, float)):
+            return -sub
+        if isinstance(node.op, ast.UAdd) and isinstance(sub, (int, float)):
+            return +sub
+    if isinstance(node, ast.BoolOp):
+        vals = [_eval_const_expr(v) for v in node.values]
+        if any(v is _UNSET for v in vals):
+            return _UNSET
+        return all(vals) if isinstance(node.op, ast.And) else any(vals)
+    if isinstance(node, ast.IfExp):
+        b1 = _eval_const_expr(node.body)
+        b2 = _eval_const_expr(node.orelse)
+        if b1 is not _UNSET and b2 is not _UNSET and b1 == b2 and type(b1) is type(b2):
+            return b1
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in {"bool", "int"}
+        and len(node.args) == 1
+        and not node.keywords
+    ):
+        arg = _eval_const_expr(node.args[0])
+        if arg is not _UNSET:
+            return bool(arg) if node.func.id == "bool" else int(arg)
+    return _UNSET
+
+
+def _is_bindings_container(node: ast.AST) -> bool:
+    return (isinstance(node, ast.Name) and node.id in {"b", "scalar_bindings"}) or (
+        isinstance(node, ast.Attribute) and node.attr == "scalar_bindings"
+    )
 
 
 @dataclass
@@ -76,39 +120,79 @@ class RepoIR:
 def detect_untracked_ir_literals(
     paths: tuple[Path, ...] | None = None,
 ) -> list[str]:
-    """Fail closed if any single-assignment constant literal bypasses RepoIR.assume()."""
+    """Fail closed if any constant literal binding or helper return key bypasses RepoIR.assume()."""
+    base_dir = Path(__file__).resolve().parent
     targets = paths or (
-        Path(__file__).resolve().parent / "ir.py",
+        base_dir / "ir.py",
         Path(__file__).resolve(),
+        base_dir / "ir_artifacts.py",
+        base_dir / "domains" / "release_train.py",
     )
-    assigns: dict[str, list[tuple[str, int, bool]]] = {}
+    assigns: dict[str, list[tuple[str, int, Any]]] = {}
+    errs: list[str] = []
     for p in targets:
         tree = ast.parse(p.read_text(encoding="utf-8"), filename=p.name)
         for node in ast.walk(tree):
-            if not isinstance(node, ast.Assign):
-                continue
-            for tgt in node.targets:
-                if (
-                    isinstance(tgt, ast.Subscript)
-                    and isinstance(tgt.value, ast.Name)
-                    and tgt.value.id == "b"
-                    and isinstance(tgt.slice, ast.Constant)
-                    and isinstance(tgt.slice.value, str)
-                ):
-                    is_const = isinstance(node.value, ast.Constant) or (
-                        isinstance(node.value, ast.UnaryOp)
-                        and isinstance(node.value.op, ast.USub)
-                        and isinstance(node.value.operand, ast.Constant)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if _is_bindings_container(node.func.value) and node.func.attr in {
+                    "update",
+                    "setdefault",
+                }:
+                    errs.append(
+                        f"{p.name}:{node.lineno}: forbidden {node.func.attr}() on scalar_bindings"
                     )
-                    assigns.setdefault(tgt.slice.value, []).append((p.name, node.lineno, is_const))
-    errs: list[str] = []
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Subscript):
+                if _is_bindings_container(node.target.value):
+                    errs.append(
+                        f"{p.name}:{node.lineno}: forbidden annotated assignment on scalar_bindings"
+                    )
+            if isinstance(node, ast.Assign):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Subscript) and _is_bindings_container(tgt.value):
+                        if isinstance(tgt.slice, ast.Constant) and isinstance(
+                            tgt.slice.value, str
+                        ):
+                            cval = _eval_const_expr(node.value)
+                            assigns.setdefault(tgt.slice.value, []).append(
+                                (p.name, node.lineno, cval)
+                            )
+                        else:
+                            cval = _eval_const_expr(node.value)
+                            if cval is not _UNSET:
+                                errs.append(
+                                    f"{p.name}:{node.lineno}: dynamic subscript key "
+                                    "assigning constant literal on scalar_bindings"
+                                )
+            if isinstance(node, ast.FunctionDef) and node.name.startswith("extract_"):
+                ret_keys: dict[str, list[tuple[int, Any]]] = {}
+                for sub in ast.walk(node):
+                    if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Dict):
+                        for k_node, v_node in zip(sub.value.keys, sub.value.values, strict=True):
+                            if (
+                                isinstance(k_node, ast.Constant)
+                                and isinstance(k_node.value, str)
+                                and k_node.value != "present"
+                            ):
+                                ret_keys.setdefault(k_node.value, []).append(
+                                    (sub.lineno, _eval_const_expr(v_node))
+                                )
+                for key_name, entries in sorted(ret_keys.items()):
+                    if all(val is not _UNSET for _, val in entries):
+                        distinct = {(type(val), val) for _, val in entries}
+                        if len(distinct) == 1 and isinstance(entries[0][1], (bool, int)):
+                            errs.append(
+                                f"{p.name}:{entries[0][0]}: untracked constant key {key_name!r} "
+                                f"in {node.name}(); use ir.assume()"
+                            )
     for sym, locs in sorted(assigns.items()):
-        if len(locs) == 1 and locs[0][2]:
-            fname, lineno, _ = locs[0]
-            errs.append(
-                f"{fname}:{lineno}: untracked literal binding b[{sym!r}]; "
-                "use ir.assume(symbol, value, reason)"
-            )
+        if all(cval is not _UNSET for _, _, cval in locs):
+            distinct = {(type(cval), cval) for _, _, cval in locs}
+            if len(distinct) == 1:
+                fname, lineno, _ = locs[0]
+                errs.append(
+                    f"{fname}:{lineno}: untracked literal binding b[{sym!r}]; "
+                    "use ir.assume(symbol, value, reason)"
+                )
     return errs
 
 

@@ -68,7 +68,6 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         "R-016 [V-M2-07]:",
         "R-019 [V-M2-01]:",
         "R-019 [V-M2-10]:",
-        "R-020 [V-M2-07]:",
         "R-021 [V-M2-02]:",
         "R-022 [V-M2-09]:",
         "R-025 [V-M3-07]:",
@@ -85,6 +84,7 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         "R-013 [V-M2-01]:",
         "R-017 [V-M1-01]:",
         "R-018 [V-M1-01]:",
+        "R-020 [V-M2-07]:",
         "R-021 [V-M2-01]:",
         "R-021 [V-M3-03]:",
         "R-023 [V-M2-09]:",
@@ -895,17 +895,44 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
 def test_assumed_ratchet_and_untracked_literal_bypass_fail_closed(tmp_path: Path) -> None:
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
 
-    # 1. Exceeding max_assumed_facts (or tightening ratchet below current assumed count) fails.
-    tight_ratchet = {**ratchet, "max_assumed_facts": DEFAULT_MAX_ASSUMED_FACTS - 1}
+    # 1. Exceeding max_assumed_facts via real ratchet.yaml schema & load_ratchet fails closed.
+    from lib.formal import validate_law_files
+
+    ratchet_file = tmp_path / "ratchet.yaml"
+    ratchet_file.write_text(
+        f"schema_version: 1\nratcheted_gates:\n  - V-M1-01\n"
+        f"max_assumed_facts: {DEFAULT_MAX_ASSUMED_FACTS - 1}\n",
+        encoding="utf-8",
+    )
+    assert validate_law_files(ratchet_path=ratchet_file) == []
+    tight_ratchet = load_ratchet(ratchet_file)
+    assert tight_ratchet["max_assumed_facts"] == DEFAULT_MAX_ASSUMED_FACTS - 1
     vr_tight = verify_repo(facts, laws, tight_ratchet)
     assert any(e.startswith("ASSUMED_RATCHET:") for e in vr_tight.hard_errors)
 
-    # 2. A raw single-assignment constant literal bypassing RepoIR.assume() fails closed.
+    # 2. Untracked literal detector catches direct, folded, branched, update(), and helper dicts.
     assert detect_untracked_ir_literals() == []
     fake_ir = tmp_path / "fake_ir.py"
-    fake_ir.write_text("def f(b):\n    b['sneaky_untracked_bool'] = True\n", encoding="utf-8")
-    bypass_errs = detect_untracked_ir_literals((fake_ir,))
-    assert len(bypass_errs) == 1 and "sneaky_untracked_bool" in bypass_errs[0]
+    fake_ir.write_text(
+        "def extract_foo():\n"
+        "    return {'present': True, 'always_false_key': False}\n"
+        "def f(ir, b, cond):\n"
+        "    ir.scalar_bindings['via_attr'] = not False\n"
+        "    b.update({'via_update': True})\n"
+        "    if cond:\n"
+        "        b['same_in_both_branches'] = bool(1)\n"
+        "    else:\n"
+        "        b['same_in_both_branches'] = True\n",
+        encoding="utf-8",
+    )
+    bypass_errs = "\n".join(detect_untracked_ir_literals((fake_ir,)))
+    for expected_tok in (
+        "always_false_key",
+        "via_attr",
+        "forbidden update()",
+        "same_in_both_branches",
+    ):
+        assert expected_tok in bypass_errs, bypass_errs
 
     # 3. Publishing an internal *.in.<domain> record in stacks/ fails R-012 (real HCL extraction).
     sdir = tmp_path / "stacks" / "10-base"
@@ -1037,6 +1064,61 @@ def test_per_stack_plan_verifier_15_secrets_foundation_and_uncovered(
     assert any(e.startswith("R-011 [V-M2-01]:") for e in res_star.errors)
     assert not any(e.startswith("R-019") for e in res_star.errors)
     assert all(secret_canary not in e for e in res_star.errors)
+
+    # Case 2b: audit vectors — label/name swap, cross-app read, /* comment */ "*", AppRole root,
+    # and resource_changes create with after=None all fail closed under R-011.
+    lbl_swap = copy.deepcopy(normal_secrets_plan)
+    lbl_swap["planned_values"]["root_module"]["resources"].append(
+        {
+            "address": 'vault_policy.prod_apps["canary:staging"]',
+            "type": "vault_policy",
+            "name": "prod_apps",
+            "values": {
+                "name": "infra3-staging-canary",
+                "policy": 'path "kv/data/canary/production/app" { capabilities = ["read"] }',
+            },
+        }
+    )
+    assert verify_stack_plan("stacks/15-secrets/prod", lbl_swap).status == "FAIL"
+
+    cross_app = copy.deepcopy(normal_secrets_plan)
+    cross_app["planned_values"]["root_module"]["resources"][4]["values"]["policy"] = (
+        'path "kv/data/finance_report/production/app" { capabilities = ["read"] }\n'
+    )
+    assert verify_stack_plan("stacks/15-secrets/prod", cross_app).status == "FAIL"
+
+    comment_star = copy.deepcopy(normal_secrets_plan)
+    comment_star["planned_values"]["root_module"]["resources"][3]["values"]["policy"] = (
+        'path /* bypass */ "*" { capabilities = ["create", "read", "sudo"] }\n'
+        'path "kv/data/canary/staging/app" { capabilities = ["read"] }\n'
+    )
+    assert verify_stack_plan("stacks/15-secrets/prod", comment_star).status == "FAIL"
+
+    bad_approle = copy.deepcopy(normal_secrets_plan)
+    bad_approle["planned_values"]["root_module"]["resources"].append(
+        {
+            "address": "vault_approle_auth_backend_role.ci_nonprod",
+            "type": "vault_approle_auth_backend_role",
+            "name": "ci_nonprod",
+            "values": {
+                "role_name": "infra3-ci-nonprod",
+                "token_policies": ["root", "infra3-production-canary"],
+            },
+        }
+    )
+    assert verify_stack_plan("stacks/15-secrets/prod", bad_approle).status == "FAIL"
+
+    after_none = copy.deepcopy(normal_secrets_plan)
+    after_none["resource_changes"] = [
+        {
+            "address": "vault_policy.backdoor",
+            "type": "vault_policy",
+            "name": "backdoor",
+            "change": {"actions": ["create"], "before": None, "after": None},
+        }
+    ]
+    assert verify_stack_plan("stacks/15-secrets/prod", after_none).status == "FAIL"
+    assert verify_stack_plan("stacks/15-secrets/nonprod", after_none).status == "FAIL"
 
     # Case 3 (#79): stack without an extractor reports NOT_COVERED (exit 2), never PASS.
     pfile = tmp_path / "plan.json"

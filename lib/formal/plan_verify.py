@@ -12,6 +12,7 @@ from lib.formal.ir import EDGE_KINDS
 from lib.formal.ir_artifacts import (
     STATEFUL_PROTECTED_RESOURCE_TYPES,
     STATELESS_RESOURCE_TYPES,
+    validate_openbao_approle_least_privilege,
     validate_openbao_policy_least_privilege,
 )
 from lib.formal.ir_inventory import RepoIR, extract_flows
@@ -101,13 +102,27 @@ def _iter_active_plan_resources(plan_json: dict[str, Any]) -> list[dict[str, Any
             by_addr.pop(addr, None)
             continue
         after = change.get("after")
-        if isinstance(after, dict):
+        if actions & {"create", "update"}:
+            vals = dict(after) if isinstance(after, dict) else {}
+            after_unk = change.get("after_unknown")
+            if isinstance(after_unk, dict):
+                for uk, uflag in after_unk.items():
+                    if uflag is True:
+                        vals.pop(uk, None)
             by_addr[addr] = {
                 "address": addr,
                 "type": str(rc.get("type") or ""),
                 "name": str(rc.get("name") or ""),
                 "index": rc.get("index"),
-                "values": after,
+                "values": vals,
+            }
+        elif isinstance(after, dict) and addr not in by_addr:
+            by_addr[addr] = {
+                "address": addr,
+                "type": str(rc.get("type") or ""),
+                "name": str(rc.get("name") or ""),
+                "index": rc.get("index"),
+                "values": dict(after),
             }
     return list(by_addr.values())
 
@@ -235,11 +250,24 @@ def _extract_secrets_plan_ir(
             continue
         if rt == "vault_policy":
             vals = res["values"]
-            pol_name = str(vals.get("name") or res.get("index") or res["name"])
+            pol_name = str(vals.get("name") or "")
             pol_hcl = vals.get("policy")
             pol_errs.extend(
                 validate_openbao_policy_least_privilege(
-                    pol_name, pol_hcl, addr, res["name"], facts=facts
+                    pol_name, pol_hcl, addr, res["name"], facts=facts, is_plan=True
+                )
+            )
+        elif rt == "vault_approle_auth_backend_role":
+            vals = res["values"]
+            pol_errs.extend(
+                validate_openbao_approle_least_privilege(
+                    vals.get("role_name"),
+                    vals.get("token_policies"),
+                    vals.get("policies"),
+                    addr,
+                    res["name"],
+                    facts=facts,
+                    is_plan=True,
                 )
             )
 

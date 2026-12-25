@@ -504,7 +504,6 @@ def extract_release_train_facts(
         "cancel_in_progress": cancel_in_progress,
         "dual_mode_triggers_all_envs": dual_triggers_ok and deploy_phases_ok and hook_meta_ok,
         "preview_ephemeral_destroyed_after_run": preview_ephemeral_ok,
-        "red_or_empty_preview_mints_train": False,
         "red_candidate_rollback_ge_prod": rollback_ge_prod,
         "train_manifest_digest_identical_across_envs": manifest_ok,
         "staging_holds_full_prod_dump": staging_full_dump,

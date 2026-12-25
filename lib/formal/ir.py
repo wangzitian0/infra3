@@ -743,6 +743,11 @@ def build_repo_ir(
     if ts_hits:
         ir.fail_context[("R-024", "V-M2-02")] = f"R-024 violations: hits={ts_hits}"
 
+    ir.assume(
+        "red_or_empty_preview_mints_train",
+        False,
+        "ephemeral preview train-tag minting workflow pending V-M2-07 delivery (R-020)",
+    )
     rt = extract_release_train_facts(root, production_path)
     if not rt["present"]:
         ir.pending_gates[("R-020", "V-M2-07")] = (
@@ -753,7 +758,6 @@ def build_repo_ir(
         b["release_train_cancel_in_progress"] = rt["cancel_in_progress"]
         b["dual_mode_triggers_all_envs"] = rt["dual_mode_triggers_all_envs"]
         b["preview_ephemeral_destroyed_after_run"] = rt["preview_ephemeral_destroyed_after_run"]
-        b["red_or_empty_preview_mints_train"] = rt["red_or_empty_preview_mints_train"]
         b["red_candidate_rollback_ge_prod"] = rt["red_candidate_rollback_ge_prod"]
         b["train_manifest_digest_identical_across_envs"] = rt[
             "train_manifest_digest_identical_across_envs"

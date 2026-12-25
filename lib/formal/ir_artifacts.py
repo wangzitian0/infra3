@@ -28,7 +28,7 @@ from lib.formal.parsers import (
 )
 from lib.formal.priors import version_in_capability_interval
 from lib.hygiene import _COPY_MODULES, _SVC_MODULES, iter_ansible_tasks
-from lib.ssot import OUT_OF_POOL_HOSTS, REPO_ROOT
+from lib.ssot import FACTS_PATH, OUT_OF_POOL_HOSTS, REPO_ROOT, load_facts
 
 SCAN_TEXT_SUFFIXES = frozenset({".yml", ".yaml", ".tf", ".py", ".sh"})
 _DB_IMAGE_TOKENS = (
@@ -526,7 +526,7 @@ _OPENBAO_ALLOWED_APP_STAGING_KV_RE = re.compile(
 _OPENBAO_ALLOWED_APP_PROD_KV_RE = re.compile(
     r"^kv/(?:data|metadata)/[A-Za-z0-9_.-]+/production/.+$"
 )
-_OPENBAO_PATH_HEADER_RE = re.compile(r'path\s+"[^"]+"\s*\{')
+_HEREDOC_CHUNK_RE = re.compile(r"<<-?([A-Za-z_][A-Za-z0-9_]*)\n(.*?)\n\s*\1", re.DOTALL)
 
 
 def _tokenize_openbao_glob(pattern: str) -> list[tuple[str, str]]:
@@ -586,48 +586,16 @@ def _openbao_glob_overlaps(pat_a: str, pat_b: str) -> bool:
     return False
 
 
-def _extract_balanced_openbao_path_blocks(text: str) -> tuple[list[str], str | None]:
-    """Extract `path "..." { ... }` blocks supporting nested braces (e.g. allowed_parameters)."""
-    blocks: list[str] = []
-    pos = 0
-    while True:
-        m = _OPENBAO_PATH_HEADER_RE.search(text, pos)
-        if m is None:
-            break
-        start = m.start()
-        idx = m.end()
-        depth = 1
-        in_str = False
-        esc = False
-        while idx < len(text) and depth > 0:
-            ch = text[idx]
-            if esc:
-                esc = False
-            elif ch == "\\" and in_str:
-                esc = True
-            elif ch == '"':
-                in_str = not in_str
-            elif not in_str:
-                if ch == "{":
-                    depth += 1
-                elif ch == "}":
-                    depth -= 1
-            idx += 1
-        if depth != 0:
-            return [], "unbalanced_braces_in_path_block"
-        blocks.append(text[start:idx])
-        pos = idx
-    return blocks, None
-
-
 def _strip_hcl_heredoc(raw: str) -> str:
     s = str(hcl_unquote(raw)).strip()
-    m = re.match(r"^<<-?([A-Za-z_][A-Za-z0-9_]*)\n(.*)\n\s*\1$", s, re.DOTALL)
+    m = re.match(r"^<<-?([A-Za-z_][A-Za-z0-9_]*)\n(.*)\n\s*\1\Z", s, re.DOTALL)
     return m.group(2) if m else s
 
 
 def _normalize_openbao_policy_hcl(raw: str, *, is_prod_app: bool = False) -> str:
-    sample_sp = "app/production/secret" if is_prod_app else "app/staging/secret"
+    sample_sp = (
+        "__template_app__/production/secret" if is_prod_app else "__template_app__/staging/secret"
+    )
     return (
         raw.replace("${vault_mount.kv.path}", "kv")
         .replace("${vault_auth_backend.approle.path}", "approle")
@@ -635,25 +603,50 @@ def _normalize_openbao_policy_hcl(raw: str, *, is_prod_app: bool = False) -> str
     )
 
 
+def _extract_hcl_policy_source(
+    raw_policy: str, label: str, *, is_prod_app: bool, allow_hcl_expr: bool
+) -> tuple[str | None, list[str]]:
+    raw_str = str(hcl_unquote(raw_policy)).strip()
+    if not allow_hcl_expr:
+        if "${" in raw_str or raw_str.startswith("<<"):
+            return None, [f"{label}:unexpected_unexpanded_hcl_template_in_plan"]
+        return raw_str, []
+    single = _strip_hcl_heredoc(raw_str)
+    if single != raw_str or not (raw_str.startswith("${") and raw_str.endswith("}")):
+        return _normalize_openbao_policy_hcl(single, is_prod_app=is_prod_app), []
+    inner_expr = raw_str[2:-1].strip()
+    chunks = [m.group(2) for m in _HEREDOC_CHUNK_RE.finditer(inner_expr)]
+    if not chunks:
+        return None, [f"{label}:unparseable_policy_expression"]
+    residue = _HEREDOC_CHUNK_RE.sub("", inner_expr)
+    if re.search(r"\bpath\b|[{}]", residue):
+        return None, [f"{label}:unexpected_policy_tokens_outside_heredoc"]
+    joined = "\n\n".join(chunks)
+    return _normalize_openbao_policy_hcl(joined, is_prod_app=is_prod_app), []
+
+
 def _parse_openbao_policy_rules(
-    raw_policy: Any, label: str, *, is_prod_app: bool = False
+    raw_policy: Any,
+    label: str,
+    *,
+    is_prod_app: bool = False,
+    allow_hcl_expr: bool = True,
 ) -> tuple[dict[str, set[str]], set[str], list[str]]:
-    if not isinstance(raw_policy, str):
+    if not isinstance(raw_policy, str) or not raw_policy.strip():
         return {}, set(), [f"{label}:non_string_policy"]
-    stripped = _strip_hcl_heredoc(raw_policy)
-    normalized = _normalize_openbao_policy_hcl(stripped, is_prod_app=is_prod_app)
+    source, src_errs = _extract_hcl_policy_source(
+        raw_policy, label, is_prod_app=is_prod_app, allow_hcl_expr=allow_hcl_expr
+    )
+    if src_errs or source is None:
+        return {}, set(), src_errs or [f"{label}:unparseable_policy"]
     try:
-        ast = hcl2.loads(normalized)
-        path_blocks = ast.get("path") or ()
+        ast_data = hcl2.loads(source)
     except Exception:
-        matches, berr = _extract_balanced_openbao_path_blocks(normalized)
-        if berr or not matches:
-            return {}, set(), [f"{label}:{berr or 'unparseable_policy'}"]
-        try:
-            ast = hcl2.loads("\n\n".join(matches))
-            path_blocks = ast.get("path") or ()
-        except Exception as exc:
-            return {}, set(), [f"{label}:unparseable_policy:{exc}"]
+        return {}, set(), [f"{label}:unparseable_policy"]
+    extra_top = sorted(set(ast_data.keys()) - {"path", "__comments__"})
+    if extra_top:
+        return {}, set(), [f"{label}:unexpected_policy_directives({extra_top})"]
+    path_blocks = ast_data.get("path") or ()
     if not path_blocks:
         return {}, set(), [f"{label}:empty_policy_paths"]
     merged: dict[str, set[str]] = {}
@@ -673,6 +666,21 @@ def _parse_openbao_policy_rules(
     return merged, pure_denies, []
 
 
+def _known_secret_apps_by_env(facts: dict[str, Any] | None) -> tuple[set[str], set[str]]:
+    ref_facts = facts if facts is not None else load_facts(FACTS_PATH)
+    prod_apps: set[str] = set()
+    staging_apps: set[str] = set()
+    for app, spec in (ref_facts.get("apps") or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        envs = set(spec.get("envs") or ())
+        if "production" in envs:
+            prod_apps.add(app.lower())
+        if "staging" in envs:
+            staging_apps.add(app.lower())
+    return prod_apps, staging_apps
+
+
 def validate_openbao_policy_least_privilege(
     policy_name: str,
     raw_policy: Any,
@@ -680,40 +688,44 @@ def validate_openbao_policy_least_privilege(
     resource_lbl: str = "",
     *,
     facts: dict[str, Any] | None = None,
+    is_plan: bool = False,
 ) -> list[str]:
     """Validate an OpenBao policy (HCL template or planned JSON) against least-privilege bounds."""
-    del facts
-    name_low = policy_name.strip().lower()
+    prod_apps, staging_apps = _known_secret_apps_by_env(facts)
+    name_low = str(hcl_unquote(policy_name)).strip().lower()
     lbl_low = resource_lbl.strip().lower()
-    is_ci_nonprod = lbl_low == "ci_nonprod" or name_low == "infra3-ci-nonprod"
-    is_prod_app = not is_ci_nonprod and (
-        lbl_low == "prod_apps" or name_low.startswith("infra3-production-")
-    )
-    is_staging_app = (
-        not is_ci_nonprod
-        and not is_prod_app
-        and (
-            lbl_low == "staging_apps"
-            or name_low.startswith("infra3-staging-")
-            or "nonprod" in lbl_low
-            or "staging" in lbl_low
-            or "nonprod" in name_low
-            or "staging" in name_low
-        )
-    )
-    rules, pure_denies, errs = _parse_openbao_policy_rules(
-        raw_policy, label, is_prod_app=is_prod_app
-    )
-    if not (is_ci_nonprod or is_staging_app or is_prod_app):
-        errs.append(f"{label}:unauthorized_vault_policy({resource_lbl or name_low})")
 
+    role_kind: str | None = None
     expected_app: str | None = None
-    if name_low.startswith("infra3-staging-") and "${" not in name_low:
-        expected_app = name_low.removeprefix("infra3-staging-")
-    elif name_low.startswith("infra3-production-") and "${" not in name_low:
-        expected_app = name_low.removeprefix("infra3-production-")
+    if is_plan and "${" in name_low:
+        role_kind = None
+    elif name_low == "infra3-ci-nonprod" and lbl_low in {"", "ci_nonprod"}:
+        role_kind = "ci_nonprod"
+    elif lbl_low in {"", "prod_apps"} and name_low.startswith("infra3-production-"):
+        app_part = name_low.removeprefix("infra3-production-")
+        if not is_plan and app_part == "${each.value.app}":
+            role_kind = "prod_app"
+            expected_app = "__template_app__"
+        elif app_part in prod_apps:
+            role_kind = "prod_app"
+            expected_app = app_part
+    elif lbl_low in {"", "staging_apps"} and name_low.startswith("infra3-staging-"):
+        app_part = name_low.removeprefix("infra3-staging-")
+        if not is_plan and app_part == "${each.value.app}":
+            role_kind = "staging_app"
+            expected_app = "__template_app__"
+        elif app_part in staging_apps:
+            role_kind = "staging_app"
+            expected_app = app_part
 
-    if is_ci_nonprod:
+    is_prod_app = role_kind == "prod_app"
+    rules, pure_denies, errs = _parse_openbao_policy_rules(
+        raw_policy, label, is_prod_app=is_prod_app, allow_hcl_expr=not is_plan
+    )
+    if role_kind is None:
+        errs.append(f"{label}:unauthorized_vault_policy({lbl_low}:{name_low})")
+
+    if role_kind == "ci_nonprod":
         for req_deny in _OPENBAO_REQUIRED_CI_NONPROD_DENIES:
             if req_deny not in pure_denies:
                 errs.append(f"{label}:missing_deny:{req_deny}")
@@ -726,7 +738,7 @@ def validate_openbao_policy_least_privilege(
             _openbao_glob_overlaps(pkey, target) for target in _OPENBAO_FORBIDDEN_WRITE_PATTERNS
         ):
             errs.append(f"{label}:policy_escalation_write({pkey}:{sorted(non_deny)})")
-        if is_prod_app:
+        if role_kind == "prod_app":
             if any(
                 _openbao_glob_overlaps(pkey, target)
                 for target in _OPENBAO_FORBIDDEN_STAGING_PATTERNS
@@ -736,9 +748,9 @@ def validate_openbao_policy_least_privilege(
                 _OPENBAO_ALLOWED_APP_PROD_KV_RE.match(pkey) and non_deny <= _OPENBAO_READONLY_CAPS
             ):
                 errs.append(f"{label}:disallowed_prod_grant({pkey}:{sorted(non_deny)})")
-            elif expected_app and pkey.split("/")[2] != expected_app:
+            elif expected_app and pkey.split("/")[2].lower() != expected_app:
                 errs.append(f"{label}:cross_app_prod_grant({pkey}!=app:{expected_app})")
-        elif is_ci_nonprod:
+        elif role_kind == "ci_nonprod":
             if any(
                 _openbao_glob_overlaps(pkey, target) for target in _OPENBAO_FORBIDDEN_PROD_PATTERNS
             ):
@@ -751,7 +763,7 @@ def validate_openbao_policy_least_privilege(
             )
             if not (ok_kv or ok_sys):
                 errs.append(f"{label}:disallowed_nonprod_grant({pkey}:{sorted(non_deny)})")
-        else:
+        elif role_kind == "staging_app":
             if any(
                 _openbao_glob_overlaps(pkey, target) for target in _OPENBAO_FORBIDDEN_PROD_PATTERNS
             ):
@@ -761,8 +773,65 @@ def validate_openbao_policy_least_privilege(
                 and non_deny <= _OPENBAO_READONLY_CAPS
             ):
                 errs.append(f"{label}:disallowed_nonprod_grant({pkey}:{sorted(non_deny)})")
-            elif expected_app and pkey.split("/")[2] != expected_app:
+            elif expected_app and pkey.split("/")[2].lower() != expected_app:
                 errs.append(f"{label}:cross_app_staging_grant({pkey}!=app:{expected_app})")
+        else:
+            errs.append(f"{label}:disallowed_grant_on_unauthorized_policy({pkey})")
+    return errs
+
+
+def validate_openbao_approle_least_privilege(
+    role_name: Any,
+    token_policies: Any,
+    legacy_policies: Any,
+    label: str,
+    resource_lbl: str = "",
+    *,
+    facts: dict[str, Any] | None = None,
+    is_plan: bool = False,
+) -> list[str]:
+    """Verify AppRole role_name and token_policies enforce strict 1:1 policy scoping."""
+    prod_apps, staging_apps = _known_secret_apps_by_env(facts)
+    rname = str(hcl_unquote(role_name)).strip().lower() if isinstance(role_name, str) else ""
+    lbl_low = resource_lbl.strip().lower()
+    if not rname or (is_plan and "${" in rname):
+        return [f"{label}:invalid_approle_name"]
+
+    expected_policies: set[str] | None = None
+    if rname == "infra3-ci-nonprod" and lbl_low in {"", "ci_nonprod"}:
+        expected_policies = (
+            {"infra3-ci-nonprod"}
+            if is_plan
+            else {"infra3-ci-nonprod", "${vault_policy.ci_nonprod.name}"}
+        )
+    elif lbl_low in {"", "prod_apps"} and rname.startswith("infra3-production-"):
+        app_part = rname.removeprefix("infra3-production-")
+        if not is_plan and app_part == "${each.value.app}":
+            expected_policies = {"${vault_policy.prod_apps[each.key].name}"}
+        elif app_part in prod_apps:
+            expected_policies = {f"infra3-production-{app_part}"}
+    elif lbl_low in {"", "staging_apps"} and rname.startswith("infra3-staging-"):
+        app_part = rname.removeprefix("infra3-staging-")
+        if not is_plan and app_part == "${each.value.app}":
+            expected_policies = {"${vault_policy.staging_apps[each.key].name}"}
+        elif app_part in staging_apps:
+            expected_policies = {f"infra3-staging-{app_part}"}
+
+    if expected_policies is None:
+        return [f"{label}:unauthorized_approle({lbl_low}:{rname})"]
+    if not isinstance(token_policies, list) or not token_policies:
+        return [f"{label}:missing_token_policies"]
+    norm_tp = [str(hcl_unquote(p)).strip().lower() for p in token_policies]
+    errs: list[str] = []
+    if len(norm_tp) != 1 or norm_tp[0] not in expected_policies:
+        errs.append(f"{label}:approle_policy_mismatch({norm_tp})")
+    if legacy_policies is not None:
+        if not isinstance(legacy_policies, list):
+            errs.append(f"{label}:invalid_legacy_policies")
+        else:
+            norm_lp = [str(hcl_unquote(p)).strip().lower() for p in legacy_policies]
+            if any(p not in expected_policies for p in norm_lp):
+                errs.append(f"{label}:approle_legacy_policy_escalation({norm_lp})")
     return errs
 
 
@@ -851,22 +920,36 @@ def extract_staging_secret_escalation_errors(root: Path) -> list[str]:
         found_staging_apps = False
         for tf in sorted(prod_dir.rglob("*.tf")):
             rel = tf.relative_to(root).as_posix()
-            rows, dups, perr = extract_hcl_resources(tf, frozenset({"vault_policy"}))
+            rows, dups, perr = extract_hcl_resources(
+                tf, frozenset({"vault_policy", "vault_approle_auth_backend_role"})
+            )
             if perr or dups:
                 errs.append(f"{rel}:{perr or dups}")
                 continue
-            for _rt, raw_lbl, body in rows:
+            for rt, raw_lbl, body in rows:
                 lbl = str(hcl_unquote(raw_lbl))
-                name_val = str(hcl_unquote(body.get("name") or ""))
-                if lbl == "ci_nonprod":
-                    found_ci_nonprod = True
-                if lbl == "staging_apps":
-                    found_staging_apps = True
-                errs.extend(
-                    validate_openbao_policy_least_privilege(
-                        name_val, body.get("policy"), f"{rel}:{lbl}", lbl
+                if rt == "vault_policy":
+                    name_val = str(hcl_unquote(body.get("name") or ""))
+                    if lbl == "ci_nonprod":
+                        found_ci_nonprod = True
+                    if lbl == "staging_apps":
+                        found_staging_apps = True
+                    errs.extend(
+                        validate_openbao_policy_least_privilege(
+                            name_val, body.get("policy"), f"{rel}:{lbl}", lbl, is_plan=False
+                        )
                     )
-                )
+                else:
+                    errs.extend(
+                        validate_openbao_approle_least_privilege(
+                            body.get("role_name"),
+                            body.get("token_policies"),
+                            body.get("policies"),
+                            f"{rel}:approle.{lbl}",
+                            lbl,
+                            is_plan=False,
+                        )
+                    )
         if not found_ci_nonprod:
             errs.append("missing vault_policy.ci_nonprod in stacks/15-secrets/prod")
         if not found_staging_apps:

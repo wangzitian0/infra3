@@ -4,7 +4,13 @@ import copy
 
 import pytest
 
-from lib.names import build_names_table, decode, encode, encode_instance
+from lib.names import (
+    build_names_table,
+    decode,
+    encode,
+    encode_instance,
+    validate_codec_bijectivity,
+)
 from lib.ssot import FACTS_PATH, NAMES_PATH, load_facts
 
 
@@ -154,6 +160,17 @@ def test_collision_is_rejected() -> None:
     facts["apps"]["portal"]["label"] = "report"
     with pytest.raises(ValueError, match="name collision"):
         build_names_table(facts)
+
+    # Preview-suffix and volume-vs-part cross-kind collisions caught by validate_codec_bijectivity.
+    assert validate_codec_bijectivity(load_facts(FACTS_PATH)) == []
+    facts_prev = copy.deepcopy(load_facts(FACTS_PATH))
+    facts_prev["apps"]["portal"]["label"] = "todo-preview"
+    facts_prev["apps"]["portal"]["envs"] = ["production"]
+    assert any("codec collision" in e for e in validate_codec_bijectivity(facts_prev))
+
+    facts_vol = copy.deepcopy(load_facts(FACTS_PATH))
+    facts_vol["apps"]["canary"]["parts"] = ["postgres-vol"]
+    assert any("codec collision" in e for e in validate_codec_bijectivity(facts_vol))
 
 
 def test_shared_collisions_are_rejected() -> None:
