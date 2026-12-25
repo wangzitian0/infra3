@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import re
 from pathlib import Path
 from typing import Any
+
+from dotenv import dotenv_values
 
 from lib.formal.parsers import (
     extract_hcl_disks,
@@ -21,6 +24,7 @@ from lib.formal.parsers import (
     yaml_installs_tailscale,
 )
 from lib.formal.priors import version_in_capability_interval
+from lib.hygiene import _COPY_MODULES, _SVC_MODULES, iter_ansible_tasks
 from lib.ssot import OUT_OF_POOL_HOSTS, REPO_ROOT
 
 SCAN_TEXT_SUFFIXES = frozenset({".yml", ".yaml", ".tf", ".py", ".sh"})
@@ -307,16 +311,32 @@ def extract_module_stack_facts(root: Path) -> dict[str, Any]:
     mod_errs = [p for tf in mod_tfs if (p := _has_dokploy_ast(tf)[1])]
     mod_ok = not mod_errs and any(_has_dokploy_ast(tf)[0] for tf in mod_tfs)
     tokens: list[str] = []
+    merged_locals: dict[str, Any] = {}
     parse_errs: list[str] = []
     for tf in mod_tfs:
         try:
-            tokens.extend(walk_hcl_tokens(load_hcl_file(tf)))
+            ast = load_hcl_file(tf)
         except ValueError as exc:
             parse_errs.append(str(exc))
-    tok_text = "\n".join(tokens)
+            continue
+        for loc_blk in ast.get("locals") or ():
+            if isinstance(loc_blk, dict):
+                merged_locals.update(loc_blk)
+        tokens.extend(walk_hcl_tokens(ast))
+    env_tok_text = "\n".join(
+        walk_hcl_tokens(merged_locals["rendered_env"])
+        if "rendered_env" in merged_locals
+        else tokens
+    )
     missing = [
-        t for t in SDK_REQUIRED_ENV_TOKENS if not re.search(rf"\b{re.escape(t)}\b", tok_text)
+        t for t in SDK_REQUIRED_ENV_TOKENS if not re.search(rf"\b{re.escape(t)}\b", env_tok_text)
     ]
+    if "rendered_compose" in merged_locals:
+        compose_tok_text = "\n".join(walk_hcl_tokens(merged_locals["rendered_compose"]))
+        cfg_ok = not parse_errs and "configs" in compose_tok_text and "$$" in compose_tok_text
+    else:
+        tok_text = "\n".join(tokens)
+        cfg_ok = not parse_errs and "configs" in tok_text and "$$" in tok_text
     return {
         "present": True,
         "leaks": leaks,
@@ -324,7 +344,7 @@ def extract_module_stack_facts(root: Path) -> dict[str, Any]:
         "mod_err": str(mod_errs or ("missing provider" if not mod_ok else "")),
         "sdk_missing": missing,
         "sdk_errs": parse_errs,
-        "cfg_ok": not parse_errs and "configs" in tok_text and "$$" in tok_text,
+        "cfg_ok": cfg_ok,
     }
 
 
@@ -400,17 +420,14 @@ def extract_ansible_pull_script_errors(root: Path) -> list[str]:
     return []
 
 
-def _walk_yaml_strings(obj: Any) -> list[str]:
-    if isinstance(obj, str):
-        return [obj]
-    if isinstance(obj, list):
-        return [s for item in obj for s in _walk_yaml_strings(item)]
-    if isinstance(obj, dict):
-        return [s for k, v in obj.items() if k != "name" for s in _walk_yaml_strings(v)]
-    return []
+_UNSEAL_SERVICE_NAMES = frozenset({"infra3-openbao-unseal", "infra3-openbao-unseal.service"})
+_TRUTHY_ENABLED = frozenset({"true", "yes", "1"})
 
 
-def extract_dokploy_unseal_fact(root: Path) -> tuple[str, str]:
+def extract_dokploy_unseal_fact(
+    root: Path, op_quota: dict[str, Any] | None = None
+) -> tuple[str, str]:
+    """Verify dokploy00 declares enabled infra3-openbao-unseal service and valid unseal.env."""
     pb = root / "hosts" / "dokploy00" / "playbook.yml"
     if not pb.is_file():
         return "PENDING", "hosts/dokploy00/playbook.yml missing for OpenBao unseal check"
@@ -421,12 +438,62 @@ def extract_dokploy_unseal_fact(root: Path) -> tuple[str, str]:
         return "FAIL", f"invalid dokploy00 playbook YAML: {exc}"
     if errs:
         return "FAIL", str(errs)
-    values_text = "\n".join(_walk_yaml_strings(data)).lower()
-    if "openbao" not in values_text:
-        return "PENDING", "dokploy00 OpenBao unseal retry unit not yet implemented in playbook"
-    if "backoff" not in values_text or "disable backoff" in values_text:
-        return "FAIL", "dokploy00 OpenBao unseal must enforce exponential backoff"
-    return "PASS", "dokploy00 OpenBao unseal task configures backoff retries"
+
+    svc_enabled = False
+    has_svc_task = False
+    unseal_env_content: str | None = None
+    for task in iter_ansible_tasks(data):
+        for mod in _SVC_MODULES & set(task):
+            args = task.get(mod)
+            if isinstance(args, dict) and str(args.get("name") or "") in _UNSEAL_SERVICE_NAMES:
+                has_svc_task = True
+                en = args.get("enabled")
+                if en is True or (isinstance(en, str) and en.strip().lower() in _TRUTHY_ENABLED):
+                    svc_enabled = True
+        for mod in _COPY_MODULES & set(task):
+            args = task.get(mod)
+            if (
+                isinstance(args, dict)
+                and str(args.get("dest") or "") == "/etc/openbao/unseal.env"
+                and isinstance(args.get("content"), str)
+            ):
+                unseal_env_content = args["content"]
+
+    if not has_svc_task and unseal_env_content is None:
+        return "PENDING", "dokploy00 OpenBao unseal unit not yet declared in playbook"
+    if not svc_enabled or unseal_env_content is None:
+        return (
+            "FAIL",
+            "dokploy00 playbook must declare both /etc/openbao/unseal.env "
+            "and enabled infra3-openbao-unseal service",
+        )
+
+    env_vals = dotenv_values(stream=io.StringIO(unseal_env_content))
+    bounds = {
+        "UNSEAL_BACKOFF_INITIAL_SEC": int(
+            (op_quota or {}).get("unseal_backoff_initial_sec", 5)
+        ),
+        "UNSEAL_BACKOFF_MULTIPLIER": int(
+            (op_quota or {}).get("unseal_backoff_multiplier", 2)
+        ),
+        "UNSEAL_BACKOFF_CAP_SEC": int((op_quota or {}).get("unseal_backoff_cap_sec", 1200)),
+    }
+    bad: list[str] = []
+    for key, min_val in bounds.items():
+        raw = env_vals.get(key)
+        if raw is None:
+            bad.append(f"missing {key}")
+            continue
+        try:
+            parsed = int(str(raw).strip())
+        except ValueError:
+            bad.append(f"non-integer {key}={raw!r}")
+            continue
+        if parsed < min_val:
+            bad.append(f"{key}={parsed} < {min_val}")
+    if bad:
+        return "FAIL", f"dokploy00 unseal.env backoff violations: {', '.join(bad)}"
+    return "PASS", "dokploy00 OpenBao unseal service and unseal.env backoff bounds verified"
 
 
 def extract_non_gw_tailscale_hits(root: Path, gw_names: set[str]) -> list[str]:

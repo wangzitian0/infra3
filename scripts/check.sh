@@ -12,6 +12,7 @@ PYTEST="${PYTEST:-.venv/bin/pytest}"
 
 if [ "${1:-}" = "--fix" ]; then
   "$PY" -m lib.names --generate
+  "$PY" -m lib.hygiene --sync-skills
   "$PY" -m lib.formal render-wiki
 fi
 

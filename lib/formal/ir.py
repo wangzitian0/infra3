@@ -372,7 +372,7 @@ def build_repo_ir(
     if connect_hits:
         ir.fail_context[("R-013", "V-M2-01")] = f"1password/connect reference(s): {connect_hits}"
     ir.fail_context.setdefault(("R-013", "V-M2-01"), "R-013 backoff quota breach")
-    dk_status, dk_detail = extract_dokploy_unseal_fact(root)
+    dk_status, dk_detail = extract_dokploy_unseal_fact(root, op_q)
     if dk_status == "PENDING":
         ir.pending_gates[("R-013", "V-M2-03")] = dk_detail
     elif dk_status == "FAIL":
