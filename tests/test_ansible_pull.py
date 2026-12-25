@@ -171,3 +171,53 @@ def test_live_mode_reads_facts_from_pinned_iac_not_unapproved_main(tmp_path: Pat
         check=True,
     )
     assert res_bot.stdout.strip() == "host=ubuntu102 ref=main playbook=hosts/ubuntu102/playbook.yml"
+
+
+def test_live_mode_execs_ansible_pull_with_required_r018_flags(tmp_path: Path) -> None:
+    import os
+
+    repo = tmp_path / "remote"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.email", "test@users.noreply.github.com")
+    _git(repo, "config", "user.name", "Test")
+    (repo / "lib").mkdir()
+    (repo / "lib" / "__init__.py").write_text("", encoding="utf-8")
+    (repo / "lib" / "ssot.py").write_text(
+        (ROOT / "lib" / "ssot.py").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (repo / "facts.yaml").write_text((ROOT / "facts.yaml").read_text(encoding="utf-8"))
+    (repo / "production.json").write_text(
+        json.dumps({"train": "train-0.0.0", "iac": FAKE_SHA, "apps": {}}),
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "base")
+    pinned_sha = _git(repo, "rev-parse", "HEAD")
+    (repo / "production.json").write_text(
+        json.dumps({"train": "train-0.0.1", "iac": pinned_sha, "apps": {}}),
+        encoding="utf-8",
+    )
+    _git(repo, "add", "production.json")
+    _git(repo, "commit", "-m", "pin iac")
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    stub = fake_bin / "ansible-pull"
+    stub.write_text("#!/usr/bin/env bash\nprintf '%s\\n' \"$@\"\n", encoding="utf-8")
+    stub.chmod(0o755)
+    env = {**os.environ, "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}"}
+    res = subprocess.run(
+        ["bash", str(SCRIPT), "--repo-url", repo.as_uri(), "--host", "prod00"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=True,
+    )
+    argv = res.stdout.splitlines()
+    assert "--full" in argv and "--clean" in argv
+    assert "-o" not in argv and "--only-if-changed" not in argv
+    assert "--verify-commit" not in argv
+    assert argv[argv.index("-C") + 1] == pinned_sha
+    assert argv[-1] == "hosts/prod00/playbook.yml"

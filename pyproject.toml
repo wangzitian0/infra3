@@ -19,8 +19,6 @@ dev = [
   "python-hcl2>=8.0",
   "ruamel.yaml>=0.18",
   "ruff>=0.8",
-  "tree-sitter>=0.23",
-  "tree-sitter-bash>=0.23",
   "z3-solver>=4.13.0",
   "zizmor>=1.0",
 ]

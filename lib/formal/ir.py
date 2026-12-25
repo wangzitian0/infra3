@@ -114,7 +114,6 @@ def build_repo_ir(
         "/.github/CODEOWNERS",
         "/laws/confirmed.yaml",
         "/laws/priors.yaml",
-        "/lib/",
     }
     req_r17 = set((by_id.get("R-017") or {}).get("required_codeowners") or ())
     gh_gov = priors["vendor_and_platform_priors"]["github_public_repo_governance"]

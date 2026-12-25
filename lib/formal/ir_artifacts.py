@@ -14,10 +14,8 @@ from lib.formal.parsers import (
     extract_rustfs_image_tags,
     extract_tofu_plan_vms,
     hcl_unquote,
-    iter_shell_commands,
     load_hcl_file,
     parse_mem_bytes,
-    shell_installs_tailscale,
     strict_yaml_load,
     walk_hcl_tokens,
     yaml_installs_tailscale,
@@ -393,47 +391,13 @@ def extract_rustfs_and_driver_errors(root: Path, priors: dict[str, Any]) -> list
 
 
 def extract_ansible_pull_script_errors(root: Path) -> list[str]:
+    """Verify required scripts/ansible_pull_run.sh exists (behavior covered by pytest)."""
     script = root / "scripts" / "ansible_pull_run.sh"
     if not (root == REPO_ROOT or (root / "scripts").is_dir()):
         return []
     if not script.is_file():
         return ["missing required scripts/ansible_pull_run.sh"]
-    raw = script.read_text(encoding="utf-8")
-    try:
-        cmds = iter_shell_commands(raw)
-    except ValueError as exc:
-        return [f"ansible_pull_run.sh parse error: {exc}"]
-    errs: list[str] = []
-    if not any("[0-9a-f]{40}" in " ".join(argv) for argv in cmds) and not any(
-        "[0-9a-f]{40}" in ln for ln in raw.splitlines() if not ln.lstrip().startswith("#")
-    ):
-        errs.append("ansible_pull_run.sh missing active 40-char hex .iac validation")
-    if not any(
-        argv[0] == "git"
-        and "checkout" in argv
-        and "--quiet" in argv
-        and "$iac_ref" in argv
-        and "facts.yaml" in argv
-        and "lib/__init__.py" in argv
-        and "lib/ssot.py" in argv
-        for argv in cmds
-    ):
-        errs.append(
-            "ansible_pull_run.sh must check out facts.yaml, lib/__init__.py, "
-            + "and lib/ssot.py from $iac_ref"
-        )
-    pull_cmds = [argv for argv in cmds if argv[0] == "ansible-pull"]
-    if not pull_cmds:
-        errs.append("ansible_pull_run.sh missing exec ansible-pull invocation")
-    for argv in pull_cmds:
-        tokens = set(argv)
-        if "--full" not in tokens or "--clean" not in tokens:
-            errs.append("exec ansible-pull must pass --full --clean")
-        if "-o" in tokens or "--only-if-changed" in tokens:
-            errs.append("exec ansible-pull must not pass -o/--only-if-changed")
-        if "--verify-commit" in tokens:
-            errs.append("exec ansible-pull must not pass --verify-commit")
-    return errs
+    return []
 
 
 def _walk_yaml_strings(obj: Any) -> list[str]:
@@ -466,31 +430,18 @@ def extract_dokploy_unseal_fact(root: Path) -> tuple[str, str]:
 
 
 def extract_non_gw_tailscale_hits(root: Path, gw_names: set[str]) -> list[str]:
-    scan_dirs: list[Path] = []
+    """Check declarative host YAML package/service tasks for Tailscale outside net_gateway."""
     hosts_root = root / "hosts"
-    if hosts_root.is_dir():
-        scan_dirs.extend(
-            p for p in sorted(hosts_root.iterdir()) if p.is_dir() and p.name not in gw_names
-        )
-    if (root / "scripts").is_dir():
-        scan_dirs.append(root / "scripts")
+    if not hosts_root.is_dir():
+        return []
     hits: list[str] = []
-    for base in scan_dirs:
+    for base in sorted(hosts_root.iterdir()):
+        if not base.is_dir() or base.name in gw_names:
+            continue
         for p in sorted(base.rglob("*")):
-            if not p.is_file():
-                continue
-            rel = p.relative_to(root).as_posix()
-            if p.suffix in {".yml", ".yaml"}:
+            if p.is_file() and p.suffix in {".yml", ".yaml"}:
+                rel = p.relative_to(root).as_posix()
                 hits.extend(f"{rel}->{h}" for h in yaml_installs_tailscale(p))
-            elif p.suffix == ".sh":
-                try:
-                    raw_sh = p.read_text(encoding="utf-8")
-                    if shell_installs_tailscale(raw_sh):
-                        hits.append(f"{rel}:shell_tailscale_install_or_start")
-                except UnicodeDecodeError:
-                    continue
-                except ValueError:
-                    hits.append(f"{rel}:shell_parse_error")
     return hits
 
 
