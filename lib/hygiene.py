@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from lib.ssot import FACTS_PATH, REPO_ROOT, load_facts
 
@@ -192,4 +197,113 @@ def validate_public_hygiene(
                     )
                     break
 
+    return errors
+
+
+def _zizmor_bin() -> str | None:
+    cand = Path(sys.executable).parent / "zizmor"
+    return str(cand) if cand.is_file() else shutil.which("zizmor")
+
+
+def _walk_yaml_uses(obj: Any) -> list[str]:
+    out: list[str] = []
+    if isinstance(obj, dict):
+        uses = obj.get("uses")
+        if isinstance(uses, str):
+            out.append(uses)
+        for v in obj.values():
+            out.extend(_walk_yaml_uses(v))
+    elif isinstance(obj, list):
+        for item in obj:
+            out.extend(_walk_yaml_uses(item))
+    return out
+
+
+def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
+    """Audit .github/workflows and .github/actions via strict YAML checks + zizmor --no-config."""
+    cfg_names = frozenset({"zizmor.yml", "zizmor.yaml", ".zizmor.yml", ".zizmor.yaml"})
+    errors: list[str] = []
+    for name in sorted(cfg_names):
+        cfg = root / name
+        if cfg.is_file():
+            errors.append(f"zizmor config file disallowed in trust root: {name}")
+    gh_dir = root / ".github"
+    if not gh_dir.is_dir():
+        return errors
+    for path in sorted(gh_dir.rglob("*")):
+        if path.is_file() and path.name in cfg_names:
+            errors.append(
+                f"zizmor config file disallowed in trust root: {path.relative_to(root).as_posix()}"
+            )
+    resolved_root = root.resolve()
+    wf_dir = gh_dir / "workflows"
+    act_dir = gh_dir / "actions"
+    yaml_files = sorted(
+        p
+        for base in (wf_dir, act_dir)
+        if base.is_dir()
+        for p in base.rglob("*")
+        if p.is_file() and p.suffix in {".yml", ".yaml"}
+    )
+    for path in yaml_files:
+        rel = path.relative_to(root).as_posix()
+        raw = path.read_text(encoding="utf-8")
+        if re.search(r"#\s*zizmor:\s*ignore", raw, re.IGNORECASE):
+            errors.append(f"inline zizmor ignore comment disallowed: {rel}")
+        try:
+            data = yaml.safe_load(raw)
+        except yaml.YAMLError as exc:
+            errors.append(f"invalid workflow/action YAML at {rel}: {exc}")
+            continue
+        if not isinstance(data, dict):
+            errors.append(f"workflow/action YAML must be a mapping: {rel}")
+            continue
+        if path.parent == wf_dir and not (
+            ("on" in data or True in data) and isinstance(data.get("jobs"), dict)
+        ):
+            errors.append(f"workflow missing required 'on'/'jobs' keys: {rel}")
+        elif (
+            path.name in {"action.yml", "action.yaml"}
+            and act_dir in path.parents
+            and not isinstance(data.get("runs"), dict)
+        ):
+            errors.append(f"action missing required 'runs' key: {rel}")
+        for ref in _walk_yaml_uses(data):
+            if not ref.startswith("./"):
+                continue
+            target = (root / ref).resolve()
+            try:
+                target.relative_to(resolved_root)
+            except ValueError:
+                errors.append(f"local action escapes repository root: {ref!r} at {rel}")
+                continue
+            if not any((target / f).is_file() for f in ("action.yml", "action.yaml")):
+                errors.append(f"missing local action manifest for {ref!r} at {rel}")
+    zbin = _zizmor_bin()
+    if zbin is None:
+        return [*errors, "zizmor binary not found; install dev dependencies"]
+    proc = subprocess.run(
+        [zbin, "--offline", "--no-config", "--no-progress", "--format", "json", str(gh_dir)],
+        capture_output=True, text=True,
+    )
+    if "failed to validate" in proc.stderr:
+        errors.append(f"zizmor validation warning: {proc.stderr.strip()}")
+    if proc.stdout.strip():
+        try:
+            findings = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            return [*errors, f"zizmor output unparseable (rc={proc.returncode})"]
+    elif proc.returncode != 0:
+        return [*errors, f"zizmor failed (rc={proc.returncode}): {proc.stderr.strip()}"]
+    else:
+        findings = []
+    for item in findings:
+        ident = item.get("ident", "")
+        sev = (item.get("determinations") or {}).get("severity", "")
+        if ident in {"unpinned-uses", "unpinned-images"} or sev == "High":
+            locs = item.get("locations") or [{}]
+            vpath = (((locs[0].get("symbolic") or {}).get("key") or {}).get("Local") or {}).get(
+                "verbatim_path", ""
+            )
+            errors.append(f"zizmor {ident} ({sev}) at {vpath}: {item.get('desc', '')}")
     return errors

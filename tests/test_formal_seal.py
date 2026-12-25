@@ -19,9 +19,12 @@ from lib.formal import (
     validate_law_graph,
     validate_priors,
 )
-from lib.formal.domains.capacity_ssot import _check_compose_db_swap, _extract_disk_blocks
+from lib.formal.domains._parsers import extract_hcl_disks, extract_hcl_vm_resources
+from lib.formal.domains.capacity_ssot import _check_compose_db_swap
 from lib.formal.domains.secrets_storage import _check_dokploy_playbook
+from lib.formal.domains.sovereignty import check_r018
 from lib.formal.faults import _prove_non_vacuous
+from lib.formal.world import RepoCheckContext
 from lib.ssot import FACTS_PATH, load_facts
 from lib.validate import (
     validate_capacity,
@@ -88,15 +91,19 @@ def test_probe3_hcl_comment_and_nested_brace_disk_blocks(tmp_path: Path) -> None
     tf_dir.mkdir(parents=True)
     tf = tf_dir / "vm.tf"
     tf.write_text(
-        'disk {\n  # discard = "on"\n  # }\n  lifecycle {\n    ignore_changes = [size]\n  }\n}\n',
+        'resource "proxmox_virtual_environment_vm" "x" {\n'
+        + '  disk {\n    # discard = "on"\n    # }\n'
+        + "    iothread = true\n  }\n}\n",
         encoding="utf-8",
     )
-    blocks = _extract_disk_blocks(tf.read_text(encoding="utf-8"))
-    assert len(blocks) == 1
-    assert 'discard = "on"' not in blocks[0]
+    vms, dups, perr = extract_hcl_vm_resources(tf)
+    assert perr is None and dups == [] and len(vms) == 1
+    disks = extract_hcl_disks(vms[0][1])
+    assert len(disks) == 1
+    assert "discard" not in disks[0]
 
     gb = check_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=tmp_path)
-    assert any("missing_discard_on" in e for e in gb.hard_errors)
+    assert any("discard=" in e for e in gb.hard_errors)
 
 
 def test_probe3b_compose_db_swap_normalizes_units_and_aliases(tmp_path: Path) -> None:
@@ -180,7 +187,8 @@ def test_probe7_local_composite_action_and_hygiene_edges(tmp_path: Path) -> None
     wf = tmp_path / ".github" / "workflows"
     wf.mkdir(parents=True)
     (wf / "ci.yml").write_text(
-        "jobs:\n  t:\n    steps:\n      - uses: ./.github/actions/evil\n",
+        "on: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
+        + "      - uses: ./.github/actions/evil\n",
         encoding="utf-8",
     )
     assert any("missing local action manifest" in e for e in validate_workflows(tmp_path))
@@ -191,7 +199,7 @@ def test_probe7_local_composite_action_and_hygiene_edges(tmp_path: Path) -> None
         "runs:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n",
         encoding="utf-8",
     )
-    assert any("unpinned composite action step" in e for e in validate_workflows(tmp_path))
+    assert any("unpinned-uses" in e for e in validate_workflows(tmp_path))
 
     # Hygiene: broken symlink, Tailscale IPv6 ULA, and zero-padded private IPv4.
     (tmp_path / "broken_link").symlink_to(tmp_path / "nonexistent")
@@ -298,3 +306,35 @@ def test_priors_cross_field_and_engine_graph_guards(tmp_path: Path) -> None:
     p_base = tmp_path / "p_base.json"
     p_base.write_text(f'{{"train":"train-0.0.0","iac":"{base_sha}","apps":{{}}}}\n')
     assert validate_production_json(p_base, repo_root=repo) == []
+
+
+def test_r018_rejects_head_checkout_and_earlier_only_if_changed(tmp_path: Path) -> None:
+    (tmp_path / "scripts").mkdir()
+    prod_path = tmp_path / "production.json"
+    prod_path.write_text(
+        '{"train":"train-0.0.0","iac":"' + ("a" * 40) + '","apps":{}}\n', encoding="utf-8"
+    )
+    script = tmp_path / "scripts" / "ansible_pull_run.sh"
+    script.write_text(
+        "#!/usr/bin/env bash\n"
+        're="^[0-9a-f]{40}$"\n'
+        "git checkout HEAD -- facts.yaml lib/__init__.py lib/ssot.py\n"
+        "ansible-pull -o -U https://example.invalid/repo.git\n"
+        "exec ansible-pull --full --clean -U https://example.invalid/repo.git\n",
+        encoding="utf-8",
+    )
+    ctx = RepoCheckContext(
+        facts=load_facts(FACTS_PATH),
+        priors=load_priors(),
+        laws_by_id={},
+        ratcheted=set(),
+        codeowners_paths=set(),
+        codeowners_owners={},
+        production_path=prod_path,
+        root=tmp_path,
+    )
+    findings = check_r018(ctx)
+    assert len(findings) == 1
+    assert findings[0].status == "FAIL"
+    assert "from $iac_ref" in findings[0].detail
+    assert "must not pass -o/--only-if-changed" in findings[0].detail

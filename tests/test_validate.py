@@ -293,10 +293,41 @@ def test_workflows_reject_unpinned_actions(tmp_path: Path) -> None:
     wf = tmp_path / ".github" / "workflows" / "test.yml"
     wf.parent.mkdir(parents=True)
     wf.write_text(
-        "jobs:\n  build:\n    steps:\n      - { uses: actions/checkout@v4 }\n",
+        "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n"
+        + "    steps:\n      - uses: actions/checkout@v4\n",
         encoding="utf-8",
     )
-    assert any("unpinned workflow action" in e for e in validate_workflows(tmp_path))
+    assert any("unpinned-uses" in e for e in validate_workflows(tmp_path))
+
+
+def test_workflows_reject_invalid_yaml_missing_on_zizmor_cfg_and_ignore(tmp_path: Path) -> None:
+    wf_dir = tmp_path / ".github" / "workflows"
+    wf_dir.mkdir(parents=True)
+    wf = wf_dir / "ci.yml"
+    valid = (
+        "on: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n"
+        "      # uses: ./nonexistent\n"
+        "      - run: echo ok\n"
+    )
+    wf.write_text(valid, encoding="utf-8")
+    assert validate_workflows(tmp_path) == []
+
+    # Invalid YAML fails closed.
+    wf.write_text("on: [push\n", encoding="utf-8")
+    assert any("invalid workflow/action YAML" in e for e in validate_workflows(tmp_path))
+
+    # Missing 'on:' fails closed.
+    wf.write_text("jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n")
+    assert any("missing required 'on'/'jobs'" in e for e in validate_workflows(tmp_path))
+
+    # Inline zizmor ignore comment and zizmor.yml config are rejected.
+    wf.write_text(valid + "      # zizmor: ignore[unpinned-uses]\n", encoding="utf-8")
+    cfg = tmp_path / ".github" / "zizmor.yml"
+    cfg.write_text("rules: {}\n", encoding="utf-8")
+    errs = validate_workflows(tmp_path)
+    assert any("inline zizmor ignore comment disallowed" in e for e in errs)
+    assert any("zizmor config file disallowed" in e for e in errs)
 
 
 def test_skill_mirror_catches_drift(tmp_path: Path) -> None:

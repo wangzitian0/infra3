@@ -1,4 +1,4 @@
-"""Fail-closed validation for capacity, flows, production pins, workflows, and parity."""
+"""Fail-closed SSOT validation using Pydantic, zizmor, and shared flow graph helpers."""
 
 from __future__ import annotations
 
@@ -8,16 +8,17 @@ import json
 import re
 import subprocess
 import sys
+from collections import deque
 from pathlib import Path
 from typing import Any
 
-import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from lib.hygiene import (
     TAILSCALE_CGNAT_NET,
-    _iter_repo_files,
     cjk_file_stats,
     validate_public_hygiene,
+    validate_workflows,
 )
 from lib.names import build_names_table
 from lib.ssot import (
@@ -31,6 +32,7 @@ from lib.ssot import (
     REQUIRED_KEEP_TIERS,
     RETIRED_RUNNER_RE,
     VALID_TIERS,
+    all_deploy_ctrl_endpoints,
     compute_disk_summary,
     compute_ram_summary,
     load_facts,
@@ -43,6 +45,8 @@ from lib.ssot import (
 __all__ = [
     "TAILSCALE_CGNAT_NET",
     "cjk_file_stats",
+    "flow_edges",
+    "multihop_can_reach",
     "validate_all",
     "validate_capacity",
     "validate_flows",
@@ -54,24 +58,17 @@ __all__ = [
     "validate_workflows",
 ]
 
-_PINNED_USES_PATTERN = re.compile(r"^[^@\s]+@[0-9a-f]{40}\Z")
-_COMMIT_SHA40_PATTERN = re.compile(r"^[0-9a-f]{40}\Z")
-_TRAIN_TAG_PATTERN = re.compile(r"^train-\d+\.\d+\.\d+\Z")
-_APP_VERSION_PATTERN = re.compile(r"^v\d+\.\d+\.\d+\Z")
-_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}\Z")
-_PRODUCTION_KEYS = frozenset({"train", "iac", "apps"})
-_REQUIRED_POS_CAP_KEYS = (
-    "host_ram_gb",
-    "ops00_ram_gb",
-    "ops00_disk_gib",
-    "total_ram_gb",
-    "cluster_vcpu_limit",
-    "thin_pool_gib",
-    "host_backup_disk_gib",
-)
 MAX_SOURCE_FILE_LINES = 600
 _SOURCE_LINE_CHECK_PREFIXES = ("lib/", "scripts/", "tests/")
 _SOURCE_LINE_CHECK_SUFFIXES = (".py", ".sh")
+_REQUIRED_POS_CAP_KEYS = (
+    "host_ram_gb", "ops00_ram_gb", "ops00_disk_gib", "total_ram_gb",
+    "cluster_vcpu_limit", "thin_pool_gib", "host_backup_disk_gib",
+)
+
+
+def _is_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
 
 
 def validate_capacity(facts: dict[str, Any]) -> list[str]:
@@ -79,12 +76,10 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
     cap = facts.get("capacity") or {}
     for key in _REQUIRED_POS_CAP_KEYS:
         val = cap.get(key)
-        if not isinstance(val, int) or isinstance(val, bool) or val <= 0:
+        if not _is_int(val) or val <= 0:
             errors.append(f"capacity.{key} must be an explicit positive integer (got {val!r})")
     ops_min = cap.get("ops00_min_ram_gb")
-    if ops_min is not None and (
-        not isinstance(ops_min, int) or isinstance(ops_min, bool) or ops_min < 0
-    ):
+    if ops_min is not None and (not _is_int(ops_min) or ops_min < 0):
         errors.append(f"capacity.ops00_min_ram_gb must be a non-negative integer (got {ops_min!r})")
     if errors:
         return errors
@@ -92,43 +87,36 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
     machines = facts["machines"]
     ram = compute_ram_summary(facts)
     if ram["total_min_ram_gb"] * 3 > ram["usable_ram_gb"] * 2:
-        floor_gb = ram["usable_ram_gb"] * 2 / 3
         errors.append(
             f"Guaranteed min RAM allocation {ram['total_min_ram_gb']} GB "
-            + f"exceeds 2/3 host floor {floor_gb:.2f} GB (R-026)"
+            + f"exceeds 2/3 host floor {ram['usable_ram_gb'] * 2 / 3:.2f} GB (R-026)"
         )
     if ram["total_max_ram_gb"] * 3 > ram["usable_ram_gb"] * 4:
-        ceil_gb = ram["usable_ram_gb"] * 4 / 3
         errors.append(
             f"Overcommit max RAM allocation {ram['total_max_ram_gb']} GB "
-            + f"exceeds 4/3 host ceiling {ceil_gb:.2f} GB (R-026)"
+            + f"exceeds 4/3 host ceiling {ram['usable_ram_gb'] * 4 / 3:.2f} GB (R-026)"
         )
     if ram["max_vm_vcpu"] > ram["cluster_vcpu_limit"]:
         errors.append(
             f"VM vCPU allocation {ram['max_vm_vcpu']} "
             + f"exceeds single-cluster width {ram['cluster_vcpu_limit']} (R-026)"
         )
-
     disk = compute_disk_summary(facts)
     if disk["total_disk_gib"] > disk["max_disk_gib"]:
         errors.append(
             f"Disk allocation {disk['total_disk_gib']} GiB exceeds "
             + f"{disk['thin_pool_max_pct']}% thin-pool limit ({disk['max_disk_gib']:.2f} GiB)"
         )
-
     for req_tier in sorted(REQUIRED_KEEP_TIERS):
         tier_hosts = sorted(machines_by_tier(facts, req_tier))
         if not tier_hosts:
             errors.append(f"tier {req_tier!r} must declare at least one machine")
-            continue
         for name in tier_hosts:
             if not machines[name].get("keep"):
                 errors.append(f"machine {name!r} must exist and set keep: true")
-
     for name in sorted(machines_by_tier(facts, "bot_sandbox")):
         if machines[name].get("keep") is not False:
             errors.append(f"machine {name!r} must set keep: false (v2.1 disposable bot_os)")
-
     for name in sorted(machines):
         if name in OUT_OF_POOL_HOSTS:
             errors.append(
@@ -139,98 +127,140 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
 
     allowed_follow = set(machines_by_tier(facts, FOLLOW_MAIN_TIERS))
     prod_pinned = set(machines_by_tier(facts, PRODUCTION_PINNED_TIERS))
-    net_gateways = set(machines_by_tier(facts, "net_gateway"))
-
+    net_gws = set(machines_by_tier(facts, "net_gateway"))
+    lan_reserved = (facts.get("networks", {}).get("lan", {}) or {}).get("reserved") or {}
+    non_gw_lan_ips = {str(v) for k, v in lan_reserved.items() if k not in net_gws}
     vm_net = ipaddress.ip_network(facts["networks"]["vm_internal"]["cidr"])
     wg_net = ipaddress.ip_network(facts["networks"]["wireguard"]["cidr"])
-    reserved_egress_raw = facts["networks"].get("reserved_egress_vm")
-    reserved_egress_ip = (
-        ipaddress.ip_address(str(reserved_egress_raw)) if reserved_egress_raw else None
-    )
-    reserved_wg_ips = {
+    res_egress_raw = facts["networks"].get("reserved_egress_vm")
+    res_egress = ipaddress.ip_address(str(res_egress_raw)) if res_egress_raw else None
+    res_wg = {
         ipaddress.ip_address(str(v))
         for v in (facts["networks"]["wireguard"].get("reserved") or {}).values()
     }
-    seen_vm_ips: dict[Any, str] = {}
-    seen_wg_ips: dict[Any, str] = {}
+    seen_vm: dict[Any, str] = {}
+    seen_wg: dict[Any, str] = {}
     for name, m in machines.items():
-        tier = m.get("tier")
-        if tier not in VALID_TIERS:
-            errors.append(f"machine {name!r} must declare a valid tier (got {tier!r})")
+        if m.get("tier") not in VALID_TIERS:
+            errors.append(f"machine {name!r} must declare a valid tier (got {m.get('tier')!r})")
         if m.get("follow") == "main" and name not in allowed_follow:
             errors.append(
                 f"machine {name!r} cannot set follow: main (must stay pinned by production.json)"
             )
         if name in prod_pinned and m.get("follow") is not None:
-            errors.append(
-                f"production machine {name!r} must not set 'follow' (pinned by production.json)"
-            )
-        if m.get("lan_ip") is not None and name not in net_gateways:
+            errors.append(f"production machine {name!r} must not set 'follow'")
+        if m.get("lan_ip") is not None and name not in net_gws:
             errors.append(
                 f"non-gateway machine {name!r} must not claim a home LAN address (R-005/R-011)"
             )
+        if name in net_gws:
+            gw_lan = str(m.get("lan_ip") or "")
+            exp_lan = str(lan_reserved.get(name) or "")
+            if not gw_lan or gw_lan != exp_lan:
+                errors.append(f"gateway {name!r} lan_ip {gw_lan!r} != reserved {exp_lan!r}")
         if "wg_ip" in m:
             wg_ip = ipaddress.ip_address(str(m["wg_ip"]))
             if wg_ip not in wg_net:
                 errors.append(f"machine {name!r} wg_ip {wg_ip} outside {wg_net}")
-            if wg_ip in reserved_wg_ips:
+            if wg_ip in res_wg:
                 errors.append(f"machine {name!r} wg_ip {wg_ip} collides with reserved WireGuard IP")
-            if wg_ip in seen_wg_ips:
-                errors.append(f"duplicate wg_ip {wg_ip}: {seen_wg_ips[wg_ip]} and {name}")
-            seen_wg_ips[wg_ip] = name
+            if wg_ip in seen_wg:
+                errors.append(f"duplicate wg_ip {wg_ip}: {seen_wg[wg_ip]} and {name}")
+            seen_wg[wg_ip] = name
         if m.get("external"):
             continue
         vm_ip = ipaddress.ip_address(str(m["ip"]))
-        if vm_ip in seen_vm_ips:
-            errors.append(f"duplicate ip {vm_ip}: {seen_vm_ips[vm_ip]} and {name}")
+        if vm_ip in seen_vm:
+            errors.append(f"duplicate ip {vm_ip}: {seen_vm[vm_ip]} and {name}")
         if vm_ip not in vm_net:
             errors.append(f"machine {name!r} ip {vm_ip} outside {vm_net}")
-        if reserved_egress_ip and vm_ip == reserved_egress_ip:
+        if res_egress and vm_ip == res_egress:
             errors.append(f"machine {name!r} ip {vm_ip} collides with reserved_egress_vm")
-        seen_vm_ips[vm_ip] = name
-        expected_ipfilter = name not in net_gateways
-        if m.get("ipfilter") is not expected_ipfilter:
-            errors.append(
-                f"machine {name!r} must set ipfilter: {str(expected_ipfilter).lower()}"
-            )
-
+        if m.get("lan_ip") is not None and str(m["lan_ip"]) in non_gw_lan_ips:
+            errors.append(f"managed VM {name!r} claims reserved host IP {m['lan_ip']}")
+        seen_vm[vm_ip] = name
+        exp_ipf = name not in net_gws
+        if m.get("ipfilter") is not exp_ipf:
+            errors.append(f"machine {name!r} must set ipfilter: {str(exp_ipf).lower()}")
     return errors
+
+
+def flow_edges(facts: dict[str, Any]) -> list[tuple[str, str, set[int]]]:
+    """Expand enabled flows (including 'all_vms') into (src, dst, port_set) edges."""
+    pool = [
+        name for name, spec in (facts.get("machines") or {}).items()
+        if isinstance(spec, dict) and not spec.get("external")
+    ]
+    edges: list[tuple[str, str, set[int]]] = []
+    for flow in facts.get("flows") or ():
+        if not flow.get("enabled", True):
+            continue
+        raw_src, dst = str(flow.get("from", "")), str(flow.get("to", ""))
+        ports = {int(p) for p in (flow.get("ports") or ()) if _is_int(p)}
+        for src in (pool if raw_src == "all_vms" else [raw_src]):
+            edges.append((src, dst, ports))
+    return edges
+
+
+def multihop_can_reach(
+    facts: dict[str, Any], src: str, target_dst: str, target_port: int | None = None
+) -> list[str] | None:
+    """Return shortest path if src reaches target_dst(:port) directly or via SSH (22) pivots."""
+    adj: dict[str, list[tuple[str, set[int]]]] = {}
+    for u, v, ports in flow_edges(facts):
+        if v != "internet" and u != v:
+            adj.setdefault(u, []).append((v, ports))
+    q: deque[list[str]] = deque([[src]])
+    visited = {src}
+    while q:
+        path = q.popleft()
+        for nxt, ports in adj.get(path[-1], ()):
+            if nxt == target_dst and (target_port is None or target_port in ports):
+                return [*path, nxt]
+            if 22 in ports:
+                if nxt == target_dst:
+                    return [*path, nxt]
+                if nxt not in visited:
+                    visited.add(nxt)
+                    q.append([*path, nxt])
+    return None
 
 
 def validate_flows(facts: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     machines = facts["machines"]
+    non_ext = [n for n, m in machines.items() if isinstance(m, dict) and not m.get("external")]
     lan_net = ipaddress.ip_network(facts["networks"]["lan"]["cidr"])
     reserved_lan = set(facts["networks"]["lan"]["reserved"].values())
     canary_allowlist = vps_canary_allowlist(facts)
     bao_host, bao_port = shared_endpoint(facts, "bao")
     s3_host, s3_port = prod_s3_endpoint(facts)
+    ctrl_eps = all_deploy_ctrl_endpoints(facts)
     net_gws = set(machines_by_tier(facts, "net_gateway"))
     bot_hosts = set(machines_by_tier(facts, "bot_sandbox"))
     nonprod_and_bot = set(machines_by_tier(facts, FOLLOW_MAIN_TIERS))
     prod_hosts = set(machines_by_tier(facts, "prod_app"))
     data_hosts = set(machines_by_tier(facts, "shared_data"))
     vps_hosts = set(machines_by_tier(facts, "external_vps"))
+    allowed_data_ports: dict[str, set[int]] = {}
+    for key in ("otlp", "analytics"):
+        if key in (facts.get("shared") or {}):
+            h, p = shared_endpoint(facts, key)
+            allowed_data_ports.setdefault(h, set()).add(p)
 
     for idx, flow in enumerate(facts.get("flows", ())):
-        src = flow.get("from")
-        dst = flow.get("to")
-        ports = flow.get("ports")
-        deny_ports = flow.get("deny_ports", ())
-        enabled = flow.get("enabled", True)
-        phase = flow.get("phase")
-
+        src, dst = flow.get("from"), flow.get("to")
+        ports, deny_ports = flow.get("ports"), flow.get("deny_ports", ())
+        enabled, phase = flow.get("enabled", True), flow.get("phase")
         if not isinstance(ports, list) or not ports or not all(
-            isinstance(p, int) and not isinstance(p, bool) and 1 <= p <= 65535 for p in ports
+            _is_int(p) and 1 <= p <= 65535 for p in ports
         ):
             errors.append(f"flow[{idx}]: ports must be a non-empty list of valid integer ports")
             continue
-
         if src not in machines and src != "all_vms":
             errors.append(f"flow[{idx}]: unknown source {src!r}")
         if dst not in machines and dst != "internet":
             errors.append(f"flow[{idx}]: unknown destination {dst!r}")
-
         if enabled and dst in reserved_lan:
             errors.append(f"flow[{idx}]: forbidden flow targeting LAN/management {dst!r}")
         elif enabled and isinstance(dst, str) and dst not in machines and dst != "internet":
@@ -239,60 +269,121 @@ def validate_flows(facts: dict[str, Any]) -> list[str]:
                     errors.append(f"flow[{idx}]: forbidden flow overlapping LAN {dst!r}")
             except ValueError:
                 pass
-
         if enabled and 25 in ports:
             errors.append(f"flow[{idx}]: SMTP TCP 25 is forbidden on enabled flows (R-010)")
-
         if enabled and dst in net_gws and 22 in ports:
-            errors.append(
-                f"flow[{idx}]: SSH to gateway {dst!r}:22 exposes $HOME_LAN_CIDR (R-011)"
-            )
-
+            errors.append(f"flow[{idx}]: SSH to gateway {dst!r}:22 exposes $HOME_LAN_CIDR (R-011)")
         if src in bot_hosts and enabled and dst == bao_host and bao_port in ports:
             errors.append(
-                f"flow[{idx}]: {src} must not reach {bao_host}:{bao_port} OpenBao (R-011 isolation)"
+                f"flow[{idx}]: {src} must not reach {bao_host}:{bao_port} OpenBao (R-011)"
             )
-
         if enabled and src in (prod_hosts | data_hosts) and dst in nonprod_and_bot:
             errors.append(
                 f"flow[{idx}]: reverse flow {src}->{dst} violates one-way egress (R-011)"
             )
-
         if enabled and dst in bot_hosts and src != dst:
             errors.append(
                 f"flow[{idx}]: inbound flow {src}->{dst} into bot_sandbox is forbidden (R-011)"
             )
-
         if src in vps_hosts and enabled:
-            allowed_ports = canary_allowlist.get(dst)
+            allow = canary_allowlist.get(dst)
             if phase != "m3_8_canary":
                 errors.append(f"flow[{idx}]: pre-wipe {src} cannot have enabled flow to {dst!r}")
-            elif allowed_ports is None or not set(ports).issubset(allowed_ports):
+            elif allow is None or not set(ports).issubset(allow):
                 errors.append(
                     f"flow[{idx}]: {src} canary flow to {dst!r}:{ports} exceeds allowlist"
                 )
-
         if (src in nonprod_and_bot or src == "all_vms") and enabled:
             if dst in prod_hosts:
                 errors.append(f"flow[{idx}]: {src} must not reach {dst} (Q9 isolation)")
             if dst == s3_host and s3_port in ports:
-                errors.append(
-                    f"flow[{idx}]: {src} must not reach {s3_host}:{s3_port} prod S3 (Q9 isolation)"
-                )
-
+                errors.append(f"flow[{idx}]: {src} must not reach {s3_host}:{s3_port} prod S3 (Q9)")
         if src == "all_vms" and dst == "internet":
             if not isinstance(deny_ports, list) or 25 not in deny_ports:
                 errors.append(f"flow[{idx}]: outbound internet flow must deny port 25")
 
+    edges = flow_edges(facts)
+    for src in non_ext:
+        for gw in sorted(net_gws):
+            if src != gw and (p := multihop_can_reach(facts, src, gw, 22)):
+                errors.append(f"{src}->gateway:{gw}:22 via {p}")
+    for src in sorted(nonprod_and_bot):
+        for ph in sorted(prod_hosts):
+            if p := multihop_can_reach(facts, src, ph):
+                errors.append(f"{src}->{ph} via {p}")
+        if p := multihop_can_reach(facts, src, s3_host, s3_port):
+            errors.append(f"{src}->{s3_host}:{s3_port} via {p}")
+        pivots = {src} | {
+            mid for mid in non_ext if mid != src and multihop_can_reach(facts, src, mid, 22)
+        }
+        for u, v, ports in edges:
+            if u in pivots and v in allowed_data_ports:
+                if extra := sorted(ports - allowed_data_ports[v]):
+                    errors.append(f"{src}(via {u})->{v} non-telemetry ports {extra}")
+    for src in sorted(bot_hosts):
+        for h, port in [(bao_host, bao_port), *ctrl_eps]:
+            if p := multihop_can_reach(facts, src, h, port):
+                errors.append(f"{src}->{h}:{port} via {p}")
     return errors
+
+
+class _AppPin(BaseModel):
+    version: str
+    images: dict[str, str] = Field(min_length=1)
+
+    @field_validator("version")
+    @classmethod
+    def _check_ver(cls, v: str) -> str:
+        if not re.match(r"^v\d+\.\d+\.\d+\Z", v):
+            raise ValueError("version must match vX.Y.Z")
+        return v
+
+    @field_validator("images")
+    @classmethod
+    def _check_digests(cls, imgs: dict[str, str]) -> dict[str, str]:
+        for comp, digest in imgs.items():
+            if not re.match(r"^sha256:[0-9a-f]{64}\Z", digest):
+                raise ValueError(f"images.{comp} must be a sha256:<64-hex> digest")
+        return imgs
+
+
+class _ProductionPin(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    train: str
+    iac: str
+    apps: dict[str, _AppPin]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_legacy_and_extra(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if "hosts" in data:
+                raise ValueError("legacy 'hosts' key is retired; use single 'iac' field (R-018)")
+            extra = sorted(set(data) - {"train", "iac", "apps"})
+            if extra:
+                raise ValueError(f"unexpected keys: {extra}")
+        return data
+
+    @field_validator("train")
+    @classmethod
+    def _check_train(cls, v: str) -> str:
+        if not re.match(r"^train-\d+\.\d+\.\d+\Z", v):
+            raise ValueError(f"'train' must match train-X.Y.Z (got {v!r})")
+        return v
+
+    @field_validator("iac")
+    @classmethod
+    def _check_iac(cls, v: str) -> str:
+        if not re.match(r"^[0-9a-f]{40}\Z", v):
+            raise ValueError(f"'iac' must be a 40-char hex commit SHA (got {v!r})")
+        return v
 
 
 def _ancestry_target_ref(git_root: Path) -> str:
     for ref in ("refs/remotes/origin/main", "refs/heads/main", "HEAD"):
         chk = subprocess.run(
             ["git", "-C", str(git_root), "rev-parse", "--verify", "--quiet", ref],
-            capture_output=True,
-            text=True,
+            capture_output=True, text=True,
         )
         if chk.returncode == 0:
             return ref
@@ -300,119 +391,58 @@ def _ancestry_target_ref(git_root: Path) -> str:
 
 
 def validate_production_json(
-    path: Path = PRODUCTION_PATH,
-    *,
-    repo_root: Path | None = None,
+    path: Path = PRODUCTION_PATH, *, repo_root: Path | None = None
 ) -> list[str]:
     if not path.is_file():
         return [f"missing {path}"]
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         return [f"invalid JSON in {path}: {exc}"]
-    if not isinstance(data, dict):
-        return ["production.json must be a JSON object"]
-    errors: list[str] = []
-    if "hosts" in data:
-        errors.append(
-            "production.json legacy 'hosts' key is retired; use single 'iac' field (R-018)"
+    try:
+        pin = _ProductionPin.model_validate(raw)
+    except ValidationError as exc:
+        return [
+            f"production.json {'.'.join(str(x) for x in e['loc'])}: {e['msg']}"
+            for e in exc.errors()
+        ]
+    git_root = (
+        repo_root if repo_root is not None else (REPO_ROOT if path == PRODUCTION_PATH else None)
+    )
+    if git_root is not None and (git_root / ".git").exists():
+        cat = subprocess.run(
+            ["git", "-C", str(git_root), "cat-file", "-t", pin.iac],
+            capture_output=True, text=True,
         )
-    extra_keys = sorted(set(data) - _PRODUCTION_KEYS - {"hosts"})
-    if extra_keys:
-        errors.append(f"production.json contains unexpected keys: {extra_keys}")
-    for key in ("train", "iac", "apps"):
-        if key not in data:
-            errors.append(f"production.json missing required key {key!r}")
-    train = data.get("train")
-    if "train" in data and (not isinstance(train, str) or not _TRAIN_TAG_PATTERN.match(train)):
-        errors.append(f"production.json 'train' must match train-X.Y.Z (got {train!r})")
-    val = data.get("iac")
-    if "iac" in data:
-        if not isinstance(val, str) or not _COMMIT_SHA40_PATTERN.match(val):
-            errors.append(
-                f"production.json 'iac' must be a 40-char hex commit SHA (got {val!r})"
-            )
-        else:
-            git_root = (
-                repo_root
-                if repo_root is not None
-                else (REPO_ROOT if path == PRODUCTION_PATH else None)
-            )
-            if git_root is not None and (git_root / ".git").exists():
-                proc = subprocess.run(
-                    ["git", "-C", str(git_root), "cat-file", "-t", val],
-                    capture_output=True,
-                    text=True,
-                )
-                if proc.returncode != 0 or proc.stdout.strip() != "commit":
-                    errors.append(f"production.json 'iac' commit {val} not found in git history")
-                else:
-                    target_ref = _ancestry_target_ref(git_root)
-                    anc = subprocess.run(
-                        [
-                            "git",
-                            "-C",
-                            str(git_root),
-                            "merge-base",
-                            "--is-ancestor",
-                            val,
-                            target_ref,
-                        ],
-                        capture_output=True,
-                        text=True,
-                    )
-                    if anc.returncode != 0:
-                        errors.append(
-                            f"production.json 'iac' commit {val} is not an ancestor of {target_ref}"
-                        )
-    apps = data.get("apps")
-    if "apps" in data:
-        if not isinstance(apps, dict):
-            errors.append("production.json 'apps' must be a JSON object")
-        else:
-            for app_name, spec in apps.items():
-                if not isinstance(spec, dict):
-                    errors.append(f"production.json apps.{app_name} must be a JSON object")
-                    continue
-                ver = spec.get("version")
-                if not isinstance(ver, str) or not _APP_VERSION_PATTERN.match(ver):
-                    errors.append(f"production.json apps.{app_name}.version must match vX.Y.Z")
-                images = spec.get("images")
-                if not isinstance(images, dict) or not images:
-                    errors.append(
-                        f"production.json apps.{app_name}.images must be a non-empty object"
-                    )
-                    continue
-                for comp, digest in images.items():
-                    if not isinstance(digest, str) or not _DIGEST_PATTERN.match(digest):
-                        errors.append(
-                            f"production.json apps.{app_name}.images.{comp} "
-                            + "must be a sha256:<64-hex> digest"
-                        )
-    return errors
+        if cat.returncode != 0 or cat.stdout.strip() != "commit":
+            return [f"production.json 'iac' commit {pin.iac} not found in git history"]
+        target = _ancestry_target_ref(git_root)
+        anc = subprocess.run(
+            ["git", "-C", str(git_root), "merge-base", "--is-ancestor", pin.iac, target],
+            capture_output=True, text=True,
+        )
+        if anc.returncode != 0:
+            return [f"production.json 'iac' commit {pin.iac} is not an ancestor of {target}"]
+    return []
 
 
 def validate_names_parity(facts: dict[str, Any], names_path: Path = NAMES_PATH) -> list[str]:
     if not names_path.is_file():
         return [f"missing {names_path}; run python3 -m lib.names --generate"]
     expected = json.dumps(build_names_table(facts), indent=2, sort_keys=False) + "\n"
-    actual = names_path.read_text(encoding="utf-8")
-    if actual != expected:
+    if names_path.read_text(encoding="utf-8") != expected:
         return [f"{names_path} differs from generated output of facts.yaml"]
     return []
 
 
 def validate_skill_mirrors(root: Path = REPO_ROOT) -> list[str]:
     errors: list[str] = []
-    agents_dir = root / ".agents" / "skills"
-    claude_dir = root / ".claude" / "skills"
+    agents_dir, claude_dir = root / ".agents" / "skills", root / ".claude" / "skills"
     if not agents_dir.is_dir():
         return errors
-
-    agent_skills = sorted(p for p in agents_dir.iterdir() if p.is_dir())
-    for sdir in agent_skills:
-        src = sdir / "SKILL.md"
-        dst = claude_dir / sdir.name / "SKILL.md"
+    skills = sorted(p for p in agents_dir.iterdir() if p.is_dir())
+    for sdir in skills:
+        src, dst = sdir / "SKILL.md", claude_dir / sdir.name / "SKILL.md"
         if src.is_symlink():
             errors.append(f"{src.relative_to(root)} must be a physical file, not a symlink")
         if not src.is_file():
@@ -424,126 +454,35 @@ def validate_skill_mirrors(root: Path = REPO_ROOT) -> list[str]:
             errors.append(f"missing mirrored skill {dst.relative_to(root)}")
         elif dst.read_bytes() != src.read_bytes():
             errors.append(f"skill mirror drift: {dst.relative_to(root)} != {src.relative_to(root)}")
-
     if claude_dir.is_dir():
-        agent_names = {p.name for p in agent_skills}
+        names = {p.name for p in skills}
         for cdir in sorted(p for p in claude_dir.iterdir() if p.is_dir()):
-            if cdir.name not in agent_names:
+            if cdir.name not in names:
                 errors.append(f"orphan skill mirror: {cdir.relative_to(root)}")
     return errors
 
 
-def _validate_local_action(root: Path, ref: str, owner_label: str, seen: set[Path]) -> list[str]:
-    errors: list[str] = []
-    target_dir = (root / ref).resolve()
-    try:
-        target_dir.relative_to(root.resolve())
-    except ValueError:
-        return [f"local action escapes repository root: {ref!r} at {owner_label}"]
-    action_file = next(
-        (
-            target_dir / name
-            for name in ("action.yml", "action.yaml")
-            if (target_dir / name).is_file()
-        ),
-        None,
-    )
-    if action_file is None:
-        return [f"missing local action manifest for {ref!r} at {owner_label}"]
-    if action_file in seen:
-        return []
-    seen.add(action_file)
-    data = yaml.safe_load(action_file.read_text(encoding="utf-8"))
-    runs = data.get("runs") if isinstance(data, dict) else None
-    steps = runs.get("steps") if isinstance(runs, dict) else None
-    rel = action_file.relative_to(root).as_posix()
-    for step in steps or ():
-        if not isinstance(step, dict):
-            continue
-        sref = step.get("uses")
-        if not isinstance(sref, str):
-            continue
-        if sref.startswith("./"):
-            errors.extend(_validate_local_action(root, sref, rel, seen))
-        elif not _PINNED_USES_PATTERN.match(sref):
-            errors.append(f"unpinned composite action step {sref!r} at {rel}")
-    return errors
-
-
-def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
-    errors: list[str] = []
-    seen_actions: set[Path] = set()
-    wf_dir = root / ".github" / "workflows"
-    if wf_dir.is_dir():
-        for wf in sorted(
-            p for p in wf_dir.iterdir() if p.suffix in {".yml", ".yaml"} and p.is_file()
-        ):
-            rel = wf.relative_to(root).as_posix()
-            data = yaml.safe_load(wf.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                continue
-            jobs = data.get("jobs")
-            if not isinstance(jobs, dict):
-                continue
-            for job_id, job in jobs.items():
-                if not isinstance(job, dict):
-                    continue
-                job_uses = job.get("uses")
-                if isinstance(job_uses, str):
-                    if job_uses.startswith("./"):
-                        errors.extend(
-                            _validate_local_action(root, job_uses, f"{rel}:{job_id}", seen_actions)
-                        )
-                    elif not _PINNED_USES_PATTERN.match(job_uses):
-                        errors.append(
-                            f"unpinned workflow action {job_uses!r} at {rel} job {job_id}"
-                        )
-                for step in job.get("steps") or ():
-                    if not isinstance(step, dict):
-                        continue
-                    ref = step.get("uses")
-                    if not isinstance(ref, str):
-                        continue
-                    if ref.startswith("./"):
-                        errors.extend(
-                            _validate_local_action(root, ref, f"{rel}:{job_id}", seen_actions)
-                        )
-                    elif not _PINNED_USES_PATTERN.match(ref):
-                        errors.append(f"unpinned workflow action {ref!r} at {rel} job {job_id}")
-    actions_dir = root / ".github" / "actions"
-    if actions_dir.is_dir():
-        for af in sorted(actions_dir.rglob("*")):
-            if not af.is_file() or af.name not in {"action.yml", "action.yaml"}:
-                continue
-            if af in seen_actions:
-                continue
-            rel_dir = "./" + af.parent.relative_to(root).as_posix()
-            errors.extend(_validate_local_action(root, rel_dir, rel_dir, seen_actions))
-    return errors
-
-
 def validate_source_line_limits(
-    root: Path = REPO_ROOT,
-    *,
-    max_lines: int = MAX_SOURCE_FILE_LINES,
+    root: Path = REPO_ROOT, *, max_lines: int = MAX_SOURCE_FILE_LINES
 ) -> list[str]:
+    from lib.hygiene import _iter_repo_files
+
     errors: list[str] = []
     for path in _iter_repo_files(root):
         rel = path.relative_to(root).as_posix()
-        if not rel.startswith(_SOURCE_LINE_CHECK_PREFIXES):
-            continue
-        if not rel.endswith(_SOURCE_LINE_CHECK_SUFFIXES):
+        if not rel.startswith(_SOURCE_LINE_CHECK_PREFIXES) or not rel.endswith(
+            _SOURCE_LINE_CHECK_SUFFIXES
+        ):
             continue
         if not path.is_file():
             continue
         try:
-            line_count = len(path.read_text(encoding="utf-8").splitlines())
+            count = len(path.read_text(encoding="utf-8").splitlines())
         except UnicodeDecodeError:
             continue
-        if line_count > max_lines:
+        if count > max_lines:
             errors.append(
-                f"source file {rel} has {line_count} lines "
-                + f"(must not exceed {max_lines}-line limit)"
+                f"source file {rel} has {count} lines (must not exceed {max_lines}-line limit)"
             )
     return errors
 
@@ -557,14 +496,15 @@ def validate_all(
     check_hygiene: bool = True,
 ) -> list[str]:
     facts = load_facts(facts_path)
-    errors: list[str] = []
-    errors += validate_capacity(facts)
-    errors += validate_flows(facts)
-    errors += validate_production_json(production_path)
-    errors += validate_names_parity(facts, names_path)
-    errors += validate_skill_mirrors(root)
-    errors += validate_workflows(root)
-    errors += validate_source_line_limits(root)
+    errors = (
+        validate_capacity(facts)
+        + validate_flows(facts)
+        + validate_production_json(production_path)
+        + validate_names_parity(facts, names_path)
+        + validate_skill_mirrors(root)
+        + validate_workflows(root)
+        + validate_source_line_limits(root)
+    )
     if check_hygiene:
         errors += validate_public_hygiene(root, facts=facts)
     return errors
@@ -577,12 +517,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--production", type=Path, default=PRODUCTION_PATH)
     parser.add_argument("--no-hygiene", action="store_true")
     args = parser.parse_args(argv)
-
     errors = validate_all(
-        facts_path=args.facts,
-        names_path=args.names,
-        production_path=args.production,
-        check_hygiene=not args.no_hygiene,
+        facts_path=args.facts, names_path=args.names,
+        production_path=args.production, check_hygiene=not args.no_hygiene,
     )
     if errors:
         for err in errors:
