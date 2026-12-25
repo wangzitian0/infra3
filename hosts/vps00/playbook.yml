@@ -2,6 +2,7 @@
   hosts: localhost
   connection: local
   become: true
+  force_handlers: true
   handlers:
     - name: Restart journald
       ansible.builtin.systemd:

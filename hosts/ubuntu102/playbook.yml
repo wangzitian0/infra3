@@ -2,6 +2,7 @@
   hosts: localhost
   connection: local
   become: true
+  force_handlers: true
   vars:
     dev_user: zitian
     swap_size_mb: 4096

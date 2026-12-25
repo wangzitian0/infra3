@@ -2,6 +2,7 @@
   hosts: localhost
   connection: local
   become: true
+  force_handlers: true
   vars:
     infra3_facts: "{{ lookup('file', playbook_dir ~ '/../../facts.yaml') | from_yaml }}"
     dokploy_ip: "{{ infra3_facts.machines.dokploy00.ip }}"
@@ -17,6 +18,21 @@
     - name: Restart journald
       ansible.builtin.systemd:
         name: systemd-journald
+        state: restarted
+    - name: Reload systemd daemon
+      ansible.builtin.systemd:
+        daemon_reload: true
+    - name: Restart docker
+      ansible.builtin.systemd:
+        name: docker
+        state: restarted
+    - name: Restart openbao
+      ansible.builtin.systemd:
+        name: openbao
+        state: restarted
+    - name: Restart infra3-openbao-unseal
+      ansible.builtin.systemd:
+        name: infra3-openbao-unseal
         state: restarted
   tasks:
     - name: Apply common Infra3 host baseline
@@ -185,7 +201,7 @@
           }
 
           api_addr = "http://{{ bao_fqdn }}:{{ bao_port }}"
-      register: openbao_hcl
+      notify: Restart openbao
 
     - name: Configure OpenBao systemd drop-in for persistent storage and auto-unseal
       ansible.builtin.copy:
@@ -197,13 +213,16 @@
 
           [Service]
           ReadWritePaths=/var/lib/openbao
-      register: openbao_dropin
+      notify:
+        - Reload systemd daemon
+        - Restart openbao
 
     - name: Install OpenBao WAN-gated exponential-backoff auto-unseal script
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../../scripts/openbao_unseal.sh"
         dest: /usr/local/sbin/infra3-openbao-unseal
         mode: "0755"
+      notify: Restart infra3-openbao-unseal
 
     - name: Seed non-secret OpenBao auto-unseal defaults if absent
       ansible.builtin.copy:
@@ -240,18 +259,16 @@
 
           [Install]
           WantedBy=multi-user.target openbao.service
-      register: openbao_unseal_unit
-
-    - name: Reload systemd when OpenBao units change
-      ansible.builtin.systemd:
-        daemon_reload: true
-      when: openbao_dropin is changed or openbao_unseal_unit is changed
+      notify:
+        - Reload systemd daemon
+        - Restart infra3-openbao-unseal
 
     - name: Enable and start OpenBao service
       ansible.builtin.systemd:
         name: openbao
+        daemon_reload: true
         enabled: true
-        state: "{{ 'restarted' if (openbao_hcl is changed or openbao_dropin is changed) else 'started' }}"
+        state: started
 
     - name: Wait for OpenBao seal-status API on localhost
       ansible.builtin.uri:
@@ -266,8 +283,9 @@
     - name: Enable and start OpenBao auto-unseal service
       ansible.builtin.systemd:
         name: infra3-openbao-unseal
+        daemon_reload: true
         enabled: true
-        state: "{{ 'restarted' if openbao_unseal_unit is changed else 'started' }}"
+        state: started
 
     - name: Inspect existing Dokploy service image
       ansible.builtin.shell: |

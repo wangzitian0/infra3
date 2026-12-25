@@ -2,6 +2,7 @@
   hosts: localhost
   connection: local
   become: true
+  force_handlers: true
   vars:
     infra3_facts: "{{ lookup('file', playbook_dir ~ '/../../facts.yaml') | from_yaml }}"
     prod_ip: "{{ infra3_facts.machines.prod00.ip }}"
@@ -9,6 +10,10 @@
     - name: Restart journald
       ansible.builtin.systemd:
         name: systemd-journald
+        state: restarted
+    - name: Restart docker
+      ansible.builtin.systemd:
+        name: docker
         state: restarted
   tasks:
     - name: Apply common Infra3 host baseline

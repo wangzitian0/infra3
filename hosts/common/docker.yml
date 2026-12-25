@@ -47,7 +47,7 @@
           "max-file": "3"
         }
       }
-  register: docker_daemon_cfg
+  notify: Restart docker
 
 - name: Refresh apt cache after adding Docker repository
   ansible.builtin.apt:
@@ -71,9 +71,3 @@
     name: docker
     enabled: true
     state: started
-
-- name: Restart Docker when daemon configuration changes
-  ansible.builtin.systemd:
-    name: docker
-    state: restarted
-  when: docker_daemon_cfg is changed

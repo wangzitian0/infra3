@@ -221,3 +221,93 @@ def test_live_mode_execs_ansible_pull_with_required_r018_flags(tmp_path: Path) -
     assert "--verify-commit" not in argv
     assert argv[argv.index("-C") + 1] == pinned_sha
     assert argv[-1] == "hosts/prod00/playbook.yml"
+
+
+def test_all_host_playbooks_force_handlers_and_use_restart_handlers() -> None:
+    playbooks = sorted((ROOT / "hosts").glob("*/playbook.yml"))
+    assert len(playbooks) == 7
+    for pb in playbooks:
+        plays = yaml.safe_load(pb.read_text(encoding="utf-8"))
+        assert isinstance(plays, list) and plays
+        for play in plays:
+            assert play.get("force_handlers") is True, f"{pb} must set force_handlers: true"
+        raw = pb.read_text(encoding="utf-8")
+        handlers = {h.get("name") for play in plays for h in (play.get("handlers") or ())}
+        if "docker.yml" in raw:
+            assert "Restart docker" in handlers, f"{pb} imports docker.yml without handler"
+
+    docker_yml = (ROOT / "hosts" / "common" / "docker.yml").read_text(encoding="utf-8")
+    assert "notify: Restart docker" in docker_yml
+    assert "docker_daemon_cfg is changed" not in docker_yml
+
+    dk_plays = yaml.safe_load((ROOT / "hosts" / "dokploy00" / "playbook.yml").read_text("utf-8"))
+    dk_handlers = {h.get("name") for play in dk_plays for h in (play.get("handlers") or ())}
+    assert {"Restart openbao", "Restart infra3-openbao-unseal", "Reload systemd daemon"}.issubset(
+        dk_handlers
+    )
+
+    gw_text = (ROOT / "hosts" / "gateway00" / "playbook.yml").read_text(encoding="utf-8")
+    assert "infra3-nftables.applied.sha256" in gw_text
+    assert "nft list table inet infra3_gw" in gw_text
+    assert "nft list table ip infra3_nat" in gw_text
+
+
+def test_force_handlers_runs_handler_after_task_failure(tmp_path: Path) -> None:
+    import shutil
+
+    import pytest
+
+    ansible_bin = shutil.which("ansible-playbook")
+    if ansible_bin is None:
+        pytest.skip("ansible-playbook not installed in python-only ci.yml job")
+
+    for force_flag, expect_marker in ((True, True), (False, False)):
+        case_dir = tmp_path / f"force_{force_flag}"
+        case_dir.mkdir()
+        marker = case_dir / "handler_ran"
+        target = case_dir / "cfg.txt"
+        pb = case_dir / "play.yml"
+        pb.write_text(
+            yaml.safe_dump(
+                [
+                    {
+                        "name": "test force_handlers",
+                        "hosts": "localhost",
+                        "connection": "local",
+                        "gather_facts": False,
+                        "force_handlers": force_flag,
+                        "handlers": [
+                            {
+                                "name": "Write marker",
+                                "ansible.builtin.copy": {
+                                    "dest": str(marker),
+                                    "content": "ran\n",
+                                },
+                            }
+                        ],
+                        "tasks": [
+                            {
+                                "name": "Change config",
+                                "ansible.builtin.copy": {
+                                    "dest": str(target),
+                                    "content": "v1\n",
+                                },
+                                "notify": "Write marker",
+                            },
+                            {
+                                "name": "Simulated failure",
+                                "ansible.builtin.fail": {"msg": "boom"},
+                            },
+                        ],
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+        res = subprocess.run(
+            [ansible_bin, "-i", "localhost,", "-c", "local", str(pb)],
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode != 0
+        assert marker.exists() is expect_marker
