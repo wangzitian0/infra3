@@ -19,6 +19,14 @@
     - name: Reload systemd daemon
       ansible.builtin.systemd:
         daemon_reload: true
+    - name: Restart dokploy-traefik
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if docker container inspect dokploy-traefik >/dev/null 2>&1; then
+          docker restart dokploy-traefik
+        fi
+      args:
+        executable: /bin/bash
   tasks:
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
@@ -159,6 +167,9 @@
         executable: /bin/bash
       register: overlay_net
       changed_when: "'created' in overlay_net.stdout"
+
+    - name: Configure remote Dokploy worker prerequisites and Traefik ingress
+      ansible.builtin.import_tasks: ../common/dokploy_worker.yml
 
     - name: Ensure OTel Collector file-storage queue directory is owned by UID 10001
       ansible.builtin.file:

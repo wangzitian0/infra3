@@ -99,6 +99,7 @@ services:
       - "traefik.http.routers.rustfs-api-${ENVIRONMENT}.rule=Host(`${PUBLIC_DOMAIN}`)"
       - "traefik.http.routers.rustfs-api-${ENVIRONMENT}.entrypoints=websecure"
       - "traefik.http.routers.rustfs-api-${ENVIRONMENT}.tls=true"
+      - "traefik.http.routers.rustfs-api-${ENVIRONMENT}.service=rustfs-api-${ENVIRONMENT}"
       - "traefik.http.services.rustfs-api-${ENVIRONMENT}.loadbalancer.server.port=9000"
 
 volumes:

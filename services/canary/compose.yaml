@@ -193,6 +193,7 @@ services:
       - "traefik.http.routers.canary-${ENVIRONMENT}.rule=Host(`${PUBLIC_DOMAIN}`)"
       - "traefik.http.routers.canary-${ENVIRONMENT}.entrypoints=websecure"
       - "traefik.http.routers.canary-${ENVIRONMENT}.tls=true"
+      - "traefik.http.routers.canary-${ENVIRONMENT}.service=canary-${ENVIRONMENT}"
       - "traefik.http.services.canary-${ENVIRONMENT}.loadbalancer.server.port=8000"
 
   worker:

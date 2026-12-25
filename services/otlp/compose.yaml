@@ -147,6 +147,7 @@ services:
       - "traefik.http.routers.otlp-signoz.rule=Host(`${PUBLIC_DOMAIN}`)"
       - "traefik.http.routers.otlp-signoz.entrypoints=websecure"
       - "traefik.http.routers.otlp-signoz.tls=true"
+      - "traefik.http.routers.otlp-signoz.service=otlp-signoz"
       - "traefik.http.services.otlp-signoz.loadbalancer.server.port=8080"
 
   otel-collector:
