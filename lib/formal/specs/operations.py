@@ -180,6 +180,7 @@ def r024_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ("V-M2-02", "new_vm_no_tailscale", z3.Not(w.new_internal_vm_installs_tailscale)),
         ("V-M2-02", "new_vm_no_public_dns", z3.Not(w.new_internal_vm_modifies_public_dns)),
         ("V-M2-02", "bot_sandbox_no_tailscale", z3.Not(w.bot_sandbox_installs_tailscale)),
+        ("V-M2-02", "ts_max_nodes_le_3", w.ts_max_nodes <= 3),
         ("V-M2-02", "single_control_via_gateway", w.internal_vm_single_control_via_gateway),
     ]
 

@@ -165,8 +165,8 @@ def build_repo_ir(
     b["external_wf_approval_required"] = True
     b["gh_prod_env_requires_owner_on_main"] = True
     b["repo_secrets_hold_prod_creds"] = False
-    b["public_hygiene_clean"] = True
-    b["actions_sha_pinned"] = True
+    b["public_hygiene_clean"] = True  # Stage 0 precondition: python -m lib.hygiene in CI/check.sh
+    b["actions_sha_pinned"] = True  # Stage 0 precondition: python -m lib.hygiene in CI/check.sh
     if not co_ok or runners:
         ir.fail_context[("R-017", "V-M1-01")] = (
             f"trust-root errors: missing={missing_co} extra={extra_co} "
@@ -194,12 +194,11 @@ def build_repo_ir(
     if r18_errs:
         ir.fail_context[("R-018", "V-M1-01")] = f"R-018 violations: {r18_errs}"
 
-    ts_p = priors["vendor_and_platform_priors"]["tailscale_free_plan"]
     net_gws = set(machines_by_tier(facts, "net_gateway"))
     lan_cfg = facts["networks"]["lan"]
     lan_net = ipaddress.ip_network(lan_cfg["cidr"])
     lan_reserved = lan_cfg.get("reserved") or {}
-    b["ts_node_count"] = int(ts_p["max_rescue_mgmt_nodes"])
+    b["ts_node_count"] = 2 + len(net_gws)  # pve_host + ops00 + declared net_gateway pool node(s)
     b["root_ssh_disabled"] = (
         "pve_host" in lan_reserved and bool(net_gws & set(lan_reserved)) and len(net_gws) <= 1
     )

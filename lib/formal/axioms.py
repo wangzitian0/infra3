@@ -273,6 +273,7 @@ def capacity_and_secrets_axioms(
     sla = priors["sla"]
     op_q = priors["vendor_and_platform_priors"]["onepassword_individual_quota"]
     pve_p = priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"]
+    thin_max_pct = min(int(pve_p["thin_pool_max_pct"]), int(disk["thin_pool_max_pct"]))
     return [
         w.annual_downtime_budget_c_hr >= 1,
         w.baseline_expected_downtime_c_hr >= 0,
@@ -311,7 +312,7 @@ def capacity_and_secrets_axioms(
         w.prior_host_cluster_vcpu == int(pve_p["host_cluster_vcpu_const"]),
         w.host_usable_ram_gb == ram["usable_ram_gb"],
         w.host_cluster_vcpu == ram["cluster_vcpu_limit"],
-        w.thin_pool_max_pct == disk["thin_pool_max_pct"],
+        w.thin_pool_max_pct == thin_max_pct,
         w.vps_restore_drills_before_wipe >= 0,
         w.vps_min_restore_drills == pve_p["vps_min_restore_drills_before_wipe"],
         w.max_vm_vcpu >= 1,

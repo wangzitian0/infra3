@@ -115,7 +115,6 @@ def test_flows_reject_isolation_violations() -> None:
     facts["flows"].append(
         {"from": "vps00", "to": "dokploy00", "ports": [3000], "phase": "m3_8_canary"}
     )
-    facts["flows"].append({"from": "prod00", "to": "192.168.1.200", "ports": [8006]})
     errors = _validate_flows(facts)
     assert any("ubuntu102" in e and "prod00" in e for e in errors)
     assert any("ubuntu102" in e and "dokploy00" in e for e in errors)
@@ -129,7 +128,9 @@ def test_flows_reject_isolation_violations() -> None:
         "ports must be a non-empty list of valid integer ports" in e
         for e in _validate_flows(bad_port)
     )
-    assert any("192.168.1.200" in e for e in errors)
+    bad_lan = copy.deepcopy(load_facts(FACTS_PATH))
+    bad_lan["flows"].append({"from": "prod00", "to": "192.168.1.200", "ports": [8006]})
+    assert any("192.168.1.200" in e for e in _validate_flows(bad_lan))
 
 
 def test_production_json_rejects_legacy_hosts_and_invalid_pins(tmp_path: Path) -> None:

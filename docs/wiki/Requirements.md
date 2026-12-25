@@ -256,7 +256,7 @@ Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html
 
 Depends on: R-012 · Enforced by: MOD-03, MOD-07, MOD-08
 Verification: predicate `r024_zero_intrusion_vm_expansion` · Repo check: unified Z3 spec
-Omission witness (without `R-024`): `bot_sandbox_installs_tailscale=False`, `internal_vm_single_control_via_gateway=False`, `new_internal_vm_installs_tailscale=False`, `new_internal_vm_modifies_public_dns=False`
+Omission witness (without `R-024`): `bot_sandbox_installs_tailscale=False`, `internal_vm_single_control_via_gateway=False`, `new_internal_vm_installs_tailscale=False`, `new_internal_vm_modifies_public_dns=False`, `ts_max_nodes=3`
 Priors: tailscale_free_plan
 Sources: https://tailscale.com/pricing
 
@@ -350,9 +350,9 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `F-R011-COMPROMISED-SANDBOX-LATERAL-PIVOT` | enforced | SAT | PROVEN (UNSAT) | `R-001`, `R-011` | drop `R-001`: `ai_holds_infra_custody=False`, `bot_access_ai_or_prod_vault=False`, `bot_access_ops_shared_chrome=True` (+6 more); drop `R-011`: `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=True`, `bot_reaches_prod_multihop=True` (+16 more) |
 | `F-R028-COMPROMISED-EXTERNAL-VPS` | advisory | SAT | PROVEN (UNSAT) | `R-010`, `R-028` | drop `R-010`: `host_accepts_public_ipv6_ra=False`, `inbound_wan_port_count=1`, `pool_outbound_tcp25_allowed=False` (+1 more); drop `R-028`: `vps_initiates_to_home_or_ctrl=False`, `vps_pivots_into_home_or_wan=True`, `vps_public_non_wg_open_ports=0` (+1 more) |
 | `F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN` | enforced | SAT | PROVEN (UNSAT) | `R-004`, `R-008` | drop `R-004`: `access_browser_app_count=5`, `browser_rescue_locally_verified=False`, `cf_local_audtag_enforced=False` (+12 more); drop `R-008`: `access_browser_app_count=0`, `access_bypass_outside_vnc_ws=False`, `browser_rescue_locally_verified=True` (+5 more) |
-| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=True`, `total_expected_downtime_c_hr=5190` (+3 more) |
+| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=True`, `total_expected_downtime_c_hr=3000` (+3 more) |
 | `F-R017-R018-COMPROMISED-COLLABORATOR-MAIN-MERGE` | enforced | SAT | PROVEN (UNSAT) | `R-017`, `R-018` | drop `R-017`: `actions_sha_pinned=False`, `ai_can_weaken_own_gate=True`, `collaborators_only_pr=False` (+6 more); drop `R-018`: `main_merge_mutates_prod=True`, `prod_uses_train_tag_and_dual_approval=False`, `single_iac_pointer=False` (+2 more) |
-| `F-MOD01-EXTREME-HOST-OR-AI-COMPROMISE` | enforced | SAT | PROVEN (UNSAT) | `R-001`, `R-017` | drop `R-001`: `ai_holds_infra_custody=False`, `bot_access_ai_or_prod_vault=False`, `bot_access_ops_shared_chrome=False` (+6 more); drop `R-017`: `actions_sha_pinned=False`, `ai_can_weaken_own_gate=False`, `collaborators_only_pr=False` (+6 more) |
+| `F-MOD01-EXTREME-HOST-OR-AI-COMPROMISE` | enforced | SAT | PROVEN (UNSAT) | `R-001`, `R-017` | drop `R-001`: `ai_holds_infra_custody=False`, `bot_access_ai_or_prod_vault=False`, `bot_access_ops_shared_chrome=False` (+6 more); drop `R-017`: `actions_sha_pinned=False`, `ai_can_weaken_own_gate=True`, `collaborators_only_pr=False` (+6 more) |
 
 ## Three-Hop Impact Closure
 

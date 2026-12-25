@@ -34,6 +34,7 @@ def r004_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ),
         ("V-M1-01", "cf_local_audtag_enforced", w.cf_local_audtag_enforced),
         ("V-M1-01", "root_ssh_disabled", w.root_ssh_disabled),
+        ("V-M1-01", "ts_max_nodes_le_3", w.ts_max_nodes <= 3),
         ("V-M1-01", "ts_node_count_bounded", w.ts_node_count <= w.ts_max_nodes),
     ]
 

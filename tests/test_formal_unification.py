@@ -125,3 +125,55 @@ def test_stage0_hygiene_has_zero_formal_imports() -> None:
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 assert not alias.name.startswith("lib.formal"), alias.name
+
+
+def test_gate_audit_regression_guards(tmp_path: Path) -> None:
+    facts, priors, laws, ratchet = (
+        load_facts(FACTS_PATH),
+        load_priors(),
+        load_laws(),
+        load_ratchet(),
+    )
+    # 1. Raw non-LAN IP/CIDR and disabled unknown destinations fail closed in R-011.
+    for extra_flow in (
+        {"from": "ubuntu102", "to": "10.73.1.40", "ports": [5432], "enabled": True},
+        {"from": "ubuntu102", "to": "10.73.1.0/24", "ports": [5432], "enabled": True},
+        {"from": "ubuntu102", "to": "ghost_vm", "ports": [22], "enabled": False},
+    ):
+        bad_f = copy.deepcopy(facts)
+        bad_f["flows"].append(extra_flow)
+        vr_f = verify_repo(bad_f, laws, ratchet)
+        assert any(e.startswith("R-011 ") for e in vr_f.hard_errors), extra_flow
+
+    # 2. Elastic tier requires balloon=True in R-026.
+    no_bal = copy.deepcopy(facts)
+    no_bal["machines"]["ubuntu100"]["balloon"] = False
+    vr_b = verify_repo(no_bal, laws, ratchet)
+    assert any(
+        e.startswith("R-026 ") and "burst_balloon_enabled" in e for e in vr_b.hard_errors
+    )
+
+    # 3. R-023 clamps thin_pool_max_pct against priors.yaml even if facts.yaml raises ratio.
+    high_ratio = copy.deepcopy(facts)
+    high_ratio["capacity"]["thin_pool_max_ratio"] = 0.99
+    (tmp_path / "scripts").mkdir()
+    src_sh = Path(REPO_ROOT) / "scripts" / "ansible_pull_run.sh"
+    (tmp_path / "scripts" / "ansible_pull_run.sh").write_bytes(src_sh.read_bytes())
+    (tmp_path / "scripts" / "halt.sh").write_text("STORAGE_HALT_PCT=95\n", encoding="utf-8")
+    vr_t = verify_repo(high_ratio, laws, ratchet, root=tmp_path)
+    assert any(
+        e.startswith("R-023 ") and "storage_halt_le_thin_max" in e for e in vr_t.hard_errors
+    )
+
+    # 4. Tailscale max node cap (<= 3) and VPS restore-drill floor (>= 2) are non-tautological.
+    bad_p = copy.deepcopy(priors)
+    bad_p["vendor_and_platform_priors"]["tailscale_free_plan"]["max_rescue_mgmt_nodes"] = 10
+    bad_p["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"][
+        "vps_min_restore_drills_before_wipe"
+    ] = 1
+    vr_p = verify_repo(facts, laws, ratchet, priors=bad_p)
+    assert any(e.startswith("R-004 ") and "ts_max_nodes_le_3" in e for e in vr_p.hard_errors)
+    assert any(e.startswith("R-024 ") and "ts_max_nodes_le_3" in e for e in vr_p.hard_errors)
+    assert any(
+        e.startswith("R-026 ") and "vps_min_restore_drills_ge_2" in e for e in vr_p.hard_errors
+    )

@@ -90,6 +90,7 @@ def r026_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ("V-M2-01", "net_gw_no_balloon", z3.Not(w.net_gw_balloon)),
         ("V-M2-01", "net_gw_swap_zero", w.net_gw_swap_gb == 0),
         ("V-M2-01", "stateful_no_balloon", z3.Not(w.data_ctrl_balloon)),
+        ("V-M2-01", "burst_balloon_enabled", w.burst_balloon),
         ("V-M2-01", "burst_swap_ge_2", w.burst_swap_gb >= 2),
         ("V-M2-01", "burst_no_container_overcommit", z3.Not(w.burst_container_dynamic_overcommit)),
         (
@@ -105,6 +106,7 @@ def r026_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
             "disk_within_thin_pool_limit",
             w.total_disk_gib * 100 <= w.thin_pool_gib * w.thin_pool_max_pct,
         ),
+        ("V-M2-01", "vps_min_restore_drills_ge_2", w.vps_min_restore_drills >= 2),
         (
             "V-M2-01",
             "vps_restore_drills_ge_min",

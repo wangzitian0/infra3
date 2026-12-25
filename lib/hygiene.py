@@ -60,7 +60,7 @@ _IPV4_ANY_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _TS_ULA_RE = re.compile(rf"\b{re.escape(_TAILSCALE_ULA_PREFIX)}[0-9a-f:]*", re.IGNORECASE)
 
 
-def _build_secret_patterns(facts: dict[str, Any]) -> tuple[tuple[str, re.Pattern[str]], ...]:
+def _build_hygiene_rules(facts: dict[str, Any]) -> tuple[tuple[str, re.Pattern[str]], ...]:
     domain_label = re.escape(str(facts["domain"]).split(".", 1)[0])
     return (
         ("private_key", re.compile(r"BEGIN [A-Z0-9 ]*PRIVATE KEY")),
@@ -150,7 +150,7 @@ def validate_public_hygiene(
     facts: dict[str, Any] | None = None,
 ) -> list[str]:
     ref_facts = facts if facts is not None else load_facts(FACTS_PATH)
-    secret_patterns = _build_secret_patterns(ref_facts)
+    hygiene_rules = _build_hygiene_rules(ref_facts)
     vm_net = ipaddress.ip_network(ref_facts["networks"]["vm_internal"]["cidr"])
     private_nets = [
         ipaddress.ip_network(ref_facts["networks"]["lan"]["cidr"]),
@@ -188,9 +188,9 @@ def validate_public_hygiene(
         except (OSError, UnicodeDecodeError):
             continue
 
-        for label, pat in secret_patterns:
+        for rule_id, pat in hygiene_rules:
             if pat.search(text):
-                errors.append(f"public-repo hygiene violation ({label}): {rel}")
+                errors.append(f"public-repo hygiene violation ({rule_id}): {rel}")
 
         cjk_count, total_chars = _cjk_text_stats(text)
         if total_chars > 0 and cjk_count * 100 > total_chars * _MAX_CJK_RATIO_PCT:

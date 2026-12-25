@@ -226,14 +226,16 @@ def extract_flows(ir: RepoIR, *, r028_confirmed: bool = False) -> None:
             record_ir_error(ir, "R-011", "V-M2-01", f"flow[{idx}]: unknown source {src!r}")
             continue
         if dst not in machines and dst != "internet":
+            detail = f"flow[{idx}]: unknown destination {dst!r}"
             if enabled:
                 try:
                     if ipaddress.ip_network(str(dst), strict=False).overlaps(lan_net):
-                        r11_bad.append(f"flow[{idx}]: forbidden flow overlapping LAN {dst!r}")
+                        detail = f"flow[{idx}]: forbidden flow overlapping LAN {dst!r}"
+                        r11_bad.append(detail)
                 except ValueError:
-                    record_ir_error(
-                        ir, "R-011", "V-M2-01", f"flow[{idx}]: unknown destination {dst!r}"
-                    )
+                    # Non-CIDR unknown symbolic destination; still rejected unconditionally below.
+                    pass
+            record_ir_error(ir, "R-011", "V-M2-01", detail)
             continue
         if not enabled:
             continue
@@ -364,7 +366,7 @@ def extract_capacity(ir: RepoIR) -> None:
     b["total_max_ram_gb"] = ram["total_max_ram_gb"]
     b["total_disk_gib"] = int(disk["total_disk_gib"])
     b["thin_pool_gib"] = int(disk["thin_pool_gib"])
-    b["thin_pool_max_pct"] = int(disk["thin_pool_max_pct"])
+    b["thin_pool_max_pct"] = min(int(pve_p["thin_pool_max_pct"]), int(disk["thin_pool_max_pct"]))
     b["host_backup_disk_gib"] = int(cap["host_backup_disk_gib"])
     b["vps_restore_drills_before_wipe"] = int(pve_p["vps_min_restore_drills_before_wipe"])
 
