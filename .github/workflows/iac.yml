@@ -12,7 +12,6 @@ on:
       - "stacks/**"
       - "services/rustfs/**"
       - "services/canary/**"
-      - "scripts/run_iac_stack.sh"
       - ".github/actions/**"
       - ".github/workflows/iac.yml"
   push:
@@ -24,7 +23,6 @@ on:
       - "stacks/**"
       - "services/rustfs/**"
       - "services/canary/**"
-      - "scripts/run_iac_stack.sh"
       - ".github/actions/**"
       - ".github/workflows/iac.yml"
   workflow_dispatch:
@@ -62,8 +60,13 @@ on:
         required: false
         type: string
         default: ""
-      expected_plan_digest:
-        description: "Keyed HMAC-SHA256 PLAN_DIGEST from plan-summary (required for apply)"
+      plan_run_id:
+        description: "Workflow run ID that uploaded the encrypted tfplan artifact (required for apply)"
+        required: false
+        type: string
+        default: ""
+      expected_plan_sha256:
+        description: "SHA-256 of the OpenTofu AES-GCM encrypted tfplan artifact (required for apply)"
         required: false
         type: string
         default: ""
@@ -137,6 +140,9 @@ jobs:
       )
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     environment: staging
     steps:
       - name: Checkout repository
@@ -156,7 +162,8 @@ jobs:
           TARGET_STACK: ${{ inputs.stack }}
           TARGET_ACTION: ${{ inputs.action }}
           TARGET_SHA: ${{ inputs.target_sha }}
-          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          PLAN_RUN_ID: ${{ inputs.plan_run_id }}
+          EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CURRENT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -169,15 +176,19 @@ jobs:
             *) echo "ERROR: staging job only permits stacks/15-secrets/nonprod or stacks/30-apps/staging" >&2; exit 2 ;;
           esac
           if [ "$TARGET_ACTION" = "apply" ]; then
-            if [ "$TARGET_SHA" != "$CURRENT_SHA" ]; then
-              echo "ERROR: apply target_sha (${TARGET_SHA}) must equal current commit (${CURRENT_SHA})" >&2
-              exit 2
-            fi
-            if [[ ! "$EXPECTED_PLAN_DIGEST" =~ ^[0-9a-f]{64}$ ]]; then
-              echo "ERROR: apply requires a 64-char lowercase hex expected_plan_digest" >&2
-              exit 2
-            fi
+            [ "$TARGET_SHA" = "$CURRENT_SHA" ] || { echo "ERROR: apply target_sha (${TARGET_SHA}) must equal current commit (${CURRENT_SHA})" >&2; exit 2; }
+            [[ "$PLAN_RUN_ID" =~ ^[0-9]+$ ]] || { echo "ERROR: apply requires numeric plan_run_id" >&2; exit 2; }
+            [[ "$EXPECTED_PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "ERROR: apply requires a 64-char lowercase hex expected_plan_sha256" >&2; exit 2; }
           fi
+
+      - name: Download encrypted tfplan artifact for staging apply
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'apply'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tfplan-staging
+          path: ${{ runner.temp }}/tfplan
+          run-id: ${{ inputs.plan_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Verify Cloudflare Access rejects staging token on prod Dokploy
         env:
@@ -189,7 +200,7 @@ jobs:
             echo "FAIL: CF_ACCESS_CLIENT_ID/CF_ACCESS_CLIENT_SECRET must be set in staging environment" >&2
             exit 1
           fi
-          domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
+          domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           for host in "dokploy.${domain}" "dokploy-tcp.${domain}"; do
             target="https://${host}/"
             status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 \
@@ -197,13 +208,8 @@ jobs:
               -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}" \
               "$target" || true)"
             case "$status" in
-              302|403)
-                echo "PASS: staging token rejected by ${target} (HTTP ${status})"
-                ;;
-              *)
-                echo "FAIL: unexpected HTTP ${status:-empty} from ${target} using staging token" >&2
-                exit 1
-                ;;
+              302|403) echo "PASS: staging token rejected by ${target} (HTTP ${status})" ;;
+              *) echo "FAIL: unexpected HTTP ${status:-empty} from ${target} using staging token" >&2; exit 1 ;;
             esac
           done
 
@@ -212,11 +218,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL \
-            "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64" \
-            -o "$RUNNER_TEMP/bin/cloudflared"
-          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  $RUNNER_TEMP/bin/cloudflared" \
-            | sha256sum -c -
+          curl -fsSL "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64" -o "$RUNNER_TEMP/bin/cloudflared"
+          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  $RUNNER_TEMP/bin/cloudflared" | sha256sum -c -
           chmod 755 "$RUNNER_TEMP/bin/cloudflared"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
@@ -228,8 +231,8 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
-          PLAN_DIGEST_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          PLAN_BIND_SHA: ${{ github.sha }}
+          EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           TF_VAR_vault_role_id: ${{ secrets.VAULT_ROLE_ID }}
           TF_VAR_vault_secret_id: ${{ secrets.VAULT_SECRET_ID }}
@@ -238,20 +241,19 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${TF_VAR_vault_role_id:-}" ] || [ -z "${TF_VAR_vault_secret_id:-}" ]; then
-            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-              echo "FAIL: VAULT_ROLE_ID/VAULT_SECRET_ID missing for explicit staging dispatch" >&2
-              exit 1
-            fi
+            [ "$EVENT_NAME" != "workflow_dispatch" ] || { echo "FAIL: VAULT_ROLE_ID/VAULT_SECRET_ID missing for explicit staging dispatch" >&2; exit 1; }
             echo "SKIP: VAULT_ROLE_ID/VAULT_SECRET_ID not yet populated in staging environment"
             exit 0
           fi
           action="plan-summary"
+          plan_arg=""
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             action="$TARGET_ACTION"
+            plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
           fi
-          domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
+          domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export TF_VAR_openbao_addr="https://bao.${domain}"
-          bash .github/actions/iac/run_iac_stack.sh "$action" stacks/15-secrets/nonprod
+          bash .github/actions/iac/run_iac_stack.sh "$action" stacks/15-secrets/nonprod ${plan_arg:+"$plan_arg"}
 
       - name: Run staging app stacks (stacks/30-apps/staging)
         if: github.event_name != 'workflow_dispatch' || inputs.stack == 'stacks/30-apps/staging'
@@ -261,8 +263,8 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
-          PLAN_DIGEST_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          PLAN_BIND_SHA: ${{ github.sha }}
+          EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
@@ -277,26 +279,32 @@ jobs:
           for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 \
             DOKPLOY_API_KEY TF_VAR_rustfs_role_id TF_VAR_rustfs_secret_id \
             TF_VAR_canary_role_id TF_VAR_canary_secret_id; do
-            if [ -z "${!name:-}" ]; then
-              missing="${missing} ${name}"
-            fi
+            [ -n "${!name:-}" ] || missing="${missing} ${name}"
           done
           if [ -n "$missing" ]; then
-            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-              echo "FAIL: missing required staging secrets:${missing}" >&2
-              exit 1
-            fi
+            [ "$EVENT_NAME" != "workflow_dispatch" ] || { echo "FAIL: missing required staging secrets:${missing}" >&2; exit 1; }
             echo "SKIP: staging app secrets not yet populated:${missing}"
             exit 0
           fi
           action="plan-summary"
+          plan_arg=""
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             action="$TARGET_ACTION"
+            plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
           fi
-          domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
+          domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export DOKPLOY_TCP_HOSTNAME="dokploy-staging-tcp.${domain}"
           export TF_VAR_openbao_addr="http://bao.in.${domain}:8200"
-          bash .github/actions/iac/run_iac_stack.sh "$action" stacks/30-apps/staging
+          bash .github/actions/iac/run_iac_stack.sh "$action" stacks/30-apps/staging ${plan_arg:+"$plan_arg"}
+
+      - name: Upload encrypted staging tfplan artifact
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'plan-summary'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tfplan-staging
+          path: ${{ runner.temp }}/tfplan/plan.tfplan
+          retention-days: 1
+          if-no-files-found: error
 
   production:
     name: production
@@ -310,6 +318,7 @@ jobs:
     permissions:
       contents: read
       checks: read
+      actions: read
     environment: production
     steps:
       - name: Checkout repository
@@ -328,7 +337,8 @@ jobs:
         env:
           TARGET_STACK: ${{ inputs.stack }}
           TARGET_ACTION: ${{ inputs.action }}
-          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          PLAN_RUN_ID: ${{ inputs.plan_run_id }}
+          EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
         run: |
           set -euo pipefail
           case "$TARGET_ACTION" in
@@ -343,13 +353,11 @@ jobs:
             echo "ERROR: wave3-prod-bundle may only run plan-summary; approve and apply one stack at a time" >&2
             exit 2
           fi
-          if [ "$TARGET_ACTION" = "apply" ] && [[ ! "$EXPECTED_PLAN_DIGEST" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "ERROR: apply requires a 64-char lowercase hex expected_plan_digest" >&2
-            exit 2
+          if [ "$TARGET_ACTION" = "apply" ]; then
+            [[ "$PLAN_RUN_ID" =~ ^[0-9]+$ ]] || { echo "ERROR: apply requires numeric plan_run_id" >&2; exit 2; }
+            [[ "$EXPECTED_PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "ERROR: apply requires a 64-char lowercase hex expected_plan_sha256" >&2; exit 2; }
           fi
 
-      # All 5 remote production stacks pin to production.json .iac (R-018).
-      # stacks/00-foundation runs locally/out-of-band per R-005/R-017.
       - name: Resolve pinned production.json .iac commit (R-018)
         id: pin
         env:
@@ -358,14 +366,8 @@ jobs:
         run: |
           set -euo pipefail
           iac_sha="$(jq -r '.iac // empty' production.json)"
-          if ! printf '%s' "$iac_sha" | grep -qE '^[0-9a-f]{40}$'; then
-            echo "FAIL: production.json .iac must be a 40-char lowercase hex SHA (got: ${iac_sha})" >&2
-            exit 1
-          fi
-          git merge-base --is-ancestor "$iac_sha" HEAD || {
-            echo "FAIL: production.json .iac (${iac_sha}) is not an ancestor of HEAD (R-018)" >&2
-            exit 1
-          }
+          [[ "$iac_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "FAIL: production.json .iac must be a 40-char lowercase hex SHA (got: ${iac_sha})" >&2; exit 1; }
+          git merge-base --is-ancestor "$iac_sha" HEAD || { echo "FAIL: production.json .iac (${iac_sha}) is not an ancestor of HEAD (R-018)" >&2; exit 1; }
           if [ "$TARGET_ACTION" = "apply" ] && [ "$TARGET_SHA" != "$iac_sha" ]; then
             echo "ERROR: apply target_sha (${TARGET_SHA}) must equal pinned production.json .iac (${iac_sha})" >&2
             exit 2
@@ -397,6 +399,15 @@ jobs:
             echo "PASS: latest github-actions 'ci' check-run succeeded on ${check_sha}"
           done
 
+      - name: Download encrypted tfplan artifact for production apply
+        if: inputs.action == 'apply'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tfplan-production
+          path: ${{ runner.temp }}/tfplan
+          run-id: ${{ inputs.plan_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Check out pinned production.json .iac commit while keeping main wrapper
         env:
           IAC_SHA: ${{ steps.pin.outputs.iac_sha }}
@@ -408,17 +419,15 @@ jobs:
           git checkout --detach "$IAC_SHA"
           cp "$RUNNER_TEMP/production.json" production.json
           echo "PASS: checked out pinned .iac commit ${IAC_SHA} (using CODEOWNERS-locked run_iac_stack.sh wrapper)"
+          echo "PLAN_BIND_SHA=${IAC_SHA}" >> "$GITHUB_ENV"
 
       - name: Install verified cloudflared CLI for Dokploy TCP access
         if: inputs.stack == 'stacks/10-base/nodes' || inputs.stack == 'stacks/20-platform' || inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL \
-            "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64" \
-            -o "$RUNNER_TEMP/bin/cloudflared"
-          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  $RUNNER_TEMP/bin/cloudflared" \
-            | sha256sum -c -
+          curl -fsSL "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64" -o "$RUNNER_TEMP/bin/cloudflared"
+          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  $RUNNER_TEMP/bin/cloudflared" | sha256sum -c -
           chmod 755 "$RUNNER_TEMP/bin/cloudflared"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
@@ -429,8 +438,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
-          PLAN_DIGEST_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TF_VAR_cloudflare_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -440,17 +448,17 @@ jobs:
           TF_VAR_ci_production_service_token_id: ${{ secrets.CI_PRODUCTION_SERVICE_TOKEN_ID }}
         run: |
           set -euo pipefail
-          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/10-base
+          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/10-base "$RUNNER_TEMP/tfplan/plan.tfplan"
 
       - name: Run stacks/15-secrets/prod (OpenBao KV, policies, and AppRoles)
         if: inputs.stack == 'stacks/15-secrets/prod' || inputs.stack == 'wave3-prod-bundle'
         env:
+          TARGET_STACK: ${{ inputs.stack }}
           TARGET_ACTION: ${{ inputs.action }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
-          PLAN_DIGEST_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           TF_VAR_openbao_token: ${{ secrets.OPENBAO_TOKEN }}
           TF_VAR_cf_access_client_id: ${{ secrets.CF_ACCESS_CLIENT_ID }}
@@ -459,24 +467,23 @@ jobs:
           set -euo pipefail
           for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 \
             TF_VAR_openbao_token TF_VAR_cf_access_client_id TF_VAR_cf_access_client_secret; do
-            if [ -z "${!name:-}" ]; then
-              echo "FAIL: missing required secret ${name} for stacks/15-secrets/prod" >&2
-              exit 1
-            fi
+            [ -n "${!name:-}" ] || { echo "FAIL: missing required secret ${name} for stacks/15-secrets/prod" >&2; exit 1; }
           done
-          domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
+          domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export TF_VAR_openbao_addr="https://bao.${domain}"
-          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/15-secrets/prod
+          plan_arg=""
+          [ "$TARGET_STACK" = "wave3-prod-bundle" ] || plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
+          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/15-secrets/prod ${plan_arg:+"$plan_arg"}
 
       - name: Run stacks/10-base/nodes (Dokploy remote Swarm worker registration)
         if: inputs.stack == 'stacks/10-base/nodes' || inputs.stack == 'wave3-prod-bundle'
         env:
+          TARGET_STACK: ${{ inputs.stack }}
           TARGET_ACTION: ${{ inputs.action }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
-          PLAN_DIGEST_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
@@ -485,14 +492,13 @@ jobs:
           set -euo pipefail
           for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 \
             CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET DOKPLOY_API_KEY; do
-            if [ -z "${!name:-}" ]; then
-              echo "FAIL: missing required secret ${name} for stacks/10-base/nodes" >&2
-              exit 1
-            fi
+            [ -n "${!name:-}" ] || { echo "FAIL: missing required secret ${name} for stacks/10-base/nodes" >&2; exit 1; }
           done
-          domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
+          domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
-          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/10-base/nodes
+          plan_arg=""
+          [ "$TARGET_STACK" = "wave3-prod-bundle" ] || plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
+          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/10-base/nodes ${plan_arg:+"$plan_arg"}
 
       - name: Resolve Dokploy remote server IDs for Wave 3 stacks
         id: nodes
@@ -504,17 +510,13 @@ jobs:
         run: |
           set -euo pipefail
           for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3; do
-            if [ -z "${!name:-}" ]; then
-              echo "FAIL: missing required secret ${name}" >&2
-              exit 1
-            fi
+            [ -n "${!name:-}" ] || { echo "FAIL: missing required secret ${name}" >&2; exit 1; }
           done
           tofu -chdir=stacks/10-base/nodes init -input=false -no-color >/dev/null
           nodes_json="$(tofu -chdir=stacks/10-base/nodes output -json remote_server_ids)"
           data00_id="$(printf '%s' "$nodes_json" | jq -r '.data00 // empty')"
           prod00_id="$(printf '%s' "$nodes_json" | jq -r '.prod00 // empty')"
-          if [ -z "$data00_id" ] || [ "$data00_id" = "null" ] \
-            || [ -z "$prod00_id" ] || [ "$prod00_id" = "null" ]; then
+          if [ -z "$data00_id" ] || [ "$data00_id" = "null" ] || [ -z "$prod00_id" ] || [ "$prod00_id" = "null" ]; then
             echo "FAIL: missing data00/prod00 server IDs in stacks/10-base/nodes state" >&2
             exit 1
           fi
@@ -524,12 +526,12 @@ jobs:
       - name: Run stacks/20-platform (SigNoz and OpenPanel on data00)
         if: inputs.stack == 'stacks/20-platform' || inputs.stack == 'wave3-prod-bundle'
         env:
+          TARGET_STACK: ${{ inputs.stack }}
           TARGET_ACTION: ${{ inputs.action }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
-          PLAN_DIGEST_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
@@ -545,24 +547,23 @@ jobs:
             CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET DOKPLOY_API_KEY \
             TF_VAR_data00_server_id TF_VAR_signoz_jwt_secret TF_VAR_analytics_pg_password \
             TF_VAR_analytics_redis_password TF_VAR_analytics_cookie_secret; do
-            if [ -z "${!name:-}" ]; then
-              echo "FAIL: missing required secret/input ${name} for stacks/20-platform" >&2
-              exit 1
-            fi
+            [ -n "${!name:-}" ] || { echo "FAIL: missing required secret/input ${name} for stacks/20-platform" >&2; exit 1; }
           done
-          domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
+          domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
-          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/20-platform
+          plan_arg=""
+          [ "$TARGET_STACK" = "wave3-prod-bundle" ] || plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
+          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/20-platform ${plan_arg:+"$plan_arg"}
 
       - name: Run stacks/30-apps/production (RustFS and Canary pinned by production.json)
         if: inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
         env:
+          TARGET_STACK: ${{ inputs.stack }}
           TARGET_ACTION: ${{ inputs.action }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
-          PLAN_DIGEST_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
@@ -580,12 +581,20 @@ jobs:
             TF_VAR_data00_server_id TF_VAR_prod00_server_id \
             TF_VAR_rustfs_role_id TF_VAR_rustfs_secret_id \
             TF_VAR_canary_role_id TF_VAR_canary_secret_id; do
-            if [ -z "${!name:-}" ]; then
-              echo "FAIL: missing required secret/input ${name} for stacks/30-apps/production" >&2
-              exit 1
-            fi
+            [ -n "${!name:-}" ] || { echo "FAIL: missing required secret/input ${name} for stacks/30-apps/production" >&2; exit 1; }
           done
-          domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
+          domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
           export TF_VAR_openbao_addr="http://bao.in.${domain}:8200"
-          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/30-apps/production
+          plan_arg=""
+          [ "$TARGET_STACK" = "wave3-prod-bundle" ] || plan_arg="$RUNNER_TEMP/tfplan/plan.tfplan"
+          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/30-apps/production ${plan_arg:+"$plan_arg"}
+
+      - name: Upload encrypted production tfplan artifact
+        if: inputs.action == 'plan-summary' && inputs.stack != 'wave3-prod-bundle'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tfplan-production
+          path: ${{ runner.temp }}/tfplan/plan.tfplan
+          retention-days: 1
+          if-no-files-found: error

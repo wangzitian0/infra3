@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_validate_all_discovers_all_stacks_and_fails_on_bad_hcl(tmp_path: Path) -> None:
-    script_src = ROOT / "scripts" / "run_iac_stack.sh"
+    script_src = ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"
     script_text = script_src.read_text(encoding="utf-8")
     validate_section = script_text.split("validate-all)", 1)[1].split(";;", 1)[0]
     assert "-not -path '*/.terraform/*'" in validate_section
@@ -25,8 +25,8 @@ def test_validate_all_discovers_all_stacks_and_fails_on_bad_hcl(tmp_path: Path) 
     # Exercise `run_iac_stack.sh validate-all` end-to-end on a tree containing a broken stack
     # plus a `.terraform` directory that must be pruned.
     fake_repo = tmp_path / "repo"
-    (fake_repo / "scripts").mkdir(parents=True)
-    copied_script = fake_repo / "scripts" / "run_iac_stack.sh"
+    copied_script = fake_repo / ".github" / "actions" / "iac" / "run_iac_stack.sh"
+    copied_script.parent.mkdir(parents=True)
     shutil.copy2(script_src, copied_script)
     copied_script.chmod(0o755)
 

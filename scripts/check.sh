@@ -21,13 +21,13 @@ fi
 "$PY" -m lib.names --check
 "$PY" -m lib.formal --check-wiki
 "$PY" -m lib.formal check
-bash -n scripts/*.sh
+bash -n scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
 if command -v shellcheck >/dev/null 2>&1; then
-  shellcheck scripts/*.sh
+  shellcheck scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
 fi
 if command -v tofu >/dev/null 2>&1; then
-  bash scripts/run_iac_stack.sh fmt-check
-  bash scripts/run_iac_stack.sh validate-all
+  bash .github/actions/iac/run_iac_stack.sh fmt-check
+  bash .github/actions/iac/run_iac_stack.sh validate-all
 fi
 ANSIBLE_PB=""
 if [ -x ".venv/bin/ansible-playbook" ]; then
