@@ -16,6 +16,40 @@ from lib.formal.world import CODEOWNERS_PATH
 from lib.ssot import PRODUCTION_PATH, REPO_ROOT
 
 VerifyStatus = Literal["PASS", "PENDING", "FAIL"]
+SCAN_TEXT_SUFFIXES = frozenset({".yml", ".yaml", ".tf", ".py", ".sh"})
+
+
+def iter_repo_text_files(
+    root: Path,
+    subdirs: tuple[str, ...],
+    *,
+    suffixes: frozenset[str] | None = None,
+    extra_files: tuple[str, ...] = (),
+) -> list[tuple[str, str]]:
+    """Return sorted (rel_posix, utf8_text) pairs under subdirs/extra_files, skipping binaries."""
+    paths: list[Path] = []
+    for sub in subdirs:
+        base = root / sub
+        if not base.exists():
+            continue
+        for p in sorted(base.rglob("*")):
+            if not p.is_file():
+                continue
+            if suffixes is not None and p.suffix.lower() not in suffixes:
+                continue
+            paths.append(p)
+    for rel_extra in extra_files:
+        p = root / rel_extra
+        if p.is_file():
+            paths.append(p)
+    out: list[tuple[str, str]] = []
+    for p in paths:
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        out.append((p.relative_to(root).as_posix(), text))
+    return out
 
 
 @dataclass(frozen=True)

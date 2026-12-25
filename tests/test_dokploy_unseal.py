@@ -1,10 +1,9 @@
-"""Unit tests for OpenBao auto-unseal backoff script and Wave 2 host playbooks."""
+"""Unit tests for OpenBao auto-unseal backoff script."""
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import stat
 import subprocess
 import threading
@@ -13,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "openbao_unseal.sh"
@@ -233,24 +231,3 @@ def test_openbao_unseal_caps_backoff_at_1200_seconds(tmp_path: Path) -> None:
         assert sleeps == ["5", "10", "20", "40", "80", "160", "320", "640", "1200"]
     finally:
         server.shutdown()
-
-
-def test_wave2_host_playbooks_static_invariants() -> None:
-    hardcoded_ip_re = re.compile(r"\b(?:10\.73\.\d+\.\d+|192\.168\.\d+\.\d+|100\.\d+\.\d+\.\d+)\b")
-    for pb_path in sorted((ROOT / "hosts").rglob("*.yml")):
-        raw = pb_path.read_text(encoding="utf-8")
-        assert "1password/connect" not in raw.lower(), f"Connect ref in {pb_path}"
-        assert not hardcoded_ip_re.search(raw), f"Hardcoded IP in {pb_path}"
-        data = yaml.safe_load(raw)
-        assert data is not None
-        tasks = data[0]["tasks"] if isinstance(data, list) and "tasks" in data[0] else data
-        assert isinstance(tasks, list)
-        for task in tasks:
-            if not isinstance(task, dict):
-                continue
-            shell_cmd = task.get("ansible.builtin.shell")
-            if isinstance(shell_cmd, str) and "pipefail" in shell_cmd:
-                args = task.get("args") or {}
-                assert args.get("executable") == "/bin/bash", (
-                    f"{pb_path}: pipefail task {task.get('name')!r} missing /bin/bash"
-                )

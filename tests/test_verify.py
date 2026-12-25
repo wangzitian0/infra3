@@ -22,9 +22,15 @@ from lib.formal.checks.rescue_net import validate_flows
 from lib.formal.checks.sovereignty import check_r018, validate_production_json
 from lib.formal.parsers import extract_hcl_disks, extract_hcl_vm_resources
 from lib.hygiene import validate_public_hygiene, validate_workflows
-from lib.names import FACTS_PATH, build_names_table, load_facts
+from lib.names import build_names_table
 from lib.remote_dev import build_probe_script
-from lib.ssot import compute_disk_summary, get_internal_domain, vps_canary_allowlist
+from lib.ssot import (
+    FACTS_PATH,
+    compute_disk_summary,
+    get_internal_domain,
+    load_facts,
+    vps_canary_allowlist,
+)
 
 _CO_PATH = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
 

@@ -4,8 +4,8 @@ import os
 import subprocess
 from pathlib import Path
 
-from lib.names import FACTS_PATH, load_facts
 from lib.remote_dev import build_probe_script, render_ssh_config
+from lib.ssot import FACTS_PATH, load_facts
 
 ROOT = Path(__file__).resolve().parents[1]
 BOOTSTRAP_SCRIPT = ROOT / "scripts" / "bootstrap_bot_os.sh"
@@ -129,25 +129,3 @@ def test_bootstrap_bot_os_accepts_single_matching_vault_via_bot_env(tmp_path: Pa
     assert "vault_scope=ok" in res.stdout
     assert "bootstrap_bot_os=complete" in res.stdout
     assert token.exists()
-
-
-def test_host_shell_tasks_with_pipefail_use_bash() -> None:
-    import yaml
-
-    checked = 0
-    for path in sorted((ROOT / "hosts").rglob("*.yml")):
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(data, list):
-            continue
-        is_play = bool(data and isinstance(data[0], dict) and "tasks" in data[0])
-        plays = data if is_play else [{"tasks": data}]
-        for play in plays:
-            for task in play.get("tasks") or []:
-                cmd = task.get("ansible.builtin.shell")
-                if isinstance(cmd, str) and "pipefail" in cmd:
-                    checked += 1
-                    assert (task.get("args") or {}).get("executable") == "/bin/bash", (
-                        f"{path.relative_to(ROOT)}: {task.get('name')} uses pipefail without "
-                        "args.executable=/bin/bash"
-                    )
-    assert checked >= 10

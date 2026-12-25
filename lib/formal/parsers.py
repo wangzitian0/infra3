@@ -338,15 +338,16 @@ def shell_installs_tailscale(script_text: str) -> bool:
     return False
 
 
-def _iter_tasks(obj: Any) -> list[dict[str, Any]]:
+def iter_ansible_tasks(obj: Any) -> list[dict[str, Any]]:
+    """Flatten Ansible tasks across plays, pre/post tasks, handlers, and blocks."""
     tasks: list[dict[str, Any]] = []
     if isinstance(obj, list):
         for item in obj:
-            tasks.extend(_iter_tasks(item))
+            tasks.extend(iter_ansible_tasks(item))
     elif isinstance(obj, dict):
         for key in ("pre_tasks", "tasks", "post_tasks", "handlers", "block", "rescue", "always"):
             if key in obj:
-                tasks.extend(_iter_tasks(obj[key]))
+                tasks.extend(iter_ansible_tasks(obj[key]))
         if any(k in obj for k in (*_PKG_MODULES, *_SVC_MODULES, *_SHELL_MODULES)):
             tasks.append(obj)
     return tasks
@@ -372,7 +373,7 @@ def yaml_installs_tailscale(path: Path) -> list[str]:
     except (OSError, UnicodeDecodeError, yaml.YAMLError):
         return [f"{path.name}:unparseable_yaml"]
     hits: list[str] = []
-    for task in _iter_tasks(data):
+    for task in iter_ansible_tasks(data):
         loop = task.get("loop") or task.get("with_items") or task.get("with_list")
         for mod in _PKG_MODULES & set(task):
             args = _parse_kv(task[mod])

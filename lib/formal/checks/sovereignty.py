@@ -13,10 +13,22 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from lib.formal.parsers import iter_shell_commands
 from lib.formal.registry import register_check
-from lib.formal.verify import Finding, VerifyContext
+from lib.formal.verify import Finding, VerifyContext, iter_repo_text_files
 from lib.formal.world import EXPECTED_OWNER_HANDLE
-from lib.hygiene import validate_public_hygiene, validate_source_line_limits, validate_workflows
-from lib.ssot import PRODUCTION_PATH, REPO_ROOT, RETIRED_RUNNER_RE
+from lib.hygiene import (
+    validate_host_playbooks,
+    validate_public_hygiene,
+    validate_source_line_limits,
+    validate_workflows,
+)
+from lib.ssot import (
+    FOLLOW_MAIN_TIERS,
+    PRODUCTION_PATH,
+    PRODUCTION_PINNED_TIERS,
+    REPO_ROOT,
+    RETIRED_RUNNER_RE,
+    machines_by_tier,
+)
 
 _BOT_FORBIDDEN_REFS = (
     "wangzitian0/dev_env",
@@ -147,20 +159,10 @@ def check_r001(ctx: VerifyContext) -> list[Finding]:
         )
     ]
     leaked: list[str] = []
-    for sub in ("hosts/ubuntu102", "hosts/common", "scripts"):
-        base = ctx.root / sub
-        if not base.exists():
-            continue
-        for p in sorted(base.rglob("*")):
-            if not p.is_file():
-                continue
-            try:
-                text = p.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                continue
-            hits = [tok for tok in _BOT_FORBIDDEN_REFS if tok in text]
-            if hits:
-                leaked.append(f"{p.relative_to(ctx.root).as_posix()}:{hits}")
+    for rel, text in iter_repo_text_files(ctx.root, ("hosts/ubuntu102", "hosts/common", "scripts")):
+        hits = [tok for tok in _BOT_FORBIDDEN_REFS if tok in text]
+        if hits:
+            leaked.append(f"{rel}:{hits}")
     findings.append(
         Finding(
             "PASS" if not leaked else "FAIL",
@@ -200,6 +202,7 @@ def check_r017(ctx: VerifyContext) -> list[Finding]:
         if (ctx.root == REPO_ROOT or (ctx.root / "lib").is_dir())
         else []
     )
+    pb_errs = validate_host_playbooks(ctx.root) if (ctx.root / "hosts").is_dir() else []
     ok = (
         not count_err
         and not missing_co
@@ -210,6 +213,7 @@ def check_r017(ctx: VerifyContext) -> list[Finding]:
         and not wf_errs
         and not hyg_errs
         and not line_errs
+        and not pb_errs
     )
     detail = (
         f"exact {len(req_co)} trust-root CODEOWNERS paths locked to {EXPECTED_OWNER_HANDLE}, "
@@ -217,7 +221,7 @@ def check_r017(ctx: VerifyContext) -> list[Finding]:
         if ok
         else f"trust-root errors: count={count_err} missing={missing_co} extra={extra_co} "
         + f"dups={dup_co} bad_owners={bad_owners} runners={runners} "
-        + f"wf={wf_errs} hygiene={hyg_errs} lines={line_errs}"
+        + f"wf={wf_errs} hygiene={hyg_errs} lines={line_errs} playbooks={pb_errs}"
     )
     return [Finding("PASS" if ok else "FAIL", detail)]
 
@@ -299,7 +303,19 @@ def check_r018(ctx: VerifyContext) -> list[Finding]:
                     script_errs.append("exec ansible-pull must not pass --verify-commit")
         if not prod_errs and not script_errs:
             script_errs.extend(_check_ansible_pull_behavior(script, ctx.production_path, ctx.root))
-    errs = [*prod_errs, *script_errs]
+    pin_errs: list[str] = []
+    allowed_follow = set(machines_by_tier(ctx.facts, FOLLOW_MAIN_TIERS))
+    prod_pinned = set(machines_by_tier(ctx.facts, PRODUCTION_PINNED_TIERS))
+    for name, m in (ctx.facts.get("machines") or {}).items():
+        if not isinstance(m, dict):
+            continue
+        if m.get("follow") == "main" and name not in allowed_follow:
+            pin_errs.append(
+                f"machine {name!r} cannot set follow: main (must stay pinned by production.json)"
+            )
+        if name in prod_pinned and m.get("follow") is not None:
+            pin_errs.append(f"production machine {name!r} must not set 'follow'")
+    errs = [*prod_errs, *script_errs, *pin_errs]
     return [
         Finding(
             "PASS" if not errs else "FAIL",

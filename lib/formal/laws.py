@@ -21,6 +21,7 @@ from lib.formal.world import (
     build_axioms,
     build_world,
 )
+from lib.ssot import is_strict_int
 
 
 def _non_empty(val: str) -> str:
@@ -118,7 +119,7 @@ def law_param(laws: list[dict[str, Any]], law_id: str, key: str, default: int) -
             params = law.get("params")
             if isinstance(params, dict):
                 val = params.get(key)
-                if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+                if is_strict_int(val) and val > 0:
                     return val
     return default
 

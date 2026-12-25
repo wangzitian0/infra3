@@ -285,7 +285,7 @@ def test_r013_backoff_math_and_topology_compensation_axioms() -> None:
 
 
 def test_ten_adversarial_counterexample_traps_caught() -> None:
-    """Migrated from legacy deadlocks.py: prove Z3 catches all 10 historical legislative traps."""
+    """Prove Z3 catches all 10 historical legislative traps."""
     laws = load_laws()
     confirmed_ids = [law["id"] for law in laws if law["status"] == "Confirmed"]
 

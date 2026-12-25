@@ -9,12 +9,13 @@ from lib.formal.checks.rescue_net import validate_flows
 from lib.formal.checks.sovereignty import validate_production_json
 from lib.hygiene import (
     cjk_file_stats,
+    validate_host_playbooks,
     validate_public_hygiene,
     validate_skill_mirrors,
     validate_source_line_limits,
     validate_workflows,
 )
-from lib.names import FACTS_PATH, load_facts
+from lib.ssot import FACTS_PATH, load_facts
 
 
 def test_repo_validates_clean() -> None:
@@ -51,26 +52,34 @@ def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
 
 def test_capacity_requires_keep_ipfilter_and_prod_pin_invariants() -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
-    facts["machines"]["prod00"]["keep"] = False
-    facts["machines"]["ubuntu102"]["keep"] = True
-    facts["machines"]["runner00"] = {
+    facts["machines"]["ubuntu100"]["ip"] = facts["networks"]["reserved_egress_vm"]
+    facts["machines"]["vps00"]["wg_ip"] = facts["networks"]["wireguard"]["reserved"]["vps01"]
+    facts["machines"]["ghost00"] = {"tier": "bogus_tier", "ip": "10.73.1.98", "ram_gb": 1}
+    cap_errors = validate_capacity(facts)
+    assert any("reserved_egress_vm" in e for e in cap_errors)
+    assert any("reserved WireGuard IP" in e for e in cap_errors)
+    assert any("valid tier" in e for e in cap_errors)
+
+    # Owning-law invariants enforced through verify_repo without duplicating them in R-026.
+    own = copy.deepcopy(load_facts(FACTS_PATH))
+    own["machines"]["prod00"]["keep"] = False
+    own["machines"]["ubuntu102"]["keep"] = True
+    own["machines"]["runner00"] = {
         "tier": "nonprod_app",
         "ip": "10.73.1.10",
         "ram_gb": 5,
         "disk_gib": 100,
     }
-    facts["machines"]["gateway00"]["ipfilter"] = True
-    facts["machines"]["prod00"]["follow"] = "main"
-    facts["machines"]["ubuntu100"]["ip"] = facts["networks"]["reserved_egress_vm"]
-    facts["machines"]["vps00"]["wg_ip"] = facts["networks"]["wireguard"]["reserved"]["vps01"]
-    errors = validate_capacity(facts)
-    assert any("prod00" in e and "keep" in e for e in errors)
-    assert any("ubuntu102" in e and "keep: false" in e for e in errors)
-    assert any("runner00" in e and "retired" in e for e in errors)
-    assert any("gateway00" in e and "ipfilter" in e for e in errors)
-    assert any("prod00" in e and "follow" in e for e in errors)
-    assert any("reserved_egress_vm" in e for e in errors)
-    assert any("reserved WireGuard IP" in e for e in errors)
+    own["machines"]["gateway00"]["ipfilter"] = True
+    own["machines"]["prod00"]["follow"] = "main"
+    vr_errors = verify_repo(own, load_laws(), load_ratchet()).hard_errors
+    assert any(e.startswith("R-021 ") and "prod00" in e and "keep" in e for e in vr_errors)
+    assert any(
+        e.startswith("R-021 ") and "ubuntu102" in e and "keep: false" in e for e in vr_errors
+    )
+    assert any(e.startswith("R-017 ") and "runner00" in e for e in vr_errors)
+    assert any(e.startswith("R-011 ") and "gateway00" in e and "ipfilter" in e for e in vr_errors)
+    assert any(e.startswith("R-018 ") and "prod00" in e and "follow" in e for e in vr_errors)
 
 
 def test_flows_reject_isolation_violations() -> None:
@@ -289,6 +298,18 @@ def test_cjk_per_file_five_percent_threshold(tmp_path: Path) -> None:
     for allowed in ("at_5pct.md", "occasional.md", "empty.md", "binary.bin", "nul.dat"):
         assert not any(allowed in e for e in errors)
 
+    # Non-ASCII/CJK filename in a git repo must not be C-escaped and skipped by ls-files.
+    import subprocess
+
+    cjk_repo = tmp_path / "cjk_git"
+    cjk_repo.mkdir()
+    subprocess.run(["git", "-C", str(cjk_repo), "init", "-b", "main"], check=True)
+    cjk_name = "\u4e2d\u6587\u7b14\u8bb0.md"
+    (cjk_repo / cjk_name).write_text(
+        "\u4e2d\u6587\u6d4b\u8bd5\uff1a\u3002" + ("a" * 94), encoding="utf-8"
+    )
+    assert any(cjk_name in e for e in validate_public_hygiene(cjk_repo))
+
 
 def test_workflows_reject_unpinned_actions(tmp_path: Path) -> None:
     wf = tmp_path / ".github" / "workflows" / "test.yml"
@@ -352,3 +373,36 @@ def test_source_line_limit_rejects_oversized_module(tmp_path: Path) -> None:
     assert len(errors) == 1
     assert "lib/oversized.py" in errors[0]
     assert "must not exceed 600-line limit" in errors[0]
+
+
+def test_host_playbooks_reject_pipefail_without_bash(tmp_path: Path) -> None:
+    pb_dir = tmp_path / "hosts" / "node00"
+    pb_dir.mkdir(parents=True)
+    pb = pb_dir / "playbook.yml"
+    pb.write_text(
+        "- hosts: localhost\n  tasks:\n"
+        "    - name: ok task\n"
+        "      ansible.builtin.shell: set -euo pipefail; echo ok\n"
+        "      args:\n        executable: /bin/bash\n"
+        "  handlers:\n"
+        "    - name: bad handler\n"
+        "      shell: set -o pipefail\n",
+        encoding="utf-8",
+    )
+    errs = validate_host_playbooks(tmp_path)
+    assert len(errs) == 1
+    assert "bad handler" in errs[0]
+
+    pb.write_text(
+        "- hosts: localhost\n  tasks:\n"
+        "    - name: dict ok\n"
+        "      ansible.builtin.shell:\n"
+        "        cmd: set -euo pipefail\n"
+        "        executable: /bin/bash\n",
+        encoding="utf-8",
+    )
+    assert validate_host_playbooks(tmp_path) == []
+
+    # Hosts directory no longer exempt from hardcoded internal/LAN IP hygiene.
+    pb.write_text("- hosts: localhost\n  vars:\n    ip: 10.73.1.20\n", encoding="utf-8")
+    assert any("hosts/node00/playbook.yml" in e for e in validate_public_hygiene(tmp_path))

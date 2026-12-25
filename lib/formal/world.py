@@ -16,7 +16,6 @@ RATCHET_PATH = REPO_ROOT / "laws" / "ratchet.yaml"
 WIKI_PATH = REPO_ROOT / "docs" / "wiki" / "Requirements.md"
 CODEOWNERS_PATH = REPO_ROOT / ".github" / "CODEOWNERS"
 
-VALID_STATUSES = frozenset({"Proposal", "Confirmed", "Deprecated-Pending", "Deprecated"})
 EXPECTED_OWNER_HANDLE = "@wangzitian0"
 
 

@@ -11,23 +11,19 @@ from typing import Any
 from lib.ssot import (
     FACTS_PATH,
     NAMES_PATH,
-    REPO_ROOT,
     get_internal_domain,
     get_shared_internal_host,
     load_facts,
 )
 
 __all__ = [
-    "FACTS_PATH",
-    "NAMES_PATH",
-    "REPO_ROOT",
     "VALID_ENVS",
     "build_names_table",
     "decode",
     "encode",
-    "load_facts",
     "main",
     "render_json",
+    "validate_names_parity",
 ]
 
 VALID_ENVS = ("staging", "production")

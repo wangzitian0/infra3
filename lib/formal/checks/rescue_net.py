@@ -15,6 +15,7 @@ from lib.ssot import (
     FOLLOW_MAIN_TIERS,
     OUT_OF_POOL_HOSTS,
     all_deploy_ctrl_endpoints,
+    is_strict_int,
     machines_by_tier,
     prod_s3_endpoint,
     shared_endpoint,
@@ -22,10 +23,6 @@ from lib.ssot import (
 )
 
 _HCL_FORBIDDEN_TOKENS = (*sorted(OUT_OF_POOL_HOSTS), "Sys.Modify", "Perm.Modify")
-
-
-def _is_int(val: Any) -> bool:
-    return isinstance(val, int) and not isinstance(val, bool)
 
 
 def flow_edges(facts: dict[str, Any]) -> list[tuple[str, str, set[int]]]:
@@ -39,7 +36,7 @@ def flow_edges(facts: dict[str, Any]) -> list[tuple[str, str, set[int]]]:
         if not flow.get("enabled", True):
             continue
         raw_src, dst = str(flow.get("from", "")), str(flow.get("to", ""))
-        ports = {int(p) for p in (flow.get("ports") or ()) if _is_int(p)}
+        ports = {int(p) for p in (flow.get("ports") or ()) if is_strict_int(p)}
         for src in (pool if raw_src == "all_vms" else [raw_src]):
             edges.append((src, dst, ports))
     return edges
@@ -99,7 +96,7 @@ def validate_flows(facts: dict[str, Any]) -> list[str]:
         ports, deny_ports = flow.get("ports"), flow.get("deny_ports", ())
         enabled, phase = flow.get("enabled", True), flow.get("phase")
         if not isinstance(ports, list) or not ports or not all(
-            _is_int(p) and 1 <= p <= 65535 for p in ports
+            is_strict_int(p) and 1 <= p <= 65535 for p in ports
         ):
             errors.append(f"flow[{idx}]: ports must be a non-empty list of valid integer ports")
             continue
@@ -212,7 +209,7 @@ def check_r005(ctx: VerifyContext) -> list[Finding]:
     violations = [
         f"out-of-pool host 'ops00' missing explicit positive capacity.{k}"
         for k in ("ops00_ram_gb", "ops00_disk_gib")
-        if not isinstance(cap.get(k), int) or isinstance(cap.get(k), bool) or cap[k] <= 0
+        if not is_strict_int(cap.get(k)) or cap[k] <= 0
     ]
     for name, spec in machines.items():
         if name in non_gw_names:

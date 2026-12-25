@@ -20,8 +20,14 @@ from lib.formal.priors import (
     version_in_capability_interval,
 )
 from lib.formal.registry import register_check
-from lib.formal.verify import Finding, VerifyContext
-from lib.ssot import compute_disk_summary, machines_by_tier
+from lib.formal.verify import Finding, VerifyContext, iter_repo_text_files
+from lib.ssot import (
+    KEEP_TRUE_TIERS,
+    VALID_TIERS,
+    compute_disk_summary,
+    is_strict_int,
+    machines_by_tier,
+)
 
 _EXPECTED_BOOT_ORDER_TIERS = (
     ("net_gateway", "deploy_ctrl"),
@@ -79,13 +85,13 @@ def check_r019(ctx: VerifyContext) -> list[Finding]:
         if not isinstance(spec, dict) or spec.get("external"):
             continue
         bo = spec.get("boot_order")
-        if not isinstance(bo, int) or isinstance(bo, bool) or bo <= 0:
+        if not is_strict_int(bo) or bo <= 0:
             errs.append(f"{name}: missing positive int boot_order")
     for earlier_tier, later_tier in _EXPECTED_BOOT_ORDER_TIERS:
         for u in machines_by_tier(ctx.facts, earlier_tier):
             for v in machines_by_tier(ctx.facts, later_tier):
                 bo_u, bo_v = machines[u].get("boot_order"), machines[v].get("boot_order")
-                if not all(isinstance(x, int) and not isinstance(x, bool) for x in (bo_u, bo_v)):
+                if not all(is_strict_int(x) for x in (bo_u, bo_v)):
                     continue
                 if (earlier_tier == "prod_app" and bo_u > bo_v) or (
                     earlier_tier != "prod_app" and bo_u >= bo_v
@@ -228,40 +234,31 @@ def check_r021(ctx: VerifyContext) -> list[Finding]:
     backup_gib = cap.get("host_backup_disk_gib")
     machines = ctx.facts.get("machines") or {}
     errs: list[str] = []
-    if not isinstance(backup_gib, int) or isinstance(backup_gib, bool) or backup_gib < min_bkp:
+    if not is_strict_int(backup_gib) or backup_gib < min_bkp:
         errs.append(f"host_backup_disk_gib={backup_gib} < derived {min_bkp}")
     for name, spec in sorted(machines.items()):
         if isinstance(spec, dict) and not isinstance(spec.get("keep"), bool):
             errs.append(f"{name}: missing boolean keep flag")
-    for tier in ("deploy_ctrl", "shared_data", "prod_app", "external_vps"):
+    for tier in sorted(KEEP_TRUE_TIERS):
         for name in machines_by_tier(ctx.facts, tier):
             if machines[name].get("keep") is not True:
                 errs.append(f"{name} ({tier}) must declare keep: true")
-    for tier in ("net_gateway", "nonprod_app", "bot_sandbox"):
+    for tier in sorted(VALID_TIERS - KEEP_TRUE_TIERS):
         for name in machines_by_tier(ctx.facts, tier):
             if machines[name].get("keep") is not False:
                 errs.append(f"{name} ({tier}) must declare keep: false")
-    for sub in ("services", "hosts"):
-        base = ctx.root / sub
-        if not base.exists():
-            continue
-        for p in sorted(base.rglob("*")):
-            if not p.is_file() or p.suffix not in {".yml", ".yaml", ".json", ".toml"}:
-                continue
-            try:
-                text = p.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                continue
-            cleaned = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
-            rel = p.relative_to(ctx.root).as_posix()
-            for tag in extract_rustfs_image_tags(cleaned):
-                if not version_in_capability_interval(tag, rustfs_cap):
-                    errs.append(
-                        f"{rel}:rustfs_outside_interval({tag},"
-                        + f"[{rustfs_cap['min_version']},{rustfs_cap['max_version_exclusive']}))"
-                    )
-            if driver_re is not None and driver_re.search(cleaned):
-                errs.append(f"{rel}:forbidden_docker_storage_driver")
+    for rel, text in iter_repo_text_files(
+        ctx.root, ("services", "hosts"), suffixes=frozenset({".yml", ".yaml", ".json", ".toml"})
+    ):
+        cleaned = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+        for tag in extract_rustfs_image_tags(cleaned):
+            if not version_in_capability_interval(tag, rustfs_cap):
+                errs.append(
+                    f"{rel}:rustfs_outside_interval({tag},"
+                    + f"[{rustfs_cap['min_version']},{rustfs_cap['max_version_exclusive']}))"
+                )
+        if driver_re is not None and driver_re.search(cleaned):
+            errs.append(f"{rel}:forbidden_docker_storage_driver")
     interval = f"[{rustfs_cap['min_version']}, {rustfs_cap['max_version_exclusive']})"
     findings = [
         Finding(

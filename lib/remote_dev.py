@@ -9,8 +9,14 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from lib.names import FACTS_PATH, load_facts
-from lib.ssot import deploy_ctrl_endpoint, machines_by_tier, prod_s3_endpoint, shared_endpoint
+from lib.ssot import (
+    FACTS_PATH,
+    all_deploy_ctrl_endpoints,
+    load_facts,
+    machines_by_tier,
+    prod_s3_endpoint,
+    shared_endpoint,
+)
 
 DEFAULT_SSH_DROPIN = Path.home() / ".config" / "dev_env" / "ssh.d" / "infra3.conf"
 
@@ -53,8 +59,16 @@ def build_probe_script(facts: dict[str, Any]) -> str:
     data_ip = facts["machines"][s3_host]["ip"]
     bao_host, bao_port = shared_endpoint(facts, "bao")
     bao_ip = facts["machines"][bao_host]["ip"]
-    ctrl_host, ctrl_port = deploy_ctrl_endpoint(facts)
-    ctrl_ip = facts["machines"][ctrl_host]["ip"]
+    targets = [
+        (prod_ip, 22, f"{prod_host}_ssh"),
+        (data_ip, s3_port, f"{s3_host}_prod_s3"),
+        (bao_ip, bao_port, f"{bao_host}_openbao"),
+    ]
+    for ctrl_host, ctrl_port in all_deploy_ctrl_endpoints(facts):
+        targets.append((facts["machines"][ctrl_host]["ip"], ctrl_port, f"{ctrl_host}_dokploy"))
+    target_lines = "\n".join(
+        f'    ("{ip}", {port}, "{label}"),' for ip, port, label in targets
+    )
     return f"""set -euo pipefail
 echo "host=$(hostname -s) kernel=$(uname -r)"
 for tool in git jq zsh direnv python3 uv gh tofu ansible-pull podman rclone rg; do
@@ -69,10 +83,7 @@ fi
 python3 - <<'PY'
 import socket, sys
 targets = [
-    ("{prod_ip}", 22, "{prod_host}_ssh"),
-    ("{data_ip}", {s3_port}, "{s3_host}_prod_s3"),
-    ("{bao_ip}", {bao_port}, "{bao_host}_openbao"),
-    ("{ctrl_ip}", {ctrl_port}, "{ctrl_host}_dokploy"),
+{target_lines}
 ]
 for target, port, label in targets:
     s = socket.socket()

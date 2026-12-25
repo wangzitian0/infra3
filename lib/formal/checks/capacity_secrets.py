@@ -16,20 +16,18 @@ from lib.formal.parsers import (
 )
 from lib.formal.priors import compute_backoff_11th_call_sec, effective_outage_c_hr, validate_priors
 from lib.formal.registry import register_check
-from lib.formal.verify import Finding, VerifyContext
+from lib.formal.verify import Finding, VerifyContext, iter_repo_text_files
 from lib.hygiene import validate_skill_mirrors
 from lib.names import VALID_ENVS, validate_names_parity
 from lib.ssot import (
     FOLLOW_MAIN_TIERS,
-    OUT_OF_POOL_HOSTS,
-    PRODUCTION_PINNED_TIERS,
     REPO_ROOT,
     REQUIRED_KEEP_TIERS,
-    RETIRED_RUNNER_RE,
     VALID_TIERS,
     compute_disk_summary,
     compute_ram_summary,
     get_internal_domain,
+    is_strict_int,
     machines_by_tier,
 )
 
@@ -42,19 +40,15 @@ _REQUIRED_POS_CAP_KEYS = (
 )
 
 
-def _is_int(val: Any) -> bool:
-    return isinstance(val, int) and not isinstance(val, bool)
-
-
 def validate_capacity(facts: dict[str, Any]) -> list[str]:
     errors: list[str] = []
     cap = facts.get("capacity") or {}
     for key in _REQUIRED_POS_CAP_KEYS:
         val = cap.get(key)
-        if not _is_int(val) or val <= 0:
+        if not is_strict_int(val) or val <= 0:
             errors.append(f"capacity.{key} must be an explicit positive integer (got {val!r})")
     ops_min = cap.get("ops00_min_ram_gb")
-    if ops_min is not None and (not _is_int(ops_min) or ops_min < 0):
+    if ops_min is not None and (not is_strict_int(ops_min) or ops_min < 0):
         errors.append(f"capacity.ops00_min_ram_gb must be a non-negative integer (got {ops_min!r})")
     if errors:
         return errors
@@ -83,28 +77,9 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
             + f"{disk['thin_pool_max_pct']}% thin-pool limit ({disk['max_disk_gib']:.2f} GiB)"
         )
     for req_tier in sorted(REQUIRED_KEEP_TIERS):
-        tier_hosts = sorted(machines_by_tier(facts, req_tier))
-        if not tier_hosts:
+        if not machines_by_tier(facts, req_tier):
             errors.append(f"tier {req_tier!r} must declare at least one machine")
-        for name in tier_hosts:
-            if not machines[name].get("keep"):
-                errors.append(f"machine {name!r} must exist and set keep: true")
-    for name in sorted(machines_by_tier(facts, "bot_sandbox")):
-        if machines[name].get("keep") is not False:
-            errors.append(f"machine {name!r} must set keep: false (v2.1 disposable bot_os)")
-    for name in sorted(machines):
-        if name in OUT_OF_POOL_HOSTS:
-            errors.append(
-                f"out-of-pool rescue/operator host {name!r} must not be in managed machines (R-005)"
-            )
-        if RETIRED_RUNNER_RE.match(name):
-            errors.append(f"machine {name!r} matches retired CI runner pattern (R-007)")
 
-    allowed_follow = set(machines_by_tier(facts, FOLLOW_MAIN_TIERS))
-    prod_pinned = set(machines_by_tier(facts, PRODUCTION_PINNED_TIERS))
-    net_gws = set(machines_by_tier(facts, "net_gateway"))
-    lan_reserved = (facts.get("networks", {}).get("lan", {}) or {}).get("reserved") or {}
-    non_gw_lan_ips = {str(v) for k, v in lan_reserved.items() if k not in net_gws}
     vm_net = ipaddress.ip_network(facts["networks"]["vm_internal"]["cidr"])
     wg_net = ipaddress.ip_network(facts["networks"]["wireguard"]["cidr"])
     res_egress_raw = facts["networks"].get("reserved_egress_vm")
@@ -118,21 +93,6 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
     for name, m in machines.items():
         if m.get("tier") not in VALID_TIERS:
             errors.append(f"machine {name!r} must declare a valid tier (got {m.get('tier')!r})")
-        if m.get("follow") == "main" and name not in allowed_follow:
-            errors.append(
-                f"machine {name!r} cannot set follow: main (must stay pinned by production.json)"
-            )
-        if name in prod_pinned and m.get("follow") is not None:
-            errors.append(f"production machine {name!r} must not set 'follow'")
-        if m.get("lan_ip") is not None and name not in net_gws:
-            errors.append(
-                f"non-gateway machine {name!r} must not claim a home LAN address (R-005/R-011)"
-            )
-        if name in net_gws:
-            gw_lan = str(m.get("lan_ip") or "")
-            exp_lan = str(lan_reserved.get(name) or "")
-            if not gw_lan or gw_lan != exp_lan:
-                errors.append(f"gateway {name!r} lan_ip {gw_lan!r} != reserved {exp_lan!r}")
         if "wg_ip" in m:
             wg_ip = ipaddress.ip_address(str(m["wg_ip"]))
             if wg_ip not in wg_net:
@@ -151,12 +111,7 @@ def validate_capacity(facts: dict[str, Any]) -> list[str]:
             errors.append(f"machine {name!r} ip {vm_ip} outside {vm_net}")
         if res_egress and vm_ip == res_egress:
             errors.append(f"machine {name!r} ip {vm_ip} collides with reserved_egress_vm")
-        if m.get("lan_ip") is not None and str(m["lan_ip"]) in non_gw_lan_ips:
-            errors.append(f"managed VM {name!r} claims reserved host IP {m['lan_ip']}")
         seen_vm[vm_ip] = name
-        exp_ipf = name not in net_gws
-        if m.get("ipfilter") is not exp_ipf:
-            errors.append(f"machine {name!r} must set ipfilter: {str(exp_ipf).lower()}")
     return errors
 
 
@@ -223,21 +178,13 @@ def check_r012(ctx: VerifyContext) -> list[Finding]:
 
 
 def _find_connect_refs(ctx: VerifyContext) -> list[str]:
-    hits: list[str] = []
-    for sub in ("hosts", "services", "scripts", "stacks", "modules"):
-        base = ctx.root / sub
-        if not base.exists():
-            continue
-        for p in sorted(base.rglob("*")):
-            if not p.is_file():
-                continue
-            try:
-                text = p.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                continue
-            if "1password/connect" in text.lower():
-                hits.append(p.relative_to(ctx.root).as_posix())
-    return hits
+    return [
+        rel
+        for rel, text in iter_repo_text_files(
+            ctx.root, ("hosts", "services", "scripts", "stacks", "modules")
+        )
+        if "1password/connect" in text.lower()
+    ]
 
 
 def _walk_yaml_strings(obj: Any) -> list[str]:
@@ -357,8 +304,9 @@ def _scan_bad_discard(obj: Any) -> bool:
 @register_check("R-026")
 def check_r026(ctx: VerifyContext) -> list[Finding]:
     facts = ctx.facts
-    if cap_errs := [e for e in validate_capacity(facts) if e.startswith("capacity.")]:
-        return [Finding("FAIL", f"R-026 invalid capacity fields: {cap_errs}", gate="V-M2-01")]
+    errs = validate_capacity(facts)
+    if any(e.startswith("capacity.") for e in errs):
+        return [Finding("FAIL", f"R-026 invalid capacity fields: {errs}", gate="V-M2-01")]
     machines = facts["machines"]
     top_names = machines_by_tier(facts, {"prod_app", "net_gateway"})
     lower_names = [
@@ -369,7 +317,6 @@ def check_r026(ctx: VerifyContext) -> list[Finding]:
     stateful_names = machines_by_tier(facts, {"shared_data", "prod_app", "deploy_ctrl"})
     ram, disk = compute_ram_summary(facts), compute_disk_summary(facts)
     pve_p = ctx.priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"]
-    errs: list[str] = list(validate_capacity(facts))
     if ram["usable_ram_gb"] != pve_p["host_usable_ram_gb_const"]:
         errs.append(f"usable_ram_gb={ram['usable_ram_gb']} != priors")
     if ram["cluster_vcpu_limit"] != pve_p["host_cluster_vcpu_const"]:

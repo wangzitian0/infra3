@@ -4,7 +4,8 @@ import copy
 
 import pytest
 
-from lib.names import FACTS_PATH, NAMES_PATH, build_names_table, decode, encode, load_facts
+from lib.names import build_names_table, decode, encode
+from lib.ssot import FACTS_PATH, NAMES_PATH, load_facts
 
 
 def test_counts_and_round_trip() -> None:

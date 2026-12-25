@@ -98,16 +98,6 @@ def test_15_secrets_state_split_and_cross_env_deny_policies() -> None:
     assert 'capabilities = ["deny"]' in nonprod_text
 
 
-def test_no_hardcoded_ips_or_emails_in_new_iac_stacks() -> None:
-    ip_re = re.compile(r"\b(?:10\.73\.\d+\.\d+|192\.168\.\d+\.\d+|100\.\d+\.\d+\.\d+)\b")
-    email_re = re.compile(r"[A-Za-z0-9._%+-]+@(?:gmail|zitian|outlook|icloud)\.[A-Za-z]+")
-    for sub in ("modules/stack", "stacks/10-base", "stacks/15-secrets"):
-        for p in sorted((ROOT / sub).rglob("*.tf")):
-            txt = p.read_text(encoding="utf-8")
-            assert not ip_re.search(txt), f"Hardcoded IP in {p}"
-            assert not email_re.search(txt), f"Hardcoded email in {p}"
-
-
 def test_iac_stacks_tofu_fmt_check() -> None:
     if shutil.which("tofu") is None:
         pytest.skip("tofu CLI not installed in python-only ci.yml job (enforced in iac.yml)")
