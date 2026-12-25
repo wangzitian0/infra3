@@ -9,31 +9,31 @@ services:
       - sh
       - -c
       - |
-        rm -f /secrets/app.env /vault/.token /vault/role_id /vault/secret_id 2>/dev/null || true
+        rm -f /secrets/app.env /tmp/.token /tmp/role_id /tmp/secret_id 2>/dev/null || true
         if [ -z "$$VAULT_ROLE_ID" ] || [ -z "$$VAULT_SECRET_ID" ] || [ -z "$$VAULT_ADDR" ]; then
           echo "VAULT_ADDR, VAULT_ROLE_ID, and VAULT_SECRET_ID are required"
           exit 1
         fi
-        printf '%s' "$$VAULT_ROLE_ID" > /vault/role_id
-        printf '%s' "$$VAULT_SECRET_ID" > /vault/secret_id
+        printf '%s' "$$VAULT_ROLE_ID" > /tmp/role_id
+        printf '%s' "$$VAULT_SECRET_ID" > /tmp/secret_id
         cat > /tmp/vault-agent.hcl <<'HCL'
         auto_auth {
           method "approle" {
             mount_path = "auth/approle"
             config = {
-              role_id_file_path = "/vault/role_id"
-              secret_id_file_path = "/vault/secret_id"
+              role_id_file_path = "/tmp/role_id"
+              secret_id_file_path = "/tmp/secret_id"
               remove_secret_id_file_after_reading = false
             }
           }
           sink "file" {
-            config = { path = "/vault/.token" }
+            config = { path = "/tmp/.token" }
           }
         }
         template {
           source = "/tmp/secrets.ctmpl"
           destination = "/secrets/app.env"
-          perms = 0440
+          perms = 0444
         }
         HCL
         cat > /tmp/secrets.ctmpl <<TMPL
@@ -54,7 +54,7 @@ services:
     networks:
       - dokploy-network
     healthcheck:
-      test: ["CMD-SHELL", "test -s /secrets/app.env && test -s /vault/.token || exit 1"]
+      test: ["CMD-SHELL", "test -s /secrets/app.env && test -s /tmp/.token || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -108,7 +108,7 @@ volumes:
     driver_opts:
       type: tmpfs
       device: tmpfs
-      o: "size=10m,mode=0755"
+      o: "size=10m,mode=1777"
 
 networks:
   dokploy-network:

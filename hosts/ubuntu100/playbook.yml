@@ -67,12 +67,12 @@
       register: swappiness_apply
       changed_when: "'changed' in swappiness_apply.stdout"
 
-    - name: Ensure staging RustFS storage directory exists
+    - name: Ensure staging RustFS storage directory exists with rustfs UID ownership
       ansible.builtin.file:
         path: /srv/rustfs-staging
         state: directory
-        owner: root
-        group: root
+        owner: "10001"
+        group: "10001"
         mode: "0755"
 
     - name: Install Docker Engine with overlay2 and bounded logs
