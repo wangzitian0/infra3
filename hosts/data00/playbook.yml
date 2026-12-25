@@ -1,7 +1,11 @@
-- name: Configure data00 baseline
+- name: Configure data00 shared telemetry and production object store host
   hosts: localhost
   connection: local
   become: true
+  vars:
+    infra3_facts: "{{ lookup('file', playbook_dir ~ '/../../facts.yaml') | from_yaml }}"
+    data_ip: "{{ infra3_facts.machines.data00.ip }}"
+    rustfs_disk_name: "{{ infra3_facts.machines.data00.extra_disks[0].name }}"
   handlers:
     - name: Restart journald
       ansible.builtin.systemd:
@@ -10,4 +14,109 @@
   tasks:
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
-    # M2-6 adds pinned Docker/Swarm (internal IP), RustFS data disk mount, and backup timers.
+
+    - name: Install xfsprogs for dedicated RustFS data volume
+      ansible.builtin.apt:
+        lock_timeout: 300
+        update_cache: true
+        cache_valid_time: 3600
+        name: xfsprogs
+        state: present
+
+    - name: Ensure /srv/rustfs mount point exists
+      ansible.builtin.file:
+        path: /srv/rustfs
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Resolve dedicated RustFS disk by deterministic serial
+      ansible.builtin.shell: |
+        set -euo pipefail
+        primary="/dev/disk/by-id/scsi-SQEMU_QEMU_HARDDISK_infra3-{{ rustfs_disk_name }}"
+        if [ -b "$primary" ]; then
+          readlink -f "$primary"
+          exit 0
+        fi
+        for candidate in /dev/disk/by-id/scsi-*_infra3-"{{ rustfs_disk_name }}"; do
+          if [ -b "$candidate" ]; then
+            readlink -f "$candidate"
+            exit 0
+          fi
+        done
+        echo "ERROR: dedicated disk infra3-{{ rustfs_disk_name }} not found under /dev/disk/by-id" >&2
+        exit 1
+      args:
+        executable: /bin/bash
+      register: rustfs_dev
+      changed_when: false
+
+    - name: Format dedicated RustFS disk as XFS when empty and fail closed on non-XFS
+      ansible.builtin.shell: |
+        set -euo pipefail
+        dev="{{ rustfs_dev.stdout | trim }}"
+        fstype="$(blkid -o value -s TYPE "$dev" || true)"
+        if [ -z "$fstype" ]; then
+          mkfs.xfs "$dev"
+          echo "formatted"
+        elif [ "$fstype" != "xfs" ]; then
+          echo "ERROR: refusing to overwrite non-XFS filesystem ($fstype) on $dev" >&2
+          exit 1
+        fi
+      args:
+        executable: /bin/bash
+      register: rustfs_mkfs
+      changed_when: "'formatted' in rustfs_mkfs.stdout"
+
+    - name: Read dedicated RustFS XFS filesystem UUID
+      ansible.builtin.command: "blkid -o value -s UUID {{ rustfs_dev.stdout | trim }}"
+      register: rustfs_uuid
+      changed_when: false
+
+    - name: Ensure dedicated RustFS XFS volume is persisted in /etc/fstab
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '\s/srv/rustfs\s'
+        line: "UUID={{ rustfs_uuid.stdout | trim }} /srv/rustfs xfs defaults,nofail,discard 0 2"
+        state: present
+
+    - name: Mount /srv/rustfs if not already mounted
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if ! findmnt -rn -M /srv/rustfs >/dev/null 2>&1; then
+          mount /srv/rustfs
+          echo "mounted"
+        fi
+      args:
+        executable: /bin/bash
+      register: rustfs_mount
+      changed_when: "'mounted' in rustfs_mount.stdout"
+
+    - name: Install Docker Engine with overlay2 and bounded logs
+      ansible.builtin.import_tasks: ../common/docker.yml
+
+    - name: Pre-initialize single-node Docker Swarm on data00
+      ansible.builtin.shell: |
+        set -euo pipefail
+        state="$(docker info --format '{{ '{{' }}.Swarm.LocalNodeState{{ '}}' }}')"
+        if [ "$state" != "active" ]; then
+          docker swarm init --advertise-addr "{{ data_ip }}"
+          echo "initialized"
+        fi
+      args:
+        executable: /bin/bash
+      register: swarm_init
+      changed_when: "'initialized' in swarm_init.stdout"
+
+    - name: Ensure attachable dokploy-network overlay exists
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if ! docker network inspect dokploy-network >/dev/null 2>&1; then
+          docker network create --driver overlay --attachable dokploy-network
+          echo "created"
+        fi
+      args:
+        executable: /bin/bash
+      register: overlay_net
+      changed_when: "'created' in overlay_net.stdout"
