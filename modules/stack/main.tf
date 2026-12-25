@@ -110,7 +110,6 @@ resource "dokploy_server" "remote" {
   for_each = var.remote_servers
 
   name        = each.key
-  description = each.value.description
   ip_address  = each.value.ip_address
   port        = each.value.port
   username    = each.value.username

@@ -306,19 +306,14 @@
         creates: "/var/lib/systemd/linger/{{ dev_user }}"
 
     - name: Load shared OTLP collector endpoint from names.json
-      ansible.builtin.command:
-        argv:
-          - python3
-          - -c
-          - |
-            import json, pathlib, sys
-            root = pathlib.Path(sys.argv[1]) / ".." / ".."
-            names = json.loads((root / "names.json").read_text(encoding="utf-8"))
-            otlp = names["shared"]["otlp"]
-            print(f"http://{otlp['internal_host']}:{otlp['port']}")
-          - "{{ playbook_dir }}"
-      register: otlp_endpoint_raw
-      changed_when: false
+      ansible.builtin.set_fact:
+        otlp_endpoint: >-
+          {{
+            'http://' ~
+            ((lookup('file', playbook_dir ~ '/../../names.json') | from_json).shared.otlp.internal_host) ~
+            ':' ~
+            ((lookup('file', playbook_dir ~ '/../../names.json') | from_json).shared.otlp.port)
+          }}
 
     - name: Ensure /etc/environment.d exists for OTLP defaults
       ansible.builtin.file:
@@ -331,7 +326,7 @@
         dest: /etc/environment.d/60-infra3-otlp.conf
         mode: "0644"
         content: |
-          OTEL_EXPORTER_OTLP_ENDPOINT={{ otlp_endpoint_raw.stdout | trim }}
+          OTEL_EXPORTER_OTLP_ENDPOINT={{ otlp_endpoint | trim }}
           OTEL_SERVICE_NAME=ubuntu102-bot-os
 
     - name: Configure OTLP endpoint environment for interactive shells
@@ -339,7 +334,7 @@
         dest: /etc/profile.d/infra3-otlp.sh
         mode: "0644"
         content: |
-          export OTEL_EXPORTER_OTLP_ENDPOINT="{{ otlp_endpoint_raw.stdout | trim }}"
+          export OTEL_EXPORTER_OTLP_ENDPOINT="{{ otlp_endpoint | trim }}"
           export OTEL_SERVICE_NAME="ubuntu102-bot-os"
 
     - name: Install ubuntu102 OTLP heartbeat service
@@ -354,7 +349,7 @@
 
           [Service]
           Type=oneshot
-          Environment=OTEL_EXPORTER_OTLP_ENDPOINT={{ otlp_endpoint_raw.stdout | trim }}
+          Environment=OTEL_EXPORTER_OTLP_ENDPOINT={{ otlp_endpoint | trim }}
           ExecStart=/usr/bin/python3 -c 'import os, time, urllib.request, json, secrets; ep = os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"].rstrip("/") + "/v1/traces"; now = str(time.time_ns()); body = json.dumps({"resourceSpans": [{"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "ubuntu102-bot-os"}}]}, "scopeSpans": [{"spans": [{"traceId": secrets.token_hex(16), "spanId": secrets.token_hex(8), "name": "bot_os.heartbeat", "kind": 1, "startTimeUnixNano": now, "endTimeUnixNano": now}]}]}]}).encode(); req = urllib.request.Request(ep, data=body, headers={"Content-Type": "application/json"}, method="POST"); urllib.request.urlopen(req, timeout=5).read()'
 
     - name: Install ubuntu102 OTLP heartbeat timer
