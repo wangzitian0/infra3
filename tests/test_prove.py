@@ -102,7 +102,12 @@ def test_conflicting_and_text_only_proposals_are_advisory() -> None:
             "clauses": ["Allow bot sandbox to reach OpenBao."],
         }
     )
-    pr = prove_laws(laws, proposal_predicates={"prop_bot_openbao": lambda w: w.bot_to_ctrl})
+    pr = prove_laws(
+        laws,
+        proposal_predicates={
+            "prop_bot_openbao": lambda w: w.bao_edge(w.nodes["ubuntu102"], w.nodes["dokploy00"])
+        },
+    )
     assert pr.consistent is True
     assert pr.errors == []
     assert pr.proposal_checks["R-999"]["mode"] == "text_only"
@@ -290,7 +295,10 @@ def test_ten_adversarial_counterexample_traps_caught() -> None:
     confirmed_ids = [law["id"] for law in laws if law["status"] == "Confirmed"]
 
     w_c = build_world("t1_")
-    assert "R-011" in _solve_unsat_core("t1_", confirmed_ids, [("bot_ctrl", w_c.bot_to_ctrl)], laws)
+    assert "R-011" in _solve_unsat_core(
+        "t1_", confirmed_ids,
+        [("bot_ctrl", w_c.bao_edge(w_c.nodes["ubuntu102"], w_c.nodes["dokploy00"]))], laws,
+    )
 
     w_r = build_world("t2_")
     sr = z3.Solver()

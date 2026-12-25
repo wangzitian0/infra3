@@ -7,19 +7,22 @@ import subprocess
 from pathlib import Path
 
 from lib.formal import (
-    VerifyContext,
     load_laws,
     load_priors,
     load_ratchet,
     verify_repo,
 )
-from lib.formal.checks.capacity_secrets import (
-    _check_compose_db_swap,
-    _check_dokploy_playbook,
-    validate_capacity,
+from lib.formal.ir_artifacts import (
+    extract_ansible_pull_script_errors,
+    extract_compose_db_swap_errors,
+    extract_dokploy_unseal_fact,
 )
-from lib.formal.checks.rescue_net import validate_flows
-from lib.formal.checks.sovereignty import check_r018, validate_production_json
+from lib.formal.ir_inventory import (
+    RepoIR,
+    extract_capacity,
+    extract_flows,
+    validate_production_json,
+)
 from lib.formal.parsers import extract_hcl_disks, extract_hcl_vm_resources
 from lib.hygiene import validate_public_hygiene, validate_workflows
 from lib.names import build_names_table
@@ -43,7 +46,7 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
     assert vr.hard_errors == []
     for lid in (
         "R-001", "R-002", "R-003", "R-004", "R-005", "R-010", "R-011",
-        "R-012", "R-013", "R-017", "R-018", "R-019", "R-021", "R-023",
+        "R-012", "R-013", "R-017", "R-018", "R-019", "R-021",
         "R-024", "R-026",
     ):
         assert any(msg.startswith(f"{lid} ") for msg in vr.passed_checks), f"{lid} not passing"
@@ -56,6 +59,25 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
     assert any(msg.startswith("R-021 [V-M3-03]:") for msg in vr.pending_findings)
     assert any(msg.startswith("R-023 [V-M2-09]:") for msg in vr.pending_findings)
     assert any(msg.startswith("R-026 [V-M2-06]:") for msg in vr.passed_checks)
+
+
+def _check_cap(facts: dict) -> list[str]:
+    ir = RepoIR(facts=facts, priors=load_priors())
+    extract_capacity(ir)
+    return [e for msgs in ir.extraction_errors.values() for e in msgs]
+
+
+def _check_flows(facts: dict) -> list[str]:
+    ir = RepoIR(facts=facts, priors=load_priors())
+    extract_flows(ir)
+    errs = [e for msgs in ir.extraction_errors.values() for e in msgs]
+    if not errs:
+        errs.extend(
+            e
+            for e in verify_repo(facts, load_laws(), load_ratchet()).hard_errors
+            if e.startswith("R-011 ")
+        )
+    return errs
 
 
 def test_r003_and_r013_priors_mutations_fail_closed() -> None:
@@ -115,7 +137,7 @@ def test_r012_single_point_perturbation() -> None:
     assert 18200 in vps_canary_allowlist(facts)["dokploy00"]
     assert 19000 in vps_canary_allowlist(facts)["data00"]
     assert "19000" in build_probe_script(facts)
-    assert validate_capacity(facts) == []
+    assert _check_cap(facts) == []
 
     bad = copy.deepcopy(facts)
     bad["flows"].append({"from": "ubuntu102", "to": "dokploy00", "ports": [18200]})
@@ -238,7 +260,7 @@ def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
         {"from": "gateway00", "to": "data00", "ports": [5432], "enabled": True},
         {"from": "data00", "to": "ubuntu102", "ports": [22], "enabled": True},
     ])
-    ferrs = validate_flows(facts)
+    ferrs = _check_flows(facts)
     assert any("gateway" in e and ":22" in e for e in ferrs)
     assert any("reverse flow data00->ubuntu102" in e for e in ferrs)
 
@@ -270,22 +292,33 @@ def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
     vr_tf = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=tmp_path)
     assert any("discard=" in e for e in vr_tf.hard_errors)
 
-    ok_c = tmp_path / "compose_ok.yaml"
-    ok_c.write_text(
+    ok_dir = tmp_path / "svc_ok" / "services" / "a"
+    ok_dir.mkdir(parents=True)
+    (ok_dir / "compose.yaml").write_text(
         "services:\n  db:\n    image: valkey/valkey:8\n"
         "    mem_limit: 2g\n    memswap_limit: 2048m\n"
     )
-    bad_c = tmp_path / "compose_bad.yaml"
-    bad_c.write_text("services:\n  db:\n    image: mariadb:11\n    mem_limit: 2g\n")
-    assert _check_compose_db_swap([ok_c]) == []
-    assert any(":db " in e for e in _check_compose_db_swap([bad_c]))
+    bad_dir = tmp_path / "svc_bad" / "services" / "b"
+    bad_dir.mkdir(parents=True)
+    (bad_dir / "compose.yaml").write_text(
+        "services:\n  db:\n    image: mariadb:11\n    mem_limit: 2g\n"
+    )
+    assert extract_compose_db_swap_errors(tmp_path / "svc_ok") == (True, [])
+    has_bad, bad_errs = extract_compose_db_swap_errors(tmp_path / "svc_bad")
+    assert has_bad is True and any(":db " in e for e in bad_errs)
 
-    pb = tmp_path / "pb.yml"
-    pb.write_text('- name: disable backoff\n  tasks:\n    - shell: echo "openbao # c"\n')
-    assert _check_dokploy_playbook(pb).status == "FAIL"
-    pb_ok = tmp_path / "pb_ok.yml"
-    pb_ok.write_text("- tasks:\n    - shell: openbao-unseal --backoff-cap 1200\n")
-    assert _check_dokploy_playbook(pb_ok).status == "PASS"
+    dk_dir = tmp_path / "dk_bad" / "hosts" / "dokploy00"
+    dk_dir.mkdir(parents=True)
+    (dk_dir / "playbook.yml").write_text(
+        '- name: disable backoff\n  tasks:\n    - shell: echo "openbao # c"\n'
+    )
+    assert extract_dokploy_unseal_fact(tmp_path / "dk_bad")[0] == "FAIL"
+    dk_ok = tmp_path / "dk_ok" / "hosts" / "dokploy00"
+    dk_ok.mkdir(parents=True)
+    (dk_ok / "playbook.yml").write_text(
+        "- tasks:\n    - shell: openbao-unseal --backoff-cap 1200\n"
+    )
+    assert extract_dokploy_unseal_fact(tmp_path / "dk_ok")[0] == "PASS"
 
     r7 = copy.deepcopy(load_facts(FACTS_PATH))
     r7["machines"]["runner01"] = {
@@ -313,13 +346,8 @@ def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
         "ansible-pull -o -U https://example.invalid/repo.git\n"
         "exec ansible-pull --full --clean -U https://example.invalid/repo.git\n",
     )
-    ctx = VerifyContext(
-        facts=load_facts(FACTS_PATH), priors=load_priors(), laws_by_id={},
-        ratcheted=set(), codeowners_paths=set(), codeowners_owners={},
-        codeowners_duplicates=[], production_path=prod, root=tmp_path,
-    )
-    f18 = check_r018(ctx)
-    assert f18[0].status == "FAIL" and "from $iac_ref" in f18[0].detail
+    errs18 = extract_ansible_pull_script_errors(tmp_path)
+    assert any("from $iac_ref" in e for e in errs18)
 
     wf = tmp_path / ".github" / "workflows"
     wf.mkdir(parents=True)

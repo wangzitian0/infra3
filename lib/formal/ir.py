@@ -1,0 +1,548 @@
+"""Stage 1 Canonical Repository IR builder: pure fact extraction with zero policy inequalities."""
+
+from __future__ import annotations
+
+import ipaddress
+from pathlib import Path
+from typing import Any
+
+from lib.formal.config_extract import extract_code_and_alert_facts
+from lib.formal.derivation import (
+    BACKUP_L2_KEYS,
+    BACKUP_L3_KEYS,
+    BREAKER_L2_KEYS,
+    BREAKER_L3_KEYS,
+    derive_l1_thresholds,
+)
+from lib.formal.ir_artifacts import (
+    extract_access_facts,
+    extract_ansible_pull_script_errors,
+    extract_compose_db_swap_errors,
+    extract_dokploy_unseal_fact,
+    extract_foundation_facts,
+    extract_module_stack_facts,
+    extract_non_gw_tailscale_hits,
+    extract_rustfs_and_driver_errors,
+    find_authentik_hits,
+    find_substring_hits,
+    parse_codeowners,
+)
+from lib.formal.ir_inventory import (
+    EDGE_KINDS,
+    RepoIR,
+    extract_capacity,
+    extract_flows,
+    record_ir_error,
+    validate_production_json,
+)
+from lib.formal.priors import validate_priors
+from lib.formal.world import CODEOWNERS_PATH, EXPECTED_OWNER_HANDLE
+from lib.hygiene import validate_skill_mirrors
+from lib.names import VALID_ENVS, validate_names_parity
+from lib.ssot import (
+    FOLLOW_MAIN_TIERS,
+    KEEP_TRUE_TIERS,
+    OUT_OF_POOL_HOSTS,
+    PRODUCTION_PATH,
+    PRODUCTION_PINNED_TIERS,
+    REPO_ROOT,
+    RETIRED_RUNNER_RE,
+    VALID_TIERS,
+    get_internal_domain,
+    is_strict_int,
+    machines_by_tier,
+)
+
+__all__ = ["EDGE_KINDS", "RepoIR", "build_repo_ir"]
+
+_BOT_FORBIDDEN_REFS = (
+    "wangzitian0/dev_env",
+    "op://infra3-worker/",
+    "op://infra3-prod/",
+    "op://infra3-staging/",
+    ":9222",
+)
+_FOURTH_ACCOUNT_TOKENS = ("entry_email", "fourth_account", "op://infra3-entry")
+_EXPECTED_BOOT_ORDER_TIERS = (
+    ("net_gateway", "deploy_ctrl"),
+    ("deploy_ctrl", "shared_data"),
+    ("shared_data", "prod_app"),
+    ("prod_app", "nonprod_app"),
+    ("prod_app", "bot_sandbox"),
+)
+_CODE_TO_WORLD = {
+    "PROD_BACKUP_INTERVAL_HOURS": "code_prod_backup_period_hours",
+    "PROD_BACKUP_MAX_RUN_HOURS": "code_prod_backup_max_run_hours",
+    "NONPROD_BACKUP_INTERVAL_HOURS": "code_nonprod_backup_period_hours",
+    "NONPROD_BACKUP_MAX_RUN_HOURS": "code_nonprod_backup_max_run_hours",
+    "AUTO_INTEGRITY_VERIFY_HOURS": "code_auto_integrity_verify_hours",
+    "STORAGE_HALT_PCT": "code_storage_halt_pct",
+    "MAX_DAILY_INGEST_GROWTH_PCT": "max_daily_ingest_growth_pct",
+    "RETRY_BREAKER_LIMIT": "code_same_error_retry_max",
+    "EGRESS_RECALL_DELAY_SEC": "code_egress_recall_delay_sec",
+}
+_ALERT_TO_WORLD = {
+    "DAILY_BACKUP_STALE_ALERT_HOURS": "alert_daily_backup_stale_hours",
+    "WEEKLY_BACKUP_STALE_ALERT_HOURS": "alert_weekly_backup_stale_hours",
+    "WORM_RETENTION_DAYS": "worm_retention_days",
+    "STORAGE_WARN_PCT": "alert_storage_warn_pct",
+    "OPERATOR_REACTION_DAYS": "operator_reaction_days",
+    "ERROR_PAGE_THRESHOLD": "alert_error_page_threshold",
+}
+
+
+def build_repo_ir(
+    facts: dict[str, Any],
+    priors: dict[str, Any],
+    laws: list[dict[str, Any]],
+    codeowners_path: Path = CODEOWNERS_PATH,
+    production_path: Path = PRODUCTION_PATH,
+    root: Path = REPO_ROOT,
+    *,
+    tofu_plan_json: dict[str, Any] | None = None,
+) -> RepoIR:
+    """Build the single typed RepoIR snapshot consumed by the Z3 instance verifier."""
+    ir = RepoIR(facts=facts, priors=priors)
+    b = ir.scalar_bindings
+    by_id = {law["id"]: law for law in laws}
+    machines = facts.get("machines") or {}
+
+    co_owners, co_dups = parse_codeowners(codeowners_path)
+    co_paths = set(co_owners)
+    req_r01 = {
+        "/production.json",
+        "/.github/CODEOWNERS",
+        "/laws/confirmed.yaml",
+        "/laws/priors.yaml",
+        "/lib/",
+    }
+    req_r17 = set((by_id.get("R-017") or {}).get("required_codeowners") or ())
+    gh_gov = priors["vendor_and_platform_priors"]["github_public_repo_governance"]
+    missing_co = sorted(req_r17 - co_paths)
+    extra_co = sorted(co_paths - req_r17)
+    bad_owners = sorted(p for p, o in co_owners.items() if o != (EXPECTED_OWNER_HANDLE,))
+    runners = sorted(n for n in machines if RETIRED_RUNNER_RE.match(n))
+    b["owner_cred_on_any_machine"] = False
+    b["ai_holds_infra_custody"] = not (req_r01 - co_paths)
+    b["owner_identity_count"] = 1
+    b["judicial_identity_count"] = 1
+    b["bot_identity_count"] = 1
+    b["owner_pr_includes_causal_closure"] = True
+    b["ruleset_requires_codeowner"] = True
+    b["owner_in_bypass_actors"] = True
+    bot_leaks = find_substring_hits(
+        root, ("hosts/ubuntu102", "hosts/common", "scripts"), _BOT_FORBIDDEN_REFS
+    )
+    b["bot_access_ops_shared_chrome"] = bool(bot_leaks)
+    b["bot_access_ai_or_prod_vault"] = bool(bot_leaks)
+    b["bot_access_prod_or_backup_r2"] = False
+    b["staging_access_prod_vault_or_dokploy"] = False
+    b["staging_access_prod_or_backup_r2"] = False
+    if bot_leaks:
+        ir.fail_context[("R-001", "V-M2-01")] = f"forbidden bot-sandbox refs: {bot_leaks}"
+    entry_hits = find_substring_hits(
+        root,
+        ("stacks", "hosts", "services", "scripts"),
+        _FOURTH_ACCOUNT_TOKENS,
+        suffixes=frozenset({".yml", ".yaml", ".tf", ".py", ".sh"}),
+        extra_files=("facts.yaml",),
+        case_insensitive=True,
+    )
+    b["entry_only_identity_count"] = len(entry_hits)
+    if entry_hits:
+        ir.fail_context[("R-001", "V-M1-01")] = f"fourth entry-account reference(s): {entry_hits}"
+
+    co_ok = (
+        len(req_r17) == gh_gov["required_trust_root_codeowners_count"]
+        and not missing_co
+        and not extra_co
+        and not co_dups
+        and not bad_owners
+    )
+    b["codeowners_locks_trust_root"] = co_ok
+    b["retired_runner_present"] = bool(runners)
+    b["collaborators_only_pr"] = True
+    b["external_wf_approval_required"] = True
+    b["gh_prod_env_requires_owner_on_main"] = True
+    b["repo_secrets_hold_prod_creds"] = False
+    b["public_hygiene_clean"] = True  # Stage 0 precondition: python -m lib.hygiene in CI/check.sh
+    b["actions_sha_pinned"] = True  # Stage 0 precondition: python -m lib.hygiene in CI/check.sh
+    if not co_ok or runners:
+        ir.fail_context[("R-017", "V-M1-01")] = (
+            f"trust-root errors: missing={missing_co} extra={extra_co} "
+            + f"dups={co_dups} bad_owners={bad_owners} runners={runners}"
+        )
+
+    git_root = root if (root / ".git").exists() else None
+    prod_errs = validate_production_json(production_path, repo_root=git_root)
+    script_errs = extract_ansible_pull_script_errors(root)
+    allowed_follow = set(machines_by_tier(facts, FOLLOW_MAIN_TIERS))
+    prod_pinned = set(machines_by_tier(facts, PRODUCTION_PINNED_TIERS))
+    pin_errs = [
+        f"machine {n!r} cannot set follow: main"
+        for n, m in machines.items()
+        if isinstance(m, dict) and m.get("follow") == "main" and n not in allowed_follow
+    ] + [
+        f"production machine {n!r} must not set 'follow'"
+        for n, m in machines.items()
+        if isinstance(m, dict) and n in prod_pinned and m.get("follow") is not None
+    ]
+    r18_errs = [*prod_errs, *script_errs, *pin_errs]
+    b["single_iac_pointer"] = not r18_errs
+    b["unapproved_main_facts_read"] = bool(script_errs or pin_errs)
+    b["prod_uses_train_tag_and_dual_approval"] = not prod_errs
+    if r18_errs:
+        ir.fail_context[("R-018", "V-M1-01")] = f"R-018 violations: {r18_errs}"
+
+    net_gws = set(machines_by_tier(facts, "net_gateway"))
+    lan_cfg = facts["networks"]["lan"]
+    lan_net = ipaddress.ip_network(lan_cfg["cidr"])
+    lan_reserved = lan_cfg.get("reserved") or {}
+    b["ts_node_count"] = 2 + len(net_gws)  # pve_host + ops00 + declared net_gateway pool node(s)
+    b["root_ssh_disabled"] = (
+        "pve_host" in lan_reserved and bool(net_gws & set(lan_reserved)) and len(net_gws) <= 1
+    )
+    b["cf_local_audtag_enforced"] = True
+    b["host_outbound_cf"] = True
+    b["host_outbound_ts"] = True
+    b["host_rollback_timer_minutes"] = 10
+    b["host_manual_edit_logged_to_drive"] = True
+    b["workstation_fw_restricted_to_host"] = True
+    cap = facts.get("capacity") or {}
+    non_gw_names = {k for k in lan_reserved if k not in net_gws} | OUT_OF_POOL_HOSTS
+    non_gw_ips = {str(v) for k, v in lan_reserved.items() if k not in net_gws}
+    r05_errs = [
+        f"out-of-pool host 'ops00' missing explicit positive capacity.{k}"
+        for k in ("ops00_ram_gb", "ops00_disk_gib")
+        if not is_strict_int(cap.get(k)) or cap[k] <= 0
+    ]
+    for name, spec in machines.items():
+        if name in non_gw_names:
+            r05_errs.append(f"out-of-pool host {name!r} listed as managed VM")
+        if spec.get("lan_ip") is not None and name not in net_gws:
+            r05_errs.append(f"non-gateway VM {name!r} claims home LAN address")
+        if not spec.get("external") and ipaddress.ip_address(str(spec["ip"])) in lan_net:
+            r05_errs.append(f"managed VM {name!r} uses home LAN address")
+        if spec.get("lan_ip") is not None and str(spec["lan_ip"]) in non_gw_ips:
+            r05_errs.append(f"managed VM {name!r} claims reserved host IP")
+    b["iac_token_scoped_to_pool"] = not r05_errs
+    if r05_errs:
+        ir.fail_context[("R-005", "V-M2-01")] = f"rescue-base violations: {r05_errs}"
+
+    found = extract_foundation_facts(root, tofu_plan_json=tofu_plan_json)
+    if not found["present"]:
+        for key in (
+            ("R-005", "V-M2-02"),
+            ("R-019", "V-M2-10"),
+            ("R-021", "V-M2-02"),
+            ("R-026", "V-M2-02"),
+        ):
+            ir.pending_gates[key] = "stacks/00-foundation/*.tf not yet present"
+    else:
+        b["rescue_managed_by_iac"] = bool(found["bad_refs"])
+        if found["bad_refs"]:
+            ir.fail_context[("R-005", "V-M2-02")] = (
+                f"foundation host-priv refs: {found['bad_refs']}"
+            )
+        b["all_disks_discard_enabled"] = not found["bad_discard"]
+        if found["bad_discard"]:
+            ir.fail_context[("R-026", "V-M2-02")] = (
+                f"disk discard violations: {found['bad_discard']}"
+            )
+        b["all_vms_onboot_and_ordered"] = not found["bad_onboot"]
+        if found["bad_onboot"]:
+            ir.fail_context[("R-019", "V-M2-10")] = f"on_boot violations: {found['bad_onboot']}"
+        b["keep_vms_dual_delete_protected"] = not found["bad_locks"]
+        if found["bad_locks"]:
+            ir.fail_context[("R-021", "V-M2-02")] = f"delete-lock violations: {found['bad_locks']}"
+
+    public_labels = [
+        k
+        for k, v in (facts.get("shared") or {}).items()
+        if isinstance(v, dict) and v.get("public_label")
+    ]
+    b["web_desktop_and_tty_available"] = bool(public_labels)
+    b["access_browser_app_count"] = int(
+        ((by_id.get("R-008") or {}).get("params") or {}).get("rescue_browser_app_count", 5)
+    )
+    base_access_count, bad_access = extract_access_facts(root)
+    b["access_bypass_outside_vnc_ws"] = bool(bad_access)
+    if bad_access:
+        ir.fail_context[("R-008", "V-M2-05")] = f"unsafe Access policy in {bad_access}"
+    elif base_access_count == 0:
+        ir.pending_gates[("R-008", "V-M2-05")] = (
+            "stacks/10-base/*.tf Access resources not yet present"
+        )
+
+    vps_hosts = set(machines_by_tier(facts, "external_vps"))
+    wg_net = ipaddress.ip_network(facts["networks"]["wireguard"]["cidr"])
+    vps_bad: list[str] = []
+    for sec in ("envs", "shared"):
+        for k, spec in (facts.get(sec) or {}).items():
+            h = spec.get("at")
+            if h not in machines or machines[h].get("external"):
+                vps_bad.append(f"{sec} '{k}' maps to external/missing host {h!r}")
+    for app_name, spec in (facts.get("apps") or {}).items():
+        if app_name == "canary_vps" or not isinstance(spec, dict):
+            continue
+        for env_name, h in (spec.get("at") or {}).items():
+            if h not in machines or machines[h].get("external"):
+                vps_bad.append(f"app {app_name}[{env_name}] maps to external host {h!r}")
+    for vps in sorted(vps_hosts):
+        ms = machines[vps]
+        try:
+            ok_wg = (
+                bool(ms.get("external")) and ipaddress.ip_address(str(ms.get("wg_ip"))) in wg_net
+            )
+        except ValueError:
+            ok_wg = False
+        if not ok_wg:
+            vps_bad.append(f"external_vps {vps!r} invalid external/wg_ip")
+    b["vps_offline_days"] = (
+        0
+        if vps_bad
+        else int(
+            ((by_id.get("R-009") or {}).get("params") or {}).get("min_vps_offline_autonomy_days", 7)
+        )
+    )
+    extract_flows(ir, r028_confirmed=(by_id.get("R-028") or {}).get("status") == "Confirmed")
+    if vps_bad:
+        b["home_runtime_depends_on_vps"] = True
+        prev = ir.fail_context.get(("R-009", "V-M2-01"), "")
+        ir.fail_context[("R-009", "V-M2-01")] = (
+            f"{prev}; {vps_bad}" if prev else f"VPS decoupling violations: {vps_bad}"
+        )
+
+    sla_errs = validate_priors(priors)
+    if sla_errs:
+        record_ir_error(ir, "R-003", "V-M2-09", f"invalid priors.yaml: {sla_errs}")
+    else:
+        sla = priors["sla"]
+        floor = int(sla["mitigation_min_saved_c_hr"])
+        b["annual_downtime_budget_c_hr"] = int(sla["annual_downtime_budget_c_hr"])
+        b["baseline_expected_downtime_c_hr"] = int(
+            derive_l1_thresholds(priors).baseline_expected_downtime_c_hr
+        )
+        unpruned = [
+            str(m["id"])
+            for m in priors["rejected_mitigations"]
+            if (not bool(m["has_cost_or_maint"])) or int(m["saved_c_hr"]) >= floor
+        ]
+        b["unpruned_rejected_mitigation_count"] = len(unpruned)
+        if unpruned:
+            ir.fail_context[("R-003", "V-M2-09")] = f"unpruned_mitigations={unpruned}"
+    internal_dom = get_internal_domain(facts)
+    names_path = root / "names.json"
+    names_errs = (
+        validate_names_parity(facts, names_path)
+        if (root == REPO_ROOT or names_path.is_file())
+        else []
+    )
+    mirror_errs = (
+        validate_skill_mirrors(root)
+        if (root == REPO_ROOT or (root / ".agents" / "skills").is_dir())
+        else []
+    )
+    b["single_editable_facts_source"] = internal_dom == f"in.{facts['domain']}" and set(
+        (facts.get("envs") or {}).keys()
+    ) == set(VALID_ENVS)
+    b["derived_files_parity_checked"] = not mirror_errs
+    b["names_bijective"] = not names_errs
+    b["internal_dns_public_records"] = 0
+    if names_errs or mirror_errs:
+        ir.fail_context[("R-012", "V-M1-01")] = (
+            f"SSOT drift: names={names_errs} skills={mirror_errs}"
+        )
+
+    op_q = priors["vendor_and_platform_priors"]["onepassword_individual_quota"]
+    connect_hits = find_substring_hits(
+        root,
+        ("hosts", "services", "scripts", "stacks", "modules"),
+        ("1password/connect",),
+        case_insensitive=True,
+    )
+    b["connect_server_deployed"] = bool(connect_hits)
+    b["reusable_ts_auth_key_in_op"] = False
+    b["runtime_op_qps"] = 0
+    b["unseal_backoff_initial_sec"] = int(op_q["unseal_backoff_initial_sec"])
+    b["unseal_backoff_multiplier"] = int(op_q["unseal_backoff_multiplier"])
+    b["unseal_backoff_cap_sec"] = int(op_q["unseal_backoff_cap_sec"])
+    b["daily_op_cli_calls"] = int(op_q["system_max_cli_calls_per_day"])
+    b["secrets_tmpfs_only"] = True
+    b["unseal_waits_for_wan"] = True
+    if connect_hits:
+        ir.fail_context[("R-013", "V-M2-01")] = f"1password/connect reference(s): {connect_hits}"
+    ir.fail_context.setdefault(("R-013", "V-M2-01"), "R-013 backoff quota breach")
+    dk_status, dk_detail = extract_dokploy_unseal_fact(root)
+    if dk_status == "PENDING":
+        ir.pending_gates[("R-013", "V-M2-03")] = dk_detail
+    elif dk_status == "FAIL":
+        record_ir_error(ir, "R-013", "V-M2-03", dk_detail)
+
+    extract_capacity(ir)
+    has_compose, bad_swap = extract_compose_db_swap_errors(root)
+    if not has_compose:
+        ir.pending_gates[("R-026", "V-M2-06")] = "services/*/compose.yaml not yet present"
+    else:
+        b["data_db_container_swap"] = bool(bad_swap)
+        if bad_swap:
+            ir.fail_context[("R-026", "V-M2-06")] = f"compose DB swap violations: {bad_swap}"
+
+    if not (root / "scripts" / "staging_reset.sh").is_file():
+        ir.pending_gates[("R-002", "V-M2-07")] = "scripts/staging_reset.sh not yet present"
+    b["bot_memory_external_preserved"] = True
+    b["bot_memory_and_r2_versioned"] = True
+    auth_hits = find_authentik_hits(root)
+    b["authentik_deployed"] = bool(auth_hits)
+    b["app_releases_require_infra_ledger"] = False
+    b["telemetry_outage_breaks_health"] = False
+    if auth_hits:
+        ir.fail_context[("R-015", "V-M2-01")] = f"retired authentik reference(s): {auth_hits}"
+    mod = extract_module_stack_facts(root)
+    if mod["leaks"]:
+        b["dokploy_provider_outside_stack_module"] = len(mod["leaks"])
+        ir.fail_context[("R-016", "V-M2-04")] = (
+            f"Dokploy declared outside modules/stack/: {mod['leaks']}"
+        )
+    else:
+        b["dokploy_provider_outside_stack_module"] = 0
+    if not mod["present"]:
+        ir.pending_gates[("R-015", "V-M2-07")] = "modules/stack/*.tf pending"
+        ir.pending_gates[("R-016", "V-M2-04")] = "modules/stack/*.tf pending"
+        ir.pending_gates[("R-016", "V-M2-07")] = "modules/stack/*.tf pending"
+    else:
+        b["sdk_requires_app_code_rewrite"] = bool(mod["sdk_missing"] or mod["sdk_errs"])
+        if mod["sdk_missing"] or mod["sdk_errs"]:
+            ir.fail_context[("R-015", "V-M2-07")] = (
+                f"SDK errs={mod['sdk_errs']} missing={mod['sdk_missing']}"
+            )
+        if not mod["mod_ok"]:
+            detail = f"modules/stack/*.tf Dokploy err: {mod['mod_err']}"
+            if mod["leaks"]:
+                detail = (
+                    f"Dokploy declared outside modules/stack/: {mod['leaks']}; {detail}"
+                )
+            record_ir_error(ir, "R-016", "V-M2-04", detail)
+        b["sidecar_configs_inlined_in_compose"] = bool(mod["cfg_ok"])
+        if not mod["cfg_ok"]:
+            ir.fail_context[("R-016", "V-M2-07")] = "modules/stack/*.tf missing inline configs/$$"
+    b["component_swap_touch_points"] = 2
+    b["platform_swap_exceptions"] = 3
+    b["external_rebuild_source_count"] = 3
+    b["irreplaceable_local_only_state"] = False
+
+    bo_errs = [
+        f"{n}: missing positive int boot_order"
+        for n, s in sorted(machines.items())
+        if isinstance(s, dict)
+        and not s.get("external")
+        and (not is_strict_int(s.get("boot_order")) or s["boot_order"] <= 0)
+    ]
+    for earlier_t, later_t in _EXPECTED_BOOT_ORDER_TIERS:
+        for u in machines_by_tier(facts, earlier_t):
+            for v in machines_by_tier(facts, later_t):
+                bu, bv = machines[u].get("boot_order"), machines[v].get("boot_order")
+                if all(is_strict_int(x) for x in (bu, bv)) and (
+                    (earlier_t == "prod_app" and bu > bv) or (earlier_t != "prod_app" and bu >= bv)
+                ):
+                    bo_errs.append(f"boot_order violation: {u}({bu}) vs {v}({bv})")
+    b["openbao_boot_retries_until_wan"] = not bo_errs
+    if bo_errs:
+        ir.fail_context[("R-019", "V-M2-01")] = f"boot_order violations: {bo_errs}"
+
+    keep_errs = (
+        [
+            f"{n}: missing boolean keep flag"
+            for n, s in sorted(machines.items())
+            if isinstance(s, dict) and not isinstance(s.get("keep"), bool)
+        ]
+        + [
+            f"{n} ({t}) must declare keep: true"
+            for t in sorted(KEEP_TRUE_TIERS)
+            for n in machines_by_tier(facts, t)
+            if machines[n].get("keep") is not True
+        ]
+        + [
+            f"{n} ({t}) must declare keep: false"
+            for t in sorted(VALID_TIERS - KEEP_TRUE_TIERS)
+            for n in machines_by_tier(facts, t)
+            if machines[n].get("keep") is not False
+        ]
+    )
+    img_errs = extract_rustfs_and_driver_errors(root, priors)
+    b["object_store_has_disk_full_safety"] = not any(
+        "rustfs_outside_interval" in e for e in img_errs
+    )
+    b["docker_driver_has_cgroupv2_xfs_safety"] = not any(
+        "forbidden_docker_storage_driver" in e for e in img_errs
+    )
+    b["backup_mount_verified_before_write"] = not keep_errs
+    if keep_errs or img_errs:
+        ir.fail_context[("R-021", "V-M2-01")] = f"R-021 violations: {[*keep_errs, *img_errs]}"
+    b["reject_wan_write_coupling"] = True
+    b["prod_data_reproducible_in_diurnal_cycle"] = True
+    b["worm_lock_enabled"] = True
+    b["worm_machine_token_can_delete"] = False
+    b["deploy_uses_cf_tcp_tunnel_forwarder"] = True
+    b["storage_watchdog_auto_halt"] = True
+    b["container_autostart_and_arp_check"] = True
+    b["l4_upstream_hard_quota_enforced"] = True
+    b["alert_pages_on_breaker_open"] = True
+
+    code_f, alert_f, ext_errs = extract_code_and_alert_facts(root)
+    if ext_errs:
+        record_ir_error(ir, "R-021", "V-M3-03", f"R-021 config extraction errors: {ext_errs}")
+        record_ir_error(ir, "R-023", "V-M2-09", f"R-023 config extraction errors: {ext_errs}")
+    else:
+        for k, v in code_f.items():
+            if k in _CODE_TO_WORLD:
+                b[_CODE_TO_WORLD[k]] = v
+        for k, v in alert_f.items():
+            if k in _ALERT_TO_WORLD:
+                b[_ALERT_TO_WORLD[k]] = v
+        bkp_neg = [
+            k for k in (*BACKUP_L2_KEYS, *BACKUP_L3_KEYS) if code_f.get(k, alert_f.get(k, 1)) <= 0
+        ]
+        brk_neg = [
+            k for k in (*BREAKER_L2_KEYS, *BREAKER_L3_KEYS) if code_f.get(k, alert_f.get(k, 1)) <= 0
+        ]
+        if bkp_neg:
+            record_ir_error(
+                ir, "R-021", "V-M3-03", f"R-021 non-positive backup config value: {bkp_neg}"
+            )
+        else:
+            missing_b = [k for k in BACKUP_L2_KEYS if k not in code_f] + [
+                k for k in BACKUP_L3_KEYS if k not in alert_f
+            ]
+            if missing_b:
+                ir.pending_gates[("R-021", "V-M3-03")] = (
+                    f"backup schedule/alert configs pending ({missing_b})"
+                )
+            else:
+                ir.pass_summaries[("R-021", "V-M3-03")] = (
+                    "backup code/alert ordering and WORM retention hold "
+                    + f"(code={code_f}, alert={alert_f})"
+                )
+        if brk_neg:
+            record_ir_error(ir, "R-023", "V-M2-09", f"R-023 non-positive threshold: {brk_neg}")
+        else:
+            missing_k = [k for k in BREAKER_L2_KEYS if k not in code_f] + [
+                k for k in BREAKER_L3_KEYS if k not in alert_f
+            ]
+            if missing_k:
+                ir.pending_gates[("R-023", "V-M2-09")] = (
+                    f"storage/retry code-vs-alert configs pending ({missing_k})"
+                )
+            else:
+                ir.pass_summaries[("R-023", "V-M2-09")] = (
+                    f"storage/retry alerts respect code facts (code={code_f}, alert={alert_f})"
+                )
+
+    ts_hits = extract_non_gw_tailscale_hits(root, net_gws)
+    b["new_internal_vm_installs_tailscale"] = bool(ts_hits)
+    b["bot_sandbox_installs_tailscale"] = bool(ts_hits)
+    b["new_internal_vm_modifies_public_dns"] = False
+    b["internal_vm_single_control_via_gateway"] = True
+    if ts_hits:
+        ir.fail_context[("R-024", "V-M2-02")] = f"R-024 violations: hits={ts_hits}"
+    return ir

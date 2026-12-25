@@ -16,6 +16,7 @@ if [ "${1:-}" = "--fix" ]; then
 fi
 
 "$RUFF" check .
+"$PY" -m lib.hygiene
 "$PY" -m lib.names --check
 "$PY" -m lib.formal --check-wiki
 "$PY" -m lib.formal check

@@ -1,0 +1,179 @@
+"""Contract tests for 4-stage formal unification (Z3 graph, RAM parity, causality, tofu JSON)."""
+
+from __future__ import annotations
+
+import ast
+import copy
+from pathlib import Path
+
+import yaml
+
+from lib.formal import (
+    build_repo_ir,
+    derive_l1_thresholds,
+    load_confirmed_laws,
+    load_laws,
+    load_priors,
+    load_proposals,
+    load_ratchet,
+    prove_laws,
+    render_wiki,
+    verify_repo,
+)
+from lib.formal.parsers import iter_shell_commands
+from lib.hygiene import iter_ansible_tasks
+from lib.ssot import FACTS_PATH, REPO_ROOT, compute_ram_summary, load_facts
+
+
+def test_dynamic_3hop_ssh_pivot_caught_by_z3_transitive_closure() -> None:
+    facts = copy.deepcopy(load_facts(FACTS_PATH))
+    facts["machines"]["ubuntu103"] = {
+        "tier": "bot_sandbox", "ip": "10.73.1.103", "cpu": 2, "ram_gb": 2,
+        "min_ram_gb": 1, "balloon": True, "disk_gib": 20, "swap_gib": 2,
+        "weight": 50, "keep": False, "follow": "main", "ipfilter": True, "boot_order": 5,
+    }
+    facts["machines"]["jump01"] = {
+        "tier": "nonprod_app", "ip": "10.73.1.104", "cpu": 2, "ram_gb": 2,
+        "min_ram_gb": 1, "balloon": True, "disk_gib": 20, "swap_gib": 2,
+        "weight": 50, "keep": False, "follow": "main", "ipfilter": True, "boot_order": 5,
+    }
+    # 3-hop path: ubuntu103 -(22)-> jump01 -(22)-> ubuntu100 -(8200)-> dokploy00
+    facts["flows"].extend([
+        {"from": "ubuntu103", "to": "jump01", "ports": [22], "enabled": True},
+        {"from": "jump01", "to": "ubuntu100", "ports": [22], "enabled": True},
+    ])
+    vr = verify_repo(facts, load_laws(), load_ratchet())
+    r11 = [e for e in vr.hard_errors if e.startswith("R-011 ")]
+    assert r11, f"expected Z3 TransitiveClosure to catch 3-hop pivot, got {vr.hard_errors}"
+    assert "bot_no_ctrl_multihop" in r11[0]
+    assert "ubuntu103->jump01" in r11[0] and "jump01->ubuntu100" in r11[0]
+
+
+def test_total_min_ram_gb_parity_across_ssot_ir_and_z3() -> None:
+    facts = load_facts(FACTS_PATH)
+    ram = compute_ram_summary(facts)
+    assert ram["host_ram_gb"] == 3
+    assert ram["guest_min_ram_gb"] == 37
+    assert ram["total_min_ram_gb"] == 40
+    ir = build_repo_ir(facts, load_priors(), load_laws())
+    assert ir.scalar_bindings["host_reserved_ram_gb"] == 3
+    assert ir.scalar_bindings["guest_min_ram_gb"] == 37
+    assert ir.scalar_bindings["total_min_ram_gb"] == 40
+    assert ir.scalar_bindings["total_max_ram_gb"] == ram["total_max_ram_gb"]
+
+
+def test_all_survival_theorems_emit_deterministic_drop_witnesses() -> None:
+    facts, priors, laws = load_facts(FACTS_PATH), load_priors(), load_laws()
+    pr = prove_laws(laws, facts=facts, priors=priors)
+    assert pr.consistent is True and pr.errors == []
+    assert len(pr.theorem_proofs) == 16
+    for tid, info in pr.theorem_proofs.items():
+        assert info["proven"] is True, tid
+        assert info["vacuous"] is False, tid
+        assert info["dead_weight_laws"] == [], tid
+        assert info["drop_witnesses"], f"{tid} missing drop-law counterexample witnesses"
+    w1 = render_wiki(load_confirmed_laws(), load_proposals(), load_ratchet(), priors=priors)
+    w2 = render_wiki(load_confirmed_laws(), load_proposals(), load_ratchet(), priors=priors)
+    assert w1 == w2
+    assert "Drop-Law Counterexample Witness" in w1
+    assert "L0 -> L1 Derived Operational & Breaker Thresholds" in w1
+    assert derive_l1_thresholds(priors).cold_restore_hours == 24
+
+
+def test_tree_sitter_bash_parses_all_repo_scripts_and_playbooks() -> None:
+    for script in sorted((REPO_ROOT / "scripts").glob("*.sh")):
+        cmds = iter_shell_commands(script.read_text(encoding="utf-8"))
+        assert isinstance(cmds, list) and len(cmds) > 0, f"no commands parsed from {script}"
+    for pb in sorted((REPO_ROOT / "hosts").rglob("*.yml")):
+        data = yaml.safe_load(pb.read_text(encoding="utf-8"))
+        for task in iter_ansible_tasks(data):
+            for key in ("ansible.builtin.shell", "shell"):
+                if key in task and isinstance(task[key], str):
+                    iter_shell_commands(task[key])
+
+
+def test_tofu_show_json_plan_hook_catches_violations_via_z3() -> None:
+    facts, laws = load_facts(FACTS_PATH), load_laws()
+    bad_plan = {
+        "planned_values": {
+            "root_module": {
+                "resources": [
+                    {
+                        "type": "proxmox_virtual_environment_vm",
+                        "name": "prod00",
+                        "values": {
+                            "on_boot": False,
+                            "protection": False,
+                            "disk": [{"discard": "ignore"}],
+                        },
+                    }
+                ]
+            }
+        }
+    }
+    vr = verify_repo(facts, laws, load_ratchet(), tofu_plan_json=bad_plan)
+    assert any(e.startswith("R-019 [V-M2-10]:") for e in vr.hard_errors)
+    assert any(e.startswith("R-021 [V-M2-02]:") for e in vr.hard_errors)
+    assert any(e.startswith("R-026 [V-M2-02]:") for e in vr.hard_errors)
+
+
+def test_stage0_hygiene_has_zero_formal_imports() -> None:
+    tree = ast.parse((Path(REPO_ROOT) / "lib" / "hygiene.py").read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            assert not node.module.startswith("lib.formal"), node.module
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                assert not alias.name.startswith("lib.formal"), alias.name
+
+
+def test_gate_audit_regression_guards(tmp_path: Path) -> None:
+    facts, priors, laws, ratchet = (
+        load_facts(FACTS_PATH),
+        load_priors(),
+        load_laws(),
+        load_ratchet(),
+    )
+    # 1. Raw non-LAN IP/CIDR and disabled unknown destinations fail closed in R-011.
+    for extra_flow in (
+        {"from": "ubuntu102", "to": "10.73.1.40", "ports": [5432], "enabled": True},
+        {"from": "ubuntu102", "to": "10.73.1.0/24", "ports": [5432], "enabled": True},
+        {"from": "ubuntu102", "to": "ghost_vm", "ports": [22], "enabled": False},
+    ):
+        bad_f = copy.deepcopy(facts)
+        bad_f["flows"].append(extra_flow)
+        vr_f = verify_repo(bad_f, laws, ratchet)
+        assert any(e.startswith("R-011 ") for e in vr_f.hard_errors), extra_flow
+
+    # 2. Elastic tier requires balloon=True in R-026.
+    no_bal = copy.deepcopy(facts)
+    no_bal["machines"]["ubuntu100"]["balloon"] = False
+    vr_b = verify_repo(no_bal, laws, ratchet)
+    assert any(
+        e.startswith("R-026 ") and "burst_balloon_enabled" in e for e in vr_b.hard_errors
+    )
+
+    # 3. R-023 clamps thin_pool_max_pct against priors.yaml even if facts.yaml raises ratio.
+    high_ratio = copy.deepcopy(facts)
+    high_ratio["capacity"]["thin_pool_max_ratio"] = 0.99
+    (tmp_path / "scripts").mkdir()
+    src_sh = Path(REPO_ROOT) / "scripts" / "ansible_pull_run.sh"
+    (tmp_path / "scripts" / "ansible_pull_run.sh").write_bytes(src_sh.read_bytes())
+    (tmp_path / "scripts" / "halt.sh").write_text("STORAGE_HALT_PCT=95\n", encoding="utf-8")
+    vr_t = verify_repo(high_ratio, laws, ratchet, root=tmp_path)
+    assert any(
+        e.startswith("R-023 ") and "storage_halt_le_thin_max" in e for e in vr_t.hard_errors
+    )
+
+    # 4. Tailscale max node cap (<= 3) and VPS restore-drill floor (>= 2) are non-tautological.
+    bad_p = copy.deepcopy(priors)
+    bad_p["vendor_and_platform_priors"]["tailscale_free_plan"]["max_rescue_mgmt_nodes"] = 10
+    bad_p["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"][
+        "vps_min_restore_drills_before_wipe"
+    ] = 1
+    vr_p = verify_repo(facts, laws, ratchet, priors=bad_p)
+    assert any(e.startswith("R-004 ") and "ts_max_nodes_le_3" in e for e in vr_p.hard_errors)
+    assert any(e.startswith("R-024 ") and "ts_max_nodes_le_3" in e for e in vr_p.hard_errors)
+    assert any(
+        e.startswith("R-026 ") and "vps_min_restore_drills_ge_2" in e for e in vr_p.hard_errors
+    )

@@ -1,4 +1,4 @@
-"""Tests for priors derivations, OSS AST parsers (hcl2/bashlex/dotenv), and L3-L5 checks."""
+"""Tests for priors derivations, OSS AST parsers (hcl2/tree-sitter/dotenv), and L3-L5 checks."""
 
 from __future__ import annotations
 
@@ -6,18 +6,18 @@ import copy
 from pathlib import Path
 
 from lib.formal import load_laws, load_priors, load_ratchet, validate_priors, verify_repo
+from lib.formal.config_extract import extract_code_and_alert_facts
+from lib.formal.derivation import (
+    derive_retry_breaker_k,
+    derived_min_backup_disk_gib,
+    derived_operation_bound_sec,
+)
 from lib.formal.parsers import (
-    extract_code_and_alert_facts,
     extract_hcl_providers,
     extract_hcl_resources,
     shell_installs_tailscale,
 )
-from lib.formal.priors import (
-    derive_retry_breaker_k,
-    derived_min_backup_disk_gib,
-    derived_operation_bound_sec,
-    parse_strict_semver,
-)
+from lib.formal.priors import parse_strict_semver
 from lib.ssot import FACTS_PATH, load_facts
 
 _CO_PATH = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
@@ -226,7 +226,7 @@ def test_r021_capability_interval_and_pr29_compatibility(tmp_path: Path) -> None
     )
 
 
-def test_oss_parsers_bashlex_hcl2_dotenv_and_yaml_edges(tmp_path: Path) -> None:
+def test_oss_parsers_tree_sitter_bash_hcl2_dotenv_and_yaml_edges(tmp_path: Path) -> None:
     for snippet in (
         "if true; then tailscale up; fi",
         "echo $(tailscale up)",
