@@ -398,6 +398,21 @@ def test_skill_mirror_catches_drift(tmp_path: Path) -> None:
     assert dst.read_text(encoding="utf-8") == "v1\n"
     assert not orphan.parent.exists()
 
+    # Orphan dir symlink is unlinked safely; symlinked mirror parent never writes outside.
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    target_md = outside / "SKILL.md"
+    target_md.write_text("external\n", encoding="utf-8")
+    (tmp_path / ".claude" / "skills" / "demo" / "SKILL.md").unlink()
+    (tmp_path / ".claude" / "skills" / "demo").rmdir()
+    (tmp_path / ".claude" / "skills" / "demo").symlink_to(outside)
+    (tmp_path / ".claude" / "skills" / "stale_link").symlink_to(outside)
+    sync_skill_mirrors(tmp_path)
+    assert target_md.read_text(encoding="utf-8") == "external\n"
+    assert not (tmp_path / ".claude" / "skills" / "stale_link").is_symlink()
+    assert not (tmp_path / ".claude" / "skills" / "demo").is_symlink()
+    assert dst.read_text(encoding="utf-8") == "v1\n"
+
 
 def test_host_playbooks_validate_yaml_and_ip_hygiene(tmp_path: Path) -> None:
     pb_dir = tmp_path / "hosts" / "node00"

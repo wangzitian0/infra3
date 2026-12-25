@@ -439,34 +439,46 @@ def extract_dokploy_unseal_fact(
     if errs:
         return "FAIL", str(errs)
 
-    svc_enabled = False
-    has_svc_task = False
-    unseal_env_content: str | None = None
+    svc_tasks: list[dict[str, Any]] = []
+    copy_tasks: list[dict[str, Any]] = []
     for task in iter_ansible_tasks(data):
         for mod in _SVC_MODULES & set(task):
             args = task.get(mod)
             if isinstance(args, dict) and str(args.get("name") or "") in _UNSEAL_SERVICE_NAMES:
-                has_svc_task = True
-                en = args.get("enabled")
-                if en is True or (isinstance(en, str) and en.strip().lower() in _TRUTHY_ENABLED):
-                    svc_enabled = True
+                svc_tasks.append({"args": args, "when": task.get("when")})
         for mod in _COPY_MODULES & set(task):
             args = task.get(mod)
-            if (
-                isinstance(args, dict)
-                and str(args.get("dest") or "") == "/etc/openbao/unseal.env"
-                and isinstance(args.get("content"), str)
-            ):
-                unseal_env_content = args["content"]
+            if isinstance(args, dict) and str(args.get("dest") or "") == "/etc/openbao/unseal.env":
+                copy_tasks.append({"args": args, "when": task.get("when")})
 
-    if not has_svc_task and unseal_env_content is None:
+    if not svc_tasks and not copy_tasks:
         return "PENDING", "dokploy00 OpenBao unseal unit not yet declared in playbook"
-    if not svc_enabled or unseal_env_content is None:
+    if len(svc_tasks) != 1 or len(copy_tasks) != 1:
         return (
             "FAIL",
-            "dokploy00 playbook must declare both /etc/openbao/unseal.env "
-            "and enabled infra3-openbao-unseal service",
+            f"dokploy00 playbook must declare exactly 1 infra3-openbao-unseal service "
+            f"(got {len(svc_tasks)}) and 1 /etc/openbao/unseal.env copy task "
+            f"(got {len(copy_tasks)})",
         )
+    svc_entry, copy_entry = svc_tasks[0], copy_tasks[0]
+    if svc_entry["when"] is False or copy_entry["when"] is False:
+        return "FAIL", "dokploy00 OpenBao unseal task must not be disabled with when: false"
+    sargs = svc_entry["args"]
+    en = sargs.get("enabled")
+    svc_enabled = en is True or (isinstance(en, str) and en.strip().lower() in _TRUTHY_ENABLED)
+    masked = sargs.get("masked")
+    svc_masked = masked is True or (
+        isinstance(masked, str) and masked.strip().lower() in _TRUTHY_ENABLED
+    )
+    svc_state = str(sargs.get("state") or "").strip().lower()
+    if not svc_enabled or svc_masked or svc_state == "stopped":
+        return (
+            "FAIL",
+            "dokploy00 infra3-openbao-unseal service must be enabled, unmasked, and not stopped",
+        )
+    unseal_env_content = copy_entry["args"].get("content")
+    if not isinstance(unseal_env_content, str):
+        return "FAIL", "dokploy00 /etc/openbao/unseal.env copy task must define string content"
 
     env_vals = dotenv_values(stream=io.StringIO(unseal_env_content))
     bounds = {
