@@ -68,6 +68,7 @@ def test_10_base_access_and_hygiene_invariants() -> None:
     base_text = _all_tf_text("stacks/10-base")
     assert 'bucket                      = "infra3-state-prod"' in base_text
     assert 'key                         = "stacks/10-base/terraform.tfstate"' in base_text
+    assert 'key                         = "stacks/10-base/nodes/terraform.tfstate"' in base_text
     assert "allow_ci_staging    = false" in base_text
     assert "allow_ci_production = true" in base_text
     assert "dokploy-tcp." in base_text

@@ -77,15 +77,4 @@ locals {
     for k, r in local.managed_routes : k => r
     if endswith(r.hostname, ".${local.domain}")
   }
-
-  # Persistent Docker Swarm worker hosts derived from facts.yaml.
-  remote_dokploy_servers = {
-    for name, m in local.facts.machines : name => {
-      ip_address  = "${name}.${local.internal_domain}"
-      port        = 22
-      username    = "zitian"
-      description = "Infra3 ${m.tier} host"
-      server_type = "deploy"
-    } if try(m.docker, false) && try(m.keep, false) && m.tier != "deploy_ctrl" && !try(m.external, false)
-  }
 }

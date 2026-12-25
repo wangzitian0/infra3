@@ -36,9 +36,3 @@ variable "enabled_public_route_keys" {
   type        = set(string)
   default     = []
 }
-
-variable "register_dokploy_servers" {
-  description = "Register remote Swarm nodes (data00, prod00) in Dokploy via modules/stack once DOKPLOY_URL and DOKPLOY_API_KEY are set."
-  type        = bool
-  default     = false
-}

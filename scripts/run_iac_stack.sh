@@ -54,7 +54,7 @@ case "$CMD" in
   validate-all)
     tmp_dir="$(mktemp -d)"
     chmod 700 "$tmp_dir"
-    for rel in stacks/10-base stacks/15-secrets/prod stacks/15-secrets/nonprod; do
+    for rel in stacks/10-base stacks/10-base/nodes stacks/15-secrets/prod stacks/15-secrets/nonprod; do
       data_dir="$tmp_dir/${rel//\//_}"
       mkdir -p "$data_dir"
       echo "==> validating $rel"
