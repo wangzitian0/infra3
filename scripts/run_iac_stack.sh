@@ -6,14 +6,15 @@ set -euo pipefail
 set +x
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEFAULT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 if [ -z "${REPO_ROOT:-}" ]; then
-  if [ -d "$DEFAULT_ROOT/stacks" ]; then
-    REPO_ROOT="$DEFAULT_ROOT"
-  elif [ -n "${GITHUB_WORKSPACE:-}" ]; then
-    REPO_ROOT="$GITHUB_WORKSPACE"
-  else
-    REPO_ROOT="$DEFAULT_ROOT"
+  for candidate in "$SCRIPT_DIR/.." "$SCRIPT_DIR/../../.."; do
+    if cand_abs="$(cd "$candidate" 2>/dev/null && pwd)" && [ -d "$cand_abs/stacks" ]; then
+      REPO_ROOT="$cand_abs"
+      break
+    fi
+  done
+  if [ -z "${REPO_ROOT:-}" ]; then
+    REPO_ROOT="${GITHUB_WORKSPACE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
   fi
 fi
 

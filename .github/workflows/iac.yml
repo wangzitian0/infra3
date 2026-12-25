@@ -13,6 +13,7 @@ on:
       - "services/rustfs/**"
       - "services/canary/**"
       - "scripts/run_iac_stack.sh"
+      - ".github/actions/**"
       - ".github/workflows/iac.yml"
   push:
     branches: [main]
@@ -24,6 +25,7 @@ on:
       - "services/rustfs/**"
       - "services/canary/**"
       - "scripts/run_iac_stack.sh"
+      - ".github/actions/**"
       - ".github/workflows/iac.yml"
   workflow_dispatch:
     inputs:
@@ -91,6 +93,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+          persist-credentials: false
 
       - name: Detect staging stack changes
         id: changes
@@ -122,8 +125,8 @@ jobs:
       - name: Check formatting and validate stacks
         run: |
           set -euo pipefail
-          bash scripts/run_iac_stack.sh fmt-check
-          bash scripts/run_iac_stack.sh validate-all
+          bash .github/actions/iac/run_iac_stack.sh fmt-check
+          bash .github/actions/iac/run_iac_stack.sh validate-all
 
   staging:
     name: staging
@@ -249,7 +252,7 @@ jobs:
           fi
           domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
           export TF_VAR_openbao_addr="https://bao.${domain}"
-          bash scripts/run_iac_stack.sh "$action" stacks/15-secrets/nonprod
+          bash .github/actions/iac/run_iac_stack.sh "$action" stacks/15-secrets/nonprod
 
       - name: Run staging app stacks (stacks/30-apps/staging)
         if: github.event_name != 'workflow_dispatch' || inputs.stack == 'stacks/30-apps/staging'
@@ -294,7 +297,7 @@ jobs:
           domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
           export DOKPLOY_TCP_HOSTNAME="dokploy-staging-tcp.${domain}"
           export TF_VAR_openbao_addr="http://bao.in.${domain}:8200"
-          bash scripts/run_iac_stack.sh "$action" stacks/30-apps/staging
+          bash .github/actions/iac/run_iac_stack.sh "$action" stacks/30-apps/staging
 
   production:
     name: production
@@ -314,6 +317,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
           persist-credentials: false
 
       - name: Set up OpenTofu
@@ -401,11 +405,11 @@ jobs:
         run: |
           set -euo pipefail
           cp production.json "$RUNNER_TEMP/production.json"
-          cp scripts/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"
+          cp .github/actions/iac/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"
           chmod 755 "$RUNNER_TEMP/run_iac_stack.sh"
           git checkout --detach "$IAC_SHA"
           cp "$RUNNER_TEMP/production.json" production.json
-          echo "PASS: checked out pinned .iac commit ${IAC_SHA} (using main run_iac_stack.sh wrapper)"
+          echo "PASS: checked out pinned .iac commit ${IAC_SHA} (using CODEOWNERS-locked run_iac_stack.sh wrapper)"
 
       - name: Install verified cloudflared CLI for Dokploy TCP access
         if: inputs.stack == 'stacks/10-base/nodes' || inputs.stack == 'stacks/20-platform' || inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
