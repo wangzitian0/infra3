@@ -12,13 +12,12 @@ import z3
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from lib.formal.priors import known_prior_refs, load_priors, validate_priors
-from lib.formal.registry import CHECKS, PREDICATES, PredicateFn
+from lib.formal.registry import CHECKS, PREDICATES, PredicateFn, build_axioms
 from lib.formal.world import (
     CONFIRMED_PATH,
     PROPOSALS_PATH,
     RATCHET_PATH,
     World,
-    build_axioms,
     build_world,
 )
 from lib.ssot import is_strict_int

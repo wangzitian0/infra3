@@ -111,6 +111,7 @@ def validate_flows(facts: dict[str, Any]) -> list[str]:
                 if ipaddress.ip_network(dst, strict=False).overlaps(lan_net):
                     errors.append(f"flow[{idx}]: forbidden flow overlapping LAN {dst!r}")
             except ValueError:
+                # Non-CIDR symbolic destination; already validated against machines/internet above.
                 pass
         if enabled and 25 in ports:
             errors.append(f"flow[{idx}]: SMTP TCP 25 is forbidden on enabled flows (R-010)")

@@ -9,8 +9,8 @@ import z3
 
 from lib.formal.laws import collect_symbol_names, validate_laws
 from lib.formal.priors import load_priors
-from lib.formal.registry import PREDICATES, THEOREMS, PredicateFn
-from lib.formal.world import World, build_axioms, build_world
+from lib.formal.registry import PREDICATES, THEOREMS, PredicateFn, build_axioms
+from lib.formal.world import World, build_world
 
 
 @dataclass

@@ -7,8 +7,7 @@ from typing import Any
 
 import z3
 
-from lib.formal.priors import load_priors
-from lib.ssot import REPO_ROOT, load_facts
+from lib.ssot import REPO_ROOT
 
 CONFIRMED_PATH = REPO_ROOT / "laws" / "confirmed.yaml"
 PROPOSALS_PATH = REPO_ROOT / "laws" / "proposals.yaml"
@@ -229,21 +228,3 @@ def z3_backoff_elapsed(
         next_d = delay * multiplier
         delay = z3.If(next_d < cap_sec, next_d, cap_sec)
     return total
-
-
-def build_axioms(
-    w: World,
-    facts: dict[str, Any] | None = None,
-    priors: dict[str, Any] | None = None,
-    laws: list[dict[str, Any]] | None = None,
-) -> list[z3.BoolRef]:
-    """Assemble physical, vendor-quota, and causal axioms from all registered domain builders."""
-    from lib.formal.registry import AXIOMS
-
-    ref_facts = facts if facts is not None else load_facts()
-    ref_priors = priors if priors is not None else load_priors()
-    ref_laws = laws if laws is not None else []
-    axioms: list[z3.BoolRef] = []
-    for builder in AXIOMS:
-        axioms.extend(builder(w, ref_facts, ref_priors, ref_laws))
-    return axioms

@@ -19,12 +19,11 @@ from lib.formal.priors import (
     validate_priors,
 )
 from lib.formal.prove import prove_laws, prove_theorems
-from lib.formal.registry import PREDICATES
+from lib.formal.registry import PREDICATES, build_axioms
 from lib.formal.verify import VerifyContext, verify_repo
 from lib.formal.wiki import render_wiki
 from lib.formal.world import (
     WIKI_PATH,
-    build_axioms,
     build_world,
 )
 

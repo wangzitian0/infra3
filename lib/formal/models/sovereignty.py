@@ -7,8 +7,13 @@ from typing import Any
 import z3
 
 from lib.formal.prove import law_assertions, prove_non_vacuous
-from lib.formal.registry import register_axioms, register_predicate, register_theorems
-from lib.formal.world import World, build_axioms, build_world
+from lib.formal.registry import (
+    build_axioms,
+    register_axioms,
+    register_predicate,
+    register_theorems,
+)
+from lib.formal.world import World, build_world
 
 
 @register_axioms

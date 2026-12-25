@@ -7,7 +7,9 @@ from typing import Any, Callable
 
 import z3
 
+from lib.formal.priors import load_priors
 from lib.formal.world import World
+from lib.ssot import load_facts
 
 AxiomFn = Callable[[World, dict[str, Any], dict[str, Any], list[dict[str, Any]]], list[z3.BoolRef]]
 PredicateFn = Callable[[World], z3.BoolRef]
@@ -51,6 +53,22 @@ def register_check(law_id: str) -> Callable[[CheckFn], CheckFn]:
         return fn
 
     return decorator
+
+
+def build_axioms(
+    w: World,
+    facts: dict[str, Any] | None = None,
+    priors: dict[str, Any] | None = None,
+    laws: list[dict[str, Any]] | None = None,
+) -> list[z3.BoolRef]:
+    """Assemble physical, vendor-quota, and causal axioms from all registered domain builders."""
+    ref_facts = facts if facts is not None else load_facts()
+    ref_priors = priors if priors is not None else load_priors()
+    ref_laws = laws if laws is not None else []
+    axioms: list[z3.BoolRef] = []
+    for builder in AXIOMS:
+        axioms.extend(builder(w, ref_facts, ref_priors, ref_laws))
+    return axioms
 
 
 def parse_codeowners_owners(path: Path) -> dict[str, tuple[str, ...]]:
