@@ -261,7 +261,9 @@ def test_oss_parsers_bashlex_hcl2_dotenv_and_yaml_edges(tmp_path: Path) -> None:
     (tmp_path / "scripts" / "a.py").write_text("STORAGE_HALT_PCT = 99\n")
     (tmp_path / "scripts" / "b.toml").write_text("MAX_DAILY_INGEST_GROWTH_PCT = 10\n")
     (tmp_path / "scripts" / "c.sh").write_text('STORAGE_HALT_PCT=99; echo "a # b"\n')
-    (tmp_path / "services" / "app" / ".env").write_text("RETRY_BREAKER_LIMIT=5 # inline\n")
+    (tmp_path / "services" / "app" / ".env").write_text(
+        'FOO="line1\nRETRY_BREAKER_LIMIT=99\n"\nRETRY_BREAKER_LIMIT=5#inline\n'
+    )
     (tmp_path / "services" / "app" / "compose.yml").write_text(
         "services:\n  s:\n    env:\n      STORAGE_HALT_PCT: 99\n"
         "    environment:\n      - EGRESS_RECALL_DELAY_SEC=600\n"

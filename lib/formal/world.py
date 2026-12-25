@@ -114,6 +114,7 @@ class World:
     iac_token_scoped_to_pool: z3.BoolRef
     workstation_fw_restricted_to_host: z3.BoolRef
     host_rollback_timer_minutes: z3.ArithRef
+    host_rollback_max_minutes: z3.ArithRef
     host_manual_edit_logged_to_drive: z3.BoolRef
     non_gw_ipfilter_enabled: z3.BoolRef
     gw_inner_ipfilter_enabled: z3.BoolRef

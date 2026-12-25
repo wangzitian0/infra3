@@ -193,6 +193,15 @@ def test_dead_weight_law_detection_and_r028_promotion_stays_proven() -> None:
     assert proofs["F-R028-COMPROMISED-EXTERNAL-VPS"]["proven"] is True
     assert proofs["F-R028-COMPROMISED-EXTERNAL-VPS"]["advisory"] is False
 
+    # Tightening R-005 params.host_rollback_max_minutes flows into both predicate and F-R005.
+    tighter_r5 = [
+        {**law, "params": {"host_rollback_max_minutes": 5}} if law["id"] == "R-005" else law
+        for law in load_laws()
+    ]
+    pr_r5 = prove_laws(tighter_r5)
+    assert pr_r5.consistent is True and pr_r5.errors == []
+    assert pr_r5.theorem_proofs["F-R005-IAC-OR-HOST-FW-FAULT"]["proven"] is True
+
 
 def test_networkx_impact_closure_and_cycle_detection() -> None:
     laws = load_laws()

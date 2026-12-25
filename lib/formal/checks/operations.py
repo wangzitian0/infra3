@@ -21,7 +21,7 @@ from lib.formal.priors import (
 )
 from lib.formal.registry import register_check
 from lib.formal.verify import Finding, VerifyContext
-from lib.ssot import machines_by_tier
+from lib.ssot import compute_disk_summary, machines_by_tier
 
 _EXPECTED_BOOT_ORDER_TIERS = (
     ("net_gateway", "deploy_ctrl"),
@@ -344,9 +344,10 @@ def check_r023(ctx: VerifyContext) -> list[Finding]:
         "EGRESS_RECALL_DELAY_SEC",
     )
     req_a = ("STORAGE_WARN_PCT", "OPERATOR_REACTION_DAYS", "ERROR_PAGE_THRESHOLD")
-    thin_max = ctx.priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"][
+    thin_max_priors = ctx.priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"][
         "thin_pool_max_pct"
     ]
+    thin_max = min(thin_max_priors, compute_disk_summary(ctx.facts)["thin_pool_max_pct"])
     partial_bad: list[str] = []
     if any(v <= 0 for k_, v in {**code_f, **alert_f}.items() if k_ in (*req_c, *req_a)):
         partial_bad.append("non-positive threshold")

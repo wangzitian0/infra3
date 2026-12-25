@@ -67,14 +67,16 @@ def rescue_net_axioms(
     priors: dict[str, Any],
     laws: list[dict[str, Any]],
 ) -> list[z3.BoolRef]:
-    del facts, laws
+    del facts
     ts_p = priors["vendor_and_platform_priors"]["tailscale_free_plan"]
+    rollback_cap = _rollback_max_min(laws)
     return [
         w.inbound_wan_port_count >= 0,
         w.vps_public_non_wg_open_ports >= 0,
         w.ts_node_count >= 1,
         w.ts_max_nodes == ts_p["max_rescue_mgmt_nodes"],
         w.host_rollback_timer_minutes >= 0,
+        w.host_rollback_max_minutes == rollback_cap,
         w.cf_rescue_unauthed_exposed
         == z3.And(z3.Not(w.cf_edge_policy_present), z3.Not(w.cf_local_audtag_enforced)),
         w.rescue_via_cf == z3.Or(w.inbound_wan_port_count > 0, z3.And(w.host_outbound_cf, w.cf_up)),
@@ -177,7 +179,7 @@ def r005_rescue_outside_iac(w: World) -> z3.BoolRef:
         w.iac_token_scoped_to_pool,
         w.workstation_fw_restricted_to_host,
         w.host_rollback_timer_minutes > 0,
-        w.host_rollback_timer_minutes <= _DEFAULT_ROLLBACK_MAX_MIN,
+        w.host_rollback_timer_minutes <= w.host_rollback_max_minutes,
         w.host_manual_edit_logged_to_drive,
     )
 
@@ -228,7 +230,6 @@ def rescue_net_theorems(
 ) -> dict[str, dict[str, Any]]:
     confirmed = [law for law in laws if law.get("status") == "Confirmed"]
     by_id = {law["id"]: law for law in laws}
-    rollback_cap = _rollback_max_min(laws)
     out: dict[str, dict[str, Any]] = {}
 
     w1 = build_world("t_r04_gw_")
@@ -267,7 +268,10 @@ def rescue_net_theorems(
         ],
         (
             "neg_survival",
-            z3.Or(w3.rescue_destroyed_by_iac, w3.host_lockout_duration_min > rollback_cap),
+            z3.Or(
+                w3.rescue_destroyed_by_iac,
+                w3.host_lockout_duration_min > w3.host_rollback_max_minutes,
+            ),
         ),
         required_laws={"R-005"},
     )

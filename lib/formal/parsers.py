@@ -13,7 +13,7 @@ from typing import Any
 import bashlex
 import hcl2
 import yaml
-from dotenv import dotenv_values
+from dotenv.parser import parse_stream
 
 _RUSTFS_IMG_LINE_RE = re.compile(
     r"(?:image\s*[:=]\s*[\"']?(?:[\w.:-]+/)*rustfs(?:/rustfs)?:([^\s\"',\]}]+)"
@@ -475,18 +475,16 @@ def _strict_yaml_load(text: str, rel: str, errs: list[str]) -> Any:
 
 def _extract_dotenv_pairs(text: str, rel: str, errs: list[str]) -> list[tuple[str, Any]]:
     seen: dict[str, str] = {}
-    for line in text.splitlines():
-        s = line.strip()
-        if not s or s.startswith("#") or "=" not in s:
+    for binding in parse_stream(io.StringIO(text)):
+        if binding.error or not binding.key or binding.value is None:
             continue
-        parsed_line = dotenv_values(stream=io.StringIO(line))
-        for k, v in parsed_line.items():
-            ku = str(k).upper()
-            if ku not in (*_CODE_KV_KEYS, *_ALERT_KV_KEYS) or v is None:
-                continue
-            if ku in seen and seen[ku] != v:
-                errs.append(f"{rel}: conflicting duplicate values for {ku}: [{seen[ku]}, {v}]")
-            seen[ku] = v
+        ku = binding.key.upper()
+        if ku not in (*_CODE_KV_KEYS, *_ALERT_KV_KEYS):
+            continue
+        val = _strip_unquoted_comment(binding.value).strip()
+        if ku in seen and seen[ku] != val:
+            errs.append(f"{rel}: conflicting duplicate values for {ku}: [{seen[ku]}, {val}]")
+        seen[ku] = val
     return list(seen.items())
 
 

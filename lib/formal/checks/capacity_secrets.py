@@ -45,7 +45,7 @@ def check_r003(ctx: VerifyContext) -> list[Finding]:
     leaked = [
         str(item["id"])
         for item in ctx.priors["rejected_mitigations"]
-        if bool(item["has_cost_or_maint"]) and int(item["saved_c_hr"]) >= floor
+        if (not bool(item["has_cost_or_maint"])) or int(item["saved_c_hr"]) >= floor
     ]
     ok = ok_budget and not leaked
     return [
@@ -272,8 +272,8 @@ def check_r026(ctx: VerifyContext) -> list[Finding]:
         m_min = int(s.get("min_ram_gb", s.get("ram_gb", m_max)))
         if m_min >= m_max or not s.get("balloon") or int(s.get("swap_gib", 0)) < 2:
             errs.append(f"{n} elastic tier must set min<max, balloon=true, swap>=2")
-    total_min = ram["ops00_min_ram_gb"] + ram["pool_min_ram_gb"]
-    total_max = ram["ops00_max_ram_gb"] + ram["pool_max_ram_gb"]
+    total_min = ram["total_min_ram_gb"]
+    total_max = ram["total_max_ram_gb"]
     if total_min < ram["host_ram_gb"] or total_min * 3 > ram["usable_ram_gb"] * 2:
         errs.append(f"total_min_ram={total_min} outside [{ram['host_ram_gb']}, 2/3 usable]")
     if total_max * 3 > ram["usable_ram_gb"] * 4:

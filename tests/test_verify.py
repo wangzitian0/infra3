@@ -65,6 +65,13 @@ def test_r003_and_r013_priors_mutations_fail_closed() -> None:
         for e in verify_repo(facts, laws, ratchet, priors=bad_sla).hard_errors
     )
 
+    no_cost_rej = copy.deepcopy(load_priors())
+    no_cost_rej["rejected_mitigations"][0]["has_cost_or_maint"] = False
+    assert any(
+        e.startswith("R-003 ")
+        for e in verify_repo(facts, laws, ratchet, priors=no_cost_rej).hard_errors
+    )
+
     spike = copy.deepcopy(load_priors())
     for item in spike["outage_priors"]:
         if item["id"] == "isp_or_ont_fault":
@@ -205,6 +212,12 @@ def test_tristate_ratchet_and_multihop_isolation_checks(tmp_path: Path) -> None:
     bad_cap["machines"]["dokploy00"]["min_ram_gb"] = 1
     assert any(
         e.startswith("R-026 ") for e in verify_repo(bad_cap, laws, ratchet, _CO_PATH).hard_errors
+    )
+    over_floor = copy.deepcopy(facts)
+    over_floor["machines"]["ubuntu100"]["min_ram_gb"] += 1  # total_min=41 > 40 incl. host_ram_gb
+    assert any(
+        e.startswith("R-026 ")
+        for e in verify_repo(over_floor, laws, ratchet, _CO_PATH).hard_errors
     )
     over_ceil = copy.deepcopy(facts)
     over_ceil["machines"]["ubuntu100"]["ram_gb"] = 35
