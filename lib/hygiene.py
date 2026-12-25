@@ -89,6 +89,7 @@ paths = [
   '''(^|/)\\.terraform/''',
   '''(^|/)\\.pytest_cache/''',
   '''(^|/)\\.ruff_cache/''',
+  '''(^|/)__pycache__/''',
 ]
 """
 _IPV4_ANY_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
@@ -214,6 +215,7 @@ def validate_public_hygiene(
                 ],
                 capture_output=True,
                 text=True,
+                errors="replace",
             )
         if proc.returncode != 0:
             errors.append(f"gitleaks secret scan failed on {root}: {proc.stderr.strip()}")
