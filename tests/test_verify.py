@@ -56,8 +56,9 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
     assert any(msg.startswith("R-026 [V-M2-02]:") for msg in vr.passed_checks)
     assert any(msg.startswith("R-002 [V-M2-07]:") for msg in vr.passed_checks)
     assert any(msg.startswith("R-013 [V-M2-03]:") for msg in vr.passed_checks)
-    assert any(msg.startswith("R-021 [V-M3-03]:") for msg in vr.pending_findings)
-    assert any(msg.startswith("R-023 [V-M2-09]:") for msg in vr.pending_findings)
+    assert any(msg.startswith("R-021 [V-M3-03]:") for msg in vr.passed_checks)
+    assert any(msg.startswith("R-023 [V-M2-09]:") for msg in vr.passed_checks)
+    assert vr.pending_findings == []
     assert any(msg.startswith("R-026 [V-M2-06]:") for msg in vr.passed_checks)
 
 
