@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from lib.formal.parsers import iter_shell_commands
 from lib.formal.registry import register_check
-from lib.formal.verify import Finding, VerifyContext, iter_repo_text_files
+from lib.formal.verify import SCAN_TEXT_SUFFIXES, Finding, VerifyContext, iter_repo_text_files
 from lib.formal.world import EXPECTED_OWNER_HANDLE
 from lib.hygiene import (
     validate_host_playbooks,
@@ -37,6 +37,7 @@ _BOT_FORBIDDEN_REFS = (
     "op://infra3-staging/",
     ":9222",
 )
+_FOURTH_ACCOUNT_TOKENS = ("entry_email", "fourth_account", "op://infra3-entry")
 
 
 class _AppPin(BaseModel):
@@ -170,6 +171,27 @@ def check_r001(ctx: VerifyContext) -> list[Finding]:
             if not leaked
             else f"forbidden bot-sandbox credential/dev_env refs: {leaked}",
             gate="V-M2-01",
+        )
+    )
+    # Enforce retired R-006 tombstone (no dedicated fourth entry-only Google account).
+    entry_hits = []
+    for rel, text in iter_repo_text_files(
+        ctx.root,
+        ("stacks", "hosts", "services", "scripts"),
+        suffixes=SCAN_TEXT_SUFFIXES,
+        extra_files=("facts.yaml",),
+    ):
+        low = text.lower()
+        found = [t for t in _FOURTH_ACCOUNT_TOKENS if t in low]
+        if found:
+            entry_hits.append(f"{rel}:{found}")
+    findings.append(
+        Finding(
+            "PASS" if not entry_hits else "FAIL",
+            "zero dedicated fourth entry-account references across repo runtime artifacts"
+            if not entry_hits
+            else f"fourth entry-account reference(s) found: {entry_hits}",
+            gate="V-M1-01",
         )
     )
     return findings

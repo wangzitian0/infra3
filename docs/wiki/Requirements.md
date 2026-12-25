@@ -64,6 +64,14 @@ Sources: https://pve.proxmox.com/wiki/User_Management, https://pve.proxmox.com/w
 2. OpenTofu virtualization API tokens are scoped strictly to the `infra3` resource pool with zero permission to alter host networking or out-of-pool `ops00`.
 3. Before any manual network, firewall, or rescue edit on `$HOST_NODE_NAME`, an unconfirmed `10`-minute `systemd-run --on-active=10m` rollback timer must be armed first and the operation logged (timestamp, summary, verification) in `$GDRIVE_OPS_LOG_DOC`.
 
+### `R-006` Retire Dedicated Fourth Entry Google Account (`Deprecated`, P0, `V-M1-01`: ratcheted)
+
+Depends on: R-001 · Enforced by: MOD-01
+Tombstone: superseded by `R-001`
+Sources: https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/
+
+1. Creating or referencing a dedicated browser-entry-only Google account is prohibited (`entry_only_identity_count == 0`); browser Access rescue and admin surfaces authenticate through `$AI_EMAIL`, while distinct operational worker accounts may scale independently.
+
 ### `R-007` Prohibit Persistent In-Pool CI Deployment Runners (`Deprecated`, P0, `V-M2-01`: pending)
 
 Depends on: R-001 · Enforced by: MOD-01, MOD-03, MOD-04
@@ -71,6 +79,28 @@ Tombstone: superseded by `R-017`
 Sources: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
 
 1. Persistent CI or deployment runner VMs (`runner00`) inside `$INTERNAL_LAN_CIDR` are prohibited; CI and remote deployments execute exclusively from GitHub-hosted runners via `$CF_ACCESS_TEAM` service tokens.
+
+### `R-008` Zero-Client Browser Rescue, Mobile Terminal, and VPN-Free Corporate Access (`Confirmed`, P0, `V-M1-01`: ratcheted)
+
+Depends on: R-004 · Enforced by: MOD-02, MOD-03
+Verification: Z3 predicate `r008_zero_client_browser_ops` · Repo check: registered
+Sources: https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/, https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/use-cases/ssh/, https://tsl0922.github.io/ttyd/
+
+1. Operators on any phone or laptop with zero local VPN client can reach `$RESCUE_PVE_URL`, `$RESCUE_OPS_URL` (KasmVNC desktop and portrait `/tty/` terminal), `$RESCUE_ONT_URL`, `$RESCUE_AP1_URL`, and `$RESCUE_AP2_URL` strictly via browser HTTPS through `$CF_ACCESS_TEAM`.
+2. Corporate workstations without VPN access reach designated internal control surfaces (Dokploy, SigNoz, OpenPanel, Homer, Prefect) and `ubuntu102` SSH strictly behind authenticated Cloudflare Access applications, never unauthenticated bypass policies.
+3. If a PVE browser console WebSocket path requires an Access bypass, the bypass pattern is restricted solely to `^/api2/json/nodes/[^/]+/(qemu|lxc)/[0-9]+/vncwebsocket$`.
+
+### `R-009` Single-Center Home Autonomy and Decoupled External VPS (`Confirmed`, P0, `V-M3-06`: pending)
+
+Depends on: R-003 · Enforced by: MOD-02, MOD-03, MOD-06, MOD-08
+Verification: Z3 predicate `r009_single_center_vps_decoupled` · Repo check: registered
+Priors: sla
+Sources: https://controlplane.com/blog/post/cloud-outage-tracker
+
+1. `$HOST_NODE_NAME` independently hosts all `production`, `staging`, shared telemetry, L4 `bot_os`, and monitoring workloads without runtime dependency on any external VPS (`vps00`).
+2. Disconnecting external VPS links for `>= 7` consecutive days must leave home apps, deployments, L4 workflows, and out-of-band monitoring operational with `0` degraded home runtime dependencies.
+3. No enabled firewall flow connects home workload, data, gateway, or sandbox VMs to `external_vps` machines for steady-state runtime traffic (deployment control and gated M3 migration flows remain explicit).
+4. Cross-site VPS federation and canary interfaces stay modular and disabled by default in `facts.yaml` until `R-028` is ratified.
 
 ### `R-010` Zero Inbound WAN Exposure, No Public IPv6 RA, and Outbound SMTP Block (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
@@ -123,6 +153,29 @@ Tombstone: superseded by `R-013`
 Sources: https://developer.1password.com/docs/service-accounts/rate-limits/
 
 1. Deploying a `1password/connect` container or fifth bootstrap vault on `dokploy00` is prohibited.
+
+### `R-015` App SDK Environment Contract Compatibility and Legacy Auth Retirement (`Confirmed`, P0, `V-M2-07`: pending)
+
+Depends on: R-012 · Enforced by: MOD-04, MOD-06
+Verification: Z3 predicate `r015_sdk_contract_compat` · Repo check: registered
+Sources: https://12factor.net/config, https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/
+
+1. Business applications and `infra2-sdk` require zero code changes across infrastructure upgrades; `modules/stack` switches endpoints strictly via the `14`-key runtime environment contract (`DATABASE_URL`, `REDIS_URL`, `S3_*`, `OTEL_*`, `OPENPANEL_*`, `LLM_*`, `PORT`, `ENVIRONMENT`, `SERVICE_VERSION`, `GIT_COMMIT_SHA`, `IMAGE_DIGEST`, `CONFIGURATION_SHA256`, `RELEASE_ID`, `INFRA_SERVICE_ID`).
+2. Application repositories release immutable `vX.Y.Z` versions independently via a self-contained Compose and SDK environment contract check with zero cross-repo ledger coupling.
+3. Legacy self-hosted `authentik` identity middleware is retired in favor of Cloudflare Access; `0` tracked configs, Compose stacks, or OpenTofu modules may deploy or reference `authentik`.
+4. Shared platform telemetry outages (`otlp`, `analytics`) degrade application observability without breaking application `/health` readiness responses.
+
+### `R-016` Two-Touch Component Replaceability and Three-Source Zero-State Rebuild (`Confirmed`, P0, `V-M2-10`: pending)
+
+Depends on: R-012, R-013 · Enforced by: MOD-02, MOD-04, MOD-06
+Verification: Z3 predicate `r016_replaceability_and_rebuild` · Repo check: registered
+Sources: https://docs.docker.com/reference/compose-file/configs/, https://opentofu.org/docs/language/modules/develop/
+
+1. Outside at most `3` declared platform exceptions (OpenBao, Traefik, OpenPanel), replacing any service component edits at most `2` locations (`services/<component>/` and one `facts.yaml` entry).
+2. `modules/stack` is the sole module permitted to declare the Dokploy OpenTofu provider or `dokploy_*` resources, keeping deployment vendor lock-in isolated to one interface.
+3. Sidecar configuration files are inlined into Compose `configs:` blocks by `modules/stack` (escaping literal `$` as `$$`) so services stay single-file declarative artifacts.
+4. The entire infrastructure must be rebuildable from bare metal using at most `3` external authorities: GitHub (`$INFRA_REPO`), 1Password (`4` vaults), and Google Drive cold backups (plus immutable R2 backups).
+5. No persistent server stores irreplaceable state solely on local VM disks outside declarative IaC and the `3` external rebuild sources.
 
 ### `R-017` Public-Repository Anti-Poisoning, Hygiene, and 11-Path Human Trust Root (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
@@ -258,11 +311,14 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `F-R021-RANSOMWARE-AND-UNMOUNTED-BACKUP-SURVIVAL` | enforced | PROVEN (UNSAT) | 2 |
 | `F-R002-R023-BOT-PROMPT-INJECTION-CONTAINED` | enforced | PROVEN (UNSAT) | 3 |
 | `F-R013-R019-POWER-CUT-SLOW-ONT-ZERO-TOUCH-BOOT` | enforced | PROVEN (UNSAT) | 3 |
+| `F-R015-R016-ZERO-REWRITE-SWAP-AND-BARE-REBUILD` | enforced | PROVEN (UNSAT) | 5 |
 | `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | PROVEN (UNSAT) | 5 |
 | `F-R004-EDGE-ACCESS-DELETED` | enforced | PROVEN (UNSAT) | 3 |
 | `F-R005-IAC-OR-HOST-FW-FAULT` | enforced | PROVEN (UNSAT) | 2 |
 | `F-R011-COMPROMISED-SANDBOX-LATERAL-PIVOT` | enforced | PROVEN (UNSAT) | 7 |
 | `F-R028-COMPROMISED-EXTERNAL-VPS` | advisory | PROVEN (UNSAT) | 3 |
+| `F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN` | enforced | PROVEN (UNSAT) | 10 |
+| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | PROVEN (UNSAT) | 4 |
 | `F-R017-R018-COMPROMISED-COLLABORATOR-MAIN-MERGE` | enforced | PROVEN (UNSAT) | 4 |
 | `F-MOD01-EXTREME-HOST-OR-AI-COMPROMISE` | enforced | PROVEN (UNSAT) | 4 |
 
@@ -270,17 +326,22 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 
 | Target Law | `R_delta` | `MOD_delta` | `V_delta` |
 | --- | --- | --- | --- |
-| `R-001` | R-001, R-002, R-004, R-005, R-007, R-010, R-011, R-013, R-014, R-017, R-018, R-019, R-021, R-023, R-028 | MOD-01, MOD-02, MOD-03, MOD-04, MOD-05, MOD-06, MOD-07, MOD-08 | V-M1-01, V-M2-01, V-M2-03, V-M2-08, V-M2-09, V-M2-10, V-M3-03, V-M4-01 |
+| `R-001` | R-001, R-002, R-004, R-005, R-006, R-007, R-008, R-010, R-011, R-013, R-014, R-016, R-017, R-018, R-019, R-021, R-023, R-028 | MOD-01, MOD-02, MOD-03, MOD-04, MOD-05, MOD-06, MOD-07, MOD-08 | V-M1-01, V-M2-01, V-M2-03, V-M2-08, V-M2-09, V-M2-10, V-M3-03, V-M4-01 |
 | `R-002` | R-002, R-023 | MOD-04, MOD-05, MOD-07, MOD-08 | V-M2-08, V-M2-09 |
-| `R-003` | R-003, R-021, R-026 | MOD-02, MOD-04, MOD-05, MOD-06, MOD-08 | V-M2-01, V-M2-09, V-M3-03 |
-| `R-004` | R-004, R-005, R-010, R-028 | MOD-02, MOD-03, MOD-04, MOD-06 | V-M1-01, V-M2-01, V-M4-01 |
+| `R-003` | R-003, R-009, R-021, R-026 | MOD-02, MOD-03, MOD-04, MOD-05, MOD-06, MOD-08 | V-M2-01, V-M2-09, V-M3-03, V-M3-06 |
+| `R-004` | R-004, R-005, R-008, R-010, R-028 | MOD-02, MOD-03, MOD-04, MOD-06 | V-M1-01, V-M2-01, V-M4-01 |
 | `R-005` | R-005 | MOD-02, MOD-03 | V-M2-01 |
+| `R-006` | R-006 | MOD-01 | V-M1-01 |
 | `R-007` | R-007 | MOD-01, MOD-03, MOD-04 | V-M2-01 |
+| `R-008` | R-008 | MOD-02, MOD-03 | V-M1-01 |
+| `R-009` | R-009 | MOD-02, MOD-03, MOD-06, MOD-08 | V-M3-06 |
 | `R-010` | R-010, R-028 | MOD-02, MOD-03, MOD-04, MOD-06 | V-M1-01, V-M4-01 |
 | `R-011` | R-011, R-028 | MOD-03, MOD-04, MOD-05, MOD-06 | V-M2-01, V-M4-01 |
-| `R-012` | R-012, R-024 | MOD-03, MOD-04, MOD-07, MOD-08 | V-M1-01, V-M2-02 |
-| `R-013` | R-013, R-014, R-019, R-021 | MOD-01, MOD-02, MOD-04, MOD-05, MOD-08 | V-M2-03, V-M2-10, V-M3-03 |
+| `R-012` | R-012, R-015, R-016, R-024 | MOD-02, MOD-03, MOD-04, MOD-06, MOD-07, MOD-08 | V-M1-01, V-M2-02, V-M2-07, V-M2-10 |
+| `R-013` | R-013, R-014, R-016, R-019, R-021 | MOD-01, MOD-02, MOD-04, MOD-05, MOD-06, MOD-08 | V-M2-03, V-M2-10, V-M3-03 |
 | `R-014` | R-014 | MOD-01, MOD-04 | V-M2-03 |
+| `R-015` | R-015 | MOD-04, MOD-06 | V-M2-07 |
+| `R-016` | R-016 | MOD-02, MOD-04, MOD-06 | V-M2-10 |
 | `R-017` | R-017, R-018 | MOD-01, MOD-04, MOD-06 | V-M1-01 |
 | `R-018` | R-018 | MOD-01, MOD-04, MOD-06 | V-M1-01 |
 | `R-019` | R-019 | MOD-02, MOD-04, MOD-08 | V-M2-10 |

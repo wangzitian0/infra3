@@ -88,6 +88,19 @@ laws:
       - "OpenTofu virtualization API tokens are scoped strictly to the `infra3` resource pool with zero permission to alter host networking or out-of-pool `ops00`."
       - "Before any manual network, firewall, or rescue edit on `$HOST_NODE_NAME`, an unconfirmed `10`-minute `systemd-run --on-active=10m` rollback timer must be armed first and the operation logged (timestamp, summary, verification) in `$GDRIVE_OPS_LOG_DOC`."
 
+  - id: R-006
+    title: Retire Dedicated Fourth Entry Google Account
+    status: Deprecated
+    priority: P0
+    superseded_by: R-001
+    depends_on: [R-001]
+    enforced_by: [MOD-01]
+    ratchet_at: V-M1-01
+    sources:
+      - "https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/"
+    clauses:
+      - "Creating or referencing a dedicated browser-entry-only Google account is prohibited (`entry_only_identity_count == 0`); browser Access rescue and admin surfaces authenticate through `$AI_EMAIL`, while distinct operational worker accounts may scale independently."
+
   - id: R-007
     title: Prohibit Persistent In-Pool CI Deployment Runners
     status: Deprecated
@@ -100,6 +113,44 @@ laws:
       - "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/"
     clauses:
       - "Persistent CI or deployment runner VMs (`runner00`) inside `$INTERNAL_LAN_CIDR` are prohibited; CI and remote deployments execute exclusively from GitHub-hosted runners via `$CF_ACCESS_TEAM` service tokens."
+
+  - id: R-008
+    title: Zero-Client Browser Rescue, Mobile Terminal, and VPN-Free Corporate Access
+    status: Confirmed
+    priority: P0
+    depends_on: [R-004]
+    enforced_by: [MOD-02, MOD-03]
+    ratchet_at: V-M1-01
+    predicate: r008_zero_client_browser_ops
+    params:
+      rescue_browser_app_count: 5
+    sources:
+      - "https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/"
+      - "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/use-cases/ssh/"
+      - "https://tsl0922.github.io/ttyd/"
+    clauses:
+      - "Operators on any phone or laptop with zero local VPN client can reach `$RESCUE_PVE_URL`, `$RESCUE_OPS_URL` (KasmVNC desktop and portrait `/tty/` terminal), `$RESCUE_ONT_URL`, `$RESCUE_AP1_URL`, and `$RESCUE_AP2_URL` strictly via browser HTTPS through `$CF_ACCESS_TEAM`."
+      - "Corporate workstations without VPN access reach designated internal control surfaces (Dokploy, SigNoz, OpenPanel, Homer, Prefect) and `ubuntu102` SSH strictly behind authenticated Cloudflare Access applications, never unauthenticated bypass policies."
+      - "If a PVE browser console WebSocket path requires an Access bypass, the bypass pattern is restricted solely to `^/api2/json/nodes/[^/]+/(qemu|lxc)/[0-9]+/vncwebsocket$`."
+
+  - id: R-009
+    title: Single-Center Home Autonomy and Decoupled External VPS
+    status: Confirmed
+    priority: P0
+    depends_on: [R-003]
+    enforced_by: [MOD-02, MOD-03, MOD-06, MOD-08]
+    ratchet_at: V-M3-06
+    predicate: r009_single_center_vps_decoupled
+    prior_refs: [sla]
+    params:
+      min_vps_offline_autonomy_days: 7
+    sources:
+      - "https://controlplane.com/blog/post/cloud-outage-tracker"
+    clauses:
+      - "`$HOST_NODE_NAME` independently hosts all `production`, `staging`, shared telemetry, L4 `bot_os`, and monitoring workloads without runtime dependency on any external VPS (`vps00`)."
+      - "Disconnecting external VPS links for `>= 7` consecutive days must leave home apps, deployments, L4 workflows, and out-of-band monitoring operational with `0` degraded home runtime dependencies."
+      - "No enabled firewall flow connects home workload, data, gateway, or sandbox VMs to `external_vps` machines for steady-state runtime traffic (deployment control and gated M3 migration flows remain explicit)."
+      - "Cross-site VPS federation and canary interfaces stay modular and disabled by default in `facts.yaml` until `R-028` is ratified."
 
   - id: R-010
     title: Zero Inbound WAN Exposure, No Public IPv6 RA, and Outbound SMTP Block
@@ -178,6 +229,47 @@ laws:
       - "https://developer.1password.com/docs/service-accounts/rate-limits/"
     clauses:
       - "Deploying a `1password/connect` container or fifth bootstrap vault on `dokploy00` is prohibited."
+
+  - id: R-015
+    title: App SDK Environment Contract Compatibility and Legacy Auth Retirement
+    status: Confirmed
+    priority: P0
+    depends_on: [R-012]
+    enforced_by: [MOD-04, MOD-06]
+    ratchet_at: V-M2-07
+    predicate: r015_sdk_contract_compat
+    params:
+      sdk_contract_env_var_count: 14
+    sources:
+      - "https://12factor.net/config"
+      - "https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/"
+    clauses:
+      - "Business applications and `infra2-sdk` require zero code changes across infrastructure upgrades; `modules/stack` switches endpoints strictly via the `14`-key runtime environment contract (`DATABASE_URL`, `REDIS_URL`, `S3_*`, `OTEL_*`, `OPENPANEL_*`, `LLM_*`, `PORT`, `ENVIRONMENT`, `SERVICE_VERSION`, `GIT_COMMIT_SHA`, `IMAGE_DIGEST`, `CONFIGURATION_SHA256`, `RELEASE_ID`, `INFRA_SERVICE_ID`)."
+      - "Application repositories release immutable `vX.Y.Z` versions independently via a self-contained Compose and SDK environment contract check with zero cross-repo ledger coupling."
+      - "Legacy self-hosted `authentik` identity middleware is retired in favor of Cloudflare Access; `0` tracked configs, Compose stacks, or OpenTofu modules may deploy or reference `authentik`."
+      - "Shared platform telemetry outages (`otlp`, `analytics`) degrade application observability without breaking application `/health` readiness responses."
+
+  - id: R-016
+    title: Two-Touch Component Replaceability and Three-Source Zero-State Rebuild
+    status: Confirmed
+    priority: P0
+    depends_on: [R-012, R-013]
+    enforced_by: [MOD-02, MOD-04, MOD-06]
+    ratchet_at: V-M2-10
+    predicate: r016_replaceability_and_rebuild
+    params:
+      max_component_swap_touch_points: 2
+      max_platform_swap_exceptions: 3
+      max_external_rebuild_sources: 3
+    sources:
+      - "https://docs.docker.com/reference/compose-file/configs/"
+      - "https://opentofu.org/docs/language/modules/develop/"
+    clauses:
+      - "Outside at most `3` declared platform exceptions (OpenBao, Traefik, OpenPanel), replacing any service component edits at most `2` locations (`services/<component>/` and one `facts.yaml` entry)."
+      - "`modules/stack` is the sole module permitted to declare the Dokploy OpenTofu provider or `dokploy_*` resources, keeping deployment vendor lock-in isolated to one interface."
+      - "Sidecar configuration files are inlined into Compose `configs:` blocks by `modules/stack` (escaping literal `$` as `$$`) so services stay single-file declarative artifacts."
+      - "The entire infrastructure must be rebuildable from bare metal using at most `3` external authorities: GitHub (`$INFRA_REPO`), 1Password (`4` vaults), and Google Drive cold backups (plus immutable R2 backups)."
+      - "No persistent server stores irreplaceable state solely on local VM disks outside declarative IaC and the `3` external rebuild sources."
 
   - id: R-017
     title: Public-Repository Anti-Poisoning, Hygiene, and 11-Path Human Trust Root

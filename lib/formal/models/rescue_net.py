@@ -24,6 +24,17 @@ def _rollback_max_min(laws: list[dict[str, Any]]) -> int:
     return law_param(laws, "R-005", "host_rollback_max_minutes", _DEFAULT_ROLLBACK_MAX_MIN)
 
 
+def zero_client_browser_rescue_ok(w: World) -> z3.BoolRef:
+    """Plain shorthand helper (not a Z3 definition symbol) for zero-client browser rescue."""
+    return z3.And(
+        w.https_browser_rescue_proxy_up,
+        w.browser_rescue_locally_verified,
+        w.web_desktop_and_tty_available,
+        w.access_browser_app_count >= w.min_rescue_browser_apps,
+        z3.Not(w.unauthed_browser_rescue_exposed),
+    )
+
+
 @register_axioms
 def rescue_net_axioms(
     w: World,
@@ -34,6 +45,8 @@ def rescue_net_axioms(
     del facts
     ts_p = priors["vendor_and_platform_priors"]["tailscale_free_plan"]
     rollback_cap = _rollback_max_min(laws)
+    min_vps_days = law_param(laws, "R-009", "min_vps_offline_autonomy_days", 7)
+    min_browser_apps = law_param(laws, "R-008", "rescue_browser_app_count", 5)
     return [
         w.inbound_wan_port_count >= 0,
         w.vps_public_non_wg_open_ports >= 0,
@@ -77,6 +90,42 @@ def rescue_net_axioms(
         ),
         w.bot_reaches_openbao_or_dokploy_multihop
         == z3.Or(w.bot_to_ctrl, z3.And(w.bot_to_nonprod, w.nonprod_to_ctrl)),
+        w.access_browser_app_count >= 0,
+        w.min_rescue_browser_apps == min_browser_apps,
+        w.vps_offline_days >= 0,
+        w.vps_min_offline_autonomy_days == min_vps_days,
+        w.vps_coupled_extra_downtime_c_hr >= 0,
+        w.total_expected_downtime_c_hr
+        == (
+            w.baseline_expected_downtime_c_hr
+            + z3.If(w.home_runtime_depends_on_vps, w.vps_coupled_extra_downtime_c_hr, 0)
+        ),
+        # One-way vendor witnesses: Cloudflare is sufficient, not necessary, for HTTPS rescue.
+        z3.Implies(w.rescue_via_cf, w.https_browser_rescue_proxy_up),
+        z3.Implies(
+            z3.And(w.rescue_via_cf, w.cf_local_audtag_enforced, z3.Not(w.alt_https_idp_rescue_up)),
+            w.browser_rescue_locally_verified,
+        ),
+        z3.Implies(
+            w.alt_https_idp_rescue_up,
+            z3.And(w.https_browser_rescue_proxy_up, w.browser_rescue_locally_verified),
+        ),
+        z3.Implies(
+            z3.And(z3.Not(w.rescue_via_cf), z3.Not(w.alt_https_idp_rescue_up)),
+            z3.Not(w.https_browser_rescue_proxy_up),
+        ),
+        z3.Implies(
+            z3.And(z3.Not(w.cf_local_audtag_enforced), z3.Not(w.alt_https_idp_rescue_up)),
+            z3.Not(w.browser_rescue_locally_verified),
+        ),
+        z3.Implies(
+            z3.Or(w.cf_rescue_unauthed_exposed, w.access_bypass_outside_vnc_ws),
+            w.unauthed_browser_rescue_exposed,
+        ),
+        z3.Implies(
+            z3.And(z3.Not(w.cf_rescue_unauthed_exposed), z3.Not(w.access_bypass_outside_vnc_ws)),
+            z3.Not(w.unauthed_browser_rescue_exposed),
+        ),
     ]
 
 
@@ -102,6 +151,25 @@ def r005_rescue_outside_iac(w: World) -> z3.BoolRef:
         w.host_rollback_timer_minutes > 0,
         w.host_rollback_timer_minutes <= w.host_rollback_max_minutes,
         w.host_manual_edit_logged_to_drive,
+    )
+
+
+@register_predicate("r008_zero_client_browser_ops")
+def r008_zero_client_browser_ops(w: World) -> z3.BoolRef:
+    return z3.And(
+        w.entry_only_identity_count == 0,
+        w.web_desktop_and_tty_available,
+        w.access_browser_app_count >= w.min_rescue_browser_apps,
+        z3.Not(w.access_bypass_outside_vnc_ws),
+    )
+
+
+@register_predicate("r009_single_center_vps_decoupled")
+def r009_single_center_vps_decoupled(w: World) -> z3.BoolRef:
+    return z3.And(
+        z3.Not(w.home_runtime_depends_on_vps),
+        w.vps_offline_days >= w.vps_min_offline_autonomy_days,
+        z3.Not(w.vps_federation_enabled_in_facts),
     )
 
 
@@ -242,4 +310,40 @@ def rescue_net_theorems(
             required_laws={"R-010", "R-028"},
             advisory=r028.get("status") != "Confirmed",
         )
+
+    w8 = build_world("t_r08_")
+    ax8 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w8, facts, priors, laws))]
+    out["F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN"] = prove_non_vacuous(
+        [
+            *ax8,
+            *law_assertions(w8, confirmed, {"R-004", "R-008"}),
+            ("fault_gw_down", z3.Not(w8.gw_up)),
+            ("fault_cf_up", w8.cf_up),
+            ("no_alt_idp_deployed", z3.Not(w8.alt_https_idp_rescue_up)),
+            ("fault_no_inbound_wan", w8.inbound_wan_port_count == 0),
+        ],
+        ("neg_browser_rescue", z3.Not(zero_client_browser_rescue_ok(w8))),
+        required_laws={"R-004", "R-008"},
+    )
+
+    w9 = build_world("t_r09_")
+    sla = priors["sla"]
+    ax9 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w9, facts, priors, laws))]
+    out["F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY"] = prove_non_vacuous(
+        [
+            *ax9,
+            *law_assertions(w9, confirmed, {"R-003", "R-009"}),
+            ("vps_coupling_cost", w9.vps_coupled_extra_downtime_c_hr >= 3000),
+            ("prior_budget", w9.annual_downtime_budget_c_hr == sla["annual_downtime_budget_c_hr"]),
+        ],
+        (
+            "neg_home_autonomy",
+            z3.Or(
+                w9.home_runtime_depends_on_vps,
+                w9.vps_offline_days < w9.vps_min_offline_autonomy_days,
+                w9.total_expected_downtime_c_hr * 2 > w9.annual_downtime_budget_c_hr,
+            ),
+        ),
+        required_laws={"R-003", "R-009"},
+    )
     return out

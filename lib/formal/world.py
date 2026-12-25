@@ -23,6 +23,11 @@ class World:
     """Real architectural Z3 state grouped by: principals, nodes, topology, and configs/SLAs."""
 
     # 1. L0 Principals, Custody & Trust Root (R-001, R-017, R-018)
+    owner_identity_count: z3.ArithRef
+    judicial_identity_count: z3.ArithRef
+    bot_identity_count: z3.ArithRef
+    entry_only_identity_count: z3.ArithRef
+    total_identity_count: z3.ArithRef
     owner_cred_on_any_machine: z3.BoolRef
     ai_holds_infra_custody: z3.BoolRef
     bot_access_ai_or_prod_vault: z3.BoolRef
@@ -127,6 +132,20 @@ class World:
     wg_home_initiated_only: z3.BoolRef
     vps_public_non_wg_open_ports: z3.ArithRef
     vps_initiates_to_home_or_ctrl: z3.BoolRef
+    web_desktop_and_tty_available: z3.BoolRef
+    https_browser_rescue_proxy_up: z3.BoolRef
+    alt_https_idp_rescue_up: z3.BoolRef
+    browser_rescue_locally_verified: z3.BoolRef
+    unauthed_browser_rescue_exposed: z3.BoolRef
+    access_browser_app_count: z3.ArithRef
+    min_rescue_browser_apps: z3.ArithRef
+    access_bypass_outside_vnc_ws: z3.BoolRef
+    home_runtime_depends_on_vps: z3.BoolRef
+    vps_offline_days: z3.ArithRef
+    vps_min_offline_autonomy_days: z3.ArithRef
+    vps_federation_enabled_in_facts: z3.BoolRef
+    vps_coupled_extra_downtime_c_hr: z3.ArithRef
+    total_expected_downtime_c_hr: z3.ArithRef
 
     # 4. L3-L5 Configs, Secrets, Backups & Recovery SLAs (R-002, R-003, R-013, R-019, R-021, R-023)
     annual_downtime_budget_c_hr: z3.ArithRef
@@ -198,6 +217,19 @@ class World:
     derived_retry_breaker_k: z3.ArithRef
     alert_error_page_threshold: z3.ArithRef
     alert_pages_on_breaker_open: z3.BoolRef
+    sdk_requires_app_code_rewrite: z3.BoolRef
+    app_releases_require_infra_ledger: z3.BoolRef
+    authentik_deployed: z3.BoolRef
+    telemetry_outage_breaks_health: z3.BoolRef
+    component_swap_touch_points: z3.ArithRef
+    max_swap_touch_points: z3.ArithRef
+    platform_swap_exceptions: z3.ArithRef
+    max_platform_exceptions: z3.ArithRef
+    dokploy_provider_outside_stack_module: z3.ArithRef
+    sidecar_configs_inlined_in_compose: z3.BoolRef
+    external_rebuild_source_count: z3.ArithRef
+    max_external_rebuild_sources: z3.ArithRef
+    irreplaceable_local_only_state: z3.BoolRef
 
 
 def build_world(prefix: str = "") -> World:

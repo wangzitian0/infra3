@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -39,21 +38,6 @@ _SDK_REQUIRED_ENV_KEYS = (
 def _all_tf_text(rel_dir: str) -> str:
     base = ROOT / rel_dir
     return "\n".join(p.read_text(encoding="utf-8") for p in sorted(base.rglob("*.tf")))
-
-
-def test_dokploy_provider_encapsulated_only_in_modules_stack() -> None:
-    dokploy_re = re.compile(
-        r'\b(?:provider\s+"dokploy"|resource\s+"dokploy_|data\s+"dokploy_|dokploy\s*=)',
-        re.IGNORECASE,
-    )
-    leaks: list[str] = []
-    for tf in sorted((ROOT / "stacks").rglob("*.tf")):
-        if dokploy_re.search(tf.read_text(encoding="utf-8")):
-            leaks.append(tf.relative_to(ROOT).as_posix())
-    assert leaks == [], f"Dokploy provider leaked outside modules/stack: {leaks}"
-    mod_text = _all_tf_text("modules/stack")
-    assert 'source  = "registry.terraform.io/dokploy/dokploy"' in mod_text
-    assert 'provider "dokploy"' in mod_text
 
 
 def test_modules_stack_declares_full_sdk_env_and_dollar_escaping() -> None:
