@@ -104,8 +104,8 @@ services:
     image: clickhouse/clickhouse-server:24.8.14.39@sha256:e019438e1e0539b0d1ce8380b628f1c06c5a0e641f368fc746acf4a8cf48d2f2
     container_name: analytics-ch
     restart: unless-stopped
-    mem_limit: 3584m
-    memswap_limit: 3584m
+    mem_limit: 2048m
+    memswap_limit: 2048m
     cpus: 2.0
     cpu_shares: 512
     depends_on:

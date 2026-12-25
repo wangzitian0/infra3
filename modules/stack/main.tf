@@ -11,15 +11,18 @@ locals {
 
   rendered_compose = {
     for k, s in var.compose_stacks : k => (
-      length(s.inline_configs) == 0
+      length(s.inline_configs) == 0 && length(s.image_overrides) == 0
       ? s.compose_file
       : yamlencode(merge(
         yamldecode(s.compose_file),
         {
           services = {
-            for svc_name, svc in try(yamldecode(s.compose_file).services, {}) : svc_name => (
-              contains(keys(svc), "configs")
-              ? merge(svc, {
+            for svc_name, svc in try(yamldecode(s.compose_file).services, {}) : svc_name => merge(
+              svc,
+              contains(keys(s.image_overrides), svc_name) ? {
+                image = s.image_overrides[svc_name]
+              } : {},
+              contains(keys(svc), "configs") && length(s.inline_configs) > 0 ? {
                 configs = [
                   for c in svc.configs : (
                     can(c.source) && contains(keys(local.config_hashed_keys[k]), c.source)
@@ -27,10 +30,11 @@ locals {
                     : c
                   )
                 ]
-              })
-              : svc
+              } : {},
             )
           }
+        },
+        length(s.inline_configs) > 0 ? {
           configs = merge(
             try(yamldecode(s.compose_file).configs, {}),
             {
@@ -40,7 +44,7 @@ locals {
               }
             }
           )
-        }
+        } : {},
       ))
     )
   }
@@ -157,7 +161,8 @@ resource "dokploy_domain" "route" {
 }
 
 resource "dokploy_deployment" "redeploy" {
-  for_each = { for k, s in var.compose_stacks : k => s if s.deploy_on_change }
+  for_each   = { for k, s in var.compose_stacks : k => s if s.deploy_on_change }
+  depends_on = [dokploy_domain.route]
 
   compose_id = dokploy_compose.stack[each.key].id
   timeout    = "10m"

@@ -30,6 +30,38 @@
     group: zitian
     mode: "0700"
 
+- name: Check whether Dokploy deploy SSH public key is provisioned on worker
+  ansible.builtin.stat:
+    path: /etc/infra3/dokploy_deploy.pub
+  register: dokploy_deploy_pub
+
+- name: Read Dokploy deploy SSH public key when present
+  ansible.builtin.slurp:
+    src: /etc/infra3/dokploy_deploy.pub
+  register: dokploy_deploy_pub_raw
+  when: dokploy_deploy_pub.stat.exists
+
+- name: Ensure ~zitian/.ssh directory exists for Dokploy remote deploys
+  ansible.builtin.file:
+    path: "~zitian/.ssh"
+    state: directory
+    owner: zitian
+    group: zitian
+    mode: "0700"
+  when: dokploy_deploy_pub.stat.exists
+
+- name: Persist Dokploy deploy SSH public key in zitian authorized_keys
+  ansible.builtin.lineinfile:
+    path: "~zitian/.ssh/authorized_keys"
+    line: "{{ (dokploy_deploy_pub_raw.content | b64decode).strip() }}"
+    create: true
+    owner: zitian
+    group: zitian
+    mode: "0600"
+  when:
+    - dokploy_deploy_pub.stat.exists
+    - (dokploy_deploy_pub_raw.content | b64decode).strip() != ""
+
 - name: Write worker-safe Traefik static configuration (no Swarm provider or ACME)
   ansible.builtin.copy:
     dest: /etc/dokploy/traefik/traefik.yml

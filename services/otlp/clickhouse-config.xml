@@ -25,7 +25,7 @@
     <max_concurrent_queries>100</max_concurrent_queries>
     <uncompressed_cache_size>536870912</uncompressed_cache_size>
     <mark_cache_size>536870912</mark_cache_size>
-    <max_server_memory_usage>3000000000</max_server_memory_usage>
+    <max_server_memory_usage>1700000000</max_server_memory_usage>
     <merges_mutations_memory_usage_to_ram_ratio>0.25</merges_mutations_memory_usage_to_ram_ratio>
     <memory_worker_correct_memory_tracker>true</memory_worker_correct_memory_tracker>
 

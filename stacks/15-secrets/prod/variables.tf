@@ -23,9 +23,3 @@ variable "cf_access_client_secret" {
   sensitive   = true
   default     = ""
 }
-
-variable "adopt_existing_staging_roles" {
-  description = "Adopt pre-existing infra3-staging-* policies and AppRoles into prod state without recreating role IDs (set false on fresh bare-metal OpenBao bootstrap)."
-  type        = bool
-  default     = true
-}

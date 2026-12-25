@@ -45,8 +45,8 @@ def test_wave3_service_composes_db_swap_and_clickhouse_caps() -> None:
                 )
     otlp = yaml.safe_load((ROOT / "services/otlp/compose.yaml").read_text(encoding="utf-8"))
     an = yaml.safe_load((ROOT / "services/analytics/compose.yaml").read_text(encoding="utf-8"))
-    assert _mem_mb(otlp["services"]["clickhouse"]["mem_limit"]) == 3584
-    assert _mem_mb(an["services"]["op-ch"]["mem_limit"]) == 3584
+    assert _mem_mb(otlp["services"]["clickhouse"]["mem_limit"]) == 2048
+    assert _mem_mb(an["services"]["op-ch"]["mem_limit"]) == 2048
 
 
 def test_wave3_no_certresolver_no_authentik_no_hardcoded_ips() -> None:
@@ -88,9 +88,9 @@ def test_staging_reset_script_guards_ubuntu100_and_180s_sla() -> None:
     txt = rs.read_text(encoding="utf-8")
     assert "RESET_SLA_SECONDS=180" in txt
     assert '"$(hostname -s)" != "ubuntu100"' in txt
-    assert "com.docker.compose.service=s3-init" in txt
-    assert "pg_isready" in txt
-    assert "ensure_bucket" in txt
+    assert "docker compose down -v --remove-orphans" in txt
+    assert "docker compose up -d --wait" in txt
+    assert "/etc/dokploy/compose/*/code" in txt
 
 
 def test_ubuntu102_playbook_configures_otlp_heartbeat() -> None:
@@ -108,7 +108,7 @@ def test_rustfs_mount_guard_subdir_and_no_create_host_path() -> None:
     assert data_binds[0]["bind"]["create_host_path"] is False
 
     prod_tf = (ROOT / "stacks/30-apps/production/main.tf").read_text(encoding="utf-8")
-    assert 'DATA_PATH             = "/srv/rustfs/data"' in prod_tf
+    assert 'DATA_PATH = "/srv/rustfs/data"' in prod_tf
 
     pb_text = (ROOT / "hosts/data00/playbook.yml").read_text(encoding="utf-8")
     assert "RequiresMountsFor" not in pb_text

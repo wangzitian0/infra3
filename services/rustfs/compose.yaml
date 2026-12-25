@@ -62,7 +62,7 @@ services:
     image: rustfs/rustfs:1.1.0
     container_name: "${APP_CONTAINER:?APP_CONTAINER is required}"
     restart: always
-    mem_limit: 2g
+    mem_limit: 1536m
     mem_reservation: 256m
     depends_on:
       vault-agent:
