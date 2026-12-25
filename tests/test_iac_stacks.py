@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -105,6 +108,8 @@ def test_no_hardcoded_ips_or_emails_in_new_iac_stacks() -> None:
 
 
 def test_iac_stacks_tofu_fmt_check() -> None:
+    if shutil.which("tofu") is None:
+        pytest.skip("tofu CLI not installed in python-only ci.yml job (enforced in iac.yml)")
     res = subprocess.run(
         ["bash", str(ROOT / "scripts" / "run_iac_stack.sh"), "fmt-check"],
         capture_output=True,
