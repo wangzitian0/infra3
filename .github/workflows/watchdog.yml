@@ -1,0 +1,77 @@
+name: Watchdog Reports
+
+on:
+  schedule:
+    - cron: "17 2 * * *" # daily stability report + scheduler heartbeat
+    - cron: "0 1 * * 1" # weekly operational digest
+    - cron: "0 2 1 * *" # monthly SLA ledger (R-003)
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Report cadence"
+        required: true
+        type: choice
+        default: daily
+        options:
+          - daily
+          - weekly
+          - monthly
+      dry_run:
+        description: "Render report JSON without sending Feishu message or opening issues"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: watchdog-report-${{ github.event.schedule || inputs.mode || 'daily' }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: watchdog-report
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: watchdog
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python and dependencies
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python -e "."
+
+      - name: Run out-of-band watchdog audit and deliver report
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          WATCHDOG_REPORT_CONFIG_JSON: ${{ secrets.WATCHDOG_REPORT_CONFIG_JSON }}
+          REPORT_SCHED: ${{ github.event.schedule }}
+          REPORT_INPUT_MODE: ${{ inputs.mode }}
+          REPORT_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          mode="${REPORT_INPUT_MODE:-daily}"
+          if [ -z "${REPORT_INPUT_MODE:-}" ]; then
+            case "${REPORT_SCHED:-}" in
+              "0 1 * * 1") mode="weekly" ;;
+              "0 2 1 * *") mode="monthly" ;;
+              *) mode="daily" ;;
+            esac
+          fi
+          extra=""
+          if [ "$REPORT_DRY_RUN" = "1" ]; then
+            extra="--dry-run --bootstrap-skip-if-unconfigured"
+          fi
+          # shellcheck disable=SC2086
+          .venv/bin/python scripts/watchdog_report.py --mode "$mode" $extra

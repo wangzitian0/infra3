@@ -10,19 +10,23 @@ usage() {
   cat <<'EOF'
 Usage: runtime_guards.sh [--check-storage] [--path <dir>] [--mock-pct <int>] [--halt-flag <file>]
                          [--check-arp] [--neigh-file <file>] [--snapshot-out <file>]
-                         [--backup-status-file <file>] [--show-policy]
+                         [--backup-status-file <file>] [--otlp-url <url>]
+                         [--weekly-backup] [--host-name <name>] [--show-policy]
 EOF
 }
 
 do_storage=0
 do_arp=0
 do_policy=0
+weekly_backup=0
 check_path="/"
 mock_pct=""
 halt_flag="/tmp/infra3-crawler-halt.flag"
 neigh_file=""
 snapshot_out=""
 backup_status_file="/var/lib/infra3/backup-status.json"
+otlp_url=""
+host_name=""
 
 if [ "$#" -eq 0 ]; then
   usage >&2
@@ -39,10 +43,17 @@ while [ "$#" -gt 0 ]; do
     --neigh-file) neigh_file="$2"; shift 2 ;;
     --snapshot-out) snapshot_out="$2"; shift 2 ;;
     --backup-status-file) backup_status_file="$2"; shift 2 ;;
+    --otlp-url) otlp_url="$2"; shift 2 ;;
+    --weekly-backup) weekly_backup=1; shift ;;
+    --host-name) host_name="$2"; shift 2 ;;
     --show-policy) do_policy=1; shift ;;
     *) usage >&2; exit 2 ;;
   esac
 done
+
+if [ -z "$host_name" ]; then
+  host_name="$(hostname -s 2>/dev/null || hostname)"
+fi
 
 if [ "$do_policy" = "1" ]; then
   printf 'STORAGE_HALT_PCT=%s\nMAX_DAILY_INGEST_GROWTH_PCT=%s\n' \
@@ -120,45 +131,95 @@ fi
 
 if [ -n "$snapshot_out" ]; then
   oom_count=0
+  unhealthy_raw=""
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     oom_count="$(docker ps -a --format '{{.ID}}' | xargs -r docker inspect --format '{{.State.OOMKilled}}' | grep -c '^true$' || true)"
+    unhealthy_raw="$(docker ps -a --format '{{.Names}}\t{{.State}}\t{{.Status}}' | awk -F'\t' '$2 == "restarting" || $3 ~ /\(unhealthy\)/ {print $1}' | sort -u || true)"
   fi
   mkdir -p "$(dirname "$snapshot_out")"
-  python3 - "$snapshot_out" "$pct" "$oom_count" "$conflicts" "$backup_status_file" <<'PY'
-import json, os, sys, time
+  python3 - "$snapshot_out" "$pct" "$oom_count" "$conflicts" "$backup_status_file" "$weekly_backup" "$host_name" "$unhealthy_raw" "$otlp_url" <<'PY'
+import json
+import os
+import sys
+import time
 from pathlib import Path
 
 out_path = Path(sys.argv[1])
 disk_pct, oom_count, arp_conflicts = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
 bkp_path = Path(sys.argv[5])
+is_weekly = sys.argv[6] == "1"
+host_name = sys.argv[7]
+unhealthy = [line.strip() for line in sys.argv[8].splitlines() if line.strip()]
+otlp_url = sys.argv[9].strip()
+
 now = int(time.time())
-daily_age_h = 999
+backup_age_h = 999
 if bkp_path.is_file():
     try:
         last_ok = int(json.loads(bkp_path.read_text(encoding="utf-8"))["last_success_unix"])
-        daily_age_h = max(0, (now - last_ok) // 3600)
+        backup_age_h = max(0, (now - last_ok) // 3600)
     except Exception:
-        daily_age_h = 999
+        backup_age_h = 999
 elif bkp_path.parent.is_dir():
-    daily_age_h = max(0, (now - int(bkp_path.parent.stat().st_mtime)) // 3600)
+    backup_age_h = max(0, (now - int(bkp_path.parent.stat().st_mtime)) // 3600)
 elif Path("/etc/machine-id").is_file():
-    daily_age_h = max(0, (now - int(Path("/etc/machine-id").stat().st_mtime)) // 3600)
+    backup_age_h = max(0, (now - int(Path("/etc/machine-id").stat().st_mtime)) // 3600)
+
 # null = not measured on this host. The evaluator shows it as UNKNOWN, never as healthy.
 payload = {
     "generated_at_unix": now,
+    "host": host_name,
     "disk_pct": disk_pct,
     "oom_count": oom_count,
-    "daily_backup_age_hours": daily_age_h,
-    "weekly_backup_age_hours": None,
+    "daily_backup_age_hours": None if is_weekly else backup_age_h,
+    "weekly_backup_age_hours": backup_age_h if is_weekly else None,
     "arp_conflicts": arp_conflicts,
+    "unhealthy_containers": unhealthy,
     "open_breakers": None,
     "retry_errors": None,
     "cf_rescue_ok": None,
     "ts_rescue_ok": None,
 }
+body_text = json.dumps(payload, sort_keys=True)
 tmp = out_path.with_suffix(".tmp")
-tmp.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+tmp.write_text(body_text + "\n", encoding="utf-8")
 os.replace(tmp, out_path)
+
+if otlp_url:
+    otlp_path = Path(f"{out_path}.otlp.json")
+    now_ns = str(now * 1_000_000_000)
+    otlp_payload = {
+        "resourceLogs": [
+            {
+                "resource": {
+                    "attributes": [
+                        {"key": "service.name", "value": {"stringValue": "infra3-host-guard"}},
+                        {"key": "host.name", "value": {"stringValue": host_name}},
+                    ]
+                },
+                "scopeLogs": [
+                    {
+                        "scope": {"name": "infra3.runtime_guards"},
+                        "logRecords": [
+                            {
+                                "timeUnixNano": now_ns,
+                                "severityText": "INFO",
+                                "body": {"stringValue": body_text},
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    otlp_path.write_text(json.dumps(otlp_payload), encoding="utf-8")
 PY
+  if [ -n "$otlp_url" ]; then
+    otlp_payload_file="${snapshot_out}.otlp.json"
+    if [ -s "$otlp_payload_file" ] && command -v curl >/dev/null 2>&1; then
+      curl -fsS --max-time 3 -H "Content-Type: application/json" --data-binary "@${otlp_payload_file}" "$otlp_url" >/dev/null 2>&1 || true
+    fi
+    rm -f "$otlp_payload_file"
+  fi
   echo "SNAPSHOT_OK file=${snapshot_out} disk_pct=${pct} oom_count=${oom_count} arp_conflicts=${conflicts}"
 fi

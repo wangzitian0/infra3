@@ -963,6 +963,19 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         e.startswith("R-022 [V-M2-09]:") and "im_alerts_only_on_real_fault" in e
         for e in vr_storm.hard_errors
     )
+    wd_js.write_text(
+        orig_wd.replace(
+            "if (failures.length > 0 && env.FEISHU_APP_ID",
+            "if (env.FEISHU_APP_ID",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    vr_feishu_storm = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-022 [V-M2-09]:") and "im_alerts_only_on_real_fault" in e
+        for e in vr_feishu_storm.hard_errors
+    )
     wd_js.write_text(orig_wd, encoding="utf-8")
 
     # 5. R-025: bloating glue in stacks/ or scripts/ above 3:1 or adding app test glue fails.

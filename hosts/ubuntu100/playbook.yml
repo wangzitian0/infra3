@@ -170,6 +170,12 @@
         - { path: /srv/backups, mode: "0700" }
         - { path: /var/lib/infra3, mode: "0755" }
 
+    - name: Run the runtime guards every minute
+      ansible.builtin.import_tasks: ../common/runtime_guards.yml
+      vars:
+        guard_path: /
+        guard_is_weekly: true
+
     - name: Install backup verification script on ubuntu100
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../../scripts/backup_and_verify.sh"

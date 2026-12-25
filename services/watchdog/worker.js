@@ -1,78 +1,457 @@
 // Out-of-band Cloudflare Worker watchdog for Infra3 (MOD-08, R-003, R-022).
-// Authenticates probes with Cloudflare Access service-token headers, treats 3xx/4xx/5xx as failures,
-// and deduplicates Cron alerts across state transitions only after webhook delivery succeeds.
+// Handles v2 /heartbeat dead-man's switch, KV write budgeting (<= 200 puts/day),
+// entrypoint suppression when the in-band runner proves delivery, /status, /outages,
+// feishu_app cards, ALERT_WEBHOOK_URL mode, and Resend email escalation.
+const MIN_HB_INTERVAL_SEC = 600;
+const MAX_HB_CHANGES_PER_DAY = 24;
+const SCHED_MIN_HB_INTERVAL_SEC = 43200;
+const SCHED_MAX_HB_CHANGES_PER_DAY = 2;
+const MAX_OUTAGES = 50;
+const CRON_INTERVAL_SEC = 1800;
+
 export default {
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(runWatchdog(env, true));
   },
   async fetch(request, env) {
-    if (env.WATCHDOG_AUTH_TOKEN) {
-      const auth = request.headers.get("Authorization") || "";
-      if (auth !== `Bearer ${env.WATCHDOG_AUTH_TOKEN}`) {
-        return new Response(JSON.stringify({ error: "unauthorized" }), {
-          status: 401,
-          headers: { "content-type": "application/json" },
-        });
-      }
+    const url = new URL(request.url);
+    if (url.pathname === "/health" && request.method === "GET") {
+      return jsonResp(200, { ok: true });
+    }
+    if (url.pathname === "/heartbeat" && request.method === "POST") {
+      return handleHeartbeat(request, env);
+    }
+    if (url.pathname === "/status" && request.method === "GET") {
+      return handleStatus(request, env);
+    }
+    if (url.pathname === "/outages" && request.method === "GET") {
+      return handleOutages(request, env);
+    }
+    if (!checkBearer(request, env.WATCHDOG_AUTH_TOKEN)) {
+      return jsonResp(401, { error: "unauthorized" });
     }
     const result = await runWatchdog(env, false);
-    return new Response(JSON.stringify(result), {
-      status: result.failures.length === 0 ? 200 : 503,
-      headers: { "content-type": "application/json" },
-    });
+    return jsonResp(result.failures.length === 0 ? 200 : 503, result);
   },
 };
 
-async function runWatchdog(env, sendCronAlerts) {
-  const rawTargets = env.WATCHDOG_TARGETS || "";
-  const targets = rawTargets
+function jsonResp(status, body) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function checkBearer(request, expected) {
+  if (!expected) return true;
+  return (request.headers.get("Authorization") || "") === `Bearer ${expected}`;
+}
+
+function requireBearer(request, expected) {
+  if (!expected) return false;
+  return (request.headers.get("Authorization") || "") === `Bearer ${expected}`;
+}
+
+function parseJson(raw, fallback) {
+  if (!raw || typeof raw !== "string") return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+function parseHeartbeats(env) {
+  const list = parseJson(env.WATCHDOG_HEARTBEATS_JSON, []);
+  if (!Array.isArray(list)) return [];
+  return list.filter((h) => h && typeof h.name === "string" && typeof h.environment === "string");
+}
+
+function parseTargets(env) {
+  if (env.WATCHDOG_TARGETS_JSON) {
+    const list = parseJson(env.WATCHDOG_TARGETS_JSON, null);
+    if (Array.isArray(list)) {
+      return list
+        .filter((t) => t && typeof t.url === "string")
+        .map((t) => ({
+          name: t.name || t.url,
+          environment: t.environment || "production",
+          url: t.url,
+          statuses: Array.isArray(t.statuses) ? t.statuses : null,
+          severity: t.severity || "P0",
+        }));
+    }
+  }
+  return String(env.WATCHDOG_TARGETS || "")
     .split(",")
     .map((s) => s.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((u) => ({ name: u, environment: "production", url: u, statuses: null, severity: "P0" }));
+}
+
+function hbKvKey(environment, name) {
+  return `hb:${environment}:${name}`;
+}
+
+function clampHbBudget(env, hbDef) {
+  const isSched = hbDef.name === "ops-checks-scheduler";
+  const rawInt = Number(hbDef.minWriteIntervalSeconds ?? env.WATCHDOG_HEARTBEAT_MIN_WRITE_INTERVAL_SECONDS ?? 1800);
+  const rawChg = Number(hbDef.statusChangeWritesPerDay ?? env.WATCHDOG_HEARTBEAT_STATUS_CHANGE_WRITES_PER_DAY ?? 24);
+  const minInt = isSched ? SCHED_MIN_HB_INTERVAL_SEC : MIN_HB_INTERVAL_SEC;
+  const maxChg = isSched ? SCHED_MAX_HB_CHANGES_PER_DAY : MAX_HB_CHANGES_PER_DAY;
+  const intervalSec = Number.isFinite(rawInt) && rawInt >= minInt ? rawInt : minInt;
+  const changesPerDay = Number.isFinite(rawChg) && rawChg >= 0 ? Math.min(rawChg, maxChg) : maxChg;
+  return { intervalSec, changesPerDay };
+}
+
+function normalizeRoutes(routes) {
+  if (!Array.isArray(routes) || routes.length > 32) return null;
+  const out = [];
+  for (const r of routes) {
+    if (typeof r !== "string" || r.length > 64) return null;
+    out.push(r);
+  }
+  return [...new Set(out)].sort();
+}
+
+async function handleHeartbeat(request, env) {
+  if (!requireBearer(request, env.HEARTBEAT_TOKEN)) {
+    return jsonResp(401, { error: "unauthorized" });
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResp(400, { error: "invalid_json" });
+  }
+  const environment = String(body?.environment || "").trim();
+  const name = String(body?.name || "").trim();
+  const hbDef = parseHeartbeats(env).find((h) => h.environment === environment && h.name === name);
+  if (!hbDef) {
+    return jsonResp(404, { error: "unknown_heartbeat" });
+  }
+  if (!env.WATCHDOG_STATE) {
+    return jsonResp(503, { error: "kv_unavailable" });
+  }
+
+  const nowMs = Date.now();
+  const dayKey = new Date(nowMs).toISOString().slice(0, 10);
+  const key = hbKvKey(environment, name);
+  let prev = null;
+  try {
+    prev = parseJson(await env.WATCHDOG_STATE.get(key), null);
+  } catch {
+    prev = null;
+  }
+
+  const isLiveness = body?.liveness === true;
+  const isV2 = Number(body?.schema) === 2;
+  const incomingOk = isV2 ? (typeof body.ok === "boolean" ? body.ok : null) : null;
+  const incomingRoutes = isV2 ? normalizeRoutes(body.failing_public_routes) : null;
+  const detail = String(body?.detail || "").slice(0, 300);
+  const lastDelivery = Number.isFinite(Number(body?.last_delivery_ok_at))
+    ? Number(body.last_delivery_ok_at)
+    : prev?.last_delivery_ok_at ?? null;
+  const summary = body?.summary && typeof body.summary === "object" ? body.summary : prev?.summary ?? null;
+  const { intervalSec, changesPerDay } = clampHbBudget(env, hbDef);
+
+  const prevVerdictOk = prev ? prev.ok ?? null : null;
+  const prevRoutes = prev && Array.isArray(prev.failing_public_routes) ? prev.failing_public_routes : null;
+  const verdictChanged = !isLiveness && prev !== null && (
+    incomingOk !== prevVerdictOk || JSON.stringify(incomingRoutes) !== JSON.stringify(prevRoutes)
+  );
+  const ageSec = prev?.ts_ms ? (nowMs - Number(prev.ts_ms)) / 1000 : Infinity;
+  const dayCount = prev?.write_day === dayKey ? Number(prev.change_writes || 0) : 0;
+
+  let shouldWrite = false;
+  let changeWrites = dayCount;
+  if (!prev) {
+    shouldWrite = true;
+  } else if (isLiveness) {
+    shouldWrite = ageSec >= intervalSec * 2;
+  } else if (verdictChanged && dayCount < changesPerDay) {
+    shouldWrite = true;
+    changeWrites = dayCount + 1;
+  } else if (ageSec >= intervalSec) {
+    shouldWrite = true;
+  }
+
+  if (!shouldWrite) {
+    return jsonResp(200, { ok: true, stored: false, reason: "budget_coalesced" });
+  }
+
+  const record = {
+    schema: isV2 ? 2 : 1,
+    environment,
+    name,
+    ok: isLiveness ? prevVerdictOk : incomingOk,
+    failing_public_routes: isLiveness ? prevRoutes : incomingRoutes,
+    detail: isLiveness ? String(prev?.detail || "").slice(0, 300) : detail,
+    last_delivery_ok_at: lastDelivery,
+    summary,
+    ts_ms: nowMs,
+    write_day: dayKey,
+    change_writes: changeWrites,
+  };
+  try {
+    await env.WATCHDOG_STATE.put(key, JSON.stringify(record));
+    return jsonResp(200, { ok: true, stored: true });
+  } catch (err) {
+    console.error(JSON.stringify({ event: "watchdog.heartbeat.error", key, err: String(err).slice(0, 120) }));
+    return jsonResp(200, { ok: false, stored: false, reason: "kv_write_failed" });
+  }
+}
+
+async function handleStatus(request, env) {
+  if (!requireBearer(request, env.WATCHDOG_STATUS_TOKEN)) {
+    return jsonResp(401, { error: "unauthorized" });
+  }
+  const nowMs = Date.now();
+  const maxAgeSec = Number(env.WATCHDOG_STATUS_MAX_AGE_SECONDS || 7200);
+  const state = env.WATCHDOG_STATE ? parseJson(await env.WATCHDOG_STATE.get("watchdog:state"), {}) : {};
+  const lastRun = env.WATCHDOG_STATE ? parseJson(await env.WATCHDOG_STATE.get("watchdog:last-run"), null) : null;
+  const runTs = Number(lastRun?.ts_ms || state.last_run_ms || 0);
+  const ageSec = runTs ? Math.round((nowMs - runTs) / 1000) : null;
+  const heartbeats = {};
+  if (env.WATCHDOG_STATE) {
+    for (const h of parseHeartbeats(env)) {
+      const rec = parseJson(await env.WATCHDOG_STATE.get(hbKvKey(h.environment, h.name)), null);
+      heartbeats[`${h.environment}:${h.name}`] = rec
+        ? {
+            schema: rec.schema,
+            ok: rec.ok,
+            ts_ms: rec.ts_ms,
+            age_sec: Math.round((nowMs - Number(rec.ts_ms)) / 1000),
+            detail: String(rec.detail || "").slice(0, 120),
+            failing_public_routes: rec.failing_public_routes || [],
+            summary: rec.summary || null,
+          }
+        : null;
+    }
+  }
+  const ok = runTs > 0 && ageSec !== null && ageSec <= maxAgeSec && state.delivery_ok !== false;
+  return jsonResp(200, {
+    ok,
+    last_run_ms: runTs || null,
+    age_sec: ageSec,
+    active_alerts: state.active_alerts || {},
+    suppressed: state.suppressed || [],
+    open_outages: (state.outages || []).filter((o) => o.end === null).slice(-10),
+    heartbeats,
+  });
+}
+
+async function handleOutages(request, env) {
+  if (!requireBearer(request, env.WATCHDOG_STATUS_TOKEN)) {
+    return jsonResp(401, { error: "unauthorized" });
+  }
+  const state = env.WATCHDOG_STATE ? parseJson(await env.WATCHDOG_STATE.get("watchdog:state"), {}) : {};
+  return jsonResp(200, { outages: Array.isArray(state.outages) ? state.outages : [] });
+}
+
+function isSuppressedByHeartbeat(target, prodHb, nowMs, lastHealthyMs) {
+  if (!prodHb || prodHb.schema !== 2 || prodHb.ok === false) return false;
+  const maxAgeMs = 5400 * 1000;
+  if (!prodHb.ts_ms || nowMs - Number(prodHb.ts_ms) > maxAgeMs) return false;
+  const routes = Array.isArray(prodHb.failing_public_routes) ? prodHb.failing_public_routes : [];
+  if (!routes.includes(target.name) && !routes.includes(target.url)) return false;
+  const deliveredAtMs = Number(prodHb.last_delivery_ok_at || 0) * 1000;
+  const floorMs = lastHealthyMs ? lastHealthyMs - CRON_INTERVAL_SEC * 1000 : nowMs - maxAgeMs;
+  return deliveredAtMs >= floorMs;
+}
+
+async function runWatchdog(env, sendCronAlerts) {
+  const nowMs = Date.now();
+  const targets = parseTargets(env);
+  const hbDefs = parseHeartbeats(env);
   const probeHeaders = {};
   if (env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET) {
     probeHeaders["CF-Access-Client-Id"] = env.CF_ACCESS_CLIENT_ID;
     probeHeaders["CF-Access-Client-Secret"] = env.CF_ACCESS_CLIENT_SECRET;
   }
-  const currentFailures = [];
-  for (const url of targets) {
-    let failure = await probe(url, probeHeaders);
-    if (failure) {
-      // One lost request is not an outage.
-      await new Promise((done) => setTimeout(done, Number(env.WATCHDOG_RETRY_MS ?? 5000)));
-      failure = await probe(url, probeHeaders);
+
+  let kvState = {};
+  let prevUrls = [];
+  if (sendCronAlerts && env.WATCHDOG_STATE) {
+    try {
+      kvState = parseJson(await env.WATCHDOG_STATE.get("watchdog:state"), {}) || {};
+      prevUrls = parseJson(await env.WATCHDOG_STATE.get("failing_urls"), []) || [];
+    } catch {
+      kvState = {};
+      prevUrls = [];
     }
-    if (failure) currentFailures.push(failure);
   }
 
+  const hbRecords = {};
+  if (env.WATCHDOG_STATE) {
+    for (const h of hbDefs) {
+      try {
+        hbRecords[`${h.environment}:${h.name}`] = parseJson(
+          await env.WATCHDOG_STATE.get(hbKvKey(h.environment, h.name)),
+          null,
+        );
+      } catch {
+        hbRecords[`${h.environment}:${h.name}`] = null;
+      }
+    }
+  }
+  const prodHb = hbRecords["production:platform-alerting-probes"] || null;
+  const streaks = { ...(kvState.streaks || {}) };
+  const lastHealthy = { ...(kvState.last_healthy || {}) };
+  const currentFailures = [];
+  const suppressed = [];
+
+  for (const t of targets) {
+    let failure = await probe(t.url, probeHeaders, t.statuses);
+    if (failure) {
+      const retryMs = Number(env.WATCHDOG_RETRY_MS ?? (hbDefs.length > 0 ? 0 : 5000));
+      if (retryMs > 0) {
+        await new Promise((done) => setTimeout(done, retryMs));
+        failure = await probe(t.url, probeHeaders, t.statuses);
+      }
+    }
+    if (failure) {
+      if (isSuppressedByHeartbeat(t, prodHb, nowMs, lastHealthy[t.url])) {
+        suppressed.push(t.name);
+        continue;
+      }
+      currentFailures.push({ ...failure, id: `${t.environment}:${t.name}:entrypoint`, severity: t.severity });
+    } else {
+      lastHealthy[t.url] = nowMs;
+    }
+  }
+
+  const hbFailures = [];
+  if (sendCronAlerts && hbDefs.length > 0) {
+    for (const h of hbDefs) {
+      if (h.environment !== "production") continue;
+      const key = `${h.environment}:${h.name}`;
+      const rec = hbRecords[key];
+      const maxAgeSec = Number(h.maxAgeSeconds || 5400);
+      const staleId = `${key}:heartbeat-stale`;
+      const badId = `${key}:heartbeat-unhealthy`;
+      if (!rec || !rec.ts_ms || (nowMs - Number(rec.ts_ms)) / 1000 > maxAgeSec) {
+        const ageTxt = rec?.ts_ms ? `${Math.round((nowMs - Number(rec.ts_ms)) / 60000)}m` : "missing";
+        hbFailures.push({ id: staleId, url: key, error: `heartbeat_stale(${ageTxt})`, severity: h.severity || "P0" });
+      }
+      if (rec && rec.schema === 2 && rec.ok === false && (nowMs - Number(rec.ts_ms)) / 1000 <= maxAgeSec) {
+        streaks[badId] = Number(streaks[badId] || 0) + 1;
+        if (streaks[badId] >= 2) {
+          hbFailures.push({
+            id: badId,
+            url: key,
+            error: `pipeline_unhealthy(${String(rec.detail || "unknown").slice(0, 100)})`,
+            severity: "P1",
+          });
+        }
+      } else {
+        streaks[badId] = 0;
+      }
+    }
+  }
+
+  const allCurrent = [...currentFailures, ...hbFailures];
+  const prevSet = new Set(Array.isArray(prevUrls) ? prevUrls : []);
+  const renotifyMs = Number(env.WATCHDOG_RENOTIFY_SECONDS || 21600) * 1000;
+  const activeAlerts = { ...(kvState.active_alerts || {}) };
   let failures = [];
   if (sendCronAlerts) {
-    failures = currentFailures;
-    if (env.WATCHDOG_STATE) {
-      let prevUrls = [];
-      try {
-        const rawPrev = await env.WATCHDOG_STATE.get("failing_urls");
-        if (rawPrev) prevUrls = JSON.parse(rawPrev);
-      } catch {
-        prevUrls = [];
-      }
-      const prevSet = new Set(Array.isArray(prevUrls) ? prevUrls : []);
-      failures = currentFailures.filter((item) => !prevSet.has(item.url));
-    }
+    failures = allCurrent.filter((item) => {
+      const prevAlert = activeAlerts[item.id];
+      if (!prevSet.has(item.url) && !prevAlert) return true;
+      if (prevAlert && nowMs - Number(prevAlert.last_sent_ms || 0) >= renotifyMs) return true;
+      return false;
+    });
   }
 
-  // The alert goes first. The outage is recorded even when the alert fails, and the reverse.
+  let deliveryOk = true;
+  let deliveryErr = null;
+  let nextActive = activeAlerts;
   try {
-    await sendAlert(env, failures, currentFailures, sendCronAlerts);
+    await sendAlert(env, failures, allCurrent, sendCronAlerts);
+    nextActive = {};
+    for (const item of allCurrent) {
+      const old = activeAlerts[item.id];
+      const sentNow = failures.some((f) => f.id === item.id);
+      nextActive[item.id] = {
+        since_ms: old?.since_ms || nowMs,
+        last_sent_ms: sentNow ? nowMs : old?.last_sent_ms || nowMs,
+        detail: String(item.status ?? item.error ?? "fail").slice(0, 120),
+        severity: item.severity || "P0",
+      };
+    }
+  } catch (err) {
+    deliveryOk = false;
+    deliveryErr = String(err).slice(0, 120);
+    console.error(JSON.stringify({ event: "watchdog.delivery.error", err: deliveryErr }));
   } finally {
     if (sendCronAlerts && env.WATCHDOG_STATE) {
-      await recordOutage(env.WATCHDOG_STATE, currentFailures.length > 0, Date.now());
+      const isOutage = allCurrent.some(
+        (f) => f.id === "production:platform-alerting-probes:heartbeat-stale" || !f.id.includes("heartbeat"),
+      );
+      const nextOutages = updateOutages(kvState.outages || [], isOutage, nowMs, prodHb);
+      const nextState = {
+        ...kvState,
+        last_run_ms: nowMs,
+        delivery_ok: deliveryOk,
+        streaks,
+        last_healthy: lastHealthy,
+        active_alerts: nextActive,
+        suppressed,
+        outages: nextOutages,
+      };
+      const transitioned =
+        !deliveryOk ||
+        JSON.stringify(nextState.active_alerts) !== JSON.stringify(kvState.active_alerts || {}) ||
+        JSON.stringify(nextState.outages) !== JSON.stringify(kvState.outages || {}) ||
+        JSON.stringify(nextState.streaks) !== JSON.stringify(kvState.streaks || {});
+      try {
+        if (transitioned || !kvState.last_run_ms) {
+          await env.WATCHDOG_STATE.put("watchdog:state", JSON.stringify(nextState));
+        } else {
+          await env.WATCHDOG_STATE.put("watchdog:last-run", JSON.stringify({ ts_ms: nowMs, suppressed }));
+        }
+        await recordOutage(env.WATCHDOG_STATE, allCurrent.length > 0, nowMs);
+      } catch {
+        // KV write failure must not mask the alert outcome.
+      }
+    }
+    if (sendCronAlerts && env.WATCHDOG_DEADMAN_PING_URL) {
+      const pingUrl = deliveryOk ? env.WATCHDOG_DEADMAN_PING_URL : `${env.WATCHDOG_DEADMAN_PING_URL.replace(/\/$/, "")}/fail`;
+      try {
+        await fetch(pingUrl, { method: "GET" });
+      } catch {
+        // External dead-man service catches missed pings.
+      }
     }
   }
-  return { checked: targets.length, failures: currentFailures, notified: failures.length };
+
+  return {
+    checked: targets.length,
+    failures: allCurrent,
+    suppressed,
+    notified: deliveryOk ? failures.length : 0,
+    delivery_ok: deliveryOk,
+  };
 }
 
-// Remembers what is failing only after the message was accepted, so a failed send is retried.
+function updateOutages(existing, down, nowMs, prodHb) {
+  const list = Array.isArray(existing) ? existing.slice(-MAX_OUTAGES) : [];
+  const last = list[list.length - 1];
+  const open = last && last.end === null;
+  if (down && !open) {
+    list.push({
+      environment: "production",
+      name: "platform-alerting-probes",
+      start: prodHb?.ts_ms ? Number(prodHb.ts_ms) : nowMs,
+      end: null,
+    });
+  } else if (!down && open) {
+    list[list.length - 1] = { ...last, end: nowMs };
+  }
+  return list.slice(-MAX_OUTAGES);
+}
+
 async function sendAlert(env, failures, currentFailures, sendCronAlerts) {
   if (failures.length > 0 && env.ALERT_WEBHOOK_URL) {
     await fetch(env.ALERT_WEBHOOK_URL, {
@@ -88,10 +467,17 @@ async function sendAlert(env, failures, currentFailures, sendCronAlerts) {
         },
       }),
     }).then(async (r) => {
-      // Feishu reports a rejected message as HTTP 200 with a non-zero code.
       const reply = r.ok ? await r.json() : { code: `http_${r.status}` };
       if (reply.code) throw new Error(`webhook_rejected_${reply.code}`);
     });
+  }
+  if (failures.length > 0 && env.FEISHU_APP_ID && env.FEISHU_APP_SECRET && env.FEISHU_CHAT_ID) {
+    try {
+      await sendFeishuAppCard(env, failures);
+    } catch (feishuErr) {
+      await sendResendFallback(env, failures, feishuErr);
+      throw feishuErr;
+    }
   }
   if (sendCronAlerts && env.WATCHDOG_STATE) {
     await env.WATCHDOG_STATE.put(
@@ -101,7 +487,85 @@ async function sendAlert(env, failures, currentFailures, sendCronAlerts) {
   }
 }
 
-async function probe(url, headers) {
+async function sendFeishuAppCard(env, failures) {
+  const apiBase = String(env.FEISHU_API_BASE || "https://open.feishu.cn").replace(/\/$/, "");
+  const tokResp = await fetch(`${apiBase}/open-apis/auth/v3/tenant_access_token/internal`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ app_id: env.FEISHU_APP_ID, app_secret: env.FEISHU_APP_SECRET }),
+  });
+  const tokJson = tokResp.ok ? await tokResp.json() : { code: `http_${tokResp.status}` };
+  if (tokJson.code || !tokJson.tenant_access_token) {
+    throw new Error(`feishu_token_${tokJson.code}`);
+  }
+  const lines = failures.map((f) => `- \`${f.url}\` (${f.severity || "P0"}): ${f.status ?? f.error}`);
+  const card = {
+    config: { wide_screen_mode: true },
+    header: {
+      title: { tag: "plain_text", content: "[infra3] Out-of-Band Watchdog Alert" },
+      template: "red",
+    },
+    elements: [
+      {
+        tag: "div",
+        text: {
+          tag: "lark_md",
+          content: [
+            "**Level:** `P0/P1`",
+            "**Env:** `production`",
+            `**Symptom:**\n${lines.join("\n")}`,
+            "**Next:** Inspect host via L1 rescue Tunnel/Tailscale and check Worker `/status`.",
+          ].join("\n"),
+        },
+      },
+    ],
+  };
+  const msgResp = await fetch(`${apiBase}/open-apis/im/v1/messages?receive_id_type=chat_id`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      Authorization: `Bearer ${tokJson.tenant_access_token}`,
+    },
+    body: JSON.stringify({
+      receive_id: env.FEISHU_CHAT_ID,
+      msg_type: "interactive",
+      content: JSON.stringify(card),
+    }),
+  });
+  const msgJson = msgResp.ok ? await msgResp.json() : { code: `http_${msgResp.status}` };
+  if (msgJson.code) throw new Error(`feishu_send_${msgJson.code}`);
+}
+
+async function sendResendFallback(env, failures, feishuErr) {
+  if (!(env.RESEND_API_KEY && env.ALERT_EMAIL_TO && env.ALERT_EMAIL_FROM)) {
+    console.error(JSON.stringify({ event: "watchdog.delivery.escalation_unavailable" }));
+    return;
+  }
+  const text = [
+    "[infra3] Out-of-band watchdog alert (Feishu delivery failed)",
+    `Feishu error: ${String(feishuErr).slice(0, 120)}`,
+    ...failures.map((f) => `${f.url} (${f.status ?? f.error})`),
+  ].join("\n");
+  try {
+    await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      },
+      body: JSON.stringify({
+        from: env.ALERT_EMAIL_FROM,
+        to: [env.ALERT_EMAIL_TO],
+        subject: "[infra3] RED: Watchdog Alert (Feishu Fallback)",
+        text,
+      }),
+    });
+  } catch (err) {
+    console.error(JSON.stringify({ event: "watchdog.delivery.email_error", err: String(err).slice(0, 120) }));
+  }
+}
+
+async function probe(url, headers, expectedStatuses) {
   try {
     const resp = await fetch(url, {
       method: "GET",
@@ -109,14 +573,16 @@ async function probe(url, headers) {
       redirect: "manual",
       cf: { cacheTtl: 0 },
     });
-    return resp.status >= 200 && resp.status < 300 ? null : { url, status: resp.status };
+    const ok = Array.isArray(expectedStatuses) && expectedStatuses.length > 0
+      ? expectedStatuses.includes(resp.status)
+      : resp.status >= 200 && resp.status < 300;
+    return ok ? null : { url, status: resp.status };
   } catch (err) {
     return { url, error: String(err) };
   }
 }
 
-// Append each finished outage to the "incidents" key, one JSON object per line. This is the
-// input format of scripts/availability_ledger.py (R-003).
+// Append each finished outage to the "incidents" key, one JSON object per line (R-003).
 async function recordOutage(kv, down, nowMs) {
   const since = await kv.get("outage_since_ms");
   if (down && !since) {
@@ -128,7 +594,6 @@ async function recordOutage(kv, down, nowMs) {
       timestamp,
       duration_minutes: Math.round((nowMs - Number(since)) / 60000),
     });
-    // Already there when an earlier run saved the line but could not delete the marker.
     if (!saved.includes(timestamp)) await kv.put("incidents", `${saved}${line}\n`);
     await kv.delete("outage_since_ms");
   }

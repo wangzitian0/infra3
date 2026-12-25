@@ -43,9 +43,9 @@ When rebuilding stateless VMs or recovering from cold storage, inject only machi
 2. `dokploy00`: `infra3-prod` 1Password service account token for automated OpenBao unseal retries (no Connect Server, `R-014`).
 3. `ubuntu102`: service account token limited to the restricted `infra3-bot` (`$OP_VAULT_BOT_NAME`) vault (never the agent-vault token), and its fixed SSH host key.
 
-## 4. Host files for backups and alerts
+## 4. Host files for backups
 
-Create these files by hand **before** a release first brings the timers to the host. Owner `root`, mode `0600`, values from 1Password. Without them the service fails.
+Create this file by hand **before** a release first brings the timers to the host. Owner `root`, mode `0600`, values from 1Password. Without it the service fails.
 
 `/etc/infra3/backup.env` on `prod00`, `data00`, `dokploy00` (and `ubuntu100`):
 
@@ -57,7 +57,7 @@ Create these files by hand **before** a release first brings the timers to the h
 | `BACKUP_R2_DEST`, `BACKUP_DRIVE_DEST` | rclone targets. Both are mandatory on the three production hosts |
 | `RCLONE_CONFIG_*` | credentials of the two rclone remotes |
 
-`/etc/infra3/alert.env` on the three production hosts: `ALERT_WEBHOOK_URL`, the Feishu bot webhook.
+Alerts are delivered centrally by the `alert-bridge` sidecar inside `services/otlp/compose.yaml` on `data00` using OpenBao `tmpfs` secrets (no plaintext `/etc/infra3/alert.env` on hosts).
 
 Check: `systemctl start infra3-backup-verify` succeeds, and `/var/lib/infra3/backup-status.json` holds the current time.
 

@@ -26,9 +26,12 @@ module "platform" {
         clickhouse_users      = file("${path.module}/../../services/otlp/clickhouse-users.xml")
         signoz_prometheus     = file("${path.module}/../../services/otlp/prometheus.yml")
         otel_collector_config = file("${path.module}/../../services/otlp/otel-collector-config.yaml")
+        alert_runner_py       = file("${path.module}/../../services/otlp/alert_runner.py")
+        homer_alerts_cfg      = file("${path.module}/../../services/homer/alerts.yaml")
       }
       extra_env = {
         PUBLIC_DOMAIN   = local.otlp_domain
+        INTERNAL_DOMAIN = "in.${local.facts.domain}"
         VAULT_ADDR      = local.openbao_addr
         VAULT_ROLE_ID   = var.portal_role_id
         VAULT_SECRET_ID = var.portal_secret_id

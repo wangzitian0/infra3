@@ -350,9 +350,6 @@
       vars:
         guard_path: /
 
-    - name: Evaluate the guard snapshot and send alerts
-      ansible.builtin.import_tasks: ../common/alert_eval.yml
-
     - name: Install backup verification script on dokploy00
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../../scripts/backup_and_verify.sh"

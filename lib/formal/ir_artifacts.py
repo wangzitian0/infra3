@@ -147,6 +147,7 @@ STATELESS_RESOURCE_TYPES = frozenset(
         "cloudflare_dns_record",
         "cloudflare_workers_cron_trigger",
         "cloudflare_workers_script",
+        "cloudflare_workers_script_subdomain",
         "cloudflare_zero_trust_access_application",
         "cloudflare_zero_trust_access_service_token",
         "cloudflare_zero_trust_tunnel_cloudflared",
@@ -1518,7 +1519,24 @@ def extract_homer_and_watchdog_facts(root: Path) -> dict[str, Any]:
                 stripped,
             )
         )
-        im_fault_only_ok = alert_url_refs == 2 and webhook_calls == 1 and guarded_webhook
+        feishu_chat_refs = len(re.findall(r"\bFEISHU_CHAT_ID\b", stripped))
+        feishu_send_calls = len(re.findall(r"\bsendFeishuAppCard\s*\(", stripped))
+        # Expect: 1 guard ref + 1 body ref inside sendFeishuAppCard, and 1 guarded call site.
+        feishu_app_guarded = feishu_chat_refs == 0 or (
+            feishu_chat_refs == 2
+            and feishu_send_calls == 2  # 1 definition + 1 guarded invocation
+            and bool(
+                re.search(
+                    r"if\s*\(\s*failures\.length\s*>\s*0\s*&&\s*env\.FEISHU_APP_ID"
+                    r"\s*&&\s*env\.FEISHU_APP_SECRET\s*&&\s*env\.FEISHU_CHAT_ID\s*\)\s*\{"
+                    r"\s*try\s*\{\s*await\s+sendFeishuAppCard\s*\(",
+                    stripped,
+                )
+            )
+        )
+        im_fault_only_ok = (
+            alert_url_refs == 2 and webhook_calls == 1 and guarded_webhook and feishu_app_guarded
+        )
         if not oob_watchdog_ok:
             errs.append(
                 "services/watchdog/worker.js missing Cron scheduled() handler or target/webhook env"

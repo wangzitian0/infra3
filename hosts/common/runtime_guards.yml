@@ -1,8 +1,30 @@
+- name: Load internal OTLP host-guard endpoint from facts.yaml
+  ansible.builtin.set_fact:
+    infra3_guard_facts: "{{ lookup('file', playbook_dir ~ '/../../facts.yaml') | from_yaml }}"
+
 - name: Install runtime guard script
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../../scripts/runtime_guards.sh"
     dest: /usr/local/sbin/infra3-runtime-guards
     mode: "0755"
+
+- name: Remove legacy per-host alert evaluator timer and unit files
+  ansible.builtin.systemd:
+    name: infra3-alert-eval.timer
+    enabled: false
+    state: stopped
+  failed_when: false
+
+- name: Delete legacy per-host alert evaluator scripts, units, and plaintext alert.env
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/infra3-alert-eval.timer
+    - /etc/systemd/system/infra3-alert-eval.service
+    - /usr/local/sbin/infra3-alert-eval
+    - /etc/infra3/alert.env
+  notify: Reload systemd daemon
 
 - name: Install infra3-runtime-guards systemd service
   ansible.builtin.copy:
@@ -15,7 +37,7 @@
 
       [Service]
       Type=oneshot
-      ExecStart=/usr/local/sbin/infra3-runtime-guards --check-storage --path {{ guard_path }} --check-arp --snapshot-out /run/infra3/snapshot.json
+      ExecStart=/usr/local/sbin/infra3-runtime-guards --check-storage --path {{ guard_path }} --check-arp --snapshot-out /run/infra3/snapshot.json --otlp-url http://otlp.in.{{ infra3_guard_facts.domain }}:{{ infra3_guard_facts.shared.otlp.port }}/v1/logs{% if guard_is_weekly | default(false) | bool %} --weekly-backup{% endif %}
   notify: Reload systemd daemon
 
 - name: Install infra3-runtime-guards systemd timer
