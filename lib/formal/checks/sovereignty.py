@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from lib.formal.parsers import iter_shell_commands
 from lib.formal.registry import register_check
-from lib.formal.verify import Finding, VerifyContext, iter_repo_text_files
+from lib.formal.verify import SCAN_TEXT_SUFFIXES, Finding, VerifyContext, iter_repo_text_files
 from lib.formal.world import EXPECTED_OWNER_HANDLE
 from lib.hygiene import (
     validate_host_playbooks,
@@ -38,7 +38,6 @@ _BOT_FORBIDDEN_REFS = (
     ":9222",
 )
 _FOURTH_ACCOUNT_TOKENS = ("entry_email", "fourth_account", "op://infra3-entry")
-_SCAN_SUFFIXES = frozenset({".yml", ".yaml", ".tf", ".py", ".sh"})
 
 
 class _AppPin(BaseModel):
@@ -175,21 +174,17 @@ def check_r001(ctx: VerifyContext) -> list[Finding]:
         )
     )
     # Enforce retired R-006 tombstone (no dedicated fourth entry-only Google account).
-    entry_targets = [
-        p
-        for d in ("stacks", "hosts", "services", "scripts")
-        if (ctx.root / d).is_dir()
-        for p in sorted((ctx.root / d).rglob("*"))
-        if p.is_file() and p.suffix.lower() in _SCAN_SUFFIXES
-    ]
-    if (ctx.root / "facts.yaml").is_file():
-        entry_targets.append(ctx.root / "facts.yaml")
     entry_hits = []
-    for p in entry_targets:
-        low = p.read_text(encoding="utf-8", errors="ignore").lower()
+    for rel, text in iter_repo_text_files(
+        ctx.root,
+        ("stacks", "hosts", "services", "scripts"),
+        suffixes=SCAN_TEXT_SUFFIXES,
+        extra_files=("facts.yaml",),
+    ):
+        low = text.lower()
         found = [t for t in _FOURTH_ACCOUNT_TOKENS if t in low]
         if found:
-            entry_hits.append(f"{p.relative_to(ctx.root).as_posix()}:{found}")
+            entry_hits.append(f"{rel}:{found}")
     findings.append(
         Finding(
             "PASS" if not entry_hits else "FAIL",

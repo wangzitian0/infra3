@@ -39,7 +39,9 @@ def _audit_access_ast(obj: Any, has_vnc_regex: bool, rel: str, bad: list[str]) -
         dec = str(hcl_unquote(raw_dec)).lower() if isinstance(raw_dec, str) else ""
         if dec == "bypass" and not has_vnc_regex:
             bad.append(f"{rel}:unrestricted_bypass")
-        elif dec == "non_identity" and "service_token" not in walk_hcl_tokens(obj.get("include")):
+        elif dec == "non_identity" and not re.search(
+            r"\bservice_token\b", "\n".join(walk_hcl_tokens(obj.get("include")))
+        ):
             bad.append(f"{rel}:non_identity_without_service_token")
         for k, v in obj.items():
             if k != "__comments__":

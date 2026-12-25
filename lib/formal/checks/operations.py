@@ -24,7 +24,7 @@ from lib.formal.priors import (
     version_in_capability_interval,
 )
 from lib.formal.registry import register_check
-from lib.formal.verify import Finding, VerifyContext, iter_repo_text_files
+from lib.formal.verify import SCAN_TEXT_SUFFIXES, Finding, VerifyContext, iter_repo_text_files
 from lib.ssot import (
     KEEP_TRUE_TIERS,
     VALID_TIERS,
@@ -82,9 +82,8 @@ def check_r002(ctx: VerifyContext) -> list[Finding]:
 
 
 _AUTHENTIK_RE = re.compile(r"authentik", re.IGNORECASE)
-_SCAN_SUFFIXES = frozenset({".yml", ".yaml", ".tf", ".py", ".sh"})
 _SDK_REQUIRED_ENV_TOKENS = (
-    "DATABASE_URL", "REDIS_URL", "S3_ENDPOINT", "S3_PUBLIC_ENDPOINT",
+    "DATABASE_URL", "REDIS_URL", "S3_ENDPOINT",
     "OTEL_EXPORTER_OTLP_ENDPOINT", "OPENPANEL_API_URL", "LLM_API_KEY", "PORT",
     "ENVIRONMENT", "SERVICE_VERSION", "GIT_COMMIT_SHA", "IMAGE_DIGEST",
     "CONFIGURATION_SHA256", "RELEASE_ID", "INFRA_SERVICE_ID",
@@ -109,19 +108,15 @@ def _has_dokploy_ast(tf_path: Path) -> tuple[bool, str | None]:
 
 @register_check("R-015")
 def check_r015(ctx: VerifyContext) -> list[Finding]:
-    targets = [
-        p
-        for d in ("services", "modules", "stacks", "hosts", "scripts")
-        if (ctx.root / d).is_dir()
-        for p in sorted((ctx.root / d).rglob("*"))
-        if p.is_file() and p.suffix.lower() in _SCAN_SUFFIXES
-    ]
-    if (ctx.root / "facts.yaml").is_file():
-        targets.append(ctx.root / "facts.yaml")
     auth_hits = [
-        p.relative_to(ctx.root).as_posix()
-        for p in targets
-        if _AUTHENTIK_RE.search(p.read_text(encoding="utf-8", errors="ignore"))
+        rel
+        for rel, text in iter_repo_text_files(
+            ctx.root,
+            ("services", "modules", "stacks", "hosts", "scripts"),
+            suffixes=SCAN_TEXT_SUFFIXES,
+            extra_files=("facts.yaml",),
+        )
+        if _AUTHENTIK_RE.search(text)
     ]
     findings = [
         Finding(

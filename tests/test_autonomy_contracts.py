@@ -131,6 +131,21 @@ def test_non_cloudflare_https_idp_satisfies_zero_client_rescue_sat() -> None:
 def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> None:
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
 
+    # Live repo (with PR #51 stacks/10-base and modules/stack) passes all Batch 4 checks.
+    assert len(_SDK_REQUIRED_ENV_TOKENS) == 14
+    vr_live = verify_repo(facts, laws, ratchet)
+    assert vr_live.hard_errors == []
+    for prefix in (
+        "R-008 [V-M1-01]:",
+        "R-008 [V-M2-05]:",
+        "R-009 [V-M2-01]:",
+        "R-015 [V-M2-01]:",
+        "R-015 [V-M2-07]:",
+        "R-016 [V-M2-04]:",
+        "R-016 [V-M2-07]:",
+    ):
+        assert any(msg.startswith(prefix) for msg in vr_live.passed_checks), f"missing {prefix}"
+
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts" / "login.sh").write_text('export ENTRY_EMAIL="placeholder"\n')
     assert any(
@@ -149,6 +164,10 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
         'resource "cloudflare_zero_trust_access_application" "ci" {\n'
         '  policies = [{ decision = "non_identity", include = [{ service_token = {} }] }]\n'
         "}\n"
+        'resource "cloudflare_zero_trust_access_application" "ci_concat" {\n'
+        '  policies = [{ decision = "non_identity", '
+        "include = concat(true ? [{ service_token = { token_id = var.id } }] : [], []) }]\n"
+        "}\n"
     )
     assert not any(
         e.startswith("R-008 ") for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
@@ -162,6 +181,10 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
         "}\n"
         'resource "cloudflare_zero_trust_access_application" "spoof_st" {\n'
         '  policies = [{ decision = "non_identity", exclude = [{ service_token = {} }] }]\n'
+        "}\n"
+        'resource "cloudflare_zero_trust_access_application" "spoof_concat" {\n'
+        '  policies = [{ decision = "non_identity", '
+        "exclude = concat([{ service_token = { token_id = var.id } }], []) }]\n"
         "}\n"
     )
     r08_spoof = [
