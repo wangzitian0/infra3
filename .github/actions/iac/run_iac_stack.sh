@@ -1,25 +1,29 @@
 #!/bin/bash
-# Safe OpenTofu wrapper for Infra3 CI and operator runs across stacks/10-base and stacks/15-secrets.
-# Supports optional local cloudflared access tcp forwarding for the Dokploy provider (which lacks native CF headers).
-# Usage: bash scripts/run_iac_stack.sh <fmt-check|validate-all|plan-summary|apply> [stack_dir]
+# OpenTofu execution wrapper for Infra3 CI stacks using built-in OpenTofu 1.13 AES-GCM plan encryption (TF_ENCRYPTION).
+# Usage:
+#   bash .github/actions/iac/run_iac_stack.sh <fmt-check|validate-all>
+#   bash .github/actions/iac/run_iac_stack.sh plan-summary <stack_dir> [plan_out]
+#   bash .github/actions/iac/run_iac_stack.sh apply <stack_dir> <plan_file>
+#   bash .github/actions/iac/run_iac_stack.sh <summarize-plan-json|verify-destroy-targets> <plan_json>
 set -euo pipefail
 set +x
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -z "${REPO_ROOT:-}" ]; then
-  for candidate in "$SCRIPT_DIR/.." "$SCRIPT_DIR/../../.."; do
+  for candidate in "$SCRIPT_DIR/../../.." "$SCRIPT_DIR/.."; do
     if cand_abs="$(cd "$candidate" 2>/dev/null && pwd)" && [ -d "$cand_abs/stacks" ]; then
       REPO_ROOT="$cand_abs"
       break
     fi
   done
   if [ -z "${REPO_ROOT:-}" ]; then
-    REPO_ROOT="${GITHUB_WORKSPACE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+    REPO_ROOT="${GITHUB_WORKSPACE:-$(cd "$SCRIPT_DIR/../../.." && pwd)}"
   fi
 fi
 
 CMD="${1:-}"
-STACK_REL="${2:-}"
+ARG2="${2:-}"
+ARG3="${3:-}"
 
 cf_pid=""
 tmp_dir=""
@@ -34,10 +38,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-start_dokploy_tcp_tunnel() {
-  if [ -z "${DOKPLOY_TCP_HOSTNAME:-}" ]; then
-    return 0
+configure_plan_encryption() {
+  local key="${PLAN_ENCRYPTION_KEY:-${AWS_SECRET_ACCESS_KEY:-}}"
+  if [ "${#key}" -lt 16 ]; then
+    echo "ERROR: PLAN_ENCRYPTION_KEY (or AWS_SECRET_ACCESS_KEY) must be at least 16 characters for OpenTofu plan encryption" >&2
+    exit 2
   fi
+  local key_json
+  key_json="$(jq -Rn --arg k "$key" '$k')"
+  TF_ENCRYPTION="$(printf 'key_provider "pbkdf2" "plan_key" {\n  passphrase = %s\n}\nmethod "aes_gcm" "plan_method" {\n  keys = key_provider.pbkdf2.plan_key\n}\nplan {\n  method   = method.aes_gcm.plan_method\n  enforced = true\n}\n' "$key_json")"
+  export TF_ENCRYPTION
+}
+
+start_dokploy_tcp_tunnel() {
+  [ -n "${DOKPLOY_TCP_HOSTNAME:-}" ] || return 0
   command -v cloudflared >/dev/null 2>&1 || { echo "ERROR: cloudflared CLI missing" >&2; exit 1; }
   local local_port="${DOKPLOY_LOCAL_PORT:-13000}"
   cloudflared access tcp \
@@ -57,194 +71,42 @@ start_dokploy_tcp_tunnel() {
   exit 1
 }
 
-analyze_plan_json() {
-  local plan_json="$1"
-  local mode="$2"
-  [ -n "${PLAN_DIGEST_KEY:-}" ] || { echo "ERROR: PLAN_DIGEST_KEY must be set for ${mode}" >&2; exit 2; }
-  python3 - "$plan_json" "$STACK_REL" "$mode" <<'PY'
-import hashlib
-import hmac
-import json
-import os
-import re
-import sys
-
-plan_path, stack_rel, mode = sys.argv[1:4]
-key = os.environ["PLAN_DIGEST_KEY"].encode("utf-8")
-
-with open(plan_path, "r", encoding="utf-8") as fh:
-    plan = json.load(fh)
-
-raw_rc = plan.get("resource_changes") or []
-counts = {
-    "create": 0,
-    "update": 0,
-    "replace": 0,
-    "delete": 0,
-    "forget": 0,
-    "import": 0,
-    "noop": 0,
+summarize_plan_json() {
+  jq -r '
+    def classify:
+      (.change.actions // []) as $a |
+      ((.change.importing // null) != null) as $imp |
+      ((.previous_address // "") != "" and .previous_address != .address) as $mv |
+      if   $a == ["create"] then {k:"create", d:false, show:true, lbl:"create"}
+      elif $a == ["update"] then {k:"update", d:false, show:true, lbl:"update"}
+      elif ($a == ["delete","create"] or $a == ["create","delete"]) then {k:"replace", d:true, show:true, lbl:($a|join(","))}
+      elif $a == ["delete"] then {k:"delete", d:true, show:true, lbl:"delete"}
+      elif $a == ["forget"] then {k:"forget", d:true, show:true, lbl:"forget"}
+      elif $a == ["no-op"] then
+        if $imp then {k:"import", d:false, show:true, lbl:"import"}
+        elif $mv then {k:"move", d:false, show:true, lbl:"move"}
+        else {k:"noop", d:false, show:false, lbl:"no-op"} end
+      elif $a == ["read"] then {k:"read", d:false, show:($imp or $mv), lbl:"read"}
+      else error("ERROR: unsupported OpenTofu action sequence \($a|tojson) on \(.address)") end;
+    [ (.resource_changes // [])[] | . + {c: classify, imp: ((.change.importing // null) != null), mv: ((.previous_address // "") != "" and .previous_address != .address)} ] as $items |
+    "SUMMARY: create=\([ $items[] | select(.c.k=="create") ]|length) update=\([ $items[] | select(.c.k=="update") ]|length) replace=\([ $items[] | select(.c.k=="replace") ]|length) delete=\([ $items[] | select(.c.k=="delete") ]|length) forget=\([ $items[] | select(.c.k=="forget") ]|length) import=\([ $items[] | select(.imp) ]|length) move=\([ $items[] | select(.mv) ]|length) noop=\([ $items[] | select(.c.k=="noop") ]|length)",
+    ( [ $items[] | select(.c.show) | "  \(if .imp and .c.lbl != "import" then "import," + .c.lbl else .c.lbl end) \(.address)\(if .mv then " (from \(.previous_address))" else "" end)" ] | sort[] ),
+    "DESTROY_OR_REPLACE_TARGETS: \(([ $items[] | select(.c.d) | .address ] | unique | sort) | if length == 0 then "none" else join(",") end)"
+  ' "$1"
 }
-known_actions = {
-    ("no-op",),
-    ("read",),
-    ("create",),
-    ("update",),
-    ("delete",),
-    ("delete", "create"),
-    ("create", "delete"),
-    ("forget",),
-}
-canon_rc = []
-lines = []
-destroy_or_replace = set()
 
-for entry in raw_rc:
-    change = entry.get("change") or {}
-    actions = change.get("actions") or []
-    act_tuple = tuple(str(a) for a in actions)
-    addr = str(entry.get("address") or "")
-    if act_tuple not in known_actions:
-        print(
-            f"ERROR: unsupported OpenTofu action sequence {actions!r} on {addr}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    importing = change.get("importing")
-    has_import = importing is not None
-    prev_addr = entry.get("previous_address")
-    has_move = bool(prev_addr and str(prev_addr) != addr)
-
-    if has_import:
-        counts["import"] += 1
-
-    if act_tuple == ("create",):
-        counts["create"] += 1
-    elif act_tuple == ("update",):
-        counts["update"] += 1
-    elif act_tuple in (("delete", "create"), ("create", "delete")):
-        counts["replace"] += 1
-        destroy_or_replace.add(addr)
-    elif act_tuple == ("delete",):
-        counts["delete"] += 1
-        destroy_or_replace.add(addr)
-    elif act_tuple == ("forget",):
-        counts["forget"] += 1
-        destroy_or_replace.add(addr)
-    elif act_tuple == ("no-op",):
-        if not has_import and not has_move:
-            counts["noop"] += 1
-            continue
-    elif act_tuple == ("read",):
-        if not has_import and not has_move:
-            continue
-
-    canon_rc.append(
-        {
-            "address": addr,
-            "previous_address": prev_addr,
-            "index": entry.get("index"),
-            "mode": entry.get("mode"),
-            "type": entry.get("type"),
-            "name": entry.get("name"),
-            "provider_name": entry.get("provider_name"),
-            "actions": actions,
-            "importing": importing,
-            "before": change.get("before"),
-            "after": change.get("after"),
-            "after_unknown": change.get("after_unknown"),
-            "before_sensitive": change.get("before_sensitive"),
-            "after_sensitive": change.get("after_sensitive"),
-            "replace_paths": change.get("replace_paths"),
-        }
-    )
-    if has_import and act_tuple == ("no-op",):
-        action_label = "import"
-    elif has_import:
-        action_label = ",".join(["import", *actions])
-    elif has_move and act_tuple == ("no-op",):
-        action_label = "move"
-    else:
-        action_label = ",".join(actions)
-    move_suffix = f" (from {prev_addr})" if has_move else ""
-    lines.append(f"  {action_label} {addr}{move_suffix}")
-
-canon_rc.sort(key=lambda item: (item["address"], json.dumps(item["index"], sort_keys=True)))
-
-raw_oc = plan.get("output_changes") or {}
-canon_oc = {}
-for name in sorted(raw_oc):
-    oc = raw_oc[name] or {}
-    actions = oc.get("actions") or []
-    if actions in (["no-op"], ["read"], []):
-        continue
-    canon_oc[name] = {
-        "actions": actions,
-        "before": oc.get("before"),
-        "after": oc.get("after"),
-        "after_unknown": oc.get("after_unknown"),
-        "before_sensitive": oc.get("before_sensitive"),
-        "after_sensitive": oc.get("after_sensitive"),
-    }
-
-payload = json.dumps(
-    {"resource_changes": canon_rc, "output_changes": canon_oc},
-    sort_keys=True,
-    separators=(",", ":"),
-)
-digest = hmac.new(key, f"{stack_rel}\0{payload}".encode("utf-8"), hashlib.sha256).hexdigest()
-targets_sorted = sorted(destroy_or_replace)
-targets_csv = ",".join(targets_sorted) if targets_sorted else "none"
-
-print(
-    f"SUMMARY: create={counts['create']} update={counts['update']}"
-    f" replace={counts['replace']} delete={counts['delete']}"
-    f" forget={counts['forget']} import={counts['import']} noop={counts['noop']}"
-)
-for ln in sorted(lines):
-    print(ln)
-print(f"DESTROY_OR_REPLACE_TARGETS: {targets_csv}")
-print(f"PLAN_DIGEST: {digest}")
-
-if mode == "apply":
-    expected = os.environ.get("EXPECTED_PLAN_DIGEST", "").strip()
-    if not re.fullmatch(r"[0-9a-f]{64}", expected):
-        print(
-            "ERROR: EXPECTED_PLAN_DIGEST must be a 64-char lowercase hex HMAC-SHA256 digest",
-            file=sys.stderr,
-        )
-        sys.exit(2)
-    if not hmac.compare_digest(digest, expected):
-        print(
-            f"ERROR: plan digest mismatch for {stack_rel} "
-            f"(expected {expected}, got {digest}); "
-            "live state or inputs changed since plan-summary",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-
-    raw_confirm = os.environ.get("CONFIRM_DESTROY_TARGETS", "")
-    confirm_set = {
-        tok
-        for tok in re.split(r"[,\s]+", raw_confirm.strip())
-        if tok and tok.lower() != "none"
-    }
-    if targets_sorted:
-        if confirm_set != destroy_or_replace:
-            print(
-                f"ERROR: plan deletes/replaces [{targets_csv}]; "
-                "pass exact confirm_destroy_targets to proceed",
-                file=sys.stderr,
-            )
-            sys.exit(1)
-    elif confirm_set:
-        print(
-            f"ERROR: confirm_destroy_targets [{','.join(sorted(confirm_set))}] "
-            "does not match zero destroy/replace targets",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-PY
+verify_destroy_targets() {
+  local plan_json="$1" targets_csv confirm_csv
+  targets_csv="$(jq -r '[ (.resource_changes // [])[] | select((.change.actions // []) | (. == ["delete"] or . == ["forget"] or . == ["delete","create"] or . == ["create","delete"])) | .address ] | unique | sort | join(",")' "$plan_json")"
+  confirm_csv="$(jq -rn --arg s "${CONFIRM_DESTROY_TARGETS:-}" '$s | gsub("\\s+"; ",") | split(",") | map(select(length > 0 and (ascii_downcase != "none"))) | unique | sort | join(",")')"
+  if [ -n "$targets_csv" ] && [ "$confirm_csv" != "$targets_csv" ]; then
+    echo "ERROR: plan deletes/replaces [${targets_csv}]; pass exact confirm_destroy_targets to proceed" >&2
+    exit 1
+  fi
+  if [ -z "$targets_csv" ] && [ -n "$confirm_csv" ]; then
+    echo "ERROR: confirm_destroy_targets [${confirm_csv}] does not match zero destroy/replace targets" >&2
+    exit 1
+  fi
 }
 
 case "$CMD" in
@@ -254,13 +116,8 @@ case "$CMD" in
   validate-all)
     tmp_dir="$(mktemp -d)"
     chmod 700 "$tmp_dir"
-    mapfile -t stack_dirs < <(
-      find "$REPO_ROOT/stacks" -not -path '*/.terraform/*' -name '*.tf' -printf '%h\n' | sort -u
-    )
-    if [ "${#stack_dirs[@]}" -eq 0 ]; then
-      echo "ERROR: no OpenTofu stack directories found under stacks/" >&2
-      exit 1
-    fi
+    mapfile -t stack_dirs < <(find "$REPO_ROOT/stacks" -not -path '*/.terraform/*' -name '*.tf' -printf '%h\n' | sort -u)
+    [ "${#stack_dirs[@]}" -gt 0 ] || { echo "ERROR: no OpenTofu stack directories found under stacks/" >&2; exit 1; }
     for dir in "${stack_dirs[@]}"; do
       rel="${dir#"$REPO_ROOT/"}"
       data_dir="$tmp_dir/${rel//\//_}"
@@ -270,48 +127,67 @@ case "$CMD" in
       TF_DATA_DIR="$data_dir" tofu -chdir="$dir" validate -no-color
     done
     ;;
+  summarize-plan-json)
+    [ -s "$ARG2" ] || { echo "ERROR: summarize-plan-json requires <plan_json>" >&2; exit 2; }
+    summarize_plan_json "$ARG2"
+    ;;
+  verify-destroy-targets)
+    [ -s "$ARG2" ] || { echo "ERROR: verify-destroy-targets requires <plan_json>" >&2; exit 2; }
+    verify_destroy_targets "$ARG2"
+    ;;
   plan-summary)
-    [ -n "$STACK_REL" ] || { echo "ERROR: plan-summary requires <stack_dir>" >&2; exit 2; }
-    [ -n "${PLAN_DIGEST_KEY:-}" ] || { echo "ERROR: PLAN_DIGEST_KEY must be set for plan-summary" >&2; exit 2; }
+    [ -n "$ARG2" ] || { echo "ERROR: plan-summary requires <stack_dir> [plan_out]" >&2; exit 2; }
+    configure_plan_encryption
     start_dokploy_tcp_tunnel
     tmp_dir="$(mktemp -d)"
     chmod 700 "$tmp_dir"
-    tofu -chdir="$REPO_ROOT/$STACK_REL" init -input=false -no-color >/dev/null
-    tofu -chdir="$REPO_ROOT/$STACK_REL" plan -input=false -no-color -out="$tmp_dir/tfplan" >/dev/null
-    tofu -chdir="$REPO_ROOT/$STACK_REL" show -json "$tmp_dir/tfplan" > "$tmp_dir/plan.json"
-    analyze_plan_json "$tmp_dir/plan.json" "plan-summary"
+    plan_out="${ARG3:-$tmp_dir/plan.tfplan}"
+    mkdir -p "$(dirname "$plan_out")"
+    tofu -chdir="$REPO_ROOT/$ARG2" init -input=false -no-color >/dev/null
+    tofu -chdir="$REPO_ROOT/$ARG2" plan -input=false -no-color -out="$plan_out" >/dev/null
+    chmod 600 "$plan_out" 2>/dev/null || true
+    tofu -chdir="$REPO_ROOT/$ARG2" show -json "$plan_out" > "$tmp_dir/plan.json"
+    summarize_plan_json "$tmp_dir/plan.json"
+    printf 'PLAN_SHA256: %s\n' "$(sha256sum "$plan_out" | awk '{print $1}')"
     ;;
   apply)
-    [ -n "$STACK_REL" ] || { echo "ERROR: apply requires <stack_dir>" >&2; exit 2; }
-    [ -n "${PLAN_DIGEST_KEY:-}" ] || { echo "ERROR: PLAN_DIGEST_KEY must be set for apply" >&2; exit 2; }
-    if [[ ! "${EXPECTED_PLAN_DIGEST:-}" =~ ^[0-9a-f]{64}$ ]]; then
-      echo "ERROR: EXPECTED_PLAN_DIGEST must be a 64-char lowercase hex HMAC-SHA256 digest" >&2
+    if [ -z "$ARG2" ] || [ ! -s "$ARG3" ]; then
+      echo "ERROR: apply requires <stack_dir> <existing_plan_file>" >&2
       exit 2
     fi
+    if [[ ! "${EXPECTED_PLAN_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "ERROR: EXPECTED_PLAN_SHA256 must be a 64-char lowercase hex SHA-256" >&2
+      exit 2
+    fi
+    actual_sha="$(sha256sum "$ARG3" | awk '{print $1}')"
+    if [ "$actual_sha" != "$EXPECTED_PLAN_SHA256" ]; then
+      echo "ERROR: plan sha256 mismatch for ${ARG2} (expected ${EXPECTED_PLAN_SHA256}, got ${actual_sha})" >&2
+      exit 1
+    fi
+    configure_plan_encryption
     start_dokploy_tcp_tunnel
     tmp_dir="$(mktemp -d)"
     chmod 700 "$tmp_dir"
-    tofu -chdir="$REPO_ROOT/$STACK_REL" init -input=false -no-color >/dev/null
-    tofu -chdir="$REPO_ROOT/$STACK_REL" plan -input=false -no-color -out="$tmp_dir/tfplan" >/dev/null
-    tofu -chdir="$REPO_ROOT/$STACK_REL" show -json "$tmp_dir/tfplan" > "$tmp_dir/plan.json"
-    analyze_plan_json "$tmp_dir/plan.json" "apply"
-    if ! tofu -chdir="$REPO_ROOT/$STACK_REL" apply -input=false -no-color "$tmp_dir/tfplan"; then
-      echo "ERROR: INCOMPLETE APPLY on ${STACK_REL}; inspect state and run a fresh plan-summary before retrying" >&2
+    tofu -chdir="$REPO_ROOT/$ARG2" init -input=false -no-color >/dev/null
+    tofu -chdir="$REPO_ROOT/$ARG2" show -json "$ARG3" > "$tmp_dir/plan.json"
+    verify_destroy_targets "$tmp_dir/plan.json"
+    if ! tofu -chdir="$REPO_ROOT/$ARG2" apply -input=false -no-color "$ARG3"; then
+      echo "ERROR: INCOMPLETE APPLY on ${ARG2}; inspect state and run a fresh plan-summary before retrying" >&2
       exit 1
     fi
     post_rc=0
-    tofu -chdir="$REPO_ROOT/$STACK_REL" plan -input=false -no-color -detailed-exitcode -out="$tmp_dir/post.tfplan" >/dev/null || post_rc=$?
+    tofu -chdir="$REPO_ROOT/$ARG2" plan -input=false -no-color -detailed-exitcode -out="$tmp_dir/post.tfplan" >/dev/null || post_rc=$?
     if [ "$post_rc" -eq 2 ]; then
-      echo "ERROR: post-apply drift detected on ${STACK_REL}" >&2
+      echo "ERROR: post-apply drift detected on ${ARG2}" >&2
       exit 1
     elif [ "$post_rc" -ne 0 ]; then
-      echo "ERROR: post-apply verification plan failed on ${STACK_REL} (exit ${post_rc})" >&2
+      echo "ERROR: post-apply verification plan failed on ${ARG2} (exit ${post_rc})" >&2
       exit "$post_rc"
     fi
-    echo "PASS: post-apply zero-change plan verified on ${STACK_REL}"
+    echo "PASS: post-apply zero-change plan verified on ${ARG2}"
     ;;
   *)
-    echo "Usage: bash scripts/run_iac_stack.sh <fmt-check|validate-all|plan-summary|apply> [stack_dir]" >&2
+    echo "Usage: bash .github/actions/iac/run_iac_stack.sh <fmt-check|validate-all|plan-summary|apply> [stack_dir] [plan_file]" >&2
     exit 2
     ;;
 esac

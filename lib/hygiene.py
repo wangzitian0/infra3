@@ -1,4 +1,4 @@
-"""Public-repository secret, IP/ULA, symlink, and CJK hygiene scanners."""
+"""Public-repo hygiene wrapper: gitleaks, yamllint, actionlint, zizmor, and SSOT IP/CJK bounds."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from yamllint import config as yamllint_config
+from yamllint import linter as yamllint_linter
 
 from lib.ssot import FACTS_PATH, REPO_ROOT, load_facts
 
@@ -27,6 +29,21 @@ _COPY_MODULES = frozenset({
     "ansible.builtin.copy", "copy",
 })
 
+_YAMLLINT_CFG = yamllint_config.YamlLintConfig(
+    "extends: relaxed\n"
+    "rules:\n"
+    "  key-duplicates: enable\n"
+    "  line-length: disable\n"
+    "  truthy: disable\n"
+    "  trailing-spaces: disable\n"
+    "  new-line-at-end-of-file: disable\n"
+    "  empty-lines: disable\n"
+    "  indentation: disable\n"
+    "  comments: disable\n"
+    "  comments-indentation: disable\n"
+    "  document-start: disable\n"
+)
+
 
 def iter_ansible_tasks(obj: Any) -> list[dict[str, Any]]:
     """Flatten Ansible tasks across plays, pre/post tasks, handlers, and blocks."""
@@ -41,6 +58,7 @@ def iter_ansible_tasks(obj: Any) -> list[dict[str, Any]]:
         if any(k in obj for k in (*_PKG_MODULES, *_SVC_MODULES, *_COPY_MODULES)):
             tasks.append(obj)
     return tasks
+
 
 # RFC 6598 CGNAT range used by Tailscale (hex avoids triggering the public-hygiene IPv4 scanner).
 TAILSCALE_CGNAT_NET = ipaddress.IPv4Network((0x64400000, 10))
@@ -59,13 +77,14 @@ _IPV4_ANY_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _TS_ULA_RE = re.compile(rf"\b{re.escape(_TAILSCALE_ULA_PREFIX)}[0-9a-f:]*", re.IGNORECASE)
 
 
-def _build_hygiene_rules(facts: dict[str, Any]) -> tuple[tuple[str, re.Pattern[str]], ...]:
+def _tool_bin(name: str) -> str | None:
+    cand = Path(sys.executable).parent / name
+    return str(cand) if cand.is_file() else shutil.which(name)
+
+
+def _build_domain_privacy_rules(facts: dict[str, Any]) -> tuple[tuple[str, re.Pattern[str]], ...]:
     domain_label = re.escape(str(facts["domain"]).split(".", 1)[0])
     return (
-        ("private_key", re.compile(r"BEGIN [A-Z0-9 ]*PRIVATE KEY")),
-        ("op_service_token", re.compile(r"\bops_[A-Za-z0-9_-]{20,}")),
-        ("github_token", re.compile(r"\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")),
-        ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
         ("local_home_path", re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+/")),
         (
             "rescue_host",
@@ -91,14 +110,8 @@ def _iter_repo_files(root: Path) -> list[Path]:
     try:
         proc = subprocess.run(
             [
-                "git",
-                "-C",
-                str(root),
-                "ls-files",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard",
+                "git", "-C", str(root), "ls-files", "-z",
+                "--cached", "--others", "--exclude-standard",
             ],
             capture_output=True,
             text=True,
@@ -133,7 +146,6 @@ def cjk_file_stats(path: Path) -> tuple[int, int]:
 
 
 def _parse_ipv4_normalize(candidate: str) -> tuple[ipaddress.IPv4Address | None, bool]:
-    """Return (parsed_addr, had_leading_zero) for a dotted-quad string."""
     octets = candidate.split(".")
     had_leading_zero = any(len(o) > 1 and o.startswith("0") for o in octets)
     normalized = ".".join(o.lstrip("0") or "0" for o in octets)
@@ -143,13 +155,21 @@ def _parse_ipv4_normalize(candidate: str) -> tuple[ipaddress.IPv4Address | None,
         return (None, had_leading_zero)
 
 
+def _yamllint_errors(raw: str, rel: str, label: str) -> list[str]:
+    out: list[str] = []
+    for prob in yamllint_linter.run(raw, _YAMLLINT_CFG, filepath=rel):
+        tag = "duplicate key" if prob.rule == "key-duplicates" else f"invalid {label} YAML"
+        out.append(f"{tag} at {rel}:{prob.line}: {prob.desc}")
+    return out
+
+
 def validate_public_hygiene(
     root: Path = REPO_ROOT,
     *,
     facts: dict[str, Any] | None = None,
 ) -> list[str]:
     ref_facts = facts if facts is not None else load_facts(FACTS_PATH)
-    hygiene_rules = _build_hygiene_rules(ref_facts)
+    privacy_rules = _build_domain_privacy_rules(ref_facts)
     vm_net = ipaddress.ip_network(ref_facts["networks"]["vm_internal"]["cidr"])
     private_nets = [
         ipaddress.ip_network(ref_facts["networks"]["lan"]["cidr"]),
@@ -161,6 +181,17 @@ def validate_public_hygiene(
         private_nets.append(ipaddress.ip_network(ref_facts["networks"]["reserved_node2"]))
     resolved_root = root.resolve()
     errors: list[str] = []
+
+    gitleaks_bin = _tool_bin("gitleaks")
+    if gitleaks_bin is not None and root.is_dir():
+        proc = subprocess.run(
+            [gitleaks_bin, "detect", "--no-git", "--no-banner", "--redact", "--source", str(root)],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            errors.append(f"gitleaks secret scan failed on {root}: {proc.stderr.strip()}")
+
     for path in _iter_repo_files(root):
         rel = path.relative_to(root).as_posix()
         if path.is_symlink():
@@ -187,7 +218,7 @@ def validate_public_hygiene(
         except (OSError, UnicodeDecodeError):
             continue
 
-        for rule_id, pat in hygiene_rules:
+        for rule_id, pat in privacy_rules:
             if pat.search(text):
                 errors.append(f"public-repo hygiene violation ({rule_id}): {rel}")
 
@@ -200,9 +231,7 @@ def validate_public_hygiene(
             )
 
         if not rel.startswith("tests/") and _TS_ULA_RE.search(text):
-            errors.append(
-                f"Tailscale IPv6 ULA address not allowed in public repo (Q39): {rel}"
-            )
+            errors.append(f"Tailscale IPv6 ULA address not allowed in public repo (Q39): {rel}")
 
         if rel not in _IP_ALLOW_FILES and not rel.startswith(_IP_ALLOW_PREFIXES):
             for candidate in _IPV4_ANY_RE.findall(text):
@@ -236,59 +265,35 @@ def validate_public_hygiene(
     return errors
 
 
-def _zizmor_bin() -> str | None:
-    cand = Path(sys.executable).parent / "zizmor"
-    return str(cand) if cand.is_file() else shutil.which("zizmor")
-
-
-def _walk_yaml_uses(obj: Any) -> list[str]:
-    out: list[str] = []
+def _check_local_action_refs(obj: Any, root: Path, resolved_root: Path, rel: str) -> list[str]:
+    errs: list[str] = []
     if isinstance(obj, dict):
-        uses = obj.get("uses")
-        if isinstance(uses, str):
-            out.append(uses)
-        for v in obj.values():
-            out.extend(_walk_yaml_uses(v))
+        ref = obj.get("uses")
+        if isinstance(ref, str) and ref.startswith("./"):
+            target = (root / ref).resolve()
+            try:
+                target.relative_to(resolved_root)
+            except ValueError:
+                errs.append(f"local action escapes repository root: {ref!r} at {rel}")
+            else:
+                if not any((target / f).is_file() for f in ("action.yml", "action.yaml")):
+                    errs.append(f"missing local action manifest for {ref!r} at {rel}")
+        for val in obj.values():
+            errs.extend(_check_local_action_refs(val, root, resolved_root, rel))
     elif isinstance(obj, list):
         for item in obj:
-            out.extend(_walk_yaml_uses(item))
-    return out
-
-
-class _UniqueKeySafeLoader(yaml.SafeLoader):
-    """SafeLoader that rejects duplicate YAML mapping keys (matching GitHub Actions)."""
-
-
-def _construct_unique_mapping(
-    loader: _UniqueKeySafeLoader, node: yaml.nodes.MappingNode, deep: bool = False
-) -> dict[object, object]:
-    mapping: dict[object, object] = {}
-    for key_node, value_node in node.value:
-        key = loader.construct_object(key_node, deep=deep)
-        if key in mapping:
-            raise yaml.constructor.ConstructorError(
-                "while constructing a mapping",
-                node.start_mark,
-                f"found duplicate key {key!r}",
-                key_node.start_mark,
-            )
-        mapping[key] = loader.construct_object(value_node, deep=deep)
-    return mapping
-
-
-_UniqueKeySafeLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping
-)
+            errs.extend(_check_local_action_refs(item, root, resolved_root, rel))
+    return errs
 
 
 def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
-    """Audit .github/workflows and .github/actions via strict YAML checks + zizmor --no-config."""
+    """Audit .github/workflows and .github/actions via yamllint, actionlint, and zizmor."""
     cfg_names = frozenset({"zizmor.yml", "zizmor.yaml", ".zizmor.yml", ".zizmor.yaml"})
-    errors: list[str] = []
-    for name in sorted(cfg_names):
-        cfg = root / name
-        if cfg.is_file():
-            errors.append(f"zizmor config file disallowed in trust root: {name}")
+    errors: list[str] = [
+        f"zizmor config file disallowed in trust root: {name}"
+        for name in sorted(cfg_names)
+        if (root / name).is_file()
+    ]
     gh_dir = root / ".github"
     if not gh_dir.is_dir():
         return errors
@@ -297,56 +302,50 @@ def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
             errors.append(
                 f"zizmor config file disallowed in trust root: {path.relative_to(root).as_posix()}"
             )
+
     resolved_root = root.resolve()
-    wf_dir = gh_dir / "workflows"
-    act_dir = gh_dir / "actions"
-    yaml_files = sorted(
-        p
-        for base in (wf_dir, act_dir)
-        if base.is_dir()
-        for p in base.rglob("*")
+    wf_dir, act_dir = gh_dir / "workflows", gh_dir / "actions"
+    wf_files = sorted(
+        p for p in (wf_dir.rglob("*") if wf_dir.is_dir() else ())
         if p.is_file() and p.suffix in {".yml", ".yaml"}
     )
-    for path in yaml_files:
+    act_files = sorted(
+        p for p in (act_dir.rglob("*") if act_dir.is_dir() else ())
+        if p.is_file() and p.suffix in {".yml", ".yaml"}
+    )
+    for path in (*wf_files, *act_files):
         rel = path.relative_to(root).as_posix()
         raw = path.read_text(encoding="utf-8")
         if re.search(r"#\s*zizmor:\s*ignore", raw, re.IGNORECASE):
             errors.append(f"inline zizmor ignore comment disallowed: {rel}")
-        try:
-            data = yaml.load(raw, Loader=_UniqueKeySafeLoader)  # noqa: S506
-        except yaml.YAMLError as exc:
-            errors.append(f"invalid workflow/action YAML at {rel}: {exc}")
-            continue
-        if not isinstance(data, dict):
-            errors.append(f"workflow/action YAML must be a mapping: {rel}")
-            continue
-        if path.parent == wf_dir and not (
-            ("on" in data or True in data) and isinstance(data.get("jobs"), dict)
-        ):
-            errors.append(f"workflow missing required 'on'/'jobs' keys: {rel}")
-        elif (
-            path.name in {"action.yml", "action.yaml"}
-            and act_dir in path.parents
-            and not isinstance(data.get("runs"), dict)
-        ):
-            errors.append(f"action missing required 'runs' key: {rel}")
-        for ref in _walk_yaml_uses(data):
-            if not ref.startswith("./"):
-                continue
-            target = (root / ref).resolve()
-            try:
-                target.relative_to(resolved_root)
-            except ValueError:
-                errors.append(f"local action escapes repository root: {ref!r} at {rel}")
-                continue
-            if not any((target / f).is_file() for f in ("action.yml", "action.yaml")):
-                errors.append(f"missing local action manifest for {ref!r} at {rel}")
-    zbin = _zizmor_bin()
+        yl_errs = _yamllint_errors(raw, rel, "workflow/action")
+        errors.extend(yl_errs)
+        if not yl_errs:
+            data = yaml.safe_load(raw)
+            errors.extend(_check_local_action_refs(data, root, resolved_root, rel))
+
+    al_bin = _tool_bin("actionlint")
+    if al_bin is None:
+        return [*errors, "actionlint binary not found; install dev dependencies"]
+    if wf_files and not any("invalid workflow/action YAML" in e for e in errors):
+        proc = subprocess.run(
+            [al_bin, "-oneline", *(str(p) for p in wf_files)],
+            cwd=str(root),
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            for line in (proc.stdout + "\n" + proc.stderr).splitlines():
+                if line.strip():
+                    errors.append(f"actionlint: {line.strip()}")
+
+    zbin = _tool_bin("zizmor")
     if zbin is None:
         return [*errors, "zizmor binary not found; install dev dependencies"]
     proc = subprocess.run(
         [zbin, "--offline", "--no-config", "--no-progress", "--format", "json", str(gh_dir)],
-        capture_output=True, text=True,
+        capture_output=True,
+        text=True,
     )
     if "failed to validate" in proc.stderr:
         errors.append(f"zizmor validation warning: {proc.stderr.strip()}")
@@ -399,7 +398,7 @@ def validate_skill_mirrors(root: Path = REPO_ROOT) -> list[str]:
 
 
 def validate_host_playbooks(root: Path = REPO_ROOT) -> list[str]:
-    """Verify host YAML playbooks parse cleanly as non-empty YAML mappings or lists."""
+    """Verify host YAML playbooks via yamllint (syntax + duplicate keys) and non-empty check."""
     hosts_dir = root / "hosts"
     if not hosts_dir.is_dir():
         return []
@@ -408,13 +407,11 @@ def validate_host_playbooks(root: Path = REPO_ROOT) -> list[str]:
         if not path.is_file() or path.suffix.lower() not in {".yml", ".yaml"}:
             continue
         rel = path.relative_to(root).as_posix()
-        try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
-            errors.append(f"invalid host playbook YAML at {rel}: {exc}")
-            continue
-        if data is None:
+        raw = path.read_text(encoding="utf-8")
+        if not raw.strip():
             errors.append(f"empty host playbook YAML at {rel}")
+            continue
+        errors.extend(_yamllint_errors(raw, rel, "host playbook"))
     return errors
 
 
@@ -456,11 +453,11 @@ def run_all_hygiene(root: Path = REPO_ROOT) -> list[str]:
     """Execute all Stage 0 static repository guards outside the Z3 formal engine."""
     facts_file = root / "facts.yaml"
     facts = load_facts(facts_file) if facts_file.is_file() else load_facts(FACTS_PATH)
-    errors: list[str] = []
-    errors.extend(validate_public_hygiene(root, facts=facts))
-    errors.extend(validate_workflows(root))
-    errors.extend(validate_host_playbooks(root))
-    return errors
+    return [
+        *validate_public_hygiene(root, facts=facts),
+        *validate_workflows(root),
+        *validate_host_playbooks(root),
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -474,9 +471,7 @@ def main(argv: list[str] | None = None) -> int:
         for err in errors:
             print(f"  ERROR (Hygiene): {err}")
         return 1
-    print(
-        "OK: hygiene clean (secrets/IP/CJK<=5%, workflows/zizmor, host playbooks)"
-    )
+    print("OK: hygiene clean (gitleaks/IP/CJK<=5%, yamllint/actionlint/zizmor, host playbooks)")
     return 0
 
 

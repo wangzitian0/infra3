@@ -367,9 +367,9 @@ def test_workflows_reject_invalid_yaml_missing_on_zizmor_cfg_and_ignore(tmp_path
     wf.write_text("on: [push\n", encoding="utf-8")
     assert any("invalid workflow/action YAML" in e for e in validate_workflows(tmp_path))
 
-    # Missing 'on:' fails closed.
+    # Missing 'on:' fails closed via actionlint.
     wf.write_text("jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n")
-    assert any("missing required 'on'/'jobs'" in e for e in validate_workflows(tmp_path))
+    assert any('"on" section is missing' in e for e in validate_workflows(tmp_path))
 
     # Inline zizmor ignore comment and zizmor.yml config are rejected.
     wf.write_text(valid + "      # zizmor: ignore[unpinned-uses]\n", encoding="utf-8")

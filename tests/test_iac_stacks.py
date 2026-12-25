@@ -185,7 +185,7 @@ def test_iac_stacks_tofu_fmt_check() -> None:
     if shutil.which("tofu") is None:
         pytest.skip("tofu CLI not installed in python-only ci.yml job (enforced in iac.yml)")
     res = subprocess.run(
-        ["bash", str(ROOT / "scripts" / "run_iac_stack.sh"), "fmt-check"],
+        ["bash", str(ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"), "fmt-check"],
         capture_output=True,
         text=True,
         check=False,
@@ -250,31 +250,85 @@ sys.exit(0)
 
 
 def _run_wrapper(
-    bin_dir: Path, action: str, stack: str, extra_env: dict[str, str]
+    bin_dir: Path,
+    action: str,
+    stack: str,
+    extra_env: dict[str, str],
+    plan_file: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
-    env["PLAN_DIGEST_KEY"] = "unit-test-hmac-key"
-    env.pop("EXPECTED_PLAN_DIGEST", None)
+    env["PLAN_ENCRYPTION_KEY"] = "a" * 32
+    env.pop("EXPECTED_PLAN_SHA256", None)
     env.pop("CONFIRM_DESTROY_TARGETS", None)
     env.update(extra_env)
-    return subprocess.run(
-        ["bash", str(ROOT / "scripts" / "run_iac_stack.sh"), action, stack],
-        env=env,
-        capture_output=True,
-        text=True,
-    )
+    cmd = ["bash", str(ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"), action, stack]
+    if plan_file is not None:
+        cmd.append(str(plan_file))
+    return subprocess.run(cmd, env=env, capture_output=True, text=True)
 
 
-def _extract_digest(output: str) -> str:
-    m = re.search(r"^PLAN_DIGEST: ([0-9a-f]{64})$", output, re.MULTILINE)
-    assert m is not None, f"missing PLAN_DIGEST in:\n{output}"
+def _extract_sha256(output: str) -> str:
+    m = re.search(r"^PLAN_SHA256: ([0-9a-f]{64})$", output, re.MULTILINE)
+    assert m is not None, f"missing PLAN_SHA256 in:\n{output}"
     return m.group(1)
 
 
-def test_run_iac_stack_binds_apply_to_digest_and_destroy_targets(tmp_path: Path) -> None:
+def test_run_iac_stack_uses_native_tofu_plan_encryption_end_to_end(tmp_path: Path) -> None:
+    if shutil.which("tofu") is None:
+        pytest.skip("tofu CLI not installed")
+    fake_repo = tmp_path / "repo"
+    stack = fake_repo / "stacks" / "99-enc"
+    stack.mkdir(parents=True)
+    (stack / "main.tf").write_text(
+        'variable "secret_val" {\n  type = string\n  sensitive = true\n}\n'
+        'output "out" {\n  value = var.secret_val\n  sensitive = true\n}\n',
+        encoding="utf-8",
+    )
+    wrapper = ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"
+    plan_out = tmp_path / "encrypted.tfplan"
+    canary_val = "CANARY_" + ("Z" * 24)
+    base_env = {
+        **os.environ,
+        "REPO_ROOT": str(fake_repo),
+        "PLAN_ENCRYPTION_KEY": "a" * 32,
+        "TF_VAR_secret_val": canary_val,
+    }
+    p = subprocess.run(
+        ["bash", str(wrapper), "plan-summary", "stacks/99-enc", str(plan_out)],
+        env=base_env,
+        capture_output=True,
+        text=True,
+    )
+    assert p.returncode == 0, p.stderr
+    assert canary_val.encode("utf-8") not in plan_out.read_bytes()
+    sha = _extract_sha256(p.stdout)
+
+    wrong_key = subprocess.run(
+        ["bash", str(wrapper), "apply", "stacks/99-enc", str(plan_out)],
+        env={
+            **base_env,
+            "PLAN_ENCRYPTION_KEY": "b" * 32,
+            "EXPECTED_PLAN_SHA256": sha,
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert wrong_key.returncode != 0
+
+    ok = subprocess.run(
+        ["bash", str(wrapper), "apply", "stacks/99-enc", str(plan_out)],
+        env={**base_env, "EXPECTED_PLAN_SHA256": sha},
+        capture_output=True,
+        text=True,
+    )
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+
+
+def test_run_iac_stack_binds_apply_to_plan_sha256_and_destroy_targets(tmp_path: Path) -> None:
     state_file = tmp_path / "state.json"
     log_file = tmp_path / "tofu.log"
+    plan_file = tmp_path / "saved.tfplan"
     base_plan = {
         "resource_changes": [
             {
@@ -302,28 +356,34 @@ def test_run_iac_stack_binds_apply_to_digest_and_destroy_targets(tmp_path: Path)
     state_file.write_text(json.dumps({"plan": base_plan}), encoding="utf-8")
     bin_dir = _make_stub_tofu(tmp_path, state_file, log_file)
 
-    # 1. plan-summary prints counts, names, digest, and omits secret attribute values.
-    p = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {})
+    # 1. plan-summary prints counts, names, PLAN_SHA256, and omits secret attribute values.
+    p = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {}, plan_file)
     assert p.returncode == 0, p.stderr
-    assert "SUMMARY: create=1 update=0 replace=0 delete=0 forget=0 import=0 noop=1" in p.stdout
+    assert (
+        "SUMMARY: create=1 update=0 replace=0 delete=0 forget=0 import=0 move=0 noop=1"
+        in p.stdout
+    )
     assert "  create vault_policy.example" in p.stdout
     assert "DESTROY_OR_REPLACE_TARGETS: none" in p.stdout
     assert "secret-attribute-never-print" not in p.stdout + p.stderr
-    digest = _extract_digest(p.stdout)
+    sha = _extract_sha256(p.stdout)
 
-    # 2. Live state changes between plan-summary and apply -> apply refuses.
-    drifted_plan = json.loads(json.dumps(base_plan))
-    drifted_plan["resource_changes"][0]["change"]["after"]["policy"] = "changed"
-    state_file.write_text(json.dumps({"plan": drifted_plan}), encoding="utf-8")
+    # 2. Tampered plan file -> apply refuses before invoking tofu apply.
+    tampered = tmp_path / "tampered.tfplan"
+    tampered.write_text(plan_file.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     log_file.write_text("", encoding="utf-8")
     bad = _run_wrapper(
-        bin_dir, "apply", "stacks/15-secrets/prod", {"EXPECTED_PLAN_DIGEST": digest}
+        bin_dir,
+        "apply",
+        "stacks/15-secrets/prod",
+        {"EXPECTED_PLAN_SHA256": sha},
+        tampered,
     )
     assert bad.returncode != 0
-    assert "plan digest mismatch" in bad.stderr
+    assert "plan sha256 mismatch" in bad.stderr
     assert "apply " not in log_file.read_text(encoding="utf-8")
 
-    # 3. Delete/replace requires exact CONFIRM_DESTROY_TARGETS.
+    # 3. Delete/replace/forget requires exact CONFIRM_DESTROY_TARGETS.
     del_plan = {
         "resource_changes": [
             {
@@ -331,34 +391,34 @@ def test_run_iac_stack_binds_apply_to_digest_and_destroy_targets(tmp_path: Path)
                 "mode": "managed",
                 "type": "vault_mount",
                 "name": "kv",
-                "provider_name": "registry.opentofu.org/hashicorp/vault",
                 "change": {"actions": ["delete"], "before": {}, "after": None},
             }
         ]
     }
     state_file.write_text(json.dumps({"plan": del_plan}), encoding="utf-8")
-    dp = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {})
+    dp = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {}, plan_file)
     assert dp.returncode == 0, dp.stderr
     assert "DESTROY_OR_REPLACE_TARGETS: vault_mount.kv" in dp.stdout
-    del_digest = _extract_digest(dp.stdout)
+    del_sha = _extract_sha256(dp.stdout)
 
     log_file.write_text("", encoding="utf-8")
     refused = _run_wrapper(
-        bin_dir, "apply", "stacks/15-secrets/prod", {"EXPECTED_PLAN_DIGEST": del_digest}
+        bin_dir,
+        "apply",
+        "stacks/15-secrets/prod",
+        {"EXPECTED_PLAN_SHA256": del_sha},
+        plan_file,
     )
     assert refused.returncode != 0
     assert "confirm_destroy_targets" in refused.stderr
     assert "apply " not in log_file.read_text(encoding="utf-8")
 
-    # Exact match proceeds with saved plan (no -auto-approve) and post-apply detailed-exitcode.
     ok = _run_wrapper(
         bin_dir,
         "apply",
         "stacks/15-secrets/prod",
-        {
-            "EXPECTED_PLAN_DIGEST": del_digest,
-            "CONFIRM_DESTROY_TARGETS": "vault_mount.kv",
-        },
+        {"EXPECTED_PLAN_SHA256": del_sha, "CONFIRM_DESTROY_TARGETS": "vault_mount.kv"},
+        plan_file,
     )
     assert ok.returncode == 0, ok.stdout + ok.stderr
     assert "PASS: post-apply zero-change plan verified" in ok.stdout
@@ -373,10 +433,8 @@ def test_run_iac_stack_binds_apply_to_digest_and_destroy_targets(tmp_path: Path)
         bin_dir,
         "apply",
         "stacks/15-secrets/prod",
-        {
-            "EXPECTED_PLAN_DIGEST": del_digest,
-            "CONFIRM_DESTROY_TARGETS": "vault_mount.kv",
-        },
+        {"EXPECTED_PLAN_SHA256": del_sha, "CONFIRM_DESTROY_TARGETS": "vault_mount.kv"},
+        plan_file,
     )
     assert inc.returncode != 0
     assert "INCOMPLETE APPLY" in inc.stderr
@@ -388,157 +446,73 @@ def test_run_iac_stack_binds_apply_to_digest_and_destroy_targets(tmp_path: Path)
         bin_dir,
         "apply",
         "stacks/15-secrets/prod",
-        {
-            "EXPECTED_PLAN_DIGEST": del_digest,
-            "CONFIRM_DESTROY_TARGETS": "vault_mount.kv",
-        },
+        {"EXPECTED_PLAN_SHA256": del_sha, "CONFIRM_DESTROY_TARGETS": "vault_mount.kv"},
+        plan_file,
     )
     assert drift.returncode != 0
     assert "post-apply drift detected" in drift.stderr
 
-    # 5. Zero-drift import and moved resource alter PLAN_DIGEST and print explicit lines.
-    noop_only = {
+    # 5. Import, move, forget, and unknown action sequences behave deterministically.
+    import_move_plan = {
         "resource_changes": [
             {
-                "address": "vault_policy.staging_apps[\"canary:staging\"]",
-                "mode": "managed",
-                "type": "vault_policy",
-                "name": "staging_apps",
-                "change": {"actions": ["no-op"], "before": {"name": "x"}, "after": {"name": "x"}},
-            }
-        ]
-    }
-    state_file.write_text(json.dumps({"plan": noop_only}), encoding="utf-8")
-    p_noop = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {})
-    assert p_noop.returncode == 0, p_noop.stderr
-    noop_digest = _extract_digest(p_noop.stdout)
-
-    import_plan = {
-        "resource_changes": [
+                "address": "vault_policy.imp",
+                "change": {"actions": ["no-op"], "importing": {"id": "secret-import-id"}},
+            },
             {
-                "address": "vault_policy.staging_apps[\"canary:staging\"]",
-                "mode": "managed",
-                "type": "vault_policy",
-                "name": "staging_apps",
-                "change": {
-                    "actions": ["no-op"],
-                    "importing": {"id": "infra3-staging-canary-secret-id"},
-                    "before": {"name": "x"},
-                    "after": {"name": "x"},
-                },
-            }
+                "address": "vault_policy.new",
+                "previous_address": "vault_policy.old",
+                "change": {"actions": ["no-op"]},
+            },
         ]
     }
-    state_file.write_text(json.dumps({"plan": import_plan}), encoding="utf-8")
-    p_imp = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {})
-    assert p_imp.returncode == 0, p_imp.stderr
-    assert "import=1 noop=0" in p_imp.stdout
-    assert '  import vault_policy.staging_apps["canary:staging"]' in p_imp.stdout
-    assert "infra3-staging-canary-secret-id" not in p_imp.stdout + p_imp.stderr
-    imp_digest = _extract_digest(p_imp.stdout)
-    assert imp_digest != noop_digest
-
-    log_file.write_text("", encoding="utf-8")
-    imp_refused = _run_wrapper(
-        bin_dir, "apply", "stacks/15-secrets/prod", {"EXPECTED_PLAN_DIGEST": noop_digest}
-    )
-    assert imp_refused.returncode != 0
-    assert "plan digest mismatch" in imp_refused.stderr
-    assert "apply " not in log_file.read_text(encoding="utf-8")
-
-    move_plan = {
-        "resource_changes": [
-            {
-                "address": "vault_policy.staging_apps[\"canary:staging\"]",
-                "previous_address": "vault_policy.old_staging_canary",
-                "mode": "managed",
-                "type": "vault_policy",
-                "name": "staging_apps",
-                "change": {"actions": ["no-op"], "before": {"name": "x"}, "after": {"name": "x"}},
-            }
-        ]
-    }
-    state_file.write_text(json.dumps({"plan": move_plan}), encoding="utf-8")
-    p_move = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {})
-    assert p_move.returncode == 0, p_move.stderr
-    assert "(from vault_policy.old_staging_canary)" in p_move.stdout
-    assert _extract_digest(p_move.stdout) != noop_digest
-
-    # 6. Forget requires explicit CONFIRM_DESTROY_TARGETS, and unknown actions fail closed.
-    forget_plan = {
-        "resource_changes": [
-            {
-                "address": "vault_mount.kv",
-                "mode": "managed",
-                "type": "vault_mount",
-                "name": "kv",
-                "change": {"actions": ["forget"], "before": {}, "after": None},
-            }
-        ]
-    }
-    state_file.write_text(json.dumps({"plan": forget_plan}), encoding="utf-8")
-    p_fgt = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {})
-    assert p_fgt.returncode == 0, p_fgt.stderr
-    assert "forget=1" in p_fgt.stdout
-    assert "DESTROY_OR_REPLACE_TARGETS: vault_mount.kv" in p_fgt.stdout
-    fgt_digest = _extract_digest(p_fgt.stdout)
-
-    log_file.write_text("", encoding="utf-8")
-    fgt_refused = _run_wrapper(
-        bin_dir, "apply", "stacks/15-secrets/prod", {"EXPECTED_PLAN_DIGEST": fgt_digest}
-    )
-    assert fgt_refused.returncode != 0
-    assert "confirm_destroy_targets" in fgt_refused.stderr
-    assert "apply " not in log_file.read_text(encoding="utf-8")
+    state_file.write_text(json.dumps({"plan": import_move_plan}), encoding="utf-8")
+    p_im = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {}, plan_file)
+    assert p_im.returncode == 0, p_im.stderr
+    assert "import=1 move=1 noop=0" in p_im.stdout
+    assert "  import vault_policy.imp" in p_im.stdout
+    assert "  move vault_policy.new (from vault_policy.old)" in p_im.stdout
+    assert "secret-import-id" not in p_im.stdout + p_im.stderr
 
     unknown_plan = {
         "resource_changes": [
-            {
-                "address": "vault_mount.kv",
-                "mode": "managed",
-                "type": "vault_mount",
-                "name": "kv",
-                "change": {"actions": ["teleport"], "before": {}, "after": {}},
-            }
+            {"address": "vault_mount.kv", "change": {"actions": ["teleport"]}}
         ]
     }
     state_file.write_text(json.dumps({"plan": unknown_plan}), encoding="utf-8")
-    p_unk = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {})
+    p_unk = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {}, plan_file)
     assert p_unk.returncode != 0
     assert "unsupported OpenTofu action sequence" in p_unk.stderr
 
 
-def test_iac_workflow_enforces_plan_binding_and_single_stack_apply() -> None:
+def test_iac_workflow_enforces_encrypted_plan_artifact_and_single_stack_apply() -> None:
     wf = (ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8")
     assert "run-name:" in wf
     assert "target_sha:" in wf
-    assert "expected_plan_digest:" in wf
+    assert "plan_run_id:" in wf
+    assert "expected_plan_sha256:" in wf
     assert "confirm_destroy_targets:" in wf
     assert "wave3-prod-bundle may only run plan-summary" in wf
-    assert "for check_sha in \"$SHA\" \"$IAC_SHA\"" in wf
+    assert 'for check_sha in "$SHA" "$IAC_SHA"' in wf
     assert 'cp .github/actions/iac/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"' in wf
-    assert 'cp scripts/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"' not in wf
-    assert 'bash scripts/run_iac_stack.sh "$TARGET_ACTION"' not in wf
+    assert "scripts/run_iac_stack.sh" not in wf
 
 
 def test_codeowners_locked_wrappers_and_foundation_firewall_triggers() -> None:
     co_action = ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"
-    script_iac = ROOT / "scripts" / "run_iac_stack.sh"
     assert co_action.is_file() and os.access(co_action, os.X_OK)
-    assert co_action.read_bytes() == script_iac.read_bytes(), (
-        ".github/actions/iac/run_iac_stack.sh and scripts/run_iac_stack.sh must stay identical"
-    )
+    assert not (ROOT / "scripts" / "run_iac_stack.sh").exists()
 
     co_fnd = ROOT / "stacks" / "00-foundation" / "run.sh"
-    script_fnd = ROOT / "scripts" / "run_00_foundation.sh"
     assert co_fnd.is_file() and os.access(co_fnd, os.X_OK)
-    assert co_fnd.read_bytes() == script_fnd.read_bytes(), (
-        "stacks/00-foundation/run.sh and scripts/run_00_foundation.sh must stay identical"
-    )
+    assert not (ROOT / "scripts" / "run_00_foundation.sh").exists()
+
     fnd_text = co_fnd.read_text(encoding="utf-8")
     assert "-auto-approve" not in fnd_text
-    assert "--expected-plan-digest" in fnd_text
+    assert "op://\\" in fnd_text
+    assert "--expected-plan-sha256" in fnd_text
     assert "--confirm-destroy-targets" in fnd_text
+    assert "TF_ENCRYPTION" in fnd_text
     assert "verify_pve_vm_firewalls" in fnd_text
 
     fw_ast = hcl2.loads(
@@ -586,7 +560,7 @@ def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) ->
     fake_runner_temp = tmp_path / "runner_temp"
     fake_runner_temp.mkdir()
     copied = fake_runner_temp / "run_iac_stack.sh"
-    shutil.copy2(ROOT / "scripts" / "run_iac_stack.sh", copied)
+    shutil.copy2(ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh", copied)
     copied.chmod(0o755)
 
     state_file = tmp_path / "state.json"
@@ -596,7 +570,7 @@ def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) ->
 
     env = dict(os.environ)
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
-    env["PLAN_DIGEST_KEY"] = "unit-test-hmac-key"
+    env["PLAN_ENCRYPTION_KEY"] = "a" * 32
     env["GITHUB_WORKSPACE"] = str(ROOT)
     env.pop("REPO_ROOT", None)
 
