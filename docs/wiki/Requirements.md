@@ -148,7 +148,7 @@ Omission witness (without `R-012`): `derived_files_parity_checked=False`, `inter
 
 Depends on: R-001 · Enforced by: MOD-01, MOD-04
 Verification: predicate `r013_secrets_and_op_quota` · Repo check: unified Z3 spec
-Omission witness (without `R-013`): `connect_server_deployed=False`, `daily_op_cli_calls=201`, `host_unseal_read_backoff_sec=0`, `host_unseal_wan_probe_sec=6`, `op_account_daily_http_limit=1000` (+11 more)
+Omission witness (without `R-013`): `connect_server_deployed=False`, `daily_op_cli_calls=334`, `host_unseal_read_backoff_sec=0`, `host_unseal_wan_probe_sec=6`, `op_account_daily_http_limit=1000` (+11 more)
 Priors: onepassword_individual_quota
 Sources: https://developer.1password.com/docs/service-accounts/rate-limits/, https://openbao.org/docs/agent-and-proxy/agent/
 
@@ -181,7 +181,7 @@ Sources: https://12factor.net/config, https://developers.cloudflare.com/cloudfla
 
 Depends on: R-012, R-013 · Enforced by: MOD-02, MOD-04, MOD-06
 Verification: predicate `r016_replaceability_and_rebuild` · Repo check: unified Z3 spec
-Omission witness (without `R-016`): `component_swap_touch_points=3`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1`, `irreplaceable_local_only_state=False`, `max_external_rebuild_sources=3` (+4 more)
+Omission witness (without `R-016`): `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=4`, `irreplaceable_local_only_state=False`, `max_external_rebuild_sources=3` (+4 more)
 Sources: https://docs.docker.com/reference/compose-file/configs/, https://opentofu.org/docs/language/modules/develop/
 
 1. Outside at most `3` declared platform exceptions (OpenBao, Traefik, OpenPanel), replacing any service component edits at most `2` locations (`services/<component>/` and one `facts.yaml` entry).
@@ -256,7 +256,7 @@ Sources: https://developers.cloudflare.com/r2/buckets/object-locks/, https://ope
 
 Depends on: R-003 · Enforced by: MOD-08
 Verification: predicate `r022_single_page_status_and_watchdog` · Repo check: unified Z3 spec
-Omission witness (without `R-022`): `homer_dashboard_sections_count=0`, `homer_evaluator_alert_code_count=0`, `homer_snapshot_max_age_sec=901`, `homer_stale_renders_unknown=False`, `im_channel_alerts_only_on_real_fault=False` (+1 more)
+Omission witness (without `R-022`): `homer_dashboard_sections_count=0`, `homer_evaluator_alert_code_count=0`, `homer_snapshot_max_age_sec=0`, `homer_stale_renders_unknown=False`, `im_channel_alerts_only_on_real_fault=False` (+1 more)
 Sources: https://developers.cloudflare.com/workers/configuration/cron-triggers/, https://github.com/bastienwirtz/homer
 
 1. Homer provides a single-page operational summary across capacity, stability, delivery, recovery, complexity, repository security, dual rescue doors/ARP, and L4 digital-worker heartbeat/breakers/spend.
@@ -267,7 +267,7 @@ Sources: https://developers.cloudflare.com/workers/configuration/cron-triggers/,
 
 Depends on: R-002 · Enforced by: MOD-05, MOD-07, MOD-08
 Verification: predicate `r023_circuit_breakers` · Repo check: unified Z3 spec
-Omission witness (without `R-023`): `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1`, `code_egress_recall_delay_sec=600`, `code_same_error_retry_max=4` (+9 more)
+Omission witness (without `R-023`): `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1`, `code_egress_recall_delay_sec=600`, `code_same_error_retry_max=1` (+9 more)
 Priors: measured_baselines, proxmox_memory_and_lvm_thin
 Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html
 
@@ -404,15 +404,15 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `F-R021-RANSOMWARE-AND-UNMOUNTED-BACKUP-SURVIVAL` | enforced | SAT | PROVEN (UNSAT) | `R-021` | drop `R-021`: `alert_daily_backup_stale_hours=1`, `alert_weekly_backup_stale_hours=1`, `backup_mount_verified_before_write=False` (+23 more) |
 | `F-R002-R023-BOT-PROMPT-INJECTION-CONTAINED` | enforced | SAT | PROVEN (UNSAT) | `R-002`, `R-023` | drop `R-002`: `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_reversion_exceeds_sync_ceiling=True` (+7 more); drop `R-023`: `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1` (+13 more) |
 | `F-R013-R019-POWER-CUT-SLOW-ONT-ZERO-TOUCH-BOOT` | enforced | SAT | PROVEN (UNSAT) | `R-013`, `R-019` | drop `R-013`: `cold_boot_requires_human_or_hits_op_ban=True`, `connect_server_deployed=False`, `daily_op_cli_calls=0` (+14 more); drop `R-019`: `all_vms_onboot_and_ordered=False`, `cold_boot_requires_human_or_hits_op_ban=True`, `ont_cold_sync_derived_sec=120` (+2 more) |
-| `F-R015-R016-ZERO-REWRITE-SWAP-AND-BARE-REBUILD` | enforced | SAT | PROVEN (UNSAT) | `R-012`, `R-013`, `R-015`, `R-016` | drop `R-012`: `derived_files_parity_checked=False`, `internal_dns_public_records=0`, `names_bijective=False` (+2 more); drop `R-013`: `connect_server_deployed=False`, `daily_op_cli_calls=0`, `host_unseal_read_backoff_sec=0` (+14 more); drop `R-015`: `app_releases_require_infra_ledger=False`, `authentik_deployed=False`, `rebuild_or_swap_blocked=True` (+2 more); drop `R-016`: `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=4` (+7 more) |
-| `F-R022-HOME-BLACKOUT-AND-STALE-COLLECTOR-DETECTION` | enforced | SAT | PROVEN (UNSAT) | `R-022` | drop `R-022`: `homer_dashboard_sections_count=0`, `homer_evaluator_alert_code_count=0`, `homer_snapshot_max_age_sec=901` (+4 more) |
-| `F-R025-CONTROL-PLANE-GLUE-BLOAT-BOUNDED` | enforced | SAT | PROVEN (UNSAT) | `R-025` | drop `R-025`: `control_plane_glue_lines=3001`, `declarative_compose_lines=1000`, `infra_duplicates_app_test_glue=False` (+2 more) |
+| `F-R015-R016-ZERO-REWRITE-SWAP-AND-BARE-REBUILD` | enforced | SAT | PROVEN (UNSAT) | `R-012`, `R-013`, `R-015`, `R-016` | drop `R-012`: `derived_files_parity_checked=False`, `internal_dns_public_records=0`, `names_bijective=False` (+2 more); drop `R-013`: `connect_server_deployed=False`, `daily_op_cli_calls=0`, `host_unseal_read_backoff_sec=0` (+14 more); drop `R-015`: `app_releases_require_infra_ledger=False`, `authentik_deployed=False`, `rebuild_or_swap_blocked=True` (+2 more); drop `R-016`: `component_swap_touch_points=3`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1` (+7 more) |
+| `F-R022-R023-BLACKOUT-AND-STALE-COLLECTOR-DETECTION` | enforced | SAT | PROVEN (UNSAT) | `R-022`, `R-023` | drop `R-022`: `homer_dashboard_sections_count=0`, `homer_evaluator_alert_code_count=0`, `homer_snapshot_max_age_sec=0` (+4 more); drop `R-023`: `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1` (+12 more) |
+| `F-R016-R025-CONTROL-PLANE-GLUE-BLOAT-BOUNDED` | enforced | SAT | PROVEN (UNSAT) | `R-016`, `R-025` | drop `R-016`: `component_swap_touch_points=3`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1` (+7 more); drop `R-025`: `control_plane_glue_lines=3001`, `declarative_compose_lines=1000`, `infra_duplicates_app_test_glue=False` (+2 more) |
 | `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_up=True`, `gw_up=False` (+7 more) |
 | `F-R004-EDGE-ACCESS-DELETED` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_rescue_unauthed_exposed=True`, `cf_up=False` (+7 more) |
 | `F-R005-IAC-OR-HOST-FW-FAULT` | enforced | SAT | PROVEN (UNSAT) | `R-005` | drop `R-005`: `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=0` (+4 more) |
 | `F-R011-COMPROMISED-SANDBOX-LATERAL-PIVOT` | enforced | SAT | PROVEN (UNSAT) | `R-001`, `R-011` | drop `R-001`: `ai_holds_infra_custody=False`, `bot_access_ai_or_prod_vault=False`, `bot_access_ops_shared_chrome=True` (+6 more); drop `R-011`: `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=True`, `bot_reaches_prod_multihop=False` (+16 more) |
-| `F-R028-COMPROMISED-EXTERNAL-VPS` | advisory | SAT | PROVEN (UNSAT) | `R-010`, `R-028` | drop `R-010`: `host_accepts_public_ipv6_ra=False`, `inbound_wan_port_count=1`, `pool_outbound_tcp25_allowed=False` (+1 more); drop `R-028`: `vps_initiates_to_home_or_ctrl=False`, `vps_pivots_into_home_or_wan=True`, `vps_public_non_wg_open_ports=1` (+1 more) |
-| `F-R030-COMPROMISED-FIXED-EGRESS-PROXY` | advisory | SAT | PROVEN (UNSAT) | `R-011`, `R-030` | drop `R-011`: `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=False`, `bot_reaches_prod_multihop=True` (+16 more); drop `R-030`: `egress_proxy_pivots_into_prod_or_lan=True`, `egress_vm_outbound_via_vps_only=False`, `egress_vm_reaches_prod_or_ctrl_or_lan=False` (+2 more) |
+| `F-R028-COMPROMISED-EXTERNAL-VPS` | advisory | SAT | PROVEN (UNSAT) | `R-010`, `R-028` | drop `R-010`: `host_accepts_public_ipv6_ra=False`, `inbound_wan_port_count=1`, `pool_outbound_tcp25_allowed=False` (+1 more); drop `R-028`: `vps_initiates_to_home_or_ctrl=False`, `vps_pivots_into_home_or_wan=True`, `vps_public_non_wg_open_ports=0` (+1 more) |
+| `F-R030-COMPROMISED-FIXED-EGRESS-PROXY` | advisory | SAT | PROVEN (UNSAT) | `R-011`, `R-030` | drop `R-011`: `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=False`, `bot_reaches_prod_multihop=False` (+16 more); drop `R-030`: `egress_proxy_pivots_into_prod_or_lan=True`, `egress_vm_outbound_via_vps_only=False`, `egress_vm_reaches_prod_or_ctrl_or_lan=False` (+2 more) |
 | `F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN` | enforced | SAT | PROVEN (UNSAT) | `R-004`, `R-008` | drop `R-004`: `access_browser_app_count=5`, `browser_rescue_locally_verified=False`, `cf_local_audtag_enforced=False` (+12 more); drop `R-008`: `access_browser_app_count=0`, `access_bypass_outside_vnc_ws=False`, `browser_rescue_locally_verified=True` (+5 more) |
 | `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=True`, `total_expected_downtime_c_hr=3000` (+3 more) |
 | `F-R017-R018-COMPROMISED-COLLABORATOR-MAIN-MERGE` | enforced | SAT | PROVEN (UNSAT) | `R-017`, `R-018` | drop `R-017`: `actions_sha_pinned=False`, `ai_can_weaken_own_gate=True`, `collaborators_only_pr=False` (+6 more); drop `R-018`: `main_merge_mutates_prod=True`, `prod_uses_train_tag_and_dual_approval=False`, `single_iac_pointer=False` (+2 more) |

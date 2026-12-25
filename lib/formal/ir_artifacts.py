@@ -1145,21 +1145,22 @@ _REQUIRED_HOMER_ALERT_CODES = frozenset(
 )
 
 
-def _strip_js_comments(src: str) -> str:
-    """Strip // and /* */ comments from JS text while preserving string literals."""
+def _strip_js_comments_and_strings(src: str) -> str:
+    """Strip // and /* */ comments and blank string/template literal interiors in JS text."""
     out: list[str] = []
     i, n = 0, len(src)
     quote: str | None = None
     while i < n:
         ch = src[i]
         if quote is not None:
-            out.append(ch)
             if ch == "\\" and i + 1 < n:
-                out.append(src[i + 1])
                 i += 2
                 continue
             if ch == quote:
+                out.append(ch)
                 quote = None
+            elif ch == "\n":
+                out.append("\n")
             i += 1
         elif ch in {'"', "'", "`"}:
             quote = ch
@@ -1260,22 +1261,26 @@ def extract_homer_and_watchdog_facts(root: Path) -> dict[str, Any]:
             errs.append(f"scripts/homer_alert_evaluator.py syntax error: {exc}")
             tree = None
         if tree is not None:
+            max_age_assignments: list[int | None] = []
             for stmt in tree.body:
                 if isinstance(stmt, ast.Assign):
                     for tgt in stmt.targets:
                         if isinstance(tgt, ast.Name) and tgt.id == "DEFAULT_MAX_AGE_SEC":
-                            val = _ast_int_literal(stmt.value)
-                            if val is not None:
-                                max_age_sec = val
+                            max_age_assignments.append(_ast_int_literal(stmt.value))
                 elif (
                     isinstance(stmt, ast.AnnAssign)
                     and isinstance(stmt.target, ast.Name)
                     and stmt.target.id == "DEFAULT_MAX_AGE_SEC"
-                    and stmt.value is not None
                 ):
-                    val = _ast_int_literal(stmt.value)
-                    if val is not None:
-                        max_age_sec = val
+                    max_age_assignments.append(
+                        _ast_int_literal(stmt.value) if stmt.value is not None else None
+                    )
+                elif (
+                    isinstance(stmt, ast.AugAssign)
+                    and isinstance(stmt.target, ast.Name)
+                    and stmt.target.id == "DEFAULT_MAX_AGE_SEC"
+                ):
+                    max_age_assignments.append(None)
                 elif isinstance(stmt, ast.FunctionDef) and stmt.name == "evaluate_snapshot":
                     for sub in ast.walk(stmt):
                         if not isinstance(sub, ast.Dict):
@@ -1293,6 +1298,14 @@ def extract_homer_and_watchdog_facts(root: Path) -> dict[str, Any]:
                         code_val = kv.get("code")
                         if code_val in _REQUIRED_HOMER_ALERT_CODES:
                             found_codes.add(code_val)
+            if len(max_age_assignments) == 1 and max_age_assignments[0] is not None:
+                max_age_sec = max_age_assignments[0]
+            else:
+                max_age_sec = 0
+                errs.append(
+                    "DEFAULT_MAX_AGE_SEC must have exactly one integer literal assignment "
+                    f"(got {max_age_assignments})"
+                )
             if max_age_sec <= 0:
                 errs.append(f"invalid or missing DEFAULT_MAX_AGE_SEC={max_age_sec}")
             if not eval_returns_unknown:
@@ -1306,12 +1319,13 @@ def extract_homer_and_watchdog_facts(root: Path) -> dict[str, Any]:
     if not watchdog_js.is_file():
         errs.append("missing services/watchdog/worker.js")
     else:
-        stripped = _strip_js_comments(watchdog_js.read_text(encoding="utf-8"))
+        stripped = _strip_js_comments_and_strings(watchdog_js.read_text(encoding="utf-8"))
         oob_watchdog_ok = bool(
             re.search(r"\bscheduled\s*\(", stripped)
-            and "WATCHDOG_TARGETS" in stripped
-            and "ALERT_WEBHOOK_URL" in stripped
+            and re.search(r"\benv\.WATCHDOG_TARGETS\b", stripped)
+            and re.search(r"\benv\.ALERT_WEBHOOK_URL\b", stripped)
         )
+        alert_url_refs = len(re.findall(r"\bALERT_WEBHOOK_URL\b", stripped))
         webhook_calls = len(re.findall(r"fetch\s*\(\s*env\.ALERT_WEBHOOK_URL\b", stripped))
         guarded_webhook = bool(
             re.search(
@@ -1321,7 +1335,7 @@ def extract_homer_and_watchdog_facts(root: Path) -> dict[str, Any]:
                 stripped,
             )
         )
-        im_fault_only_ok = webhook_calls == 1 and guarded_webhook
+        im_fault_only_ok = alert_url_refs == 2 and webhook_calls == 1 and guarded_webhook
         if not oob_watchdog_ok:
             errs.append(
                 "services/watchdog/worker.js missing Cron scheduled() handler or target/webhook env"

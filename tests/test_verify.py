@@ -646,19 +646,36 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     )
     iac_wf.write_text(orig_iac, encoding="utf-8")
 
-    # 2. R-020: mounting a mutating task on production Hook or digest drift fails closed.
+    # 2. R-020: mounting a mutating/unknown task or comment-spoofed digest drift fails closed.
     bad_hooks = dict(RELEASE_TRAIN_HOOKS)
     bad_hooks[("production", "deploy", "post")] = ("health_probe", "app_verify")
     rt_bad = extract_release_train_facts(mutated, prod_path, hooks=bad_hooks)
     assert rt_bad["prod_hook_mutating_task_count"] >= 1
     assert any("mounts mutating task 'app_verify'" in e for e in rt_bad["errors"])
 
+    unknown_hooks = dict(RELEASE_TRAIN_HOOKS)
+    unknown_hooks[("staging", "deploy", "post")] = ("nonexistent_task",)
+    rt_unknown = extract_release_train_facts(mutated, prod_path, hooks=unknown_hooks)
+    assert rt_unknown["dual_mode_triggers_all_envs"] is False
+    assert rt_unknown["preview_ephemeral_destroyed_after_run"] is False
+
+    canary_compose = mutated / "services" / "canary" / "compose.yaml"
+    orig_canary = canary_compose.read_text(encoding="utf-8")
+    pinned_digest = "sha256:10ad105ca374b6c6fa9e9022cc7c30c1c2842480c13796ea0fdfd172d5dc1b7a"
+    canary_compose.write_text(
+        f"# spoofed :v4.18.4@{pinned_digest}\n"
+        + orig_canary.replace(f":v4.18.4@{pinned_digest}", ":v9.9.9@sha256:" + ("b" * 64)),
+        encoding="utf-8",
+    )
+    vr_comment_spoof = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-020 [V-M2-07]:") and "same_manifest_and_digest_across_envs" in e
+        for e in vr_comment_spoof.hard_errors
+    )
+    canary_compose.write_text(orig_canary, encoding="utf-8")
+
     prod_path.write_text(
-        orig_prod.replace(
-            "sha256:10ad105ca374b6c6fa9e9022cc7c30c1c2842480c13796ea0fdfd172d5dc1b7a",
-            "sha256:" + ("f" * 64),
-            1,
-        ),
+        orig_prod.replace(pinned_digest, "sha256:" + ("f" * 64), 1),
         encoding="utf-8",
     )
     vr_digest = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
@@ -701,10 +718,35 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         e.startswith("R-022 [V-M2-09]:") and "homer_stale_renders_unknown" in e
         for e in vr_stale.hard_errors
     )
+    eval_py.write_text(
+        orig_eval + "\nDEFAULT_MAX_AGE_SEC = 300 * 100\n",
+        encoding="utf-8",
+    )
+    vr_overwrite = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-022 [V-M2-09]:") and "homer_max_age_positive" in e
+        for e in vr_overwrite.hard_errors
+    )
     eval_py.write_text(orig_eval, encoding="utf-8")
 
     wd_js = mutated / "services" / "watchdog" / "worker.js"
     orig_wd = wd_js.read_text(encoding="utf-8")
+    wd_js.write_text(
+        'const FAKE = "if (failures.length > 0 && env.ALERT_WEBHOOK_URL) { '
+        'await fetch(env.ALERT_WEBHOOK_URL); }";\n'
+        + orig_wd.replace(
+            "if (failures.length > 0 && env.ALERT_WEBHOOK_URL) {\n"
+            "    await fetch(env.ALERT_WEBHOOK_URL,",
+            "const u = env.ALERT_WEBHOOK_URL;\n  if (u) {\n    await fetch(u,",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    vr_js_spoof = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-022 [V-M2-09]:") and "im_alerts_only_on_real_fault" in e
+        for e in vr_js_spoof.hard_errors
+    )
     wd_js.write_text(
         orig_wd.replace(
             "if (failures.length > 0 && env.ALERT_WEBHOOK_URL)",

@@ -590,6 +590,8 @@ def build_repo_ir(
         ]
         b["staging_holds_full_prod_dump"] = rt["staging_holds_full_prod_dump"]
         b["prod_hook_mutating_task_count"] = rt["prod_hook_mutating_task_count"]
+        if rt["max_reset_task_timeout"] > b.get("staging_reset_sec", 0):
+            b["staging_reset_sec"] = rt["max_reset_task_timeout"]
         if rt["errors"]:
             ir.fail_context[("R-020", "V-M2-07")] = f"R-020 violations: {rt['errors']}"
         elif reset_sla_sec is None and not reset_err:

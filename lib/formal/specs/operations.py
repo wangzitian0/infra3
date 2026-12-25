@@ -280,30 +280,30 @@ def operations_theorems(
         world=w15,
     )
 
-    w22 = build_world("t_r22_", facts=facts, ctx=ctx)
+    w22 = build_world("t_r22_r23_", facts=facts, ctx=ctx)
     ax22 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w22, facts, priors, laws))]
-    out["F-R022-HOME-BLACKOUT-AND-STALE-COLLECTOR-DETECTION"] = prove_non_vacuous(
+    out["F-R022-R023-BLACKOUT-AND-STALE-COLLECTOR-DETECTION"] = prove_non_vacuous(
         [
             *ax22,
-            *law_assertions(w22, confirmed, {"R-022"}),
+            *law_assertions(w22, confirmed, {"R-022", "R-023"}),
             ("fault_blackout_or_hung", w22.fault_home_wan_blackout_or_collector_hung),
         ],
         ("neg_visibility", w22.silent_blind_outage_or_false_green),
-        required_laws={"R-022"},
+        required_laws={"R-022", "R-023"},
         world=w22,
     )
 
-    w25 = build_world("t_r25_", facts=facts, ctx=ctx)
+    w25 = build_world("t_r16_r25_", facts=facts, ctx=ctx)
     ax25 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w25, facts, priors, laws))]
-    out["F-R025-CONTROL-PLANE-GLUE-BLOAT-BOUNDED"] = prove_non_vacuous(
+    out["F-R016-R025-CONTROL-PLANE-GLUE-BLOAT-BOUNDED"] = prove_non_vacuous(
         [
             *ax25,
-            *law_assertions(w25, confirmed, {"R-025"}),
+            *law_assertions(w25, confirmed, {"R-016", "R-025"}),
             ("compose_baseline", w25.declarative_compose_lines == 1000),
             ("fault_glue_sprawl", w25.fault_imperative_glue_sprawl),
         ],
         ("neg_glue_ceiling", w25.unmaintainable_control_plane_glue),
-        required_laws={"R-025"},
+        required_laws={"R-016", "R-025"},
         world=w25,
     )
     return out

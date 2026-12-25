@@ -489,13 +489,14 @@ def operations_and_causal_axioms(
         == z3.And(
             w.fault_home_wan_blackout_or_collector_hung,
             z3.Or(
-                w.homer_dashboard_sections_count < 8,
-                w.homer_evaluator_alert_code_count < 7,
                 w.homer_snapshot_max_age_sec < 1,
                 w.homer_snapshot_max_age_sec > 900,
                 z3.Not(w.homer_stale_renders_unknown),
                 z3.Not(w.oob_watchdog_independent_of_home),
                 z3.Not(w.im_channel_alerts_only_on_real_fault),
+                w.alert_storage_warn_pct + w.max_daily_ingest_growth_pct * w.operator_reaction_days
+                > w.code_storage_halt_pct,
+                z3.Not(w.alert_pages_on_breaker_open),
             ),
         ),
         w.unmaintainable_control_plane_glue
@@ -505,6 +506,8 @@ def operations_and_causal_axioms(
                 w.control_plane_glue_lines
                 > w.declarative_compose_lines * w.max_glue_to_compose_ratio,
                 w.infra_duplicates_app_test_glue,
+                w.dokploy_provider_outside_stack_module > 0,
+                w.component_swap_touch_points > w.max_swap_touch_points,
             ),
         ),
     ]

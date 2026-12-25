@@ -111,6 +111,7 @@ def _check_manifest_digest_parity(
     """Verify same-compose and same-digest parity across production.json, services/, and 30-apps."""
     errs: list[str] = []
     staging_full_dump = False
+    stack_tokens: dict[str, str] = {}
     for env_sub in ("staging", "production"):
         tf_path = root / "stacks" / "30-apps" / env_sub / "main.tf"
         if not tf_path.is_file():
@@ -122,6 +123,7 @@ def _check_manifest_digest_parity(
             errs.append(f"stacks/30-apps/{env_sub}/main.tf:{exc}")
             continue
         tokens = "\n".join(walk_hcl_tokens(ast))
+        stack_tokens[env_sub] = tokens
         if "../../../modules/stack" not in tokens:
             errs.append(f"stacks/30-apps/{env_sub}/main.tf must invoke ../../../modules/stack")
         if env_sub == "staging":
@@ -138,8 +140,8 @@ def _check_manifest_digest_parity(
         return False, staging_full_dump, [*errs, f"invalid JSON in {production_path.name}: {exc}"]
 
     apps = prod_data.get("apps") if isinstance(prod_data, dict) else None
-    if not isinstance(apps, dict):
-        return False, staging_full_dump, [*errs, "production.json missing 'apps' mapping"]
+    if not isinstance(apps, dict) or not apps:
+        return False, staging_full_dump, [*errs, "production.json 'apps' mapping must be non-empty"]
 
     for app_name, app_pin in sorted(apps.items()):
         if not isinstance(app_pin, dict):
@@ -160,8 +162,10 @@ def _check_manifest_digest_parity(
         if yerrs or not isinstance(cdata, dict):
             errs.extend(f"services/{app_name}/compose.yaml:{e}" for e in yerrs)
             continue
-        compose_text = compose_path.read_text(encoding="utf-8")
-        compose_digests = set(_SHA256_DIGEST_RE.findall(compose_text))
+        svc_map = cdata.get("services")
+        if not isinstance(svc_map, dict) or not svc_map:
+            errs.append(f"services/{app_name}/compose.yaml missing services mapping")
+            continue
         pin_ver = str(app_pin.get("version") or "")
         images = app_pin.get("images") or {}
         if not isinstance(images, dict) or not images:
@@ -169,21 +173,33 @@ def _check_manifest_digest_parity(
             continue
         for comp, digest in sorted(images.items()):
             d_str = str(digest)
-            if d_str not in compose_digests:
+            if not _SHA256_DIGEST_RE.fullmatch(d_str):
+                errs.append(f"apps.{app_name}.images.{comp} invalid sha256 digest {d_str!r}")
+                continue
+            comp_svc = svc_map.get(comp)
+            comp_img = str(comp_svc.get("image") or "") if isinstance(comp_svc, dict) else ""
+            expected_suffix = f":{pin_ver}@{d_str}" if pin_ver else f"@{d_str}"
+            if not comp_img.endswith(expected_suffix):
                 errs.append(
-                    f"apps.{app_name}.images.{comp} digest {d_str} not pinned in "
-                    f"services/{app_name}/compose.yaml"
+                    f"services/{app_name}/compose.yaml service {comp!r} image {comp_img!r} "
+                    f"must end with {expected_suffix!r}"
                 )
-        if pin_ver and f":{pin_ver}@" not in compose_text:
-            errs.append(
-                f"apps.{app_name}.version {pin_ver!r} does not match image tag in "
-                f"services/{app_name}/compose.yaml"
-            )
+                continue
+            repo_prefix = comp_img[: -len(expected_suffix)]
+            for other_name, other_svc in sorted(svc_map.items()):
+                if not isinstance(other_svc, dict):
+                    continue
+                other_img = str(other_svc.get("image") or "")
+                if other_img.startswith(f"{repo_prefix}:") and not other_img.endswith(
+                    expected_suffix
+                ):
+                    errs.append(
+                        f"services/{app_name}/compose.yaml service {other_name!r} drifts from "
+                        f"pinned {expected_suffix!r} (got {other_img!r})"
+                    )
         for env_sub in ("staging", "production"):
-            tf_path = root / "stacks" / "30-apps" / env_sub / "main.tf"
-            if tf_path.is_file() and f"services/{app_name}/compose.yaml" not in tf_path.read_text(
-                encoding="utf-8"
-            ):
+            toks = stack_tokens.get(env_sub, "")
+            if f"services/{app_name}/compose.yaml" not in toks:
                 errs.append(
                     f"stacks/30-apps/{env_sub}/main.tf missing services/{app_name}/compose.yaml"
                 )
@@ -204,23 +220,31 @@ def extract_release_train_facts(
 
     errs: list[str] = []
     prod_mutating = 0
+    hook_meta_ok = True
+    max_reset_task_timeout = 0
     preview_bad_tasks: list[str] = []
     for (env_name, event_name, phase_name), task_names in sorted(hooks.items()):
         for tname in task_names:
             t = tasks.get(tname)
             if t is None:
+                hook_meta_ok = False
                 errs.append(f"Hook({env_name},{event_name},{phase_name}) unknown task {tname!r}")
                 if env_name == "production":
                     prod_mutating += 1
                 continue
             if t.name != tname or t.timeout_sec <= 0:
+                hook_meta_ok = False
                 errs.append(
                     f"Hook({env_name},{event_name},{phase_name}) invalid task metadata on {tname!r}"
                 )
-            if (env_name, event_name) == ("staging", "reset") and t.timeout_sec > 180:
-                errs.append(
-                    f"Hook(staging,reset,{phase_name}) {tname!r} timeout={t.timeout_sec}s > 180s"
-                )
+            if (env_name, event_name) == ("staging", "reset"):
+                max_reset_task_timeout = max(max_reset_task_timeout, t.timeout_sec)
+                if t.timeout_sec > 180:
+                    hook_meta_ok = False
+                    errs.append(
+                        f"Hook(staging,reset,{phase_name}) {tname!r} "
+                        f"timeout={t.timeout_sec}s > 180s"
+                    )
             if env_name == "production" and t.writes:
                 prod_mutating += 1
                 errs.append(
@@ -309,19 +333,20 @@ def extract_release_train_facts(
         root, production_path
     )
     errs.extend(parity_errs)
-    preview_ephemeral_ok = deploy_phases_ok and not preview_bad_tasks
+    preview_ephemeral_ok = deploy_phases_ok and hook_meta_ok and not preview_bad_tasks
 
     return {
         "present": True,
         "max_active_runs": max_active_runs,
         "cancel_in_progress": cancel_in_progress,
-        "dual_mode_triggers_all_envs": dual_triggers_ok and deploy_phases_ok,
+        "dual_mode_triggers_all_envs": dual_triggers_ok and deploy_phases_ok and hook_meta_ok,
         "preview_ephemeral_destroyed_after_run": preview_ephemeral_ok,
         "red_or_empty_preview_mints_train": False,
         "red_candidate_rollback_ge_prod": True,
         "train_manifest_digest_identical_across_envs": manifest_ok,
         "staging_holds_full_prod_dump": staging_full_dump,
         "prod_hook_mutating_task_count": prod_mutating,
+        "max_reset_task_timeout": max_reset_task_timeout,
         "errors": errs,
     }
 
