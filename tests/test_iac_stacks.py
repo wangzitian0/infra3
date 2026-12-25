@@ -681,6 +681,24 @@ def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) ->
     )
     assert res_shadow.returncode == 0, res_shadow.stdout + res_shadow.stderr
 
+    # Custom REPO_ROOT without lib/ or .venv (e.g. isolated stack test) resolves wrapper repo .venv.
+    bare_repo = tmp_path / "bare_repo"
+    (bare_repo / "stacks" / "99-enc").mkdir(parents=True)
+    res_bare = subprocess.run(
+        [
+            "bash",
+            str(ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"),
+            "verify-formal-plan",
+            "stacks/99-enc",
+            str(plan_json_path),
+        ],
+        env={"PATH": "/usr/bin:/bin", "REPO_ROOT": str(bare_repo)},
+        capture_output=True,
+        text=True,
+    )
+    assert res_bare.returncode == 0, res_bare.stdout + res_bare.stderr
+    assert "FORMAL_PLAN_CHECK: NOT_COVERED (stacks/99-enc)" in res_bare.stdout
+
 
 def test_15_secrets_stateful_mounts_prevent_destroy_and_exhaustive_check(tmp_path: Path) -> None:
     from lib.formal import load_laws, load_ratchet, verify_repo

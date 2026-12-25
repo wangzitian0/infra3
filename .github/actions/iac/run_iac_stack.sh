@@ -113,16 +113,31 @@ verify_destroy_targets() {
 }
 
 verify_formal_plan() {
-  local stack_rel="$1" plan_json="$2" py_bin rc=0
+  local stack_rel="$1" plan_json="$2" formal_root py_bin cand_formal common_git rc=0
+  formal_root="${INFRA3_FORMAL_ROOT:-}"
+  if [ -z "$formal_root" ]; then
+    if [ -d "$REPO_ROOT/lib/formal" ]; then
+      formal_root="$REPO_ROOT"
+    elif cand_formal="$(cd "$SCRIPT_DIR/../../.." 2>/dev/null && pwd)" && [ -d "$cand_formal/lib/formal" ]; then
+      formal_root="$cand_formal"
+    else
+      formal_root="$REPO_ROOT"
+    fi
+  fi
   py_bin="${INFRA3_FORMAL_PYTHON:-}"
   if [ -z "$py_bin" ]; then
-    if [ -x "$REPO_ROOT/.venv/bin/python" ]; then
+    if [ -x "$formal_root/.venv/bin/python" ]; then
+      py_bin="$formal_root/.venv/bin/python"
+    elif [ -x "$REPO_ROOT/.venv/bin/python" ]; then
       py_bin="$REPO_ROOT/.venv/bin/python"
+    elif common_git="$(git -C "$formal_root" rev-parse --git-common-dir 2>/dev/null)" \
+      && [ -x "$common_git/../.venv/bin/python" ]; then
+      py_bin="$common_git/../.venv/bin/python"
     else
       py_bin="python3"
     fi
   fi
-  PYTHONSAFEPATH=1 PYTHONPATH="${INFRA3_FORMAL_ROOT:-$REPO_ROOT}${PYTHONPATH:+:$PYTHONPATH}" \
+  PYTHONSAFEPATH=1 PYTHONPATH="${formal_root}${PYTHONPATH:+:$PYTHONPATH}" \
     "$py_bin" -P -m lib.formal verify-plan --stack "$stack_rel" --plan-json "$plan_json" || rc=$?
   if [ "$rc" -eq 0 ]; then
     return 0
