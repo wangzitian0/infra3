@@ -187,7 +187,8 @@ def test_platform_vault_agent_network_isolation_and_clickhouse_auth() -> None:
         comp = yaml.safe_load(cf.read_text(encoding="utf-8"))
         assert comp["networks"]["backend"]["internal"] is True
         va = comp["services"]["vault-agent"]
-        assert "/tmp:size=4m,mode=1700" in va["tmpfs"]
+        assert "/tmp:size=4m,mode=1777" in va["tmpfs"]
+        assert "umask 077" in "\n".join(va["entrypoint"])
         assert "dokploy-network" not in va["networks"]
         for svc in isolated_services:
             nets = comp["services"][svc]["networks"]
