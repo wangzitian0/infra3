@@ -1,8 +1,8 @@
-"""Minimal 4-table registration hub for axioms, predicates, theorems, and repo checks."""
+"""Single registration hub for Stage 2 axioms, unified Z3 law specs, and survival theorems."""
 
 from __future__ import annotations
 
-from pathlib import Path
+from dataclasses import dataclass
 from typing import Any, Callable
 
 import z3
@@ -13,16 +13,26 @@ from lib.ssot import load_facts
 
 AxiomFn = Callable[[World, dict[str, Any], dict[str, Any], list[dict[str, Any]]], list[z3.BoolRef]]
 PredicateFn = Callable[[World], z3.BoolRef]
+SpecClauseFn = Callable[[World], list[tuple[str, str, z3.BoolRef]]]
 TheoremFn = Callable[
-    [list[dict[str, Any]], dict[str, Any], dict[str, Any]],
+    [list[dict[str, Any]], dict[str, Any], dict[str, Any], z3.Context | None],
     dict[str, dict[str, Any]],
 ]
-CheckFn = Callable[[Any], list[Any]]
+
+
+@dataclass(frozen=True)
+class SpecEntry:
+    """Single source of truth binding one law ID to its gate-tagged Z3 clauses."""
+
+    law_id: str
+    predicate_name: str
+    clauses_fn: SpecClauseFn
+
 
 AXIOMS: list[AxiomFn] = []
 PREDICATES: dict[str, PredicateFn] = {}
+SPECS: dict[str, SpecEntry] = {}
 THEOREMS: list[TheoremFn] = []
-CHECKS: dict[str, CheckFn] = {}
 
 
 def register_axioms(fn: AxiomFn) -> AxiomFn:
@@ -30,11 +40,16 @@ def register_axioms(fn: AxiomFn) -> AxiomFn:
     return fn
 
 
-def register_predicate(name: str) -> Callable[[PredicateFn], PredicateFn]:
-    def decorator(fn: PredicateFn) -> PredicateFn:
-        if name in PREDICATES:
-            raise ValueError(f"duplicate Z3 predicate {name!r}")
-        PREDICATES[name] = fn
+def register_spec(law_id: str, predicate_name: str) -> Callable[[SpecClauseFn], SpecClauseFn]:
+    """Register one Z3 clause spec used identically by abstract prove and concrete IR verify."""
+
+    def decorator(fn: SpecClauseFn) -> SpecClauseFn:
+        if law_id in SPECS:
+            raise ValueError(f"duplicate Z3 spec for law {law_id!r}")
+        if predicate_name in PREDICATES:
+            raise ValueError(f"duplicate Z3 predicate {predicate_name!r}")
+        SPECS[law_id] = SpecEntry(law_id=law_id, predicate_name=predicate_name, clauses_fn=fn)
+        PREDICATES[predicate_name] = lambda w, _fn=fn: z3.And(*[expr for _, _, expr in _fn(w)])
         return fn
 
     return decorator
@@ -45,23 +60,13 @@ def register_theorems(fn: TheoremFn) -> TheoremFn:
     return fn
 
 
-def register_check(law_id: str) -> Callable[[CheckFn], CheckFn]:
-    def decorator(fn: CheckFn) -> CheckFn:
-        if law_id in CHECKS:
-            raise ValueError(f"duplicate repo check {law_id!r}")
-        CHECKS[law_id] = fn
-        return fn
-
-    return decorator
-
-
 def build_axioms(
     w: World,
     facts: dict[str, Any] | None = None,
     priors: dict[str, Any] | None = None,
     laws: list[dict[str, Any]] | None = None,
 ) -> list[z3.BoolRef]:
-    """Assemble physical, vendor-quota, and causal axioms from all registered domain builders."""
+    """Assemble physical, vendor-quota, graph, and causal axioms from registered builders."""
     ref_facts = facts if facts is not None else load_facts()
     ref_priors = priors if priors is not None else load_priors()
     ref_laws = laws if laws is not None else []
@@ -69,34 +74,3 @@ def build_axioms(
     for builder in AXIOMS:
         axioms.extend(builder(w, ref_facts, ref_priors, ref_laws))
     return axioms
-
-
-def parse_codeowners_owners(path: Path) -> dict[str, tuple[str, ...]]:
-    """Parse CODEOWNERS into a mapping of path -> tuple of owner handles."""
-    if not path.is_file():
-        return {}
-    mapping: dict[str, tuple[str, ...]] = {}
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        parts = line.split()
-        mapping[parts[0]] = tuple(parts[1:])
-    return mapping
-
-
-def find_duplicate_codeowners_paths(path: Path) -> list[str]:
-    """Return sorted duplicate path entries in CODEOWNERS so overrides fail closed."""
-    if not path.is_file():
-        return []
-    seen: set[str] = set()
-    dups: set[str] = set()
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        key = line.split()[0]
-        if key in seen:
-            dups.add(key)
-        seen.add(key)
-    return sorted(dups)

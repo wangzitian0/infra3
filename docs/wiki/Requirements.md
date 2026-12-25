@@ -11,7 +11,8 @@ Active ratcheted gates: V-M1-01.
 ### `R-001` Separation of Powers and Anti-Self-Lockout Sovereignty (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
 Depends on: - · Enforced by: MOD-01, MOD-02, MOD-07
-Verification: Z3 predicate `r001_sovereignty` · Repo check: registered
+Verification: predicate `r001_sovereignty` · Repo check: unified Z3 spec
+Omission witness (without `R-001`): `ai_holds_infra_custody=False`, `bot_access_ai_or_prod_vault=False`, `bot_access_ops_shared_chrome=True`, `bot_access_prod_or_backup_r2=False`, `entry_only_identity_count=0` (+3 more)
 Sources: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
 
 1. `$OWNER_GITHUB` and `$OWNER_EMAIL` credentials, browser cookies, and private keys must never reside on any server, including `$HOST_NODE_NAME` and `ops00`.
@@ -23,7 +24,8 @@ Sources: https://docs.github.com/en/repositories/managing-your-repositorys-setti
 ### `R-002` Full-Plane Rapid Reversion SLA (`Confirmed`, P0, `V-M2-08`: pending)
 
 Depends on: R-001 · Enforced by: MOD-04, MOD-07, MOD-08
-Verification: Z3 predicate `r002_reversion_sla` · Repo check: registered
+Verification: predicate `r002_reversion_sla` · Repo check: unified Z3 spec
+Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_snapshot_rollback_sec=0`, `code_egress_recall_delay_sec=600`, `derived_recall_min_sec=600` (+3 more)
 Priors: measured_baselines
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
@@ -35,7 +37,8 @@ Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 ### `R-003` Downtime Budget, Empirical Priors, and Anti-Overengineering Floor (`Confirmed`, P0, `V-M2-09`: pending)
 
 Depends on: - · Enforced by: MOD-02, MOD-08
-Verification: Z3 predicate `r003_downtime_budget` · Repo check: registered
+Verification: predicate `r003_downtime_budget` · Repo check: unified Z3 spec
+Omission witness (without `R-003`): `annual_downtime_budget_c_hr=1`, `baseline_expected_downtime_c_hr=0`, `black_swan_fiber_c_hr=2000`, `mitigation_downtime_only=False`, `mitigation_has_cost=False` (+3 more)
 Priors: sla, outage_priors, rejected_mitigations
 Sources: https://controlplane.com/blog/post/cloud-outage-tracker, https://www.tomshardware.com/news/backblaze-ssd-annual-stats-for-2022
 
@@ -46,7 +49,8 @@ Sources: https://controlplane.com/blog/post/cloud-outage-tracker, https://www.to
 ### `R-004` Dual Outbound Rescue Channels and Local Fail-Closed Auth (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
 Depends on: R-001 · Enforced by: MOD-02, MOD-03
-Verification: Z3 predicate `r004_dual_rescue` · Repo check: registered
+Verification: predicate `r004_dual_rescue` · Repo check: unified Z3 spec
+Omission witness (without `R-004`): `cf_local_audtag_enforced=False`, `cf_up=False`, `gw_up=False`, `rescue_via_cf=False`, `rescue_via_ts=False` (+4 more)
 Priors: tailscale_free_plan
 Sources: https://tailscale.com/pricing, https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/, https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
 
@@ -57,7 +61,8 @@ Sources: https://tailscale.com/pricing, https://developers.cloudflare.com/cloudf
 ### `R-005` Rescue Base Excluded from IaC and Manual Auto-Rollback Lock (`Confirmed`, P0, `V-M2-01`: pending)
 
 Depends on: R-004 · Enforced by: MOD-02, MOD-03
-Verification: Z3 predicate `r005_rescue_outside_iac` · Repo check: registered
+Verification: predicate `r005_rescue_outside_iac` · Repo check: unified Z3 spec
+Omission witness (without `R-005`): `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=0`, `iac_token_scoped_to_pool=False`, `rescue_managed_by_iac=False` (+1 more)
 Sources: https://pve.proxmox.com/wiki/User_Management, https://pve.proxmox.com/wiki/Firewall, https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html
 
 1. `$HOST_NODE_NAME` networking (`host.fw`), dual rescue channels, and out-of-pool `ops00` at `$OPS_LAN_IP` (`<ops00-vmid>.fw` allowing inbound `$HOST_LAN_IP` `TCP 22/8443` and `ICMP` only) stay excluded from automated IaC management.
@@ -83,7 +88,8 @@ Sources: https://developers.cloudflare.com/cloudflare-one/connections/connect-ne
 ### `R-008` Zero-Client Browser Rescue, Mobile Terminal, and VPN-Free Corporate Access (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
 Depends on: R-004 · Enforced by: MOD-02, MOD-03
-Verification: Z3 predicate `r008_zero_client_browser_ops` · Repo check: registered
+Verification: predicate `r008_zero_client_browser_ops` · Repo check: unified Z3 spec
+Omission witness (without `R-008`): `access_browser_app_count=0`, `access_bypass_outside_vnc_ws=False`, `entry_only_identity_count=0`, `min_rescue_browser_apps=5`, `web_desktop_and_tty_available=False`
 Sources: https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/, https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/use-cases/ssh/, https://tsl0922.github.io/ttyd/
 
 1. Operators on any phone or laptop with zero local VPN client can reach `$RESCUE_PVE_URL`, `$RESCUE_OPS_URL` (KasmVNC desktop and portrait `/tty/` terminal), `$RESCUE_ONT_URL`, `$RESCUE_AP1_URL`, and `$RESCUE_AP2_URL` strictly via browser HTTPS through `$CF_ACCESS_TEAM`.
@@ -93,7 +99,8 @@ Sources: https://developers.cloudflare.com/cloudflare-one/applications/configure
 ### `R-009` Single-Center Home Autonomy and Decoupled External VPS (`Confirmed`, P0, `V-M3-06`: pending)
 
 Depends on: R-003 · Enforced by: MOD-02, MOD-03, MOD-06, MOD-08
-Verification: Z3 predicate `r009_single_center_vps_decoupled` · Repo check: registered
+Verification: predicate `r009_single_center_vps_decoupled` · Repo check: unified Z3 spec
+Omission witness (without `R-009`): `home_runtime_depends_on_vps=True`, `vps_federation_enabled_in_facts=False`, `vps_min_offline_autonomy_days=7`, `vps_offline_days=0`
 Priors: sla
 Sources: https://controlplane.com/blog/post/cloud-outage-tracker
 
@@ -105,7 +112,8 @@ Sources: https://controlplane.com/blog/post/cloud-outage-tracker
 ### `R-010` Zero Inbound WAN Exposure, No Public IPv6 RA, and Outbound SMTP Block (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
 Depends on: R-004 · Enforced by: MOD-02, MOD-03
-Verification: Z3 predicate `r010_wan_boundary` · Repo check: registered
+Verification: predicate `r010_wan_boundary` · Repo check: unified Z3 spec
+Omission witness (without `R-010`): `host_accepts_public_ipv6_ra=False`, `inbound_wan_port_count=1`, `pool_outbound_tcp25_allowed=False`
 Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
 1. Inbound public port mappings on `$ONT_LAN_IP` must equal `0` across both IPv4 and IPv6, leaving zero externally scannable open ports.
@@ -115,7 +123,8 @@ Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 ### `R-011` Cross-Subnet, Cross-Role, and Credential Isolation (`Confirmed`, P0, `V-M2-01`: pending)
 
 Depends on: R-001 · Enforced by: MOD-03, MOD-04, MOD-05
-Verification: Z3 predicate `r011_isolation` · Repo check: registered
+Verification: predicate `r011_isolation` · Repo check: unified Z3 spec
+Omission witness (without `R-011`): `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=False`, `bot_reaches_prod_multihop=False`, `bot_reaches_prod_s3_multihop=True`, `gw_inner_ipfilter_enabled=False` (+13 more)
 Sources: https://pve.proxmox.com/wiki/Firewall, https://tailscale.com/kb/1337/policy-syntax
 
 1. Pool VMs inside `$INTERNAL_LAN_CIDR` (single-hop, multi-hop pivot, or spoofed IP) are blocked from initiating connections to any `$HOME_LAN_CIDR` address, and household LAN devices are blocked from directly reaching `$OPS_LAN_IP`.
@@ -127,7 +136,8 @@ Sources: https://pve.proxmox.com/wiki/Firewall, https://tailscale.com/kb/1337/po
 ### `R-012` Single Source of Truth, Private Internal DNS, and Bijective Naming (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
 Depends on: - · Enforced by: MOD-03, MOD-04
-Verification: Z3 predicate `r012_ssot_and_private_dns` · Repo check: registered
+Verification: predicate `r012_ssot_and_private_dns` · Repo check: unified Z3 spec
+Omission witness (without `R-012`): `derived_files_parity_checked=False`, `internal_dns_public_records=1`, `names_bijective=False`, `single_editable_facts_source=False`
 
 1. `facts.yaml` is the sole human-edited inventory for machines, subnets, environments, apps, shared ports, and flows, prohibiting parallel hardcoded address or port constant tables in code or playbooks.
 2. Derived multi-copy artifacts (`names.json`, `.claude/skills/*` mirrors, and `docs/wiki/Requirements.md`) are generated one-way and verified for exact parity in CI.
@@ -137,7 +147,8 @@ Verification: Z3 predicate `r012_ssot_and_private_dns` · Repo check: registered
 ### `R-013` Four-Vault Secret SSOT, tmpfs Injection, and 1Password Backoff Quota Guard (`Confirmed`, P0, `V-M2-03`: pending)
 
 Depends on: R-001 · Enforced by: MOD-01, MOD-04
-Verification: Z3 predicate `r013_secrets_and_op_quota` · Repo check: registered
+Verification: predicate `r013_secrets_and_op_quota` · Repo check: unified Z3 spec
+Omission witness (without `R-013`): `connect_server_deployed=False`, `daily_op_cli_calls=0`, `op_account_daily_http_limit=1000`, `op_cli_http_fanout=3`, `op_host_unseal_max_per_hr=10` (+10 more)
 Priors: onepassword_individual_quota
 Sources: https://developer.1password.com/docs/service-accounts/rate-limits/, https://openbao.org/docs/agent-and-proxy/agent/
 
@@ -157,7 +168,8 @@ Sources: https://developer.1password.com/docs/service-accounts/rate-limits/
 ### `R-015` App SDK Environment Contract Compatibility and Legacy Auth Retirement (`Confirmed`, P0, `V-M2-07`: pending)
 
 Depends on: R-012 · Enforced by: MOD-04, MOD-06
-Verification: Z3 predicate `r015_sdk_contract_compat` · Repo check: registered
+Verification: predicate `r015_sdk_contract_compat` · Repo check: unified Z3 spec
+Omission witness (without `R-015`): `app_releases_require_infra_ledger=False`, `authentik_deployed=False`, `sdk_requires_app_code_rewrite=True`, `telemetry_outage_breaks_health=False`
 Sources: https://12factor.net/config, https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/
 
 1. Business applications and `infra2-sdk` require zero code changes across infrastructure upgrades; `modules/stack` switches endpoints strictly via the `14`-key runtime environment contract (`DATABASE_URL`, `REDIS_URL`, `S3_*`, `OTEL_*`, `OPENPANEL_*`, `LLM_*`, `PORT`, `ENVIRONMENT`, `SERVICE_VERSION`, `GIT_COMMIT_SHA`, `IMAGE_DIGEST`, `CONFIGURATION_SHA256`, `RELEASE_ID`, `INFRA_SERVICE_ID`).
@@ -168,7 +180,8 @@ Sources: https://12factor.net/config, https://developers.cloudflare.com/cloudfla
 ### `R-016` Two-Touch Component Replaceability and Three-Source Zero-State Rebuild (`Confirmed`, P0, `V-M2-10`: pending)
 
 Depends on: R-012, R-013 · Enforced by: MOD-02, MOD-04, MOD-06
-Verification: Z3 predicate `r016_replaceability_and_rebuild` · Repo check: registered
+Verification: predicate `r016_replaceability_and_rebuild` · Repo check: unified Z3 spec
+Omission witness (without `R-016`): `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=1`, `external_rebuild_source_count=4`, `irreplaceable_local_only_state=False`, `max_external_rebuild_sources=3` (+4 more)
 Sources: https://docs.docker.com/reference/compose-file/configs/, https://opentofu.org/docs/language/modules/develop/
 
 1. Outside at most `3` declared platform exceptions (OpenBao, Traefik, OpenPanel), replacing any service component edits at most `2` locations (`services/<component>/` and one `facts.yaml` entry).
@@ -180,7 +193,8 @@ Sources: https://docs.docker.com/reference/compose-file/configs/, https://opento
 ### `R-017` Public-Repository Anti-Poisoning, Hygiene, and 11-Path Human Trust Root (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
 Depends on: R-001 · Enforced by: MOD-01, MOD-04
-Verification: Z3 predicate `r017_public_repo_trust_root` · Repo check: registered
+Verification: predicate `r017_public_repo_trust_root` · Repo check: unified Z3 spec
+Omission witness (without `R-017`): `actions_sha_pinned=False`, `ai_can_weaken_own_gate=False`, `collaborators_only_pr=False`, `external_wf_approval_required=False`, `gh_prod_env_requires_owner_on_main=True` (+3 more)
 Priors: github_public_repo_governance
 Sources: https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment, https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners, https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository
 
@@ -193,7 +207,8 @@ Sources: https://docs.github.com/en/actions/managing-workflow-runs-and-deploymen
 ### `R-018` Single Production Pointer, Tagging, and Zero Production Touch on Merge to main (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
 Depends on: R-001, R-017 · Enforced by: MOD-01, MOD-04, MOD-06
-Verification: Z3 predicate `r018_single_iac_promotion` · Repo check: registered
+Verification: predicate `r018_single_iac_promotion` · Repo check: unified Z3 spec
+Omission witness (without `R-018`): `main_merge_mutates_prod=True`, `prod_uses_train_tag_and_dual_approval=False`, `single_iac_pointer=False`, `unapproved_main_facts_read=False`
 Sources: https://docs.ansible.com/ansible/latest/cli/ansible-pull.html, https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment
 
 1. Merging code, Compose files, flow tables, or playbooks to `$INFRA_REPO` `main` must never automatically mutate `production`-pinned nodes (`gateway00`, `dokploy00`, `data00`, `prod00`, `vps00`).
@@ -203,7 +218,8 @@ Sources: https://docs.ansible.com/ansible/latest/cli/ansible-pull.html, https://
 ### `R-019` Unattended Cold-Boot Self-Healing (`Confirmed`, P1, `V-M2-10`: pending)
 
 Depends on: R-013 · Enforced by: MOD-02, MOD-04, MOD-08
-Verification: Z3 predicate `r019_cold_boot_self_healing` · Repo check: registered
+Verification: predicate `r019_cold_boot_self_healing` · Repo check: unified Z3 spec
+Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `unseal_11th_call_elapsed_sec=8992`
 Priors: measured_baselines, component_capabilities
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
@@ -214,7 +230,8 @@ Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 ### `R-021` Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups (`Confirmed`, P0, `V-M3-03`: pending)
 
 Depends on: R-003, R-013 · Enforced by: MOD-04, MOD-05, MOD-08
-Verification: Z3 predicate `r021_worm_backup_protection` · Repo check: registered
+Verification: predicate `r021_worm_backup_protection` · Repo check: unified Z3 spec
+Omission witness (without `R-021`): `alert_daily_backup_stale_hours=1`, `alert_weekly_backup_stale_hours=1`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
 Priors: replication_topologies, component_capabilities, measured_baselines
 Sources: https://developers.cloudflare.com/r2/buckets/object-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
 
@@ -226,7 +243,8 @@ Sources: https://developers.cloudflare.com/r2/buckets/object-locks/, https://ope
 ### `R-023` Storage Watermarks and L4 Runaway Circuit Breakers (`Confirmed`, P1, `V-M2-09`: pending)
 
 Depends on: R-002 · Enforced by: MOD-05, MOD-07, MOD-08
-Verification: Z3 predicate `r023_circuit_breakers` · Repo check: registered
+Verification: predicate `r023_circuit_breakers` · Repo check: unified Z3 spec
+Omission witness (without `R-023`): `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1`, `code_egress_recall_delay_sec=600`, `code_same_error_retry_max=4` (+9 more)
 Priors: measured_baselines, proxmox_memory_and_lvm_thin
 Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html
 
@@ -237,7 +255,8 @@ Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html
 ### `R-024` Zero-Intrusion Internal VM Expansion and Single-Layer Control (`Confirmed`, P1, `V-M2-02`: pending)
 
 Depends on: R-012 · Enforced by: MOD-03, MOD-07, MOD-08
-Verification: Z3 predicate `r024_zero_intrusion_vm_expansion` · Repo check: registered
+Verification: predicate `r024_zero_intrusion_vm_expansion` · Repo check: unified Z3 spec
+Omission witness (without `R-024`): `bot_sandbox_installs_tailscale=False`, `internal_vm_single_control_via_gateway=False`, `new_internal_vm_installs_tailscale=False`, `new_internal_vm_modifies_public_dns=False`
 Priors: tailscale_free_plan
 Sources: https://tailscale.com/pricing
 
@@ -248,7 +267,8 @@ Sources: https://tailscale.com/pricing
 ### `R-026` Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover (`Confirmed`, P1, `V-M2-01`: pending)
 
 Depends on: R-003 · Enforced by: MOD-02, MOD-05, MOD-06
-Verification: Z3 predicate `r026_single_layer_overcommit` · Repo check: registered
+Verification: predicate `r026_single_layer_overcommit` · Repo check: unified Z3 spec
+Omission witness (without `R-026`): `all_disks_discard_enabled=False`, `burst_balloon=False`, `burst_container_dynamic_overcommit=False`, `burst_swap_gb=0`, `data_ctrl_balloon=False` (+18 more)
 Priors: proxmox_memory_and_lvm_thin
 Sources: https://pve.proxmox.com/wiki/Dynamic_Memory_Management, https://pve.proxmox.com/pve-docs/pve-admin-guide.html
 
@@ -289,6 +309,18 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `nvme_ssd_failure_restore` | 0.24 | https://www.tomshardware.com/news/backblaze-ssd-annual-stats-for-2022 |
 | `operator_config_error` | 6.00 | Planning prior: 12 self-inflicted configuration errors per year * 0.5h recovery. |
 
+### L0 -> L1 Derived Operational & Breaker Thresholds
+
+| L1 Bound | Derived Value | Ceiling / Role |
+| --- | --- | --- |
+| `lvm_thin_snapshot_rollback` | `9s` | `<= 15s` |
+| `staging_clean_seed_reset` | `180s` | `<= 180s` |
+| `ont_optical_cold_sync` | `120s` | `<= 300s` |
+| `human_async_interception` | `600s` | `<= 900s` |
+| `cold_host_rebuild_restore` | `24h` | coupled to `R-003` |
+| `transient_api_glitch` breaker `k` | `3` | `p^k <= 0.1%` |
+| `backup_staging_footprint` | `200 GiB` | min `/srv/backup` |
+
 ### Component Capability Intervals (`laws/priors.yaml`)
 
 | Capability | Component | Supported / Interval | Source |
@@ -303,24 +335,24 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 
 ## Universal Survival Theorems (`Fault & Laws & Not(Survival) == UNSAT`)
 
-| Theorem | Scope | Status | Unsat Core Size |
-| --- | --- | --- | --- |
-| `F-R013-COLD-BOOT-OUTAGE-QUOTA` | enforced | PROVEN (UNSAT) | 3 |
-| `F-R003-PRIORS-SHOCK-AND-PRUNING` | enforced | PROVEN (UNSAT) | 3 |
-| `F-R026-CONCURRENT-BURST-NO-DOUBLE-PAGING` | enforced | PROVEN (UNSAT) | 4 |
-| `F-R021-RANSOMWARE-AND-UNMOUNTED-BACKUP-SURVIVAL` | enforced | PROVEN (UNSAT) | 2 |
-| `F-R002-R023-BOT-PROMPT-INJECTION-CONTAINED` | enforced | PROVEN (UNSAT) | 3 |
-| `F-R013-R019-POWER-CUT-SLOW-ONT-ZERO-TOUCH-BOOT` | enforced | PROVEN (UNSAT) | 3 |
-| `F-R015-R016-ZERO-REWRITE-SWAP-AND-BARE-REBUILD` | enforced | PROVEN (UNSAT) | 5 |
-| `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | PROVEN (UNSAT) | 5 |
-| `F-R004-EDGE-ACCESS-DELETED` | enforced | PROVEN (UNSAT) | 3 |
-| `F-R005-IAC-OR-HOST-FW-FAULT` | enforced | PROVEN (UNSAT) | 2 |
-| `F-R011-COMPROMISED-SANDBOX-LATERAL-PIVOT` | enforced | PROVEN (UNSAT) | 7 |
-| `F-R028-COMPROMISED-EXTERNAL-VPS` | advisory | PROVEN (UNSAT) | 3 |
-| `F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN` | enforced | PROVEN (UNSAT) | 10 |
-| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | PROVEN (UNSAT) | 4 |
-| `F-R017-R018-COMPROMISED-COLLABORATOR-MAIN-MERGE` | enforced | PROVEN (UNSAT) | 4 |
-| `F-MOD01-EXTREME-HOST-OR-AI-COMPROMISE` | enforced | PROVEN (UNSAT) | 4 |
+| Theorem | Scope | Premise | Proof | Active Laws in Core | Drop-Law Counterexample Witness |
+| --- | --- | --- | --- | --- | --- |
+| `F-R013-COLD-BOOT-OUTAGE-QUOTA` | enforced | SAT | PROVEN (UNSAT) | `R-013` | drop `R-013`: `connect_server_deployed=False`, `daily_op_cli_calls=334`, `op_account_daily_http_limit=1000` (+12 more) |
+| `F-R003-PRIORS-SHOCK-AND-PRUNING` | enforced | SAT | PROVEN (UNSAT) | `R-003` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=1655`, `black_swan_fiber_c_hr=2000` (+5 more) |
+| `F-R026-CONCURRENT-BURST-NO-DOUBLE-PAGING` | enforced | SAT | PROVEN (UNSAT) | `R-026` | drop `R-026`: `all_disks_discard_enabled=False`, `burst_balloon=True`, `burst_container_dynamic_overcommit=False` (+20 more) |
+| `F-R021-RANSOMWARE-AND-UNMOUNTED-BACKUP-SURVIVAL` | enforced | SAT | PROVEN (UNSAT) | `R-021` | drop `R-021`: `alert_daily_backup_stale_hours=1`, `alert_weekly_backup_stale_hours=1`, `backup_mount_verified_before_write=False` (+23 more) |
+| `F-R002-R023-BOT-PROMPT-INJECTION-CONTAINED` | enforced | SAT | PROVEN (UNSAT) | `R-002`, `R-023` | drop `R-002`: `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_reversion_exceeds_sync_ceiling=True` (+7 more); drop `R-023`: `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1` (+13 more) |
+| `F-R013-R019-POWER-CUT-SLOW-ONT-ZERO-TOUCH-BOOT` | enforced | SAT | PROVEN (UNSAT) | `R-013`, `R-019` | drop `R-013`: `cold_boot_requires_human_or_hits_op_ban=True`, `connect_server_deployed=False`, `daily_op_cli_calls=0` (+13 more); drop `R-019`: `all_vms_onboot_and_ordered=False`, `cold_boot_requires_human_or_hits_op_ban=True`, `ont_cold_sync_derived_sec=120` (+2 more) |
+| `F-R015-R016-ZERO-REWRITE-SWAP-AND-BARE-REBUILD` | enforced | SAT | PROVEN (UNSAT) | `R-012`, `R-013`, `R-015`, `R-016` | drop `R-012`: `derived_files_parity_checked=False`, `internal_dns_public_records=0`, `names_bijective=False` (+2 more); drop `R-013`: `connect_server_deployed=False`, `daily_op_cli_calls=0`, `op_account_daily_http_limit=1000` (+13 more); drop `R-015`: `app_releases_require_infra_ledger=False`, `authentik_deployed=False`, `rebuild_or_swap_blocked=True` (+2 more); drop `R-016`: `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=1`, `external_rebuild_source_count=1` (+7 more) |
+| `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_up=True`, `gw_up=False` (+7 more) |
+| `F-R004-EDGE-ACCESS-DELETED` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_rescue_unauthed_exposed=True`, `cf_up=False` (+7 more) |
+| `F-R005-IAC-OR-HOST-FW-FAULT` | enforced | SAT | PROVEN (UNSAT) | `R-005` | drop `R-005`: `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=11` (+4 more) |
+| `F-R011-COMPROMISED-SANDBOX-LATERAL-PIVOT` | enforced | SAT | PROVEN (UNSAT) | `R-001`, `R-011` | drop `R-001`: `ai_holds_infra_custody=False`, `bot_access_ai_or_prod_vault=False`, `bot_access_ops_shared_chrome=True` (+6 more); drop `R-011`: `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=True`, `bot_reaches_prod_multihop=True` (+16 more) |
+| `F-R028-COMPROMISED-EXTERNAL-VPS` | advisory | SAT | PROVEN (UNSAT) | `R-010`, `R-028` | drop `R-010`: `host_accepts_public_ipv6_ra=False`, `inbound_wan_port_count=1`, `pool_outbound_tcp25_allowed=False` (+1 more); drop `R-028`: `vps_initiates_to_home_or_ctrl=False`, `vps_pivots_into_home_or_wan=True`, `vps_public_non_wg_open_ports=0` (+1 more) |
+| `F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN` | enforced | SAT | PROVEN (UNSAT) | `R-004`, `R-008` | drop `R-004`: `access_browser_app_count=5`, `browser_rescue_locally_verified=False`, `cf_local_audtag_enforced=False` (+12 more); drop `R-008`: `access_browser_app_count=0`, `access_bypass_outside_vnc_ws=False`, `browser_rescue_locally_verified=True` (+5 more) |
+| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=True`, `total_expected_downtime_c_hr=5190` (+3 more) |
+| `F-R017-R018-COMPROMISED-COLLABORATOR-MAIN-MERGE` | enforced | SAT | PROVEN (UNSAT) | `R-017`, `R-018` | drop `R-017`: `actions_sha_pinned=False`, `ai_can_weaken_own_gate=True`, `collaborators_only_pr=False` (+6 more); drop `R-018`: `main_merge_mutates_prod=True`, `prod_uses_train_tag_and_dual_approval=False`, `single_iac_pointer=False` (+2 more) |
+| `F-MOD01-EXTREME-HOST-OR-AI-COMPROMISE` | enforced | SAT | PROVEN (UNSAT) | `R-001`, `R-017` | drop `R-001`: `ai_holds_infra_custody=False`, `bot_access_ai_or_prod_vault=False`, `bot_access_ops_shared_chrome=False` (+6 more); drop `R-017`: `actions_sha_pinned=False`, `ai_can_weaken_own_gate=False`, `collaborators_only_pr=False` (+6 more) |
 
 ## Three-Hop Impact Closure
 

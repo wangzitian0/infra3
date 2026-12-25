@@ -20,8 +20,8 @@ from lib.formal import (
     validate_priors,
     verify_repo,
 )
-from lib.formal.checks.operations import _SDK_REQUIRED_ENV_TOKENS
-from lib.formal.models.rescue_net import zero_client_browser_rescue_ok
+from lib.formal.ir_artifacts import SDK_REQUIRED_ENV_TOKENS
+from lib.formal.specs.rescue_net import zero_client_browser_rescue_ok
 from lib.ssot import FACTS_PATH, load_facts
 
 
@@ -132,7 +132,7 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
 
     # Live repo (with PR #51 stacks/10-base and modules/stack) passes all Batch 4 checks.
-    assert len(_SDK_REQUIRED_ENV_TOKENS) == 14
+    assert len(SDK_REQUIRED_ENV_TOKENS) == 14
     vr_live = verify_repo(facts, laws, ratchet)
     assert vr_live.hard_errors == []
     for prefix in (
@@ -147,11 +147,13 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
         assert any(msg.startswith(prefix) for msg in vr_live.passed_checks), f"missing {prefix}"
 
     (tmp_path / "scripts").mkdir()
-    (tmp_path / "scripts" / "login.sh").write_text('export ENTRY_EMAIL="placeholder"\n')
+    login_sh = tmp_path / "scripts" / "login.sh"
+    login_sh.write_text('export ENTRY_EMAIL="placeholder"\n')
     assert any(
         e.startswith("R-001 ") and "entry_email" in e
         for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
     )
+    login_sh.unlink()
 
     base_dir = tmp_path / "stacks" / "10-base"
     base_dir.mkdir(parents=True)
@@ -222,7 +224,7 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
     assert any(e.startswith("R-015 ") and "missing=" in e for e in vr15.hard_errors)
 
     (svc_dir / "compose.yaml").write_text("services:\n  web:\n    image: nginx\n")
-    env_no_port = "\n".join(f'  {t} = "x"' for t in _SDK_REQUIRED_ENV_TOKENS if t != "PORT")
+    env_no_port = "\n".join(f'  {t} = "x"' for t in SDK_REQUIRED_ENV_TOKENS if t != "PORT")
     (mod_dir / "main.tf").write_text(f"locals {{\n{env_no_port}\n}}\n")
     assert any(
         e.startswith("R-015 ") and "['PORT']" in e
@@ -246,7 +248,7 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
         for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
     )
     (leak_dir / "bad.tf").write_text('# resource "dokploy_application" "comment" {}\n')
-    env_all = "\n".join(f'  {t} = "x"' for t in _SDK_REQUIRED_ENV_TOKENS)
+    env_all = "\n".join(f'  {t} = "x"' for t in SDK_REQUIRED_ENV_TOKENS)
     (mod_dir / "main.tf").write_text(
         f'provider "dokploy" {{}}\nlocals {{\n{env_all}\n  cfg = "configs:\\n  x: $$FOO"\n}}\n'
     )

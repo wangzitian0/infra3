@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import fields
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -12,13 +11,14 @@ import z3
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from lib.formal.priors import known_prior_refs, load_priors, validate_priors
-from lib.formal.registry import CHECKS, PREDICATES, PredicateFn, build_axioms
+from lib.formal.registry import PREDICATES, SPECS, PredicateFn, build_axioms
 from lib.formal.world import (
     CONFIRMED_PATH,
+    GRAPH_EDGE_FIELDS,
     PROPOSALS_PATH,
     RATCHET_PATH,
-    World,
     build_world,
+    scalar_world_field_names,
 )
 from lib.ssot import is_strict_int
 
@@ -158,9 +158,7 @@ def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{path} must be a YAML mapping")
-    return {
-        "ratcheted_gates": list(data.get("ratcheted_gates") or ()),
-    }
+    return {"ratcheted_gates": list(data.get("ratcheted_gates") or ())}
 
 
 def validate_law_files(
@@ -186,7 +184,7 @@ def validate_law_files(
 
 
 def collect_symbol_names(exprs: list[z3.ExprRef]) -> set[str]:
-    """Collect all uninterpreted Z3 constant names referenced by exprs."""
+    """Collect all uninterpreted Z3 constant and graph relation names referenced by exprs."""
     names: set[str] = set()
     visited: set[int] = set()
     stack = list(exprs)
@@ -196,10 +194,10 @@ def collect_symbol_names(exprs: list[z3.ExprRef]) -> set[str]:
         if eid in visited:
             continue
         visited.add(eid)
-        if z3.is_const(cur) and cur.decl().kind() == z3.Z3_OP_UNINTERPRETED:
-            names.add(cur.decl().name())
-        else:
-            stack.extend(cur.children())
+        decl = cur.decl()
+        if decl.kind() == z3.Z3_OP_UNINTERPRETED:
+            names.add(decl.name())
+        stack.extend(cur.children())
     return names
 
 
@@ -209,8 +207,8 @@ def validate_world_coupling(
     priors: dict[str, Any] | None = None,
     laws: list[dict[str, Any]] | None = None,
 ) -> list[str]:
-    """Verify every World symbol is referenced by at least one axiom or predicate."""
-    w = build_world()
+    """Verify every scalar World symbol and graph relation is referenced in axioms or specs."""
+    w = build_world(facts=facts)
     all_preds = dict(PREDICATES)
     if extra_predicates:
         all_preds.update(extra_predicates)
@@ -218,13 +216,20 @@ def validate_world_coupling(
     for fn in all_preds.values():
         exprs.append(fn(w))
     referenced = collect_symbol_names(exprs)
-    declared = {f.name for f in fields(World)}
+    declared = set(scalar_world_field_names())
     orphans = sorted(declared - referenced)
-    return [f"unreferenced World symbols: {orphans}"] if orphans else []
+    graph_orphans = sorted(
+        rel for rel in GRAPH_EDGE_FIELDS if getattr(w, rel).name() not in referenced
+    )
+    errs: list[str] = []
+    if orphans:
+        errs.append(f"unreferenced World symbols: {orphans}")
+    if graph_orphans:
+        errs.append(f"unreferenced graph relations: {graph_orphans}")
+    return errs
 
 
 def _build_dependency_graph(laws: list[dict[str, Any]]) -> nx.DiGraph:
-    """Build directed graph with edge dep -> dependent for impact closure and cycle detection."""
     g = nx.DiGraph()
     ids = {str(law["id"]) for law in laws if law.get("id")}
     g.add_nodes_from(ids)
@@ -242,7 +247,7 @@ def validate_laws(
     facts: dict[str, Any] | None = None,
     priors: dict[str, Any] | None = None,
 ) -> list[str]:
-    """Validate law schemas, refs, NetworkX DAG acyclicity, clause coverage, and coupling."""
+    """Validate law schemas, refs, NetworkX DAG acyclicity, and World coupling."""
     ref_priors = priors if priors is not None else load_priors()
     valid_prior_refs = known_prior_refs(ref_priors)
     known_preds = set(PREDICATES) | set(extra_predicates or {})
@@ -271,9 +276,9 @@ def validate_laws(
                 errors.append(f"{lid}: unknown prior_ref {pref!r}")
 
     for lid, law in by_id.items():
-        if lid in CHECKS and law.get("status") == "Deprecated":
+        if lid in SPECS and law.get("status") == "Deprecated":
             errors.append(
-                f"{lid}: Deprecated law must not register an active repo check "
+                f"{lid}: Deprecated law must not register an active Z3 spec "
                 + f"(move to {law.get('superseded_by')})"
             )
         for dep in law.get("depends_on") or ():

@@ -1,8 +1,18 @@
-"""3-pillar formal engine: Premises (priors/world/parsers), Engine (prove/verify), and Goals."""
+"""4-stage formal engine: RepoIR -> Z3 axioms/specs -> prover/verifier -> certificates."""
 
-from lib.formal import checks as _checks  # noqa: F401
-from lib.formal import models as _models  # noqa: F401
+from lib.formal import axioms as _axioms  # noqa: F401
+from lib.formal import specs as _specs  # noqa: F401
 from lib.formal.cli import main
+from lib.formal.derivation import (
+    DerivedThresholds,
+    compute_backoff_11th_call_sec,
+    derive_l1_thresholds,
+    derive_retry_breaker_k,
+    derived_min_backup_disk_gib,
+    derived_operation_bound_sec,
+    effective_outage_c_hr,
+)
+from lib.formal.ir import RepoIR, build_repo_ir
 from lib.formal.laws import (
     compute_impact,
     load_confirmed_laws,
@@ -13,28 +23,31 @@ from lib.formal.laws import (
     validate_laws,
     validate_world_coupling,
 )
-from lib.formal.priors import (
-    compute_backoff_11th_call_sec,
-    load_priors,
-    validate_priors,
-)
+from lib.formal.priors import load_priors, validate_priors
 from lib.formal.prove import prove_laws, prove_theorems
-from lib.formal.registry import PREDICATES, build_axioms
-from lib.formal.verify import VerifyContext, verify_repo
+from lib.formal.registry import PREDICATES, SPECS, build_axioms
+from lib.formal.verify import Finding, VerifyResult, verify_repo
 from lib.formal.wiki import render_wiki
-from lib.formal.world import (
-    WIKI_PATH,
-    build_world,
-)
+from lib.formal.world import WIKI_PATH, build_world
 
 __all__ = [
+    "DerivedThresholds",
+    "Finding",
     "PREDICATES",
+    "RepoIR",
+    "SPECS",
+    "VerifyResult",
     "WIKI_PATH",
-    "VerifyContext",
     "build_axioms",
+    "build_repo_ir",
     "build_world",
     "compute_backoff_11th_call_sec",
     "compute_impact",
+    "derive_l1_thresholds",
+    "derive_retry_breaker_k",
+    "derived_min_backup_disk_gib",
+    "derived_operation_bound_sec",
+    "effective_outage_c_hr",
     "load_confirmed_laws",
     "load_laws",
     "load_proposals",

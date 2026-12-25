@@ -3,10 +3,13 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
-from lib.formal import load_laws, load_ratchet, verify_repo
-from lib.formal.checks.capacity_secrets import validate_capacity
-from lib.formal.checks.rescue_net import validate_flows
-from lib.formal.checks.sovereignty import validate_production_json
+from lib.formal import load_laws, load_priors, load_ratchet, verify_repo
+from lib.formal.ir_inventory import (
+    RepoIR,
+    extract_capacity,
+    extract_flows,
+    validate_production_json,
+)
 from lib.hygiene import (
     cjk_file_stats,
     validate_host_playbooks,
@@ -18,6 +21,26 @@ from lib.hygiene import (
 from lib.ssot import FACTS_PATH, load_facts
 
 
+def _validate_capacity(facts: dict) -> list[str]:
+    ir = RepoIR(facts=facts, priors=load_priors())
+    extract_capacity(ir)
+    errs = [e for msgs in ir.extraction_errors.values() for e in msgs]
+    if not errs:
+        vr = verify_repo(facts, load_laws(), load_ratchet())
+        errs.extend(e for e in vr.hard_errors if e.startswith("R-026 "))
+    return errs
+
+
+def _validate_flows(facts: dict) -> list[str]:
+    ir = RepoIR(facts=facts, priors=load_priors())
+    extract_flows(ir)
+    errs = [e for msgs in ir.extraction_errors.values() for e in msgs]
+    if not errs:
+        vr = verify_repo(facts, load_laws(), load_ratchet())
+        errs.extend(e for e in vr.hard_errors if e.startswith("R-011 "))
+    return errs
+
+
 def test_repo_validates_clean() -> None:
     vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet())
     assert vr.hard_errors == []
@@ -27,27 +50,27 @@ def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
     # 62 GB total_max passes R-026 ceiling (<= 80 GB).
     within_ceil = copy.deepcopy(load_facts(FACTS_PATH))
     within_ceil["machines"]["ubuntu100"]["ram_gb"] = 13  # total_max = 62 <= 80
-    assert validate_capacity(within_ceil) == []
+    assert _validate_capacity(within_ceil) == []
 
     # 81 GB total_max fails R-026 ceiling (> 80 GB).
     over_ceil = copy.deepcopy(load_facts(FACTS_PATH))
     over_ceil["machines"]["ubuntu100"]["ram_gb"] = 32  # total_max = 81 > 80
-    assert any("4/3 host ceiling" in e for e in validate_capacity(over_ceil))
+    assert any("max_ram_le_four_thirds" in e for e in _validate_capacity(over_ceil))
 
     # 41 GB total_min fails R-026 floor (> 40 GB).
     over_floor = copy.deepcopy(load_facts(FACTS_PATH))
     over_floor["capacity"]["ops00_min_ram_gb"] = 3  # total_min = 41 > 40
-    assert any("2/3 host floor" in e for e in validate_capacity(over_floor))
+    assert any("min_ram_le_two_thirds" in e for e in _validate_capacity(over_floor))
 
     # vCPU > 8 fails R-026 cluster width.
     over_vcpu = copy.deepcopy(load_facts(FACTS_PATH))
     over_vcpu["machines"]["prod00"]["cpu"] = 10
-    assert any("single-cluster width" in e for e in validate_capacity(over_vcpu))
+    assert any("max_vm_vcpu_le_cluster" in e for e in _validate_capacity(over_vcpu))
 
     # Disk overflow includes ops00_disk_gib (40 GiB).
     facts2 = copy.deepcopy(load_facts(FACTS_PATH))
     facts2["machines"]["prod00"]["disk_gib"] = 360  # 1216 + 200 = 1416 > 1385.5
-    assert any("Disk allocation" in e for e in validate_capacity(facts2))
+    assert any("disk_within_thin_pool_limit" in e for e in _validate_capacity(facts2))
 
 
 def test_capacity_requires_keep_ipfilter_and_prod_pin_invariants() -> None:
@@ -55,7 +78,7 @@ def test_capacity_requires_keep_ipfilter_and_prod_pin_invariants() -> None:
     facts["machines"]["ubuntu100"]["ip"] = facts["networks"]["reserved_egress_vm"]
     facts["machines"]["vps00"]["wg_ip"] = facts["networks"]["wireguard"]["reserved"]["vps01"]
     facts["machines"]["ghost00"] = {"tier": "bogus_tier", "ip": "10.73.1.98", "ram_gb": 1}
-    cap_errors = validate_capacity(facts)
+    cap_errors = _validate_capacity(facts)
     assert any("reserved_egress_vm" in e for e in cap_errors)
     assert any("reserved WireGuard IP" in e for e in cap_errors)
     assert any("valid tier" in e for e in cap_errors)
@@ -92,16 +115,20 @@ def test_flows_reject_isolation_violations() -> None:
     facts["flows"].append(
         {"from": "vps00", "to": "dokploy00", "ports": [3000], "phase": "m3_8_canary"}
     )
-    facts["flows"].append({"from": "ubuntu100", "to": "data00", "ports": ["9000"]})
     facts["flows"].append({"from": "prod00", "to": "192.168.1.200", "ports": [8006]})
-    errors = validate_flows(facts)
+    errors = _validate_flows(facts)
     assert any("ubuntu102" in e and "prod00" in e for e in errors)
-    assert any("ubuntu102" in e and "dokploy00:8200" in e for e in errors)
+    assert any("ubuntu102" in e and "dokploy00" in e for e in errors)
     assert any("ubuntu100" in e and "9000" in e for e in errors)
     assert any("all_vms" in e and "prod00" in e for e in errors)
     assert any("vps00" in e for e in errors)
     assert any("dokploy00" in e and "allowlist" in e for e in errors)
-    assert any("ports must be a non-empty list of valid integer ports" in e for e in errors)
+    bad_port = copy.deepcopy(load_facts(FACTS_PATH))
+    bad_port["flows"].append({"from": "ubuntu100", "to": "data00", "ports": ["9000"]})
+    assert any(
+        "ports must be a non-empty list of valid integer ports" in e
+        for e in _validate_flows(bad_port)
+    )
     assert any("192.168.1.200" in e for e in errors)
 
 

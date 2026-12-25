@@ -13,8 +13,35 @@ from typing import Any
 
 import yaml
 
-from lib.formal.parsers import iter_ansible_tasks
 from lib.ssot import FACTS_PATH, REPO_ROOT, load_facts
+
+_PKG_MODULES = frozenset({
+    "ansible.builtin.apt", "apt", "ansible.builtin.package", "package",
+    "ansible.builtin.dnf", "dnf", "ansible.builtin.yum", "yum",
+})
+_SVC_MODULES = frozenset({
+    "ansible.builtin.service", "service", "ansible.builtin.systemd", "systemd",
+    "ansible.builtin.systemd_service", "systemd_service",
+})
+_SHELL_MODULES = frozenset({
+    "ansible.builtin.shell", "shell", "ansible.builtin.command", "command",
+    "ansible.builtin.raw", "raw", "ansible.builtin.script", "script",
+})
+
+
+def iter_ansible_tasks(obj: Any) -> list[dict[str, Any]]:
+    """Flatten Ansible tasks across plays, pre/post tasks, handlers, and blocks."""
+    tasks: list[dict[str, Any]] = []
+    if isinstance(obj, list):
+        for item in obj:
+            tasks.extend(iter_ansible_tasks(item))
+    elif isinstance(obj, dict):
+        for key in ("pre_tasks", "tasks", "post_tasks", "handlers", "block", "rescue", "always"):
+            if key in obj:
+                tasks.extend(iter_ansible_tasks(obj[key]))
+        if any(k in obj for k in (*_PKG_MODULES, *_SVC_MODULES, *_SHELL_MODULES)):
+            tasks.append(obj)
+    return tasks
 
 # RFC 6598 CGNAT range used by Tailscale (hex avoids triggering the public-hygiene IPv4 scanner).
 TAILSCALE_CGNAT_NET = ipaddress.IPv4Network((0x64400000, 10))
@@ -418,3 +445,34 @@ def validate_host_playbooks(root: Path = REPO_ROOT) -> list[str]:
                     f"host playbook {rel}: pipefail task {tname!r} must set executable: /bin/bash"
                 )
     return errors
+
+
+def run_all_hygiene(root: Path = REPO_ROOT) -> list[str]:
+    """Execute all Stage 0 static repository guards outside the Z3 formal engine."""
+    facts_file = root / "facts.yaml"
+    facts = load_facts(facts_file) if facts_file.is_file() else load_facts(FACTS_PATH)
+    errors: list[str] = []
+    errors.extend(validate_public_hygiene(root, facts=facts))
+    errors.extend(validate_workflows(root))
+    errors.extend(validate_skill_mirrors(root))
+    errors.extend(validate_source_line_limits(root))
+    errors.extend(validate_host_playbooks(root))
+    return errors
+
+
+def main(argv: list[str] | None = None) -> int:
+    del argv
+    errors = run_all_hygiene(REPO_ROOT)
+    if errors:
+        for err in errors:
+            print(f"  ERROR (Hygiene): {err}")
+        return 1
+    print(
+        "OK: hygiene clean (secrets/IP/CJK<=5%, workflows/zizmor, "
+        + "skill mirrors, line limits<=600, host playbooks)"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

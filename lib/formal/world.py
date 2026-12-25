@@ -1,13 +1,14 @@
-"""Symbolic Z3 world schema organized by the 4 IaC entities across L0-L5."""
+"""Symbolic Z3 world schema with dynamic EnumSort + TransitiveClosure network graph."""
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, fields
 from typing import Any
 
 import z3
 
-from lib.ssot import REPO_ROOT
+from lib.ssot import REPO_ROOT, load_facts
 
 CONFIRMED_PATH = REPO_ROOT / "laws" / "confirmed.yaml"
 PROPOSALS_PATH = REPO_ROOT / "laws" / "proposals.yaml"
@@ -16,11 +17,36 @@ WIKI_PATH = REPO_ROOT / "docs" / "wiki" / "Requirements.md"
 CODEOWNERS_PATH = REPO_ROOT / ".github" / "CODEOWNERS"
 
 EXPECTED_OWNER_HANDLE = "@wangzitian0"
+_GRAPH_CACHE: dict[tuple[str, tuple[str, ...]], tuple[Any, ...]] = {}
+_NON_SCALAR_FIELDS = frozenset(
+    {
+        "prefix",
+        "machine_names",
+        "node_names",
+        "node_sort",
+        "nodes",
+        "ssh_edge",
+        "tc_ssh",
+        "any_flow_edge",
+        "prod_s3_edge",
+        "bao_edge",
+        "ctrl_edge",
+        "non_telemetry_data_edge",
+    }
+)
+GRAPH_EDGE_FIELDS = (
+    "ssh_edge",
+    "any_flow_edge",
+    "prod_s3_edge",
+    "bao_edge",
+    "ctrl_edge",
+    "non_telemetry_data_edge",
+)
 
 
 @dataclass(frozen=True)
 class World:
-    """Real architectural Z3 state grouped by: principals, nodes, topology, and configs/SLAs."""
+    """Single Z3 architectural state: principals, nodes, dynamic graph, SLAs, and faults."""
 
     # 1. L0 Principals, Custody & Trust Root (R-001, R-017, R-018)
     owner_identity_count: z3.ArithRef
@@ -46,15 +72,18 @@ class World:
     public_hygiene_clean: z3.BoolRef
     actions_sha_pinned: z3.BoolRef
     codeowners_locks_trust_root: z3.BoolRef
+    retired_runner_present: z3.BoolRef
     ai_can_weaken_own_gate: z3.BoolRef
     main_merge_mutates_prod: z3.BoolRef
     single_iac_pointer: z3.BoolRef
     unapproved_main_facts_read: z3.BoolRef
     prod_uses_train_tag_and_dual_approval: z3.BoolRef
 
-    # 2. L1-L2 Nodes, Quotas & Capacity (R-003, R-019, R-024, R-026)
+    # 2. L1-L2 Nodes, Quotas & Unified Capacity (R-003, R-019, R-024, R-026)
     host_usable_ram_gb: z3.ArithRef
+    prior_host_usable_ram_gb: z3.ArithRef
     host_cluster_vcpu: z3.ArithRef
+    prior_host_cluster_vcpu: z3.ArithRef
     max_vm_vcpu: z3.ArithRef
     prod_cpu_weight: z3.ArithRef
     nonprod_cpu_weight: z3.ArithRef
@@ -66,6 +95,8 @@ class World:
     burst_swap_gb: z3.ArithRef
     burst_container_dynamic_overcommit: z3.BoolRef
     host_reserved_ram_gb: z3.ArithRef
+    guest_min_ram_gb: z3.ArithRef
+    guest_max_ram_gb: z3.ArithRef
     total_min_ram_gb: z3.ArithRef
     total_max_ram_gb: z3.ArithRef
     total_disk_gib: z3.ArithRef
@@ -81,7 +112,7 @@ class World:
     bot_sandbox_installs_tailscale: z3.BoolRef
     internal_vm_single_control_via_gateway: z3.BoolRef
 
-    # 3. L1-L2 Topology, Rescue & Multi-Hop Flows (R-004, R-005, R-010, R-011, R-012, R-028)
+    # 3. L1-L2 Topology, Rescue & Multi-Hop Reachability (R-004, R-005, R-008..R-012, R-028)
     inbound_wan_port_count: z3.ArithRef
     host_accepts_public_ipv6_ra: z3.BoolRef
     pool_outbound_tcp25_allowed: z3.BoolRef
@@ -110,21 +141,16 @@ class World:
     gw_outer_ipfilter_enabled: z3.BoolRef
     ts_gw_reaches_host_or_ops: z3.BoolRef
     home_lan_device_reaches_ops: z3.BoolRef
-    pool_to_home_lan: z3.BoolRef
-    nonprod_to_prod: z3.BoolRef
-    nonprod_to_prod_s3: z3.BoolRef
-    nonprod_to_ctrl: z3.BoolRef
-    bot_to_nonprod: z3.BoolRef
-    bot_to_ctrl: z3.BoolRef
-    bot_to_prod: z3.BoolRef
-    bot_to_prod_s3: z3.BoolRef
-    ctrl_to_prod_unauthed: z3.BoolRef
     pool_reaches_home_lan_multihop: z3.BoolRef
     nonprod_reaches_prod_multihop: z3.BoolRef
     nonprod_reaches_prod_s3_multihop: z3.BoolRef
     bot_reaches_prod_multihop: z3.BoolRef
     bot_reaches_prod_s3_multihop: z3.BoolRef
     bot_reaches_openbao_or_dokploy_multihop: z3.BoolRef
+    nonprod_reaches_non_telemetry_data_multihop: z3.BoolRef
+    reverse_prod_or_data_to_nonprod: z3.BoolRef
+    inbound_to_bot_sandbox: z3.BoolRef
+    vps_flow_exceeds_canary_allowlist: z3.BoolRef
     single_editable_facts_source: z3.BoolRef
     derived_files_parity_checked: z3.BoolRef
     names_bijective: z3.BoolRef
@@ -155,6 +181,7 @@ class World:
     mitigation_has_cost: z3.BoolRef
     mitigation_downtime_only: z3.BoolRef
     mitigation_saved_c_hr: z3.ArithRef
+    unpruned_rejected_mitigation_count: z3.ArithRef
     connect_server_deployed: z3.BoolRef
     reusable_ts_auth_key_in_op: z3.BoolRef
     runtime_op_qps: z3.ArithRef
@@ -231,19 +258,160 @@ class World:
     max_external_rebuild_sources: z3.ArithRef
     irreplaceable_local_only_state: z3.BoolRef
 
+    # 5. Causal Fault Triggers & Physical Consequences (eliminates A |- A tautologies)
+    fault_compromised_collaborator_pushes_main: z3.BoolRef
+    unauthorized_prod_takeover: z3.BoolRef
+    fault_ai_or_host_compromised: z3.BoolRef
+    owner_personal_or_prod_approval_breached: z3.BoolRef
+    fault_bad_iac_apply_or_host_fw_edit: z3.BoolRef
+    permanent_rescue_lockout: z3.BoolRef
+    fault_bot_sandbox_compromised: z3.BoolRef
+    sandbox_lateral_compromise: z3.BoolRef
+    fault_external_vps_compromised: z3.BoolRef
+    vps_pivots_into_home_or_wan: z3.BoolRef
+    fault_root_compromised_ransomware: z3.BoolRef
+    fault_backup_lv_unmounted: z3.BoolRef
+    offsite_worm_backup_destroyed: z3.BoolRef
+    host_root_fs_filled_by_backup: z3.BoolRef
+    fault_bot_prompt_injection: z3.BoolRef
+    unbounded_wallet_or_egress_damage: z3.BoolRef
+    bot_reversion_exceeds_sync_ceiling: z3.BoolRef
+    fault_power_cut_slow_ont: z3.BoolRef
+    cold_boot_requires_human_or_hits_op_ban: z3.BoolRef
+    fault_host_wiped_and_component_swapped: z3.BoolRef
+    rebuild_or_swap_blocked: z3.BoolRef
 
-def build_world(prefix: str = "") -> World:
-    """Instantiate every Z3 symbol directly from World dataclass fields."""
-    kwargs: dict[str, Any] = {}
+    # 6. Dynamic Z3 EnumSort + TransitiveClosure Network Graph (non-scalar metadata)
+    prefix: str
+    machine_names: tuple[str, ...]
+    node_names: tuple[str, ...]
+    node_sort: z3.DatatypeSortRef
+    nodes: dict[str, z3.DatatypeRef]
+    ssh_edge: z3.FuncDeclRef
+    tc_ssh: z3.FuncDeclRef
+    any_flow_edge: z3.FuncDeclRef
+    prod_s3_edge: z3.FuncDeclRef
+    bao_edge: z3.FuncDeclRef
+    ctrl_edge: z3.FuncDeclRef
+    non_telemetry_data_edge: z3.FuncDeclRef
+
+
+def scalar_world_field_names() -> tuple[str, ...]:
+    """Return all scalar Z3 BoolRef/ArithRef field names declared on World."""
+    return tuple(f.name for f in fields(World) if f.name not in _NON_SCALAR_FIELDS)
+
+
+def build_world(
+    prefix: str = "",
+    facts: dict[str, Any] | None = None,
+    *,
+    ctx: z3.Context | None = None,
+) -> World:
+    """Instantiate scalar Z3 symbols and dynamic EnumSort/TransitiveClosure graph relations."""
+    ref_facts = facts if facts is not None else load_facts()
+    machine_names = tuple(sorted((ref_facts.get("machines") or {}).keys()))
+    node_names = (*machine_names, "home_lan")
+    digest = hashlib.sha256(",".join(node_names).encode("utf-8")).hexdigest()[:8]
+    uid = f"{prefix}g{digest}_"
+    if ctx is not None:
+        bool_sort = z3.BoolSort(ctx=ctx)
+        node_sort, consts = z3.EnumSort(f"{uid}Node", [f"{uid}{n}" for n in node_names], ctx=ctx)
+        nodes = dict(zip(node_names, consts, strict=True))
+        ssh_edge = z3.Function(f"{uid}ssh_edge", node_sort, node_sort, bool_sort)
+        tc_ssh = z3.TransitiveClosure(ssh_edge)
+        graph_tuple = (
+            node_sort,
+            nodes,
+            ssh_edge,
+            tc_ssh,
+            z3.Function(f"{uid}any_flow_edge", node_sort, node_sort, bool_sort),
+            z3.Function(f"{uid}prod_s3_edge", node_sort, node_sort, bool_sort),
+            z3.Function(f"{uid}bao_edge", node_sort, node_sort, bool_sort),
+            z3.Function(f"{uid}ctrl_edge", node_sort, node_sort, bool_sort),
+            z3.Function(f"{uid}non_telemetry_data_edge", node_sort, node_sort, bool_sort),
+        )
+    else:
+        cache_key = (prefix, node_names)
+        if cache_key not in _GRAPH_CACHE:
+            node_sort, consts = z3.EnumSort(f"{uid}Node", [f"{uid}{n}" for n in node_names])
+            nodes = dict(zip(node_names, consts, strict=True))
+            ssh_edge = z3.Function(f"{uid}ssh_edge", node_sort, node_sort, z3.BoolSort())
+            tc_ssh = z3.TransitiveClosure(ssh_edge)
+            _GRAPH_CACHE[cache_key] = (
+                node_sort,
+                nodes,
+                ssh_edge,
+                tc_ssh,
+                z3.Function(f"{uid}any_flow_edge", node_sort, node_sort, z3.BoolSort()),
+                z3.Function(f"{uid}prod_s3_edge", node_sort, node_sort, z3.BoolSort()),
+                z3.Function(f"{uid}bao_edge", node_sort, node_sort, z3.BoolSort()),
+                z3.Function(f"{uid}ctrl_edge", node_sort, node_sort, z3.BoolSort()),
+                z3.Function(f"{uid}non_telemetry_data_edge", node_sort, node_sort, z3.BoolSort()),
+            )
+        graph_tuple = _GRAPH_CACHE[cache_key]
+    (
+        node_sort,
+        nodes,
+        ssh_edge,
+        tc_ssh,
+        any_flow_edge,
+        prod_s3_edge,
+        bao_edge,
+        ctrl_edge,
+        non_telemetry_data_edge,
+    ) = graph_tuple
+    kwargs: dict[str, Any] = {
+        "prefix": prefix,
+        "machine_names": machine_names,
+        "node_names": node_names,
+        "node_sort": node_sort,
+        "nodes": nodes,
+        "ssh_edge": ssh_edge,
+        "tc_ssh": tc_ssh,
+        "any_flow_edge": any_flow_edge,
+        "prod_s3_edge": prod_s3_edge,
+        "bao_edge": bao_edge,
+        "ctrl_edge": ctrl_edge,
+        "non_telemetry_data_edge": non_telemetry_data_edge,
+    }
     for f in fields(World):
+        if f.name in _NON_SCALAR_FIELDS:
+            continue
         sym_name = f"{prefix}{f.name}"
         if f.type is z3.BoolRef or f.type == "z3.BoolRef":
-            kwargs[f.name] = z3.Bool(sym_name)
+            kwargs[f.name] = z3.Bool(sym_name, ctx=ctx) if ctx is not None else z3.Bool(sym_name)
         elif f.type is z3.ArithRef or f.type == "z3.ArithRef":
-            kwargs[f.name] = z3.Int(sym_name)
+            kwargs[f.name] = z3.Int(sym_name, ctx=ctx) if ctx is not None else z3.Int(sym_name)
         else:
             raise TypeError(f"Unsupported World field type for {f.name}: {f.type!r}")
     return World(**kwargs)
+
+
+def reaches_via_ssh_pivots(w: World, src: str, dst: str, edge_fn: z3.FuncDeclRef) -> z3.BoolRef:
+    """Finite ground unrolling of edge_fn(src,dst) | tc_ssh(src,dst) | tc_ssh(src,m)&edge(m,dst)."""
+    u, t = w.nodes[src], w.nodes[dst]
+    terms: list[z3.BoolRef] = [edge_fn(u, t), w.tc_ssh(u, t)]
+    for m_name in w.node_names:
+        if m_name in {src, dst}:
+            continue
+        m = w.nodes[m_name]
+        terms.append(z3.And(w.tc_ssh(u, m), edge_fn(m, t)))
+    return z3.Or(*terms)
+
+
+def eval_true_graph_edges(w: World, model: z3.ModelRef) -> dict[str, str]:
+    """Return deterministic dict of graph edges evaluated True in model."""
+    out: dict[str, str] = {}
+    for rel_name in GRAPH_EDGE_FIELDS:
+        fn = getattr(w, rel_name)
+        for u_name in w.node_names:
+            for v_name in w.node_names:
+                if u_name == v_name:
+                    continue
+                val = model.evaluate(fn(w.nodes[u_name], w.nodes[v_name]), model_completion=True)
+                if z3.is_true(val):
+                    out[f"{rel_name}({u_name}->{v_name})"] = "True"
+    return out
 
 
 def z3_backoff_elapsed(
@@ -254,7 +422,7 @@ def z3_backoff_elapsed(
 ) -> z3.ArithRef:
     """Symbolic elapsed seconds between call #1 (t=0) and call #(intervals + 1)."""
     delay: z3.ArithRef = z3.If(initial_sec < cap_sec, initial_sec, cap_sec)
-    total: z3.ArithRef = z3.IntVal(0)
+    total: z3.ArithRef = z3.IntVal(0, ctx=initial_sec.ctx)
     for _ in range(intervals):
         total = total + delay
         next_d = delay * multiplier

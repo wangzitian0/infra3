@@ -17,6 +17,10 @@ from pydantic import (
     model_validator,
 )
 
+from lib.formal.derivation import (
+    derive_retry_breaker_k,
+    derived_operation_bound_sec,
+)
 from lib.ssot import REPO_ROOT
 
 PRIORS_PATH = REPO_ROOT / "laws" / "priors.yaml"
@@ -90,50 +94,6 @@ def version_in_capability_interval(tag: str, cap: dict[str, Any]) -> bool:
     if cap.get("max_version_exclusive") is not None:
         specs.append(f"<{cap['max_version_exclusive']}")
     return Version(tag.strip()) in SpecifierSet(",".join(specs))
-
-
-def derived_operation_bound_sec(op_entry: dict[str, Any]) -> int:
-    """Compute effective operation bound as (observed_override or p50) * jitter_multiplier."""
-    override = op_entry.get("observed_override_sec")
-    base = int(override) if override is not None else int(op_entry["measured_p50_sec"])
-    return base * int(op_entry["jitter_multiplier"])
-
-
-def derive_retry_breaker_k(glitch_cfg: dict[str, Any]) -> int:
-    """Return smallest k>=1 with p^k <= max_false_trip_per_mille/1000, bounded by max_cost."""
-    p = int(glitch_cfg["single_fault_prob_pct"])
-    per_mille = int(glitch_cfg["max_false_trip_per_mille"])
-    max_amp = int(glitch_cfg["max_cost_amplification"])
-    for k in range(1, max_amp + 1):
-        if 1000 * (p**k) <= per_mille * (100**k):
-            return k
-    raise ValueError(
-        f"no retry count k<={max_amp} achieves <= {per_mille}/1000 false-trip rate at p={p}%"
-    )
-
-
-def derived_min_backup_disk_gib(footprint: dict[str, Any]) -> int:
-    """Compute minimum local /srv/backup size from dump size, copies, and scratch headroom."""
-    return (
-        int(footprint["estimated_full_dump_gib"]) * int(footprint["local_staged_copies"])
-        + int(footprint["scratch_headroom_gib"])
-    )
-
-
-def effective_outage_c_hr(entry: dict[str, Any]) -> int:
-    override = entry.get("observed_override_c_hr")
-    return int(override) if override is not None else int(entry["expected_c_hr"])
-
-
-def compute_backoff_11th_call_sec(
-    initial_sec: int, multiplier: int, cap_sec: int, calls_before_limit: int = 10
-) -> int:
-    """Return elapsed seconds from call #1 (t=0) to call #(calls_before_limit + 1)."""
-    elapsed, delay = 0, initial_sec
-    for _ in range(calls_before_limit):
-        elapsed += min(delay, cap_sec)
-        delay = min(delay * multiplier, cap_sec)
-    return elapsed
 
 
 def known_prior_refs(priors: dict[str, Any]) -> set[str]:

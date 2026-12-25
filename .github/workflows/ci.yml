@@ -31,6 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           .venv/bin/ruff check .
+          .venv/bin/python -m lib.hygiene
           .venv/bin/python -m lib.names --check
           .venv/bin/python -m lib.formal --check-wiki
           .venv/bin/python -m lib.formal check

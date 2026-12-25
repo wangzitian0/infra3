@@ -146,6 +146,8 @@ def compute_ram_summary(facts: dict[str, Any]) -> dict[str, int]:
         "ops00_max_ram_gb": ops_max,
         "pool_min_ram_gb": pool_min,
         "pool_max_ram_gb": pool_max,
+        "guest_min_ram_gb": ops_min + pool_min,
+        "guest_max_ram_gb": ops_max + pool_max,
         "total_min_ram_gb": host_ram + ops_min + pool_min,
         "total_max_ram_gb": host_ram + ops_max + pool_max,
         "usable_ram_gb": usable_ram,
