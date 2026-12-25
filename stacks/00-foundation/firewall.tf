@@ -29,7 +29,7 @@ resource "proxmox_virtual_environment_firewall_ipset" "vm_net0" {
   comment   = "Anti-spoofing IP filter for ${each.key} internal NIC"
 
   cidr {
-    name    = "${local.pool_machines[each.key].ip}/32"
+    name    = local.pool_machines[each.key].ip
     comment = "${each.key} internal IPv4"
   }
 }
@@ -41,7 +41,7 @@ resource "proxmox_virtual_environment_firewall_ipset" "gateway_net1" {
   comment   = "Anti-spoofing IP filter for ${local.gateway_name} outer LAN NIC"
 
   cidr {
-    name    = "${local.gateway_lan_ip}/32"
+    name    = local.gateway_lan_ip
     comment = "${local.gateway_name} outer LAN IPv4"
   }
 }
