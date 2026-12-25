@@ -97,3 +97,30 @@ def test_ubuntu102_playbook_configures_otlp_heartbeat() -> None:
     pb = (ROOT / "hosts/ubuntu102/playbook.yml").read_text(encoding="utf-8")
     assert "OTEL_EXPORTER_OTLP_ENDPOINT" in pb
     assert "infra3-bot-otlp-heartbeat.timer" in pb
+
+
+def test_rustfs_mount_guard_subdir_and_no_create_host_path() -> None:
+    compose = yaml.safe_load((ROOT / "services/rustfs/compose.yaml").read_text(encoding="utf-8"))
+    vols = compose["services"]["s3"]["volumes"]
+    data_binds = [v for v in vols if isinstance(v, dict) and v.get("target") == "/data"]
+    assert len(data_binds) == 1
+    assert data_binds[0]["type"] == "bind"
+    assert data_binds[0]["bind"]["create_host_path"] is False
+
+    prod_tf = (ROOT / "stacks/30-apps/production/main.tf").read_text(encoding="utf-8")
+    assert 'DATA_PATH             = "/srv/rustfs/data"' in prod_tf
+
+    pb_text = (ROOT / "hosts/data00/playbook.yml").read_text(encoding="utf-8")
+    assert "RequiresMountsFor" not in pb_text
+    assert "Requires=srv-rustfs.mount" not in pb_text
+    assert "After=srv-rustfs.mount" in pb_text
+    assert "findmnt -rn -M /srv/rustfs" in pb_text
+    assert pb_text.index("findmnt -rn -M /srv/rustfs") < pb_text.index("path: /srv/rustfs/data")
+    # Bare mount point stays owned by root.
+    plays = yaml.safe_load(pb_text)
+    tasks = plays[0]["tasks"]
+    bare_dir = [
+        t for t in tasks if (t.get("ansible.builtin.file") or {}).get("path") == "/srv/rustfs"
+    ]
+    assert len(bare_dir) == 1
+    assert bare_dir[0]["ansible.builtin.file"]["owner"] == "root"
