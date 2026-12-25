@@ -128,3 +128,56 @@
         executable: /bin/bash
       register: overlay_net
       changed_when: "'created' in overlay_net.stdout"
+
+    - name: Ensure OTel Collector file-storage queue directory is owned by UID 10001
+      ansible.builtin.file:
+        path: /srv/infra3-data/otlp/otel-queue
+        state: directory
+        owner: "10001"
+        group: "10001"
+        mode: "0755"
+
+    - name: Install runtime guard and backup verification scripts
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/{{ item.src }}"
+        dest: "/usr/local/sbin/{{ item.dest }}"
+        mode: "0755"
+      loop:
+        - { src: runtime_guards.sh, dest: infra3-runtime-guards }
+        - { src: backup_and_verify.sh, dest: infra3-backup-verify }
+
+    - name: Install infra3-runtime-guards systemd service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/infra3-runtime-guards.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Infra3 storage halt, container auto-start, and ARP guard
+          After=docker.service
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/infra3-runtime-guards --check-storage --path /srv/rustfs --autostart-containers --check-arp
+
+    - name: Install infra3-runtime-guards systemd timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/infra3-runtime-guards.timer
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Run Infra3 runtime guards every minute
+
+          [Timer]
+          OnBootSec=1min
+          OnUnitActiveSec=1min
+          Persistent=false
+
+          [Install]
+          WantedBy=timers.target
+
+    - name: Enable infra3-runtime-guards timer
+      ansible.builtin.systemd:
+        name: infra3-runtime-guards.timer
+        daemon_reload: true
+        enabled: true
+        state: started
