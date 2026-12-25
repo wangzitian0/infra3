@@ -15,6 +15,17 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ALERTS = REPO_ROOT / "services" / "homer" / "alerts.yaml"
 DEFAULT_MAX_AGE_SEC = 300
+REQUIRED_METRICS = (
+    "disk_pct",
+    "oom_count",
+    "daily_backup_age_hours",
+    "weekly_backup_age_hours",
+    "arp_conflicts",
+    "open_breakers",
+    "retry_errors",
+    "cf_rescue_ok",
+    "ts_rescue_ok",
+)
 
 
 def evaluate_snapshot(
@@ -29,6 +40,8 @@ def evaluate_snapshot(
     if not isinstance(ts, (int, float)) or (now - int(ts)) > max_age_sec:
         return {"status": "UNKNOWN", "alerts": [], "reason": "snapshot_missing_or_stale"}
 
+    snapshot = {k: v for k, v in snapshot.items() if v is not None}
+    missing = [k for k in REQUIRED_METRICS if k not in snapshot]
     alerts: list[dict[str, Any]] = []
     if int(snapshot.get("disk_pct", 0)) >= int(alerts_cfg["STORAGE_WARN_PCT"]):
         alerts.append({"code": "DISK_WARN", "level": "RED", "value": snapshot.get("disk_pct")})
@@ -84,8 +97,9 @@ def evaluate_snapshot(
         )
 
     return {
-        "status": "RED" if alerts else "GREEN",
+        "status": "RED" if alerts else "UNKNOWN" if missing else "GREEN",
         "alerts": alerts,
+        "missing_metrics": missing,
         "age_sec": now - int(ts),
     }
 
