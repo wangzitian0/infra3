@@ -26,6 +26,7 @@ __all__ = [
     "encode_instance",
     "main",
     "render_json",
+    "validate_codec_bijectivity",
     "validate_names_parity",
 ]
 
@@ -462,13 +463,72 @@ def render_json(table: dict[str, Any]) -> str:
     return json.dumps(table, indent=2, sort_keys=False) + "\n"
 
 
+def _all_kinds_for_app(spec: dict[str, Any]) -> list[str]:
+    kinds = ["domain", "container", "state_key", "backup_dir"]
+    if spec.get("internal_label"):
+        kinds.append("internal_host")
+    if spec.get("bucket"):
+        kinds.append("s3_target")
+    stores = list(spec.get("stores", ()))
+    parts = list(spec.get("parts", ()))
+    owners = ["app", *stores, *parts]
+    for store in stores:
+        kinds.append(f"store:{store}")
+    for part in parts:
+        kinds.append(f"part:{part}")
+    for owner in owners:
+        kinds.append(f"volume:{owner}")
+        kinds.append(f"vault_agent:{owner}")
+        kinds.append(f"secret_path:{owner}")
+    return kinds
+
+
+def validate_codec_bijectivity(facts: dict[str, Any]) -> list[str]:
+    """Verify collision-freedom and decode(encode(...)) invertibility across all 11 kinds/envs."""
+    seen: dict[str, tuple[str, str, str | None, str]] = {}
+    errs: list[str] = []
+    for app, spec in (facts.get("apps") or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        app_envs = set(spec.get("envs") or ())
+        envs = [
+            e for e in CODEC_ENVS if e in app_envs or (e == "preview" and "staging" in app_envs)
+        ]
+        kinds = _all_kinds_for_app(spec)
+        for env in envs:
+            versions: tuple[str | None, ...] = ("v0.0.0",) if env == "preview" else (None, "v0.0.0")
+            for ver in versions:
+                for kind in kinds:
+                    coord = (app, env, ver, kind)
+                    try:
+                        val = encode(app, env, ver, kind, facts=facts)
+                    except ValueError as exc:
+                        errs.append(f"encode{coord} failed: {exc}")
+                        continue
+                    if val in seen and seen[val] != coord:
+                        errs.append(f"codec collision for {val!r}: {seen[val]} vs {coord}")
+                        continue
+                    seen[val] = coord
+                    try:
+                        dec = decode(val, kind, facts=facts)
+                    except (KeyError, ValueError) as exc:
+                        errs.append(f"decode({val!r}, {kind!r}) failed: {exc}")
+                        continue
+                    exp = {"app": app, "env": env, "version": ver, "kind": kind}
+                    if dec != exp:
+                        errs.append(f"round-trip mismatch for {val!r}: got {dec}, expected {exp}")
+    return errs
+
+
 def validate_names_parity(facts: dict[str, Any], names_path: Path = NAMES_PATH) -> list[str]:
     if not names_path.is_file():
         return [f"missing {names_path}; run python3 -m lib.names --generate"]
     expected = render_json(build_names_table(facts))
+    errs: list[str] = []
     if names_path.read_text(encoding="utf-8") != expected:
-        return [f"{names_path} differs from generated output of facts.yaml"]
-    return []
+        errs.append(f"{names_path} differs from generated output of facts.yaml")
+    errs.extend(validate_codec_bijectivity(facts))
+    return errs
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -512,6 +572,11 @@ def main(argv: list[str] | None = None) -> int:
         if decode(name, coord["kind"], facts=facts) != {**coord, "version": None}:
             print(f"ERROR: round-trip failed for {name!r}", file=sys.stderr)
             return 1
+    bij_errs = validate_codec_bijectivity(facts)
+    if bij_errs:
+        for err in bij_errs:
+            print(f"ERROR: {err}", file=sys.stderr)
+        return 1
 
     print(
         f"names OK: {len(table['instances'])} instances, "
