@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 import yaml
 
@@ -34,12 +34,18 @@ VALID_TIERS = frozenset(
 )
 FOLLOW_MAIN_TIERS = frozenset({"nonprod_app", "bot_sandbox"})
 REQUIRED_KEEP_TIERS = frozenset({"deploy_ctrl", "shared_data", "prod_app"})
+KEEP_TRUE_TIERS = frozenset({"deploy_ctrl", "shared_data", "prod_app", "external_vps"})
 PRODUCTION_PINNED_TIERS = frozenset(
     {"net_gateway", "deploy_ctrl", "shared_data", "prod_app", "external_vps"}
 )
 THIN_POOL_DEFAULT_MAX_RATIO = 0.85
 OUT_OF_POOL_HOSTS = frozenset({"ops00", "pve_host", "pve", "router", "ont"})
 RETIRED_RUNNER_RE = re.compile(r"^(?:runner|ci[-_]?runner)\d*\Z", re.IGNORECASE)
+
+
+def is_strict_int(val: Any) -> TypeGuard[int]:
+    """Return True iff val is an int and not a bool."""
+    return isinstance(val, int) and not isinstance(val, bool)
 
 
 def get_internal_domain(facts: dict[str, Any]) -> str:
@@ -68,14 +74,6 @@ def machines_by_tier(facts: dict[str, Any], tiers: str | frozenset[str] | set[st
     ]
 
 
-def machine_tier(facts: dict[str, Any], name: str) -> str | None:
-    spec = (facts.get("machines") or {}).get(name)
-    if not isinstance(spec, dict):
-        return None
-    tier = spec.get("tier")
-    return str(tier) if tier is not None else None
-
-
 def shared_endpoint(facts: dict[str, Any], key: str) -> tuple[str, int]:
     spec = facts["shared"][key]
     return str(spec["at"]), int(spec["port"])
@@ -94,15 +92,11 @@ def all_deploy_ctrl_endpoints(facts: dict[str, Any]) -> list[tuple[str, int]]:
     return [(ctrl, int(facts["machines"][ctrl].get("control_port", 3000))) for ctrl in ctrls]
 
 
-def deploy_ctrl_endpoint(facts: dict[str, Any]) -> tuple[str, int]:
-    return all_deploy_ctrl_endpoints(facts)[0]
-
-
 def dns_port(facts: dict[str, Any]) -> int:
     net_gws = machines_by_tier(facts, "net_gateway")
     if net_gws:
         val = facts["machines"][net_gws[0]].get("dns_port")
-        if isinstance(val, int) and not isinstance(val, bool):
+        if is_strict_int(val):
             return val
     return 53
 

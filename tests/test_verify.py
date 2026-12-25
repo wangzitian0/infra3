@@ -1,0 +1,377 @@
+"""Non-Z3 repository conformance tests: L0-L2 checks, ratchet, CODEOWNERS, and PROBE_1..7."""
+
+from __future__ import annotations
+
+import copy
+import subprocess
+from pathlib import Path
+
+from lib.formal import (
+    VerifyContext,
+    load_laws,
+    load_priors,
+    load_ratchet,
+    verify_repo,
+)
+from lib.formal.checks.capacity_secrets import (
+    _check_compose_db_swap,
+    _check_dokploy_playbook,
+    validate_capacity,
+)
+from lib.formal.checks.rescue_net import validate_flows
+from lib.formal.checks.sovereignty import check_r018, validate_production_json
+from lib.formal.parsers import extract_hcl_disks, extract_hcl_vm_resources
+from lib.hygiene import validate_public_hygiene, validate_workflows
+from lib.names import build_names_table
+from lib.remote_dev import build_probe_script
+from lib.ssot import (
+    FACTS_PATH,
+    compute_disk_summary,
+    get_internal_domain,
+    load_facts,
+    vps_canary_allowlist,
+)
+
+_CO_PATH = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
+
+
+def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
+    disk = compute_disk_summary(load_facts(FACTS_PATH))
+    assert disk["total_disk_gib"] == 1216
+
+    vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet())
+    assert vr.hard_errors == []
+    for lid in (
+        "R-001", "R-002", "R-003", "R-004", "R-005", "R-010", "R-011",
+        "R-012", "R-013", "R-017", "R-018", "R-019", "R-021", "R-023",
+        "R-024", "R-026",
+    ):
+        assert any(msg.startswith(f"{lid} ") for msg in vr.passed_checks), f"{lid} not passing"
+    assert any(msg.startswith("R-005 [V-M2-02]:") for msg in vr.passed_checks)
+    assert any(msg.startswith("R-019 [V-M2-10]:") for msg in vr.passed_checks)
+    assert any(msg.startswith("R-021 [V-M2-02]:") for msg in vr.passed_checks)
+    assert any(msg.startswith("R-026 [V-M2-02]:") for msg in vr.passed_checks)
+    assert any(msg.startswith("R-002 [V-M2-07]:") for msg in vr.pending_findings)
+    assert any(msg.startswith("R-013 [V-M2-03]:") for msg in vr.passed_checks)
+    assert any(msg.startswith("R-021 [V-M3-03]:") for msg in vr.pending_findings)
+    assert any(msg.startswith("R-023 [V-M2-09]:") for msg in vr.pending_findings)
+    assert any(msg.startswith("R-026 [V-M2-06]:") for msg in vr.pending_findings)
+
+
+def test_r003_and_r013_priors_mutations_fail_closed() -> None:
+    laws = load_laws()
+    facts = load_facts(FACTS_PATH)
+    ratchet = load_ratchet()
+
+    bad_sla = copy.deepcopy(load_priors())
+    bad_sla["sla"]["mitigation_min_saved_c_hr"] = 0
+    assert any(
+        e.startswith("R-003 ")
+        for e in verify_repo(facts, laws, ratchet, priors=bad_sla).hard_errors
+    )
+
+    no_cost_rej = copy.deepcopy(load_priors())
+    no_cost_rej["rejected_mitigations"][0]["has_cost_or_maint"] = False
+    assert any(
+        e.startswith("R-003 ")
+        for e in verify_repo(facts, laws, ratchet, priors=no_cost_rej).hard_errors
+    )
+
+    spike = copy.deepcopy(load_priors())
+    for item in spike["outage_priors"]:
+        if item["id"] == "isp_or_ont_fault":
+            item["observed_override_c_hr"] = 3500
+    assert any(
+        e.startswith("R-003 ") for e in verify_repo(facts, laws, ratchet, priors=spike).hard_errors
+    )
+
+    for bad_cap, bad_mult in ((300, 2), (1024, 2), (1200, 1)):
+        bad_q = copy.deepcopy(load_priors())
+        op_q = bad_q["vendor_and_platform_priors"]["onepassword_individual_quota"]
+        op_q["unseal_backoff_cap_sec"] = bad_cap
+        op_q["unseal_backoff_multiplier"] = bad_mult
+        vr = verify_repo(facts, laws, ratchet, priors=bad_q)
+        assert any(e.startswith("R-013 ") and "backoff quota breach" in e for e in vr.hard_errors)
+
+
+def test_r012_single_point_perturbation() -> None:
+    facts = copy.deepcopy(load_facts(FACTS_PATH))
+    facts["domain"] = "perturbed.example"
+    facts["shared"]["bao"]["port"] = 18200
+    facts["apps"]["rustfs"]["port"] = 19000
+    facts["networks"]["lan"]["cidr"] = "192.168.88.0/24"
+    facts["networks"]["lan"]["reserved"] = {
+        "pve_host": "192.168.88.200",
+        "gateway00": "192.168.88.201",
+        "router": "192.168.88.254",
+    }
+    facts["machines"]["gateway00"]["lan_ip"] = "192.168.88.201"
+    facts["capacity"]["total_ram_gb"] = 90
+
+    assert get_internal_domain(facts) == "in.perturbed.example"
+    table = build_names_table(facts)
+    assert table["shared"]["bao"]["internal_host"] == "bao.in.perturbed.example"
+    assert table["instances"]["canary:production"]["domain"] == "todo.perturbed.example"
+    assert 18200 in vps_canary_allowlist(facts)["dokploy00"]
+    assert 19000 in vps_canary_allowlist(facts)["data00"]
+    assert "19000" in build_probe_script(facts)
+    assert validate_capacity(facts) == []
+
+    bad = copy.deepcopy(facts)
+    bad["flows"].append({"from": "ubuntu102", "to": "dokploy00", "ports": [18200]})
+    bad["flows"].append({"from": "ubuntu100", "to": "data00", "ports": [19000]})
+    perturbed_priors = copy.deepcopy(load_priors())
+    perturbed_priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"][
+        "host_usable_ram_gb_const"
+    ] = 90
+    vr = verify_repo(
+        bad, load_laws(), {"ratcheted_gates": ["V-M1-01", "V-M2-01"]},
+        codeowners_path=_CO_PATH, priors=perturbed_priors,
+    )
+    assert any("18200" in e and "19000" in e for e in vr.hard_errors)
+    assert not any(e.startswith("R-026 ") for e in vr.hard_errors)
+
+
+def test_codeowners_11_paths_owners_and_duplicates_enforced(tmp_path: Path) -> None:
+    laws, facts, ratchet = load_laws(), load_facts(FACTS_PATH), load_ratchet()
+    co_lines = _CO_PATH.read_text(encoding="utf-8").splitlines()
+    assert len(co_lines) == 11
+
+    bad_owner = tmp_path / "CO_owner"
+    bad_owner.write_text(
+        "\n".join(line.replace("@wangzitian0", "@someone-else") for line in co_lines) + "\n",
+        encoding="utf-8",
+    )
+    assert any(
+        "bad_owners" in e
+        for e in verify_repo(facts, laws, ratchet, codeowners_path=bad_owner).hard_errors
+    )
+
+    extra_path = tmp_path / "CO_extra"
+    extra_path.write_text(
+        "\n".join([*co_lines, "/README.md @wangzitian0"]) + "\n", encoding="utf-8"
+    )
+    assert any(
+        "extra=" in e
+        for e in verify_repo(facts, laws, ratchet, codeowners_path=extra_path).hard_errors
+    )
+
+    dup_path = tmp_path / "CO_dup"
+    dup_path.write_text("\n".join([*co_lines, co_lines[0]]) + "\n", encoding="utf-8")
+    assert any(
+        "dups=" in e
+        for e in verify_repo(facts, laws, ratchet, codeowners_path=dup_path).hard_errors
+    )
+
+
+def test_tristate_ratchet_and_multihop_isolation_checks(tmp_path: Path) -> None:
+    laws = load_laws()
+    facts = copy.deepcopy(load_facts(FACTS_PATH))
+
+    bad_facts = copy.deepcopy(facts)
+    bad_facts["machines"]["runner00"] = {"tier": "nonprod_app", "ip": "10.73.1.10", "ram_gb": 1}
+    assert any(
+        e.startswith("R-017 [V-M1-01]:") and "runner00" in e
+        for e in verify_repo(bad_facts, laws, {"ratcheted_gates": ["V-M1-01"]}).hard_errors
+    )
+
+    bad_prod = tmp_path / "production.json"
+    bad_prod.write_text('{"train": "train-0.0.0", "iac": "main", "apps": {}}\n', encoding="utf-8")
+    assert any(
+        e.startswith("R-018 [V-M1-01]:")
+        for e in verify_repo(facts, laws, load_ratchet(), _CO_PATH, bad_prod).hard_errors
+    )
+
+    assert verify_repo(facts, laws, {"ratcheted_gates": ["V-M1-01", "V-M2-02"]}).hard_errors == []
+    empty_root = tmp_path / "empty"
+    empty_root.mkdir()
+    vr_empty = verify_repo(
+        facts, laws, {"ratcheted_gates": ["V-M1-01", "V-M2-02"]}, _CO_PATH, root=empty_root
+    )
+    assert any("R-005 [V-M2-02]:" in e for e in vr_empty.hard_errors)
+    assert any("R-026 [V-M2-02]:" in e for e in vr_empty.hard_errors)
+    assert verify_repo(facts, laws, {"ratcheted_gates": ["V-M1-01", "V-M2-03"]}).hard_errors == []
+    assert any(
+        "R-013 [V-M2-03]:" in e
+        for e in verify_repo(
+            facts, laws, {"ratcheted_gates": ["V-M1-01", "V-M2-03"]}, _CO_PATH, root=empty_root
+        ).hard_errors
+    )
+
+    ratchet = {"ratcheted_gates": ["V-M1-01", "V-M2-01"]}
+    ssh_pivot = copy.deepcopy(facts)
+    ssh_pivot["flows"].append({"from": "ubuntu102", "to": "dokploy00", "ports": [22]})
+    assert any(
+        e.startswith("R-011 ") and "dokploy00" in e
+        for e in verify_repo(ssh_pivot, laws, ratchet, _CO_PATH).hard_errors
+    )
+    all_vms_bad = copy.deepcopy(facts)
+    all_vms_bad["flows"].append({"from": "all_vms", "to": "prod00", "ports": [443]})
+    assert any(
+        e.startswith("R-011 ") and "prod00" in e
+        for e in verify_repo(all_vms_bad, laws, ratchet, _CO_PATH).hard_errors
+    )
+    bad_cap = copy.deepcopy(facts)
+    bad_cap["capacity"]["ops00_min_ram_gb"] = 3
+    bad_cap["machines"]["ubuntu100"]["cpu"] = 16
+    bad_cap["machines"]["dokploy00"]["min_ram_gb"] = 1
+    assert any(
+        e.startswith("R-026 ") for e in verify_repo(bad_cap, laws, ratchet, _CO_PATH).hard_errors
+    )
+    over_floor = copy.deepcopy(facts)
+    over_floor["machines"]["ubuntu100"]["min_ram_gb"] += 1  # total_min=41 > 40 incl. host_ram_gb
+    assert any(
+        e.startswith("R-026 ")
+        for e in verify_repo(over_floor, laws, ratchet, _CO_PATH).hard_errors
+    )
+    over_ceil = copy.deepcopy(facts)
+    over_ceil["machines"]["ubuntu100"]["ram_gb"] = 35
+    assert any(
+        e.startswith("R-026 ") for e in verify_repo(over_ceil, laws, ratchet, _CO_PATH).hard_errors
+    )
+
+
+def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
+    facts = copy.deepcopy(load_facts(FACTS_PATH))
+    facts["flows"].extend([
+        {"from": "ubuntu102", "to": "gateway00", "ports": [22], "enabled": True},
+        {"from": "gateway00", "to": "data00", "ports": [5432], "enabled": True},
+        {"from": "data00", "to": "ubuntu102", "ports": [22], "enabled": True},
+    ])
+    ferrs = validate_flows(facts)
+    assert any("gateway" in e and ":22" in e for e in ferrs)
+    assert any("reverse flow data00->ubuntu102" in e for e in ferrs)
+
+    ops_bad = copy.deepcopy(load_facts(FACTS_PATH))
+    ops_bad["machines"]["ops00"] = {
+        "tier": "nonprod_app", "ip": "10.73.1.99", "lan_ip": "192.168.1.202",
+        "cpu": 4, "ram_gb": 4, "min_ram_gb": 0, "disk_gib": 40, "ipfilter": True,
+    }
+    assert any(
+        e.startswith("R-005 ") and "ops00" in e
+        for e in verify_repo(ops_bad, load_laws(), load_ratchet()).hard_errors
+    )
+    missing_disk = copy.deepcopy(load_facts(FACTS_PATH))
+    del missing_disk["capacity"]["ops00_disk_gib"]
+    vr_md = verify_repo(missing_disk, load_laws(), load_ratchet())
+    assert any(e.startswith("R-026 ") and "ops00_disk_gib" in e for e in vr_md.hard_errors)
+    assert any(e.startswith("R-005 ") and "ops00_disk_gib" in e for e in vr_md.hard_errors)
+
+    tf_dir = tmp_path / "stacks" / "00-foundation"
+    tf_dir.mkdir(parents=True)
+    tf = tf_dir / "vm.tf"
+    tf.write_text(
+        'resource "proxmox_virtual_environment_vm" "x" {\n'
+        '  disk {\n    # discard = "on"\n    # }\n    iothread = true\n  }\n}\n',
+        encoding="utf-8",
+    )
+    vms, dups, perr = extract_hcl_vm_resources(tf)
+    assert perr is None and dups == [] and "discard" not in extract_hcl_disks(vms[0][1])[0]
+    vr_tf = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=tmp_path)
+    assert any("discard=" in e for e in vr_tf.hard_errors)
+
+    ok_c = tmp_path / "compose_ok.yaml"
+    ok_c.write_text(
+        "services:\n  db:\n    image: valkey/valkey:8\n"
+        "    mem_limit: 2g\n    memswap_limit: 2048m\n"
+    )
+    bad_c = tmp_path / "compose_bad.yaml"
+    bad_c.write_text("services:\n  db:\n    image: mariadb:11\n    mem_limit: 2g\n")
+    assert _check_compose_db_swap([ok_c]) == []
+    assert any(":db " in e for e in _check_compose_db_swap([bad_c]))
+
+    pb = tmp_path / "pb.yml"
+    pb.write_text('- name: disable backoff\n  tasks:\n    - shell: echo "openbao # c"\n')
+    assert _check_dokploy_playbook(pb).status == "FAIL"
+    pb_ok = tmp_path / "pb_ok.yml"
+    pb_ok.write_text("- tasks:\n    - shell: openbao-unseal --backoff-cap 1200\n")
+    assert _check_dokploy_playbook(pb_ok).status == "PASS"
+
+    r7 = copy.deepcopy(load_facts(FACTS_PATH))
+    r7["machines"]["runner01"] = {
+        "tier": "nonprod_app", "ip": "10.73.1.10", "cpu": 2, "ram_gb": 1,
+        "min_ram_gb": 0, "disk_gib": 10, "ipfilter": True,
+    }
+    assert any(
+        e.startswith("R-017 ") and "runner01" in e
+        for e in verify_repo(r7, load_laws(), load_ratchet()).hard_errors
+    )
+
+    (tmp_path / "scripts").mkdir()
+    prod = tmp_path / "production.json"
+    prod.write_text('{"train":"train-0.0.0","iac":"' + ("1" * 40) + '","apps":{}}\n')
+    assert any(
+        "missing required scripts/ansible_pull_run.sh" in e
+        for e in verify_repo(
+            load_facts(FACTS_PATH), load_laws(), load_ratchet(), _CO_PATH, prod, root=tmp_path
+        ).hard_errors
+    )
+    script = tmp_path / "scripts" / "ansible_pull_run.sh"
+    script.write_text(
+        '#!/usr/bin/env bash\nre="^[0-9a-f]{40}$"\n'
+        "git checkout HEAD -- facts.yaml lib/__init__.py lib/ssot.py\n"
+        "ansible-pull -o -U https://example.invalid/repo.git\n"
+        "exec ansible-pull --full --clean -U https://example.invalid/repo.git\n",
+    )
+    ctx = VerifyContext(
+        facts=load_facts(FACTS_PATH), priors=load_priors(), laws_by_id={},
+        ratcheted=set(), codeowners_paths=set(), codeowners_owners={},
+        codeowners_duplicates=[], production_path=prod, root=tmp_path,
+    )
+    f18 = check_r018(ctx)
+    assert f18[0].status == "FAIL" and "from $iac_ref" in f18[0].detail
+
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "ci.yml").write_text(
+        "on: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - uses: ./.github/actions/evil\n"
+    )
+    assert any("missing local action manifest" in e for e in validate_workflows(tmp_path))
+    act = tmp_path / ".github" / "actions" / "evil"
+    act.mkdir(parents=True)
+    (act / "action.yml").write_text(
+        "runs:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n"
+    )
+    assert any("unpinned-uses" in e for e in validate_workflows(tmp_path))
+
+    (tmp_path / "broken_link").symlink_to(tmp_path / "nonexistent")
+    ts_ula = "fd7a" + ":115c:a1e0::1234"
+    padded_ip = "010.073" + ".001.040"
+    (tmp_path / "leak.md").write_text(f"addr {ts_ula} and {padded_ip}\n")
+    hyg = validate_public_hygiene(tmp_path)
+    assert any("broken symlink" in e for e in hyg)
+    assert any("Tailscale IPv6 ULA" in e for e in hyg)
+    assert any("zero-padded" in e for e in hyg)
+
+
+def test_production_json_ancestry_check(tmp_path: Path) -> None:
+    repo = tmp_path / "r"
+    repo.mkdir()
+    subprocess.run(["git", "-C", str(repo), "init", "-b", "main"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "config", "user.email", "t@users.noreply.github.com"], check=True
+    )
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "T"], check=True)
+    (repo / "f").write_text("base\n")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-m", "base"], check=True)
+    base_sha = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    subprocess.run(["git", "-C", str(repo), "checkout", "-b", "feature"], check=True)
+    (repo / "f").write_text("feat\n")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-m", "feat"], check=True)
+    feat_sha = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    p_feat = tmp_path / "p_feat.json"
+    p_feat.write_text(f'{{"train":"train-0.0.0","iac":"{feat_sha}","apps":{{}}}}\n')
+    assert any(
+        "not an ancestor of refs/heads/main" in e
+        for e in validate_production_json(p_feat, repo_root=repo)
+    )
+    p_base = tmp_path / "p_base.json"
+    p_base.write_text(f'{{"train":"train-0.0.0","iac":"{base_sha}","apps":{{}}}}\n')
+    assert validate_production_json(p_base, repo_root=repo) == []

@@ -13,6 +13,7 @@ from typing import Any
 
 import yaml
 
+from lib.formal.parsers import iter_ansible_tasks
 from lib.ssot import FACTS_PATH, REPO_ROOT, load_facts
 
 # RFC 6598 CGNAT range used by Tailscale (hex avoids triggering the public-hygiene IPv4 scanner).
@@ -25,7 +26,7 @@ _CJK_PATTERN = re.compile(
     + r"\U00020000-\U0002ceaf\U0002ceb0-\U000323af]"
 )
 _IP_ALLOW_FILES = frozenset({"facts.yaml", "names.json", "RUNBOOK.md"})
-_IP_ALLOW_PREFIXES = ("hosts/", "tests/")
+_IP_ALLOW_PREFIXES = ("tests/",)
 _FORBIDDEN_SUFFIXES = (".tfstate", ".tfstate.backup", ".tfvars", ".tfvars.json", ".pem", ".key")
 _FORBIDDEN_BASENAMES = frozenset({".env"})
 _IPV4_ANY_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
@@ -63,15 +64,24 @@ def _build_secret_patterns(facts: dict[str, Any]) -> tuple[tuple[str, re.Pattern
 def _iter_repo_files(root: Path) -> list[Path]:
     try:
         proc = subprocess.run(
-            ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard"],
+            [
+                "git",
+                "-C",
+                str(root),
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+            ],
             capture_output=True,
             text=True,
             check=True,
         )
         return [
             root / line
-            for line in proc.stdout.splitlines()
-            if (root / line).is_file() or (root / line).is_symlink()
+            for line in proc.stdout.split("\0")
+            if line and ((root / line).is_file() or (root / line).is_symlink())
         ]
     except (subprocess.CalledProcessError, FileNotFoundError):
         return [
@@ -306,4 +316,105 @@ def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
                 "verbatim_path", ""
             )
             errors.append(f"zizmor {ident} ({sev}) at {vpath}: {item.get('desc', '')}")
+    return errors
+
+
+MAX_SOURCE_FILE_LINES = 600
+_SOURCE_LINE_CHECK_PREFIXES = ("lib/", "scripts/", "tests/")
+_SOURCE_LINE_CHECK_SUFFIXES = (".py", ".sh")
+
+
+def validate_skill_mirrors(root: Path = REPO_ROOT) -> list[str]:
+    errors: list[str] = []
+    agents_dir, claude_dir = root / ".agents" / "skills", root / ".claude" / "skills"
+    if not agents_dir.is_dir():
+        return errors
+    skills = sorted(p for p in agents_dir.iterdir() if p.is_dir())
+    for sdir in skills:
+        src, dst = sdir / "SKILL.md", claude_dir / sdir.name / "SKILL.md"
+        if src.is_symlink():
+            errors.append(f"{src.relative_to(root)} must be a physical file, not a symlink")
+        if not src.is_file():
+            errors.append(f"missing {src.relative_to(root)}")
+            continue
+        if dst.is_symlink():
+            errors.append(f"{dst.relative_to(root)} must be a physical file, not a symlink")
+        elif not dst.is_file():
+            errors.append(f"missing mirrored skill {dst.relative_to(root)}")
+        elif dst.read_bytes() != src.read_bytes():
+            errors.append(f"skill mirror drift: {dst.relative_to(root)} != {src.relative_to(root)}")
+    if claude_dir.is_dir():
+        names = {p.name for p in skills}
+        for cdir in sorted(p for p in claude_dir.iterdir() if p.is_dir()):
+            if cdir.name not in names:
+                errors.append(f"orphan skill mirror: {cdir.relative_to(root)}")
+    return errors
+
+
+def validate_source_line_limits(
+    root: Path = REPO_ROOT, *, max_lines: int = MAX_SOURCE_FILE_LINES
+) -> list[str]:
+    errors: list[str] = []
+    for path in _iter_repo_files(root):
+        rel = path.relative_to(root).as_posix()
+        if not rel.startswith(_SOURCE_LINE_CHECK_PREFIXES) or not rel.endswith(
+            _SOURCE_LINE_CHECK_SUFFIXES
+        ):
+            continue
+        if not path.is_file():
+            continue
+        try:
+            count = len(path.read_text(encoding="utf-8").splitlines())
+        except UnicodeDecodeError:
+            continue
+        if count > max_lines:
+            errors.append(
+                f"source file {rel} has {count} lines (must not exceed {max_lines}-line limit)"
+            )
+    return errors
+
+
+def validate_host_playbooks(root: Path = REPO_ROOT) -> list[str]:
+    """Verify host YAML playbooks parse cleanly and pipefail shell tasks use /bin/bash."""
+    hosts_dir = root / "hosts"
+    if not hosts_dir.is_dir():
+        return []
+    errors: list[str] = []
+    for path in sorted(hosts_dir.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in {".yml", ".yaml"}:
+            continue
+        rel = path.relative_to(root).as_posix()
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            errors.append(f"invalid host playbook YAML at {rel}: {exc}")
+            continue
+        if data is None:
+            errors.append(f"empty host playbook YAML at {rel}")
+            continue
+        for task in iter_ansible_tasks(data):
+            shell_key = next(
+                (k for k in ("ansible.builtin.shell", "shell") if k in task), None
+            )
+            if shell_key is None:
+                continue
+            val = task[shell_key]
+            cmd = (
+                val
+                if isinstance(val, str)
+                else str(val.get("cmd") or "")
+                if isinstance(val, dict)
+                else ""
+            )
+            if "pipefail" not in cmd:
+                continue
+            args = task.get("args") if isinstance(task.get("args"), dict) else {}
+            exe = args.get("executable") or (
+                val.get("executable") if isinstance(val, dict) else None
+            )
+            if exe != "/bin/bash":
+                tname = task.get("name") or shell_key
+                errors.append(
+                    f"host playbook {rel}: pipefail task {tname!r} must set executable: /bin/bash"
+                )
     return errors

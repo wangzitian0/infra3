@@ -1,13 +1,11 @@
-"""Rapid reversion SLA, cold-boot recovery, WORM backups, circuit breakers, and VM expansion."""
+"""Pure non-Z3 repository conformance checks for L3-L5 reversion, boot, WORM, and breakers."""
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-import z3
-
-from lib.formal.domains._parsers import (
+from lib.formal.parsers import (
     extract_code_and_alert_facts,
     extract_hcl_vm_resources,
     extract_rustfs_image_tags,
@@ -21,16 +19,15 @@ from lib.formal.priors import (
     derived_operation_bound_sec,
     version_in_capability_interval,
 )
-from lib.formal.registry import register_clauses, register_gate_b, register_predicate
-from lib.formal.world import (
-    ClauseSpec,
-    GateBFinding,
-    RepoCheckContext,
-    SymbolicWorld,
-    build_world,
-    domain_axioms,
+from lib.formal.registry import register_check
+from lib.formal.verify import Finding, VerifyContext, iter_repo_text_files
+from lib.ssot import (
+    KEEP_TRUE_TIERS,
+    VALID_TIERS,
+    compute_disk_summary,
+    is_strict_int,
+    machines_by_tier,
 )
-from lib.ssot import machines_by_tier
 
 _EXPECTED_BOOT_ORDER_TIERS = (
     ("net_gateway", "deploy_ctrl"),
@@ -40,127 +37,9 @@ _EXPECTED_BOOT_ORDER_TIERS = (
     ("prod_app", "bot_sandbox"),
 )
 
-register_clauses(
-    "R-002",
-    (
-        ClauseSpec(1, "live_probe", "V-M2-08"),
-        ClauseSpec(2, "live_probe", "V-M2-08"),
-        ClauseSpec(3, "live_probe", "V-M2-07"),
-        ClauseSpec(4, "live_probe", "V-M2-08"),
-    ),
-)
-register_clauses(
-    "R-019",
-    (
-        ClauseSpec(1, "repo_ast", "V-M2-01"),
-        ClauseSpec(2, "live_probe", "V-M2-10"),
-        ClauseSpec(3, "repo_ast", "V-M2-10"),
-    ),
-)
-register_clauses(
-    "R-021",
-    (
-        ClauseSpec(1, "live_probe", "V-M3-03"),
-        ClauseSpec(2, "repo_ast", "V-M2-02"),
-        ClauseSpec(3, "live_probe", "V-M3-03"),
-        ClauseSpec(4, "repo_ast", "V-M2-01"),
-    ),
-)
-register_clauses(
-    "R-023",
-    (
-        ClauseSpec(1, "repo_ast", "V-M2-09"),
-        ClauseSpec(2, "live_probe", "V-M2-09"),
-        ClauseSpec(3, "live_probe", "V-M2-08"),
-    ),
-)
-register_clauses(
-    "R-024",
-    (
-        ClauseSpec(1, "repo_ast", "V-M2-02"),
-        ClauseSpec(2, "repo_ast", "V-M2-02"),
-        ClauseSpec(3, "live_probe", "V-M2-02"),
-    ),
-)
 
-
-@register_predicate("r002_reversion_sla")
-def r002_reversion_sla(w: SymbolicWorld) -> z3.BoolRef:
-    return z3.And(
-        w.bot_snapshot_rollback_sec <= w.derived_rollback_sla_sec,
-        w.bot_memory_external_preserved,
-        w.bot_memory_and_r2_versioned,
-        w.staging_reset_sec <= w.derived_staging_reset_sla_sec,
-        w.code_egress_recall_delay_sec >= w.derived_recall_min_sec,
-    )
-
-
-@register_predicate("r019_cold_boot_self_healing")
-def r019_cold_boot_self_healing(w: SymbolicWorld) -> z3.BoolRef:
-    return z3.And(
-        w.all_vms_onboot_and_ordered,
-        w.openbao_boot_retries_until_wan,
-        w.unseal_11th_call_elapsed_sec > w.ont_cold_sync_derived_sec,
-    )
-
-
-@register_predicate("r021_worm_backup_protection")
-def r021_worm_backup_protection(w: SymbolicWorld) -> z3.BoolRef:
-    return z3.And(
-        w.reject_wan_write_coupling,
-        z3.Implies(
-            w.prod_data_reproducible_in_diurnal_cycle,
-            w.prod_derived_rpo_hours <= w.diurnal_cycle_hours,
-        ),
-        w.nonprod_derived_rpo_hours <= w.weekly_cycle_hours,
-        w.code_prod_backup_period_hours + w.code_prod_backup_max_run_hours
-        < w.alert_daily_backup_stale_hours,
-        w.alert_daily_backup_stale_hours <= w.code_prod_backup_period_hours * 2,
-        w.code_nonprod_backup_period_hours + w.code_nonprod_backup_max_run_hours
-        < w.alert_weekly_backup_stale_hours,
-        w.alert_weekly_backup_stale_hours <= w.code_nonprod_backup_period_hours * 2,
-        w.keep_vms_dual_delete_protected,
-        w.worm_lock_enabled,
-        z3.Not(w.worm_machine_token_can_delete),
-        w.worm_retention_days * 24
-        > w.code_auto_integrity_verify_hours + w.cold_restore_derived_hours,
-        w.worm_retention_days * 24 > w.alert_weekly_backup_stale_hours,
-        w.backup_mount_verified_before_write,
-        w.host_backup_disk_gib >= w.derived_min_backup_disk_gib,
-        w.object_store_has_disk_full_safety,
-        w.docker_driver_has_cgroupv2_xfs_safety,
-        w.deploy_zero_trust_authenticated,
-    )
-
-
-@register_predicate("r023_circuit_breakers")
-def r023_circuit_breakers(w: SymbolicWorld) -> z3.BoolRef:
-    return z3.And(
-        w.code_storage_halt_pct <= w.thin_pool_max_pct,
-        w.alert_storage_warn_pct + w.max_daily_ingest_growth_pct * w.operator_reaction_days
-        <= w.code_storage_halt_pct,
-        w.storage_watchdog_auto_halt,
-        w.container_autostart_and_arp_check,
-        w.l4_upstream_hard_quota_enforced,
-        w.code_same_error_retry_max <= w.derived_retry_breaker_k,
-        w.alert_error_page_threshold >= w.code_same_error_retry_max,
-        w.alert_pages_on_breaker_open,
-        w.code_egress_recall_delay_sec >= w.derived_recall_min_sec,
-    )
-
-
-@register_predicate("r024_zero_intrusion_vm_expansion")
-def r024_zero_intrusion_vm_expansion(w: SymbolicWorld) -> z3.BoolRef:
-    return z3.And(
-        z3.Not(w.new_internal_vm_installs_tailscale),
-        z3.Not(w.new_internal_vm_modifies_public_dns),
-        z3.Not(w.bot_sandbox_installs_tailscale),
-        w.internal_vm_single_control_via_gateway,
-    )
-
-
-@register_gate_b("R-002")
-def check_r002(ctx: RepoCheckContext) -> list[GateBFinding]:
+@register_check("R-002")
+def check_r002(ctx: VerifyContext) -> list[Finding]:
     ops = ctx.priors["measured_baselines"]["operations"]
     rb_op = ops["lvm_thin_snapshot_rollback"]
     sr_op = ops["staging_clean_seed_reset"]
@@ -174,7 +53,7 @@ def check_r002(ctx: RepoCheckContext) -> list[GateBFinding]:
         and rc <= rc_op["sync_wait_ceiling_sec"]
     )
     findings = [
-        GateBFinding(
+        Finding(
             "PASS" if ok else "FAIL",
             f"derived bounds: rollback={rb}s<={rb_op['sync_wait_ceiling_sec']}s, "
             + f"staging_reset={sr}s<={sr_op['sync_wait_ceiling_sec']}s, "
@@ -187,32 +66,32 @@ def check_r002(ctx: RepoCheckContext) -> list[GateBFinding]:
     reset_script = ctx.root / "scripts" / "staging_reset.sh"
     if not reset_script.is_file():
         findings.append(
-            GateBFinding(
+            Finding(
                 "PENDING",
                 "scripts/staging_reset.sh not yet present for derived reset SLA verification",
                 gate="V-M2-07",
             )
         )
     else:
-        findings.append(GateBFinding("PASS", "scripts/staging_reset.sh present", gate="V-M2-07"))
+        findings.append(Finding("PASS", "scripts/staging_reset.sh present", gate="V-M2-07"))
     return findings
 
 
-@register_gate_b("R-019")
-def check_r019(ctx: RepoCheckContext) -> list[GateBFinding]:
+@register_check("R-019")
+def check_r019(ctx: VerifyContext) -> list[Finding]:
     machines = ctx.facts.get("machines") or {}
     errs: list[str] = []
     for name, spec in sorted(machines.items()):
         if not isinstance(spec, dict) or spec.get("external"):
             continue
         bo = spec.get("boot_order")
-        if not isinstance(bo, int) or isinstance(bo, bool) or bo <= 0:
+        if not is_strict_int(bo) or bo <= 0:
             errs.append(f"{name}: missing positive int boot_order")
     for earlier_tier, later_tier in _EXPECTED_BOOT_ORDER_TIERS:
         for u in machines_by_tier(ctx.facts, earlier_tier):
             for v in machines_by_tier(ctx.facts, later_tier):
                 bo_u, bo_v = machines[u].get("boot_order"), machines[v].get("boot_order")
-                if not all(isinstance(x, int) and not isinstance(x, bool) for x in (bo_u, bo_v)):
+                if not all(is_strict_int(x) for x in (bo_u, bo_v)):
                     continue
                 if (earlier_tier == "prod_app" and bo_u > bo_v) or (
                     earlier_tier != "prod_app" and bo_u >= bo_v
@@ -230,7 +109,7 @@ def check_r019(ctx: RepoCheckContext) -> list[GateBFinding]:
     if t11 <= ont_bound:
         errs.append(f"unseal retry horizon {t11}s <= ONT cold sync bound {ont_bound}s")
     findings = [
-        GateBFinding(
+        Finding(
             "PASS" if not errs else "FAIL",
             f"monotonic boot_order holds and unseal horizon {t11}s > ONT sync {ont_bound}s"
             if not errs
@@ -241,7 +120,7 @@ def check_r019(ctx: RepoCheckContext) -> list[GateBFinding]:
     tf_files = sorted((ctx.root / "stacks" / "00-foundation").rglob("*.tf"))
     if not tf_files:
         findings.append(
-            GateBFinding(
+            Finding(
                 "PENDING",
                 "stacks/00-foundation/*.tf not yet present to verify VM on_boot = true",
                 gate="V-M2-10",
@@ -263,7 +142,7 @@ def check_r019(ctx: RepoCheckContext) -> list[GateBFinding]:
         if not found_vm:
             bad_onboot.append("no proxmox_virtual_environment_vm resource found")
         findings.append(
-            GateBFinding(
+            Finding(
                 "PASS" if not bad_onboot else "FAIL",
                 "all OpenTofu pool VM resources explicitly set on_boot = true"
                 if not bad_onboot
@@ -274,10 +153,10 @@ def check_r019(ctx: RepoCheckContext) -> list[GateBFinding]:
     return findings
 
 
-def _check_r021_code_alert_schedule(ctx: RepoCheckContext) -> GateBFinding:
+def _check_r021_code_alert_schedule(ctx: VerifyContext) -> Finding:
     code_f, alert_f, ext_errs = extract_code_and_alert_facts(ctx.root)
     if ext_errs:
-        return GateBFinding("FAIL", f"R-021 config extraction errors: {ext_errs}", gate="V-M3-03")
+        return Finding("FAIL", f"R-021 config extraction errors: {ext_errs}", gate="V-M3-03")
     req_c = (
         "PROD_BACKUP_INTERVAL_HOURS",
         "PROD_BACKUP_MAX_RUN_HOURS",
@@ -291,43 +170,39 @@ def _check_r021_code_alert_schedule(ctx: RepoCheckContext) -> GateBFinding:
         "WORM_RETENTION_DAYS",
     )
     if any(v <= 0 for k, v in {**code_f, **alert_f}.items() if k in (*req_c, *req_a)):
-        return GateBFinding(
-            "FAIL", f"R-021 non-positive backup config value (code={code_f}, alert={alert_f})",
+        return Finding(
+            "FAIL",
+            f"R-021 non-positive backup config value (code={code_f}, alert={alert_f})",
             gate="V-M3-03",
         )
     missing = [k for k in req_c if k not in code_f] + [k for k in req_a if k not in alert_f]
     if missing:
-        return GateBFinding(
+        return Finding(
             "PENDING",
             f"backup schedule/alert configs pending ({missing})",
             gate="V-M3-03",
         )
-    w = build_world("b21ca_")
-    s = z3.Solver()
-    s.add(
-        *domain_axioms(w, facts=ctx.facts, priors=ctx.priors),
-        w.reject_wan_write_coupling == z3.BoolVal(True),
-        w.prod_data_reproducible_in_diurnal_cycle == z3.BoolVal(True),
-        w.code_prod_backup_period_hours == code_f["PROD_BACKUP_INTERVAL_HOURS"],
-        w.code_prod_backup_max_run_hours == code_f["PROD_BACKUP_MAX_RUN_HOURS"],
-        w.code_nonprod_backup_period_hours == code_f["NONPROD_BACKUP_INTERVAL_HOURS"],
-        w.code_nonprod_backup_max_run_hours == code_f["NONPROD_BACKUP_MAX_RUN_HOURS"],
-        w.code_auto_integrity_verify_hours == code_f["AUTO_INTEGRITY_VERIFY_HOURS"],
-        w.alert_daily_backup_stale_hours == alert_f["DAILY_BACKUP_STALE_ALERT_HOURS"],
-        w.alert_weekly_backup_stale_hours == alert_f["WEEKLY_BACKUP_STALE_ALERT_HOURS"],
-        w.worm_retention_days == alert_f["WORM_RETENTION_DAYS"],
-        w.keep_vms_dual_delete_protected == z3.BoolVal(True),
-        w.worm_lock_enabled == z3.BoolVal(True),
-        w.worm_machine_token_can_delete == z3.BoolVal(False),
-        w.backup_mount_verified_before_write == z3.BoolVal(True),
-        w.host_backup_disk_gib == ctx.facts["capacity"]["host_backup_disk_gib"],
-        w.object_store_has_disk_full_safety == z3.BoolVal(True),
-        w.docker_driver_has_cgroupv2_xfs_safety == z3.BoolVal(True),
-        w.deploy_uses_cf_tcp_tunnel_forwarder == z3.BoolVal(True),
-        r021_worm_backup_protection(w),
+    cycles = ctx.priors["replication_topologies"]["workload_cycles"]
+    cold_restore_hr = derived_operation_bound_sec(
+        ctx.priors["measured_baselines"]["operations"]["cold_host_rebuild_restore"]
+    ) // 3600
+    pp, pr = code_f["PROD_BACKUP_INTERVAL_HOURS"], code_f["PROD_BACKUP_MAX_RUN_HOURS"]
+    np_, nr = code_f["NONPROD_BACKUP_INTERVAL_HOURS"], code_f["NONPROD_BACKUP_MAX_RUN_HOURS"]
+    verify_h = code_f["AUTO_INTEGRITY_VERIFY_HOURS"]
+    da, wa, worm_d = (
+        alert_f["DAILY_BACKUP_STALE_ALERT_HOURS"],
+        alert_f["WEEKLY_BACKUP_STALE_ALERT_HOURS"],
+        alert_f["WORM_RETENTION_DAYS"],
     )
-    ok = s.check() == z3.sat
-    return GateBFinding(
+    ok = (
+        pp <= cycles["diurnal_settlement_hours"]
+        and np_ <= cycles["weekly_nonprod_cycle_hours"]
+        and pp + pr < da <= pp * 2
+        and np_ + nr < wa <= np_ * 2
+        and worm_d * 24 > verify_h + cold_restore_hr
+        and worm_d * 24 > wa
+    )
+    return Finding(
         "PASS" if ok else "FAIL",
         f"backup code/alert ordering and WORM retention hold (code={code_f}, alert={alert_f})"
         if ok
@@ -336,8 +211,8 @@ def _check_r021_code_alert_schedule(ctx: RepoCheckContext) -> GateBFinding:
     )
 
 
-@register_gate_b("R-021")
-def check_r021(ctx: RepoCheckContext) -> list[GateBFinding]:
+@register_check("R-021")
+def check_r021(ctx: VerifyContext) -> list[Finding]:
     caps = ctx.priors["component_capabilities"]
     rustfs_cap = caps["rustfs_strict_full_disk_safety"]
     docker_cap = caps["docker_overlay2_cgroupv2_xfs"]
@@ -359,43 +234,34 @@ def check_r021(ctx: RepoCheckContext) -> list[GateBFinding]:
     backup_gib = cap.get("host_backup_disk_gib")
     machines = ctx.facts.get("machines") or {}
     errs: list[str] = []
-    if not isinstance(backup_gib, int) or isinstance(backup_gib, bool) or backup_gib < min_bkp:
+    if not is_strict_int(backup_gib) or backup_gib < min_bkp:
         errs.append(f"host_backup_disk_gib={backup_gib} < derived {min_bkp}")
     for name, spec in sorted(machines.items()):
         if isinstance(spec, dict) and not isinstance(spec.get("keep"), bool):
             errs.append(f"{name}: missing boolean keep flag")
-    for tier in ("deploy_ctrl", "shared_data", "prod_app", "external_vps"):
+    for tier in sorted(KEEP_TRUE_TIERS):
         for name in machines_by_tier(ctx.facts, tier):
             if machines[name].get("keep") is not True:
                 errs.append(f"{name} ({tier}) must declare keep: true")
-    for tier in ("net_gateway", "nonprod_app", "bot_sandbox"):
+    for tier in sorted(VALID_TIERS - KEEP_TRUE_TIERS):
         for name in machines_by_tier(ctx.facts, tier):
             if machines[name].get("keep") is not False:
                 errs.append(f"{name} ({tier}) must declare keep: false")
-    for sub in ("services", "hosts"):
-        base = ctx.root / sub
-        if not base.exists():
-            continue
-        for p in sorted(base.rglob("*")):
-            if not p.is_file() or p.suffix not in {".yml", ".yaml", ".json", ".toml"}:
-                continue
-            try:
-                text = p.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                continue
-            cleaned = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
-            rel = p.relative_to(ctx.root).as_posix()
-            for tag in extract_rustfs_image_tags(cleaned):
-                if not version_in_capability_interval(tag, rustfs_cap):
-                    errs.append(
-                        f"{rel}:rustfs_outside_interval({tag},"
-                        + f"[{rustfs_cap['min_version']},{rustfs_cap['max_version_exclusive']}))"
-                    )
-            if driver_re is not None and driver_re.search(cleaned):
-                errs.append(f"{rel}:forbidden_docker_storage_driver")
+    for rel, text in iter_repo_text_files(
+        ctx.root, ("services", "hosts"), suffixes=frozenset({".yml", ".yaml", ".json", ".toml"})
+    ):
+        cleaned = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+        for tag in extract_rustfs_image_tags(cleaned):
+            if not version_in_capability_interval(tag, rustfs_cap):
+                errs.append(
+                    f"{rel}:rustfs_outside_interval({tag},"
+                    + f"[{rustfs_cap['min_version']},{rustfs_cap['max_version_exclusive']}))"
+                )
+        if driver_re is not None and driver_re.search(cleaned):
+            errs.append(f"{rel}:forbidden_docker_storage_driver")
     interval = f"[{rustfs_cap['min_version']}, {rustfs_cap['max_version_exclusive']})"
     findings = [
-        GateBFinding(
+        Finding(
             "PASS" if not errs else "FAIL",
             f"keep flags verified, host_backup_disk_gib={backup_gib}>={min_bkp}, "
             + f"RustFS interval {interval} and docker driver clean"
@@ -407,7 +273,7 @@ def check_r021(ctx: RepoCheckContext) -> list[GateBFinding]:
     tf_files = sorted((ctx.root / "stacks" / "00-foundation").rglob("*.tf"))
     if not tf_files:
         findings.append(
-            GateBFinding(
+            Finding(
                 "PENDING",
                 "stacks/00-foundation/*.tf not yet present to verify persistent VM delete locks",
                 gate="V-M2-02",
@@ -435,7 +301,7 @@ def check_r021(ctx: RepoCheckContext) -> list[GateBFinding]:
         if not found_persistent:
             bad_tf.append("missing persistent proxmox_virtual_environment_vm resource")
         findings.append(
-            GateBFinding(
+            Finding(
                 "PASS" if not bad_tf else "FAIL",
                 "all non-disposable VM resources lock protection=true and prevent_destroy=true"
                 if not bad_tf
@@ -447,15 +313,15 @@ def check_r021(ctx: RepoCheckContext) -> list[GateBFinding]:
     return findings
 
 
-@register_gate_b("R-023")
-def check_r023(ctx: RepoCheckContext) -> list[GateBFinding]:
+@register_check("R-023")
+def check_r023(ctx: VerifyContext) -> list[Finding]:
     glitch = ctx.priors["measured_baselines"]["statistical_breakers"]["transient_api_glitch"]
     k = derive_retry_breaker_k(glitch)
     recall = derived_operation_bound_sec(
         ctx.priors["measured_baselines"]["operations"]["human_async_interception"]
     )
     findings = [
-        GateBFinding(
+        Finding(
             "PASS",
             f"derived retry breaker k={k} (p={glitch['single_fault_prob_pct']}%, "
             + f"<= {glitch['max_false_trip_per_mille']}/1000 false-trip) and recall={recall}s",
@@ -465,7 +331,7 @@ def check_r023(ctx: RepoCheckContext) -> list[GateBFinding]:
     code_f, alert_f, ext_errs = extract_code_and_alert_facts(ctx.root)
     if ext_errs:
         findings.append(
-            GateBFinding("FAIL", f"R-023 config extraction errors: {ext_errs}", gate="V-M2-09")
+            Finding("FAIL", f"R-023 config extraction errors: {ext_errs}", gate="V-M2-09")
         )
         return findings
     req_c = (
@@ -475,11 +341,12 @@ def check_r023(ctx: RepoCheckContext) -> list[GateBFinding]:
         "EGRESS_RECALL_DELAY_SEC",
     )
     req_a = ("STORAGE_WARN_PCT", "OPERATOR_REACTION_DAYS", "ERROR_PAGE_THRESHOLD")
-    thin_max = ctx.priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"][
+    thin_max_priors = ctx.priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"][
         "thin_pool_max_pct"
     ]
+    thin_max = min(thin_max_priors, compute_disk_summary(ctx.facts)["thin_pool_max_pct"])
     partial_bad: list[str] = []
-    if any(v <= 0 for k, v in {**code_f, **alert_f}.items() if k in (*req_c, *req_a)):
+    if any(v <= 0 for k_, v in {**code_f, **alert_f}.items() if k_ in (*req_c, *req_a)):
         partial_bad.append("non-positive threshold")
     if "STORAGE_HALT_PCT" in code_f and code_f["STORAGE_HALT_PCT"] > thin_max:
         partial_bad.append(f"STORAGE_HALT_PCT={code_f['STORAGE_HALT_PCT']}>{thin_max}")
@@ -489,39 +356,30 @@ def check_r023(ctx: RepoCheckContext) -> list[GateBFinding]:
         partial_bad.append(f"EGRESS_RECALL_DELAY_SEC={code_f['EGRESS_RECALL_DELAY_SEC']}<{recall}")
     if partial_bad:
         findings.append(
-            GateBFinding("FAIL", f"R-023 threshold violation: {partial_bad}", gate="V-M2-09")
+            Finding("FAIL", f"R-023 threshold violation: {partial_bad}", gate="V-M2-09")
         )
         return findings
     missing = [x for x in req_c if x not in code_f] + [x for x in req_a if x not in alert_f]
     if missing:
         findings.append(
-            GateBFinding(
+            Finding(
                 "PENDING",
                 f"storage/retry code-vs-alert configs pending ({missing})",
                 gate="V-M2-09",
             )
         )
         return findings
-    w = build_world("b23ca_")
-    s = z3.Solver()
-    s.add(
-        *domain_axioms(w, facts=ctx.facts, priors=ctx.priors),
-        w.code_storage_halt_pct == code_f["STORAGE_HALT_PCT"],
-        w.max_daily_ingest_growth_pct == code_f["MAX_DAILY_INGEST_GROWTH_PCT"],
-        w.code_same_error_retry_max == code_f["RETRY_BREAKER_LIMIT"],
-        w.alert_storage_warn_pct == alert_f["STORAGE_WARN_PCT"],
-        w.operator_reaction_days == alert_f["OPERATOR_REACTION_DAYS"],
-        w.alert_error_page_threshold == alert_f["ERROR_PAGE_THRESHOLD"],
-        w.storage_watchdog_auto_halt == z3.BoolVal(True),
-        w.container_autostart_and_arp_check == z3.BoolVal(True),
-        w.l4_upstream_hard_quota_enforced == z3.BoolVal(True),
-        w.alert_pages_on_breaker_open == z3.BoolVal(True),
-        w.code_egress_recall_delay_sec == code_f["EGRESS_RECALL_DELAY_SEC"],
-        r023_circuit_breakers(w),
+    ok = (
+        code_f["STORAGE_HALT_PCT"] <= thin_max
+        and alert_f["STORAGE_WARN_PCT"]
+        + code_f["MAX_DAILY_INGEST_GROWTH_PCT"] * alert_f["OPERATOR_REACTION_DAYS"]
+        <= code_f["STORAGE_HALT_PCT"]
+        and code_f["RETRY_BREAKER_LIMIT"] <= k
+        and alert_f["ERROR_PAGE_THRESHOLD"] >= code_f["RETRY_BREAKER_LIMIT"]
+        and code_f["EGRESS_RECALL_DELAY_SEC"] >= recall
     )
-    ok = s.check() == z3.sat
     findings.append(
-        GateBFinding(
+        Finding(
             "PASS" if ok else "FAIL",
             f"storage/retry alerts respect code facts (code={code_f}, alert={alert_f})"
             if ok
@@ -532,8 +390,8 @@ def check_r023(ctx: RepoCheckContext) -> list[GateBFinding]:
     return findings
 
 
-@register_gate_b("R-024")
-def check_r024(ctx: RepoCheckContext) -> list[GateBFinding]:
+@register_check("R-024")
+def check_r024(ctx: VerifyContext) -> list[Finding]:
     ts_p = ctx.priors["vendor_and_platform_priors"]["tailscale_free_plan"]
     gw_names = set(machines_by_tier(ctx.facts, "net_gateway"))
     scan_dirs: list[Path] = []
@@ -561,10 +419,13 @@ def check_r024(ctx: RepoCheckContext) -> list[GateBFinding]:
                 if shell_installs_tailscale(raw_sh):
                     hits.append(f"{rel}:shell_tailscale_install_or_start")
     ok = not hits and ts_p["max_rescue_mgmt_nodes"] <= 3
-    detail = (
-        "zero Tailscale installs/enables in non-gateway hosts/ or scripts/; "
-        + f"max_rescue_mgmt_nodes={ts_p['max_rescue_mgmt_nodes']}<=3"
-        if ok
-        else f"R-024 violations: hits={hits} max_nodes={ts_p['max_rescue_mgmt_nodes']}"
-    )
-    return [GateBFinding("PASS" if ok else "FAIL", detail, gate="V-M2-02")]
+    return [
+        Finding(
+            "PASS" if ok else "FAIL",
+            "zero Tailscale installs/enables in non-gateway hosts/ or scripts/; "
+            + f"max_rescue_mgmt_nodes={ts_p['max_rescue_mgmt_nodes']}<=3"
+            if ok
+            else f"R-024 violations: hits={hits} max_nodes={ts_p['max_rescue_mgmt_nodes']}",
+            gate="V-M2-02",
+        )
+    ]

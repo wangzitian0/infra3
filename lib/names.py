@@ -11,23 +11,19 @@ from typing import Any
 from lib.ssot import (
     FACTS_PATH,
     NAMES_PATH,
-    REPO_ROOT,
     get_internal_domain,
     get_shared_internal_host,
     load_facts,
 )
 
 __all__ = [
-    "FACTS_PATH",
-    "NAMES_PATH",
-    "REPO_ROOT",
     "VALID_ENVS",
     "build_names_table",
     "decode",
     "encode",
-    "load_facts",
     "main",
     "render_json",
+    "validate_names_parity",
 ]
 
 VALID_ENVS = ("staging", "production")
@@ -201,6 +197,15 @@ def decode(name: str, table: dict[str, Any]) -> dict[str, str]:
 
 def render_json(table: dict[str, Any]) -> str:
     return json.dumps(table, indent=2, sort_keys=False) + "\n"
+
+
+def validate_names_parity(facts: dict[str, Any], names_path: Path = NAMES_PATH) -> list[str]:
+    if not names_path.is_file():
+        return [f"missing {names_path}; run python3 -m lib.names --generate"]
+    expected = render_json(build_names_table(facts))
+    if names_path.read_text(encoding="utf-8") != expected:
+        return [f"{names_path} differs from generated output of facts.yaml"]
+    return []
 
 
 def main(argv: list[str] | None = None) -> int:

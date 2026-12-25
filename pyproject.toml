@@ -12,9 +12,11 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "bashlex>=0.18",
+  "networkx>=3.3",
   "packaging>=24.0",
   "pydantic>=2.8",
   "pytest>=8.0",
+  "python-dotenv>=1.0",
   "python-hcl2>=8.0",
   "ruff>=0.8",
   "z3-solver>=4.13.0",
