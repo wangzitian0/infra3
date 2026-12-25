@@ -420,3 +420,41 @@ def test_availability_ledger_and_backup_roundtrip(tmp_path: Path) -> None:
         check=True,
     )
     assert "RESTORE_VERIFY_OK" in r_ver.stdout
+
+    # scheduled-run fails closed on unmounted destination and writes status JSON when ok.
+    status_json = tmp_path / "status" / "backup-status.json"
+    sched_fail_env = {
+        **env,
+        "BACKUP_DEST": str(unmounted),
+        "BACKUP_DATA_DIR": str(src),
+        "BACKUP_STATUS_FILE": str(status_json),
+    }
+    r_sched_fail = subprocess.run(
+        ["bash", str(bkp), "scheduled-run"],
+        env=sched_fail_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_sched_fail.returncode != 0
+    assert "not a mountpoint" in r_sched_fail.stderr
+    assert not status_json.exists()
+
+    sched_dest = tmp_path / "scheduled_out"
+    sched_ok_env = {
+        **sched_fail_env,
+        "BACKUP_DEST": str(sched_dest),
+        "BACKUP_REQUIRE_MOUNTPOINT": "0",
+    }
+    r_sched_ok = subprocess.run(
+        ["bash", str(bkp), "scheduled-run"],
+        env=sched_ok_env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "RESTORE_VERIFY_OK" in r_sched_ok.stdout
+    assert "SCHEDULED_BACKUP_OK" in r_sched_ok.stdout
+    st_payload = json.loads(status_json.read_text(encoding="utf-8"))
+    assert Path(st_payload["archive"]).is_file()
+    assert isinstance(st_payload["last_success_unix"], int)

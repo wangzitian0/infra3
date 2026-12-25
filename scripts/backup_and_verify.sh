@@ -14,6 +14,7 @@ usage() {
 Usage:
   backup_and_verify.sh backup --dest <dir> [--require-mountpoint] [--pg-container <name>] [--pg-user <user>] [--pg-db <db>] [--redis-container <name>] [--data-dir <dir>] [--r2-dest <remote:bucket/path>] [--drive-dest <remote:path>]
   backup_and_verify.sh restore-verify --archive <file.tar.gz.enc> [--pg-verify-container <name>] [--pg-user <user>] [--pg-db <db>]
+  backup_and_verify.sh scheduled-run
   backup_and_verify.sh show-policy
 
 Requires BACKUP_PASSPHRASE in environment for backup and restore-verify.
@@ -143,6 +144,77 @@ case "$cmd" in
       fi
     fi
     echo "RESTORE_VERIFY_OK archive=${archive}"
+    ;;
+  scheduled-run)
+    dest="${BACKUP_DEST:-/srv/backups}"
+    req_mp="${BACKUP_REQUIRE_MOUNTPOINT:-1}"
+    status_file="${BACKUP_STATUS_FILE:-/var/lib/infra3/backup-status.json}"
+    [ -n "${BACKUP_PASSPHRASE:-}" ] || { echo "ERROR: BACKUP_PASSPHRASE is required for scheduled-run" >&2; exit 1; }
+
+    b_args=(backup --dest "$dest")
+    if [ "$req_mp" = "1" ]; then
+      b_args+=(--require-mountpoint)
+    fi
+    if [ -n "${BACKUP_PG_CONTAINER:-}" ]; then
+      b_args+=(--pg-container "$BACKUP_PG_CONTAINER")
+    fi
+    if [ -n "${BACKUP_PG_USER:-}" ]; then
+      b_args+=(--pg-user "$BACKUP_PG_USER")
+    fi
+    if [ -n "${BACKUP_PG_DB:-}" ]; then
+      b_args+=(--pg-db "$BACKUP_PG_DB")
+    fi
+    if [ -n "${BACKUP_REDIS_CONTAINER:-}" ]; then
+      b_args+=(--redis-container "$BACKUP_REDIS_CONTAINER")
+    fi
+    if [ -n "${BACKUP_DATA_DIR:-}" ]; then
+      b_args+=(--data-dir "$BACKUP_DATA_DIR")
+    fi
+    if [ -n "${BACKUP_R2_DEST:-}" ]; then
+      b_args+=(--r2-dest "$BACKUP_R2_DEST")
+    fi
+    if [ -n "${BACKUP_DRIVE_DEST:-}" ]; then
+      b_args+=(--drive-dest "$BACKUP_DRIVE_DEST")
+    fi
+
+    run_out="$("$0" "${b_args[@]}")"
+    printf '%s\n' "$run_out"
+    archive_path="$(printf '%s\n' "$run_out" | sed -n 's/^BACKUP_OK file=//p' | tail -n1)"
+    if [ -z "$archive_path" ] || [ ! -f "$archive_path" ]; then
+      echo "ERROR: scheduled-run did not produce a valid archive path" >&2
+      exit 1
+    fi
+
+    v_args=(restore-verify --archive "$archive_path")
+    if [ -n "${BACKUP_PG_VERIFY_CONTAINER:-}" ]; then
+      v_args+=(--pg-verify-container "$BACKUP_PG_VERIFY_CONTAINER")
+    fi
+    if [ -n "${BACKUP_PG_USER:-}" ]; then
+      v_args+=(--pg-user "$BACKUP_PG_USER")
+    fi
+    if [ -n "${BACKUP_PG_DB:-}" ]; then
+      v_args+=(--pg-db "$BACKUP_PG_DB")
+    fi
+    "$0" "${v_args[@]}"
+
+    mkdir -p "$(dirname "$status_file")"
+    python3 - "$status_file" "$archive_path" <<'PY'
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+target = Path(sys.argv[1])
+archive = sys.argv[2]
+tmp = target.with_suffix(".tmp")
+tmp.write_text(
+    json.dumps({"last_success_unix": int(time.time()), "archive": archive}, sort_keys=True) + "\n",
+    encoding="utf-8",
+)
+os.replace(tmp, target)
+PY
+    echo "SCHEDULED_BACKUP_OK archive=${archive_path} status=${status_file}"
     ;;
   *)
     usage >&2

@@ -18,9 +18,22 @@
       ansible.builtin.systemd:
         name: docker
         state: restarted
+    - name: Reload systemd daemon
+      ansible.builtin.systemd:
+        daemon_reload: true
   tasks:
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
+
+    - name: Install openssl and rclone for encrypted backups
+      ansible.builtin.apt:
+        lock_timeout: 300
+        update_cache: true
+        cache_valid_time: 3600
+        name:
+          - openssl
+          - rclone
+        state: present
 
     - name: Check whether /swapfile already exists
       ansible.builtin.stat:
@@ -124,3 +137,61 @@
       retries: 40
       delay: 3
       until: dokploy_http.status in [200, 302, 307]
+
+    - name: Ensure backup config, staging, and status directories exist
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: /etc/infra3, mode: "0700" }
+        - { path: /srv/backups, mode: "0700" }
+        - { path: /var/lib/infra3, mode: "0755" }
+
+    - name: Install backup verification script on ubuntu100
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/backup_and_verify.sh"
+        dest: /usr/local/sbin/infra3-backup-verify
+        mode: "0755"
+
+    - name: Install infra3-backup-verify systemd service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/infra3-backup-verify.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Infra3 encrypted weekly nonprod backup and restore integrity check
+          After=docker.service network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=oneshot
+          EnvironmentFile=/etc/infra3/backup.env
+          ExecStart=/usr/local/sbin/infra3-backup-verify scheduled-run
+      notify: Reload systemd daemon
+
+    - name: Install infra3-backup-verify systemd timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/infra3-backup-verify.timer
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Run Infra3 encrypted nonprod backup and restore verification every 168h
+
+          [Timer]
+          OnBootSec=45min
+          OnUnitActiveSec=168h
+          Persistent=true
+
+          [Install]
+          WantedBy=timers.target
+      notify: Reload systemd daemon
+
+    - name: Enable infra3-backup-verify timer
+      ansible.builtin.systemd:
+        name: infra3-backup-verify.timer
+        daemon_reload: true
+        enabled: true
+        state: started
