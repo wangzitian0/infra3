@@ -2,9 +2,8 @@ schema_version: 1
 domain: zitian.party
 
 capacity:
-  host_ram_gb: 3
+  host_ram_gb: 4
   ops00_ram_gb: 8
-  ops00_min_ram_gb: 2
   ops00_disk_gib: 40
   total_ram_gb: 60
   cluster_vcpu_limit: 8
@@ -67,7 +66,7 @@ machines:
     tier: shared_data
     ip: 10.73.1.30
     cpu: 8
-    ram_gb: 16
+    ram_gb: 14
     disk_gib: 200
     extra_disks:
       - name: rustfs
@@ -81,7 +80,7 @@ machines:
     tier: prod_app
     ip: 10.73.1.40
     cpu: 8
-    ram_gb: 12
+    ram_gb: 11
     disk_gib: 160
     weight: 400
     keep: true

@@ -118,7 +118,7 @@ def _check_flows(facts: dict) -> list[str]:
     return errs
 
 
-def test_r003_and_r013_priors_mutations_fail_closed() -> None:
+def test_r003_and_r013_priors_mutations_fail_closed(tmp_path: Path) -> None:
     laws = load_laws()
     facts = load_facts(FACTS_PATH)
     ratchet = load_ratchet()
@@ -145,13 +145,54 @@ def test_r003_and_r013_priors_mutations_fail_closed() -> None:
         e.startswith("R-003 ") for e in verify_repo(facts, laws, ratchet, priors=spike).hard_errors
     )
 
-    for bad_cap, bad_mult in ((300, 2), (1024, 2), (1200, 1)):
-        bad_q = copy.deepcopy(load_priors())
-        op_q = bad_q["vendor_and_platform_priors"]["onepassword_individual_quota"]
-        op_q["unseal_backoff_cap_sec"] = bad_cap
-        op_q["unseal_backoff_multiplier"] = bad_mult
-        vr = verify_repo(facts, laws, ratchet, priors=bad_q)
-        assert any(e.startswith("R-013 ") and "backoff quota breach" in e for e in vr.hard_errors)
+    ratchet_m203 = {"ratcheted_gates": ["V-M1-01", "V-M2-03"]}
+
+    def _make_unseal_root(
+        name: str, *, probe: int = 5, initial: int = 5, mult: int = 2, cap: int = 1200
+    ) -> Path:
+        r = tmp_path / name
+        dk = r / "hosts" / "dokploy00"
+        dk.mkdir(parents=True)
+        (dk / "playbook.yml").write_text(
+            "- tasks:\n"
+            "    - ansible.builtin.copy:\n"
+            "        dest: /etc/openbao/unseal.env\n"
+            "        content: |\n"
+            f"          UNSEAL_WAN_PROBE_INTERVAL_SEC={probe}\n"
+            f"          UNSEAL_BACKOFF_INITIAL_SEC={initial}\n"
+            f"          UNSEAL_BACKOFF_MULTIPLIER={mult}\n"
+            f"          UNSEAL_BACKOFF_CAP_SEC={cap}\n"
+            "    - ansible.builtin.systemd:\n"
+            "        name: infra3-openbao-unseal\n"
+            "        enabled: true\n",
+            encoding="utf-8",
+        )
+        return r
+
+    # Axiomatized R-013 [V-M2-03]: reading real dokploy00 unseal.env rejects >10 calls/hr schedules.
+    for idx, (bad_cap, bad_mult) in enumerate(((300, 2), (1024, 2), (1200, 1))):
+        r_bad = _make_unseal_root(f"bad_q_{idx}", mult=bad_mult, cap=bad_cap)
+        vr = verify_repo(facts, laws, ratchet_m203, _CO_PATH, root=r_bad)
+        assert any(
+            e.startswith("R-013 [V-M2-03]:") and "backoff quota breach" in e
+            for e in vr.hard_errors
+        ), vr.hard_errors
+
+    # Alternative valid schedule (initial=2, mult=3, cap=1500, probe=3) passes without law edits.
+    r_alt = _make_unseal_root("alt_valid", probe=3, initial=2, mult=3, cap=1500)
+    vr_alt = verify_repo(facts, laws, ratchet_m203, _CO_PATH, root=r_alt)
+    assert not any(
+        e.startswith(("R-013 [V-M2-03]:", "R-019 [V-M2-03]:")) for e in vr_alt.hard_errors
+    ), vr_alt.hard_errors
+
+    # Axiomatized R-019 [V-M2-03]: excessive or zero WAN probe fails post-WAN recovery ceiling.
+    for bad_probe in (30, 0):
+        r_lag = _make_unseal_root(f"bad_lag_{bad_probe}", probe=bad_probe)
+        vr_lag = verify_repo(facts, laws, ratchet_m203, _CO_PATH, root=r_lag)
+        assert any(
+            e.startswith("R-019 [V-M2-03]:") and "post_wan_unseal_lag_within_ceiling" in e
+            for e in vr_lag.hard_errors
+        ), vr_lag.hard_errors
 
 
 def test_r012_single_point_perturbation() -> None:
@@ -272,20 +313,19 @@ def test_tristate_ratchet_and_multihop_isolation_checks(tmp_path: Path) -> None:
         for e in verify_repo(all_vms_bad, laws, ratchet, _CO_PATH).hard_errors
     )
     bad_cap = copy.deepcopy(facts)
-    bad_cap["capacity"]["ops00_min_ram_gb"] = 3
     bad_cap["machines"]["ubuntu100"]["cpu"] = 16
     bad_cap["machines"]["dokploy00"]["min_ram_gb"] = 1
     assert any(
         e.startswith("R-026 ") for e in verify_repo(bad_cap, laws, ratchet, _CO_PATH).hard_errors
     )
     over_floor = copy.deepcopy(facts)
-    over_floor["machines"]["ubuntu100"]["min_ram_gb"] += 1  # total_min=41 > 40 incl. host_ram_gb
+    over_floor["machines"]["ubuntu100"]["min_ram_gb"] += 1  # pool_min=33 > 32
     assert any(
         e.startswith("R-026 ")
         for e in verify_repo(over_floor, laws, ratchet, _CO_PATH).hard_errors
     )
     over_ceil = copy.deepcopy(facts)
-    over_ceil["machines"]["ubuntu100"]["ram_gb"] = 35
+    over_ceil["machines"]["ubuntu100"]["ram_gb"] = 35  # pool_max=70 > 64
     assert any(
         e.startswith("R-026 ") for e in verify_repo(over_ceil, laws, ratchet, _CO_PATH).hard_errors
     )
@@ -1123,16 +1163,18 @@ def test_per_stack_plan_verifier_15_secrets_foundation_and_uncovered(
     # Case 3 (#79): stack without an extractor reports NOT_COVERED (exit 2), never PASS.
     pfile = tmp_path / "plan.json"
     pfile.write_text(json.dumps(normal_secrets_plan), encoding="utf-8")
+    capsys.readouterr()
     assert (
         formal_cli_main(
             ["verify-plan", "--stack", "stacks/15-secrets/prod", "--plan-json", str(pfile)]
         )
         == 0
     )
+    assert "PASS:" in capsys.readouterr().out
     assert (
         formal_cli_main(
             ["verify-plan", "--stack", "stacks/20-platform", "--plan-json", str(pfile)]
         )
         == 2
     )
-    del capsys
+    assert "NOT_COVERED:" in capsys.readouterr().out

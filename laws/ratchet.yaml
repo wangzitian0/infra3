@@ -1,3 +1,4 @@
 schema_version: 1
 ratcheted_gates:
   - V-M1-01
+max_assumed_facts: 51

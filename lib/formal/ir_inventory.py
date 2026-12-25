@@ -479,10 +479,9 @@ def extract_capacity(ir: RepoIR) -> None:
         val = cap.get(key)
         if not is_strict_int(val) or val <= 0:
             cap_errs.append(f"capacity.{key} must be an explicit positive integer (got {val!r})")
-    ops_min = cap.get("ops00_min_ram_gb")
-    if ops_min is not None and (not is_strict_int(ops_min) or ops_min < 0):
+    if "ops00_min_ram_gb" in cap:
         cap_errs.append(
-            f"capacity.ops00_min_ram_gb must be a non-negative integer (got {ops_min!r})"
+            "capacity.ops00_min_ram_gb is retired; ops00 is fixed out-of-pool overhead (R-026)"
         )
     b = ir.scalar_bindings
     if cap_errs:
@@ -505,6 +504,9 @@ def extract_capacity(ir: RepoIR) -> None:
     b["prior_host_cluster_vcpu"] = int(pve_p["host_cluster_vcpu_const"])
     b["max_vm_vcpu"] = ram["max_vm_vcpu"]
     b["host_reserved_ram_gb"] = ram["host_ram_gb"]
+    b["ops00_ram_gb"] = ram["ops00_ram_gb"]
+    b["pool_min_ram_gb"] = ram["pool_min_ram_gb"]
+    b["pool_max_ram_gb"] = ram["pool_max_ram_gb"]
     b["guest_min_ram_gb"] = ram["guest_min_ram_gb"]
     b["guest_max_ram_gb"] = ram["guest_max_ram_gb"]
     b["total_min_ram_gb"] = ram["total_min_ram_gb"]

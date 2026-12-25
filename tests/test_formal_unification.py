@@ -48,13 +48,22 @@ def test_dynamic_3hop_ssh_pivot_caught_by_z3_transitive_closure() -> None:
 def test_total_min_ram_gb_parity_across_ssot_ir_and_z3() -> None:
     facts = load_facts(FACTS_PATH)
     ram = compute_ram_summary(facts)
-    assert ram["host_ram_gb"] == 3
-    assert ram["guest_min_ram_gb"] == 37
-    assert ram["total_min_ram_gb"] == 40
+    assert ram["host_ram_gb"] == 4
+    assert ram["ops00_ram_gb"] == 8
+    assert ram["pool_ram_budget_gb"] == 48
+    assert ram["pool_floor_limit_gb"] == 32
+    assert ram["pool_ceil_limit_gb"] == 64
+    assert ram["pool_min_ram_gb"] == 32
+    assert ram["pool_max_ram_gb"] == 44
+    assert ram["guest_min_ram_gb"] == 40
+    assert ram["total_min_ram_gb"] == 44
     ir = build_repo_ir(facts, load_priors(), load_laws())
-    assert ir.scalar_bindings["host_reserved_ram_gb"] == 3
-    assert ir.scalar_bindings["guest_min_ram_gb"] == 37
-    assert ir.scalar_bindings["total_min_ram_gb"] == 40
+    assert ir.scalar_bindings["host_reserved_ram_gb"] == 4
+    assert ir.scalar_bindings["ops00_ram_gb"] == 8
+    assert ir.scalar_bindings["pool_min_ram_gb"] == 32
+    assert ir.scalar_bindings["pool_max_ram_gb"] == 44
+    assert ir.scalar_bindings["guest_min_ram_gb"] == 40
+    assert ir.scalar_bindings["total_min_ram_gb"] == 44
     assert ir.scalar_bindings["total_max_ram_gb"] == ram["total_max_ram_gb"]
 
 

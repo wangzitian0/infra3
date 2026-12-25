@@ -5,6 +5,7 @@
 #   bash .github/actions/iac/run_iac_stack.sh plan-summary <stack_dir> [plan_out]
 #   bash .github/actions/iac/run_iac_stack.sh apply <stack_dir> <plan_file>
 #   bash .github/actions/iac/run_iac_stack.sh <summarize-plan-json|verify-destroy-targets> <plan_json>
+#   bash .github/actions/iac/run_iac_stack.sh verify-formal-plan <stack_dir> <plan_json>
 set -euo pipefail
 set +x
 
@@ -111,6 +112,29 @@ verify_destroy_targets() {
   fi
 }
 
+verify_formal_plan() {
+  local stack_rel="$1" plan_json="$2" py_bin rc=0
+  py_bin="${INFRA3_FORMAL_PYTHON:-}"
+  if [ -z "$py_bin" ]; then
+    if [ -x "$REPO_ROOT/.venv/bin/python" ]; then
+      py_bin="$REPO_ROOT/.venv/bin/python"
+    else
+      py_bin="python3"
+    fi
+  fi
+  PYTHONPATH="${INFRA3_FORMAL_ROOT:-$REPO_ROOT}${PYTHONPATH:+:$PYTHONPATH}" \
+    "$py_bin" -m lib.formal verify-plan --stack "$stack_rel" --plan-json "$plan_json" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    return 0
+  fi
+  if [ "$rc" -eq 2 ]; then
+    echo "FORMAL_PLAN_CHECK: NOT_COVERED (${stack_rel})"
+    return 0
+  fi
+  echo "ERROR: formal plan check failed for ${stack_rel} (exit ${rc})" >&2
+  exit "$rc"
+}
+
 case "$CMD" in
   fmt-check)
     exec tofu fmt -check -recursive "$REPO_ROOT/modules" "$REPO_ROOT/stacks"
@@ -137,6 +161,13 @@ case "$CMD" in
     [ -s "$ARG2" ] || { echo "ERROR: verify-destroy-targets requires <plan_json>" >&2; exit 2; }
     verify_destroy_targets "$ARG2"
     ;;
+  verify-formal-plan)
+    if [ -z "$ARG2" ] || [ ! -s "$ARG3" ]; then
+      echo "ERROR: verify-formal-plan requires <stack_dir> <plan_json>" >&2
+      exit 2
+    fi
+    verify_formal_plan "$ARG2" "$ARG3"
+    ;;
   plan-summary)
     [ -n "$ARG2" ] || { echo "ERROR: plan-summary requires <stack_dir> [plan_out]" >&2; exit 2; }
     configure_plan_encryption "$ARG2"
@@ -150,6 +181,7 @@ case "$CMD" in
     chmod 600 "$plan_out" 2>/dev/null || true
     tofu -chdir="$REPO_ROOT/$ARG2" show -json "$plan_out" > "$tmp_dir/plan.json"
     summarize_plan_json "$tmp_dir/plan.json"
+    verify_formal_plan "$ARG2" "$tmp_dir/plan.json"
     printf 'PLAN_SHA256: %s\n' "$(sha256sum "$plan_out" | awk '{print $1}')"
     ;;
   apply)
@@ -172,6 +204,7 @@ case "$CMD" in
     chmod 700 "$tmp_dir"
     tofu -chdir="$REPO_ROOT/$ARG2" init -input=false -no-color >/dev/null
     tofu -chdir="$REPO_ROOT/$ARG2" show -json "$ARG3" > "$tmp_dir/plan.json"
+    verify_formal_plan "$ARG2" "$tmp_dir/plan.json"
     verify_destroy_targets "$tmp_dir/plan.json"
     if ! tofu -chdir="$REPO_ROOT/$ARG2" apply -input=false -no-color "$ARG3"; then
       echo "ERROR: INCOMPLETE APPLY on ${ARG2}; inspect state and run a fresh plan-summary before retrying" >&2

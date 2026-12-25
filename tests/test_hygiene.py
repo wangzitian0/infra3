@@ -47,20 +47,34 @@ def test_repo_validates_clean() -> None:
 
 
 def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
-    # 62 GB total_max passes R-026 ceiling (<= 80 GB).
+    # Net pool budget B_pool = 60 - 4 - 8 = 48 GB -> floor <= 32 GB, ceiling <= 64 GB.
     within_ceil = copy.deepcopy(load_facts(FACTS_PATH))
-    within_ceil["machines"]["ubuntu100"]["ram_gb"] = 13  # total_max = 62 <= 80
+    within_ceil["machines"]["ubuntu100"]["ram_gb"] = 29  # pool_max = 64 <= 64
     assert _validate_capacity(within_ceil) == []
 
-    # 81 GB total_max fails R-026 ceiling (> 80 GB).
+    # 65 GB pool_max fails R-026 ceiling (> 64 GB).
     over_ceil = copy.deepcopy(load_facts(FACTS_PATH))
-    over_ceil["machines"]["ubuntu100"]["ram_gb"] = 32  # total_max = 81 > 80
+    over_ceil["machines"]["ubuntu100"]["ram_gb"] = 30  # pool_max = 65 > 64
     assert any("max_ram_le_four_thirds" in e for e in _validate_capacity(over_ceil))
 
-    # 41 GB total_min fails R-026 floor (> 40 GB).
+    # 33 GB pool_min fails R-026 floor (> 32 GB).
     over_floor = copy.deepcopy(load_facts(FACTS_PATH))
-    over_floor["capacity"]["ops00_min_ram_gb"] = 3  # total_min = 41 > 40
+    over_floor["machines"]["ubuntu100"]["min_ram_gb"] = 3  # pool_min = 33 > 32
     assert any("min_ram_le_two_thirds" in e for e in _validate_capacity(over_floor))
+
+    # Non-multiple-of-3 net pool budget uses exact integer floor: B_pool=49 -> floor(98/3)=32.
+    non_div3_ok = copy.deepcopy(load_facts(FACTS_PATH))
+    non_div3_ok["capacity"]["host_ram_gb"] = 3  # B_pool = 60 - 3 - 8 = 49, floor(98/3) = 32
+    assert verify_repo(non_div3_ok, load_laws(), load_ratchet()).hard_errors == []
+    non_div3_bad = copy.deepcopy(non_div3_ok)
+    non_div3_bad["machines"]["ubuntu100"]["min_ram_gb"] = 3  # pool_min = 33 > floor(98/3)=32
+    vr_nd = verify_repo(non_div3_bad, load_laws(), load_ratchet())
+    assert any(e.startswith("R-026 ") and "min_ram_le_two_thirds" in e for e in vr_nd.hard_errors)
+
+    # Retired fudged ops00_min_ram_gb key is explicitly rejected.
+    retired_ops_min = copy.deepcopy(load_facts(FACTS_PATH))
+    retired_ops_min["capacity"]["ops00_min_ram_gb"] = 2
+    assert any("ops00_min_ram_gb is retired" in e for e in _validate_capacity(retired_ops_min))
 
     # vCPU > 8 fails R-026 cluster width.
     over_vcpu = copy.deepcopy(load_facts(FACTS_PATH))

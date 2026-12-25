@@ -991,7 +991,6 @@ def extract_ansible_pull_script_errors(root: Path) -> list[str]:
 _UNSEAL_SERVICE_NAMES = frozenset({"infra3-openbao-unseal", "infra3-openbao-unseal.service"})
 _TRUTHY_ENABLED = frozenset({"true", "yes", "1"})
 _FALSY_BOOL = frozenset({"false", "no", "0"})
-UNSEAL_WAN_PROBE_MAX_SEC = 5
 
 
 def extract_dokploy_unseal_timers(root: Path) -> dict[str, int] | None:
@@ -1113,45 +1112,25 @@ def extract_dokploy_unseal_fact(
         return "FAIL", "dokploy00 /etc/openbao/unseal.env copy task must define string content"
 
     env_vals = dotenv_values(stream=io.StringIO(unseal_env_content))
-    bounds = {
-        "UNSEAL_BACKOFF_INITIAL_SEC": int(
-            (op_quota or {}).get("unseal_backoff_initial_sec", 5)
-        ),
-        "UNSEAL_BACKOFF_MULTIPLIER": int(
-            (op_quota or {}).get("unseal_backoff_multiplier", 2)
-        ),
-        "UNSEAL_BACKOFF_CAP_SEC": int((op_quota or {}).get("unseal_backoff_cap_sec", 1200)),
-    }
+    del op_quota
     bad: list[str] = []
-    probe_raw = env_vals.get("UNSEAL_WAN_PROBE_INTERVAL_SEC")
-    if probe_raw is None:
-        bad.append("missing UNSEAL_WAN_PROBE_INTERVAL_SEC")
-    else:
-        try:
-            probe_sec = int(str(probe_raw).strip())
-        except ValueError:
-            bad.append(f"non-integer UNSEAL_WAN_PROBE_INTERVAL_SEC={probe_raw!r}")
-        else:
-            if probe_sec < 1 or probe_sec > UNSEAL_WAN_PROBE_MAX_SEC:
-                bad.append(
-                    f"UNSEAL_WAN_PROBE_INTERVAL_SEC={probe_sec} "
-                    f"outside [1, {UNSEAL_WAN_PROBE_MAX_SEC}]"
-                )
-    for key, min_val in bounds.items():
+    for key in (
+        "UNSEAL_WAN_PROBE_INTERVAL_SEC",
+        "UNSEAL_BACKOFF_INITIAL_SEC",
+        "UNSEAL_BACKOFF_MULTIPLIER",
+        "UNSEAL_BACKOFF_CAP_SEC",
+    ):
         raw = env_vals.get(key)
         if raw is None:
             bad.append(f"missing {key}")
             continue
         try:
-            parsed = int(str(raw).strip())
+            int(str(raw).strip())
         except ValueError:
             bad.append(f"non-integer {key}={raw!r}")
-            continue
-        if parsed < min_val:
-            bad.append(f"{key}={parsed} < {min_val}")
     if bad:
-        return "FAIL", f"dokploy00 unseal.env timer/backoff violations: {', '.join(bad)}"
-    return "PASS", "dokploy00 OpenBao unseal service and two-timer unseal.env bounds verified"
+        return "FAIL", f"dokploy00 unseal.env schema violations: {', '.join(bad)}"
+    return "PASS", "dokploy00 OpenBao unseal service and unseal.env parameters extracted"
 
 
 _EXPECTED_BACKUP_TIMERS = (
