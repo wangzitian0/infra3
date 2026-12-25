@@ -54,6 +54,187 @@ def test_runtime_guards_storage_halt_and_arp_conflicts(tmp_path: Path) -> None:
     assert "CONFLICT ip=10.73.1.20" in arp_res.stderr
 
 
+def _make_stub_docker(tmp_path: Path, state_file: Path, log_file: Path) -> Path:
+    """Create a stub docker binary mimicking upstream Go text/template inspect formatting."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    stub = bin_dir / "docker"
+    stub.write_text(
+        f"""#!/usr/bin/env python3
+import json, re, sys
+from pathlib import Path
+
+state_path = Path({str(state_file)!r})
+log_path = Path({str(log_file)!r})
+args = sys.argv[1:]
+with log_path.open("a", encoding="utf-8") as lf:
+    lf.write(" ".join(args) + "\\n")
+
+state = json.loads(state_path.read_text(encoding="utf-8"))
+containers = state["containers"]
+cmd = args[0] if args else ""
+
+if cmd == "info":
+    sys.exit(0)
+if cmd == "image":
+    sys.exit(0)
+if cmd == "ps":
+    all_flag = "-a" in args
+    fmt = args[args.index("--format") + 1] if "--format" in args else ""
+    for cid, c in containers.items():
+        if not all_flag and c["status"] != "running":
+            continue
+        if fmt == "{{{{.ID}}}}":
+            print(cid)
+        elif fmt == "{{{{.Names}}}}":
+            print(c["name"])
+    sys.exit(0)
+if cmd in ("stop", "start"):
+    target = args[1]
+    for c in containers.values():
+        if c["name"] == target:
+            c["status"] = "exited" if cmd == "stop" else "running"
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    sys.exit(0)
+if cmd == "inspect":
+    fmt = args[args.index("--format") + 1]
+    ids = [a for a in args[1:] if a != "--format" and a != fmt]
+    # Upstream docker inspect uses Go text/template directly:
+    # raw \\t outside {{{{...}}}} stays literal "\\t", while {{{{"\\t"}}}} emits ASCII 0x09.
+    for cid in ids:
+        c = containers[cid]
+        rendered = fmt
+        rendered = rendered.replace('{{{{"\\\\t"}}}}', "\\t")
+        rendered = rendered.replace("{{{{.Name}}}}", "/" + c["name"])
+        rendered = rendered.replace("{{{{.State.Status}}}}", c["status"])
+        rendered = rendered.replace("{{{{.HostConfig.RestartPolicy.Name}}}}", c["policy"])
+        rendered = rendered.replace("{{{{.State.OOMKilled}}}}", "true" if c["oom"] else "false")
+        print(rendered)
+    sys.exit(0)
+sys.exit(0)
+""",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    return bin_dir
+
+
+def test_runtime_guards_autostart_tabs_oom_and_halt_exclusion(tmp_path: Path) -> None:
+    guard = SCRIPTS / "runtime_guards.sh"
+    state_file = tmp_path / "docker_state.json"
+    log_file = tmp_path / "docker.log"
+    halt_flag = tmp_path / "halt.flag"
+    state_file.write_text(
+        json.dumps(
+            {
+                "containers": {
+                    "c1": {
+                        "name": "infra3-production-rustfs",
+                        "status": "exited",
+                        "policy": "unless-stopped",
+                        "oom": False,
+                    },
+                    "c2": {
+                        "name": "infra3-production-canary-worker",
+                        "status": "exited",
+                        "policy": "always",
+                        "oom": True,
+                    },
+                    "c3": {
+                        "name": "infra3-production-canary-s3-init",
+                        "status": "exited",
+                        "policy": "no",
+                        "oom": False,
+                    },
+                    "c4": {
+                        "name": "infra3-db-migrator",
+                        "status": "exited",
+                        "policy": "on-failure",
+                        "oom": False,
+                    },
+                    "c5": {
+                        "name": "truealpha-crawler",
+                        "status": "running",
+                        "policy": "unless-stopped",
+                        "oom": False,
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    bin_dir = _make_stub_docker(tmp_path, state_file, log_file)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+    # 1. Combined 90% storage halt + autostart stops crawler, restarts rustfs + worker (2),
+    # counts OOM_COUNT=1, skips s3-init & migrator, and does NOT restart halted crawler!
+    r_halt = subprocess.run(
+        [
+            "bash",
+            str(guard),
+            "--check-storage",
+            "--mock-pct",
+            "90",
+            "--halt-flag",
+            str(halt_flag),
+            "--autostart-containers",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "STATUS=HALT pct=90" in r_halt.stdout
+    assert "AUTOSTART_DONE restarted=2 OOM_COUNT=1" in r_halt.stdout
+    assert halt_flag.is_file()
+    st_after_halt = json.loads(state_file.read_text(encoding="utf-8"))["containers"]
+    assert st_after_halt["c1"]["status"] == "running"
+    assert st_after_halt["c2"]["status"] == "running"
+    assert st_after_halt["c3"]["status"] == "exited"
+    assert st_after_halt["c4"]["status"] == "exited"
+    assert st_after_halt["c5"]["status"] == "exited"
+    assert "start truealpha-crawler" not in log_file.read_text(encoding="utf-8")
+
+    # 2. Standalone autostart while halt_flag remains active still keeps crawler stopped.
+    r_still_halted = subprocess.run(
+        ["bash", str(guard), "--halt-flag", str(halt_flag), "--autostart-containers"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "AUTOSTART_DONE restarted=0 OOM_COUNT=1" in r_still_halted.stdout
+    assert (
+        json.loads(state_file.read_text(encoding="utf-8"))["containers"]["c5"]["status"]
+        == "exited"
+    )
+
+    # 3. Once disk drops to 70%, halt_flag is removed and autostart recovers the crawler.
+    r_recovered = subprocess.run(
+        [
+            "bash",
+            str(guard),
+            "--check-storage",
+            "--mock-pct",
+            "70",
+            "--halt-flag",
+            str(halt_flag),
+            "--autostart-containers",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "STATUS=OK pct=70" in r_recovered.stdout
+    assert "AUTOSTART_DONE restarted=1 OOM_COUNT=1" in r_recovered.stdout
+    assert not halt_flag.exists()
+    assert (
+        json.loads(state_file.read_text(encoding="utf-8"))["containers"]["c5"]["status"]
+        == "running"
+    )
+
+
 def test_bot_os_guardian_breaker_quota_and_recall(tmp_path: Path) -> None:
     guardian = SCRIPTS / "bot_os_guardian.py"
     sf = tmp_path / "state.json"
