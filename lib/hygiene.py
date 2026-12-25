@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -72,7 +73,24 @@ _CJK_PATTERN = re.compile(
 _IP_ALLOW_FILES = frozenset({"facts.yaml", "names.json", "RUNBOOK.md"})
 _IP_ALLOW_PREFIXES = ("tests/",)
 _FORBIDDEN_SUFFIXES = (".tfstate", ".tfstate.backup", ".tfvars", ".tfvars.json", ".pem", ".key")
-_FORBIDDEN_BASENAMES = frozenset({".env"})
+_FORBIDDEN_BASENAMES = frozenset({".env", ".gitleaks.toml", ".gitleaksignore"})
+_GITLEAKS_TOML = """extend = { useDefault = true }
+
+[[rules]]
+id = "op-service-account-token"
+description = "1Password Service Account token"
+regex = '''\\bops_[A-Za-z0-9_-]{20,}'''
+keywords = ["ops_"]
+
+[allowlist]
+paths = [
+  '''(^|/)\\.git/''',
+  '''(^|/)\\.venv/''',
+  '''(^|/)\\.terraform/''',
+  '''(^|/)\\.pytest_cache/''',
+  '''(^|/)\\.ruff_cache/''',
+]
+"""
 _IPV4_ANY_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _TS_ULA_RE = re.compile(rf"\b{re.escape(_TAILSCALE_ULA_PREFIX)}[0-9a-f:]*", re.IGNORECASE)
 
@@ -183,17 +201,20 @@ def validate_public_hygiene(
     errors: list[str] = []
 
     gitleaks_bin = _tool_bin("gitleaks")
-    gitleaks_cfg = REPO_ROOT / ".gitleaks.toml"
     if gitleaks_bin is None:
         errors.append("gitleaks binary not found; install gitleaks")
     elif root.is_dir():
-        gl_cmd = [
-            gitleaks_bin, "detect", "--no-git", "--no-banner",
-            "--redact", "--source", str(root),
-        ]
-        if gitleaks_cfg.is_file():
-            gl_cmd.extend(["--config", str(gitleaks_cfg)])
-        proc = subprocess.run(gl_cmd, capture_output=True, text=True)
+        with tempfile.NamedTemporaryFile("w", suffix=".toml", encoding="utf-8") as cfg_fh:
+            cfg_fh.write(_GITLEAKS_TOML)
+            cfg_fh.flush()
+            proc = subprocess.run(
+                [
+                    gitleaks_bin, "detect", "--no-git", "--no-banner",
+                    "--redact", "--config", cfg_fh.name, "--source", str(root),
+                ],
+                capture_output=True,
+                text=True,
+            )
         if proc.returncode != 0:
             errors.append(f"gitleaks secret scan failed on {root}: {proc.stderr.strip()}")
 
@@ -327,6 +348,12 @@ def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
         errors.extend(yl_errs)
         if not yl_errs:
             data = yaml.safe_load(raw)
+            if (
+                path.name in {"action.yml", "action.yaml"}
+                and act_dir in path.parents
+                and (not isinstance(data, dict) or not isinstance(data.get("runs"), dict))
+            ):
+                errors.append(f"action missing required 'runs' key: {rel}")
             errors.extend(_check_local_action_refs(data, root, resolved_root, rel))
 
     al_bin = _tool_bin("actionlint")
@@ -413,10 +440,10 @@ def validate_host_playbooks(root: Path = REPO_ROOT) -> list[str]:
             continue
         rel = path.relative_to(root).as_posix()
         raw = path.read_text(encoding="utf-8")
-        if not raw.strip():
+        yl_errs = _yamllint_errors(raw, rel, "host playbook")
+        errors.extend(yl_errs)
+        if not yl_errs and yaml.safe_load(raw) is None:
             errors.append(f"empty host playbook YAML at {rel}")
-            continue
-        errors.extend(_yamllint_errors(raw, rel, "host playbook"))
     return errors
 
 

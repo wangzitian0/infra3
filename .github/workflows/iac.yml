@@ -231,6 +231,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          PLAN_BIND_SHA: ${{ github.sha }}
           EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           TF_VAR_vault_role_id: ${{ secrets.VAULT_ROLE_ID }}
@@ -262,6 +263,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          PLAN_BIND_SHA: ${{ github.sha }}
           EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
@@ -417,6 +419,7 @@ jobs:
           git checkout --detach "$IAC_SHA"
           cp "$RUNNER_TEMP/production.json" production.json
           echo "PASS: checked out pinned .iac commit ${IAC_SHA} (using CODEOWNERS-locked run_iac_stack.sh wrapper)"
+          echo "PLAN_BIND_SHA=${IAC_SHA}" >> "$GITHUB_ENV"
 
       - name: Install verified cloudflared CLI for Dokploy TCP access
         if: inputs.stack == 'stacks/10-base/nodes' || inputs.stack == 'stacks/20-platform' || inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
@@ -435,6 +438,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          PLAN_BIND_SHA: ${{ github.sha }}
           EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -455,6 +459,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          PLAN_BIND_SHA: ${{ github.sha }}
           EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           TF_VAR_openbao_token: ${{ secrets.OPENBAO_TOKEN }}
@@ -480,6 +485,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          PLAN_BIND_SHA: ${{ github.sha }}
           EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
@@ -528,6 +534,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          PLAN_BIND_SHA: ${{ github.sha }}
           EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
@@ -560,6 +567,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          PLAN_BIND_SHA: ${{ github.sha }}
           EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}

@@ -258,10 +258,11 @@ def test_public_hygiene_catches_leaks(tmp_path: Path) -> None:
     fake_ts_ip = "100.76" + ".20.101"
     fake_op_uuid = "ab3defghij" + "4klmnop5" + "qrstuvwx"
     fake_op_ref = "op://" + fake_op_uuid + "/item/field"
+    fake_op_tok = "ops_" + ("a1B2c3D4e5" * 3)
     (tmp_path / "notes.md").write_text(
         f"contact {fake_email} or http://{fake_rescue} or {fake_ops_rescue} "
         f"or {fake_cat_rescue} or {fake_ap_rescue} or {fake_home} "
-        f"or 10.73.1.40 or {fake_pub_ip} or {fake_ts_ip} or {fake_op_ref}\n",
+        f"or 10.73.1.40 or {fake_pub_ip} or {fake_ts_ip} or {fake_op_ref} or {fake_op_tok}\n",
         encoding="utf-8",
     )
     ts_file = tmp_path / "tailscale.md"
@@ -269,6 +270,7 @@ def test_public_hygiene_catches_leaks(tmp_path: Path) -> None:
     errors = validate_public_hygiene(tmp_path)
     assert any("secret.tfstate" in e for e in errors)
     assert any(".env" in e for e in errors)
+    assert any("gitleaks secret scan failed" in e for e in errors)
     assert any("email_address" in e for e in errors)
     assert any("rescue_host" in e for e in errors)
     assert any("op_reference" in e for e in errors)

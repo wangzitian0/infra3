@@ -39,13 +39,15 @@ cleanup() {
 trap cleanup EXIT
 
 configure_plan_encryption() {
+  local stack_rel="$1"
   local key="${PLAN_ENCRYPTION_KEY:-${AWS_SECRET_ACCESS_KEY:-}}"
   if [ "${#key}" -lt 16 ]; then
     echo "ERROR: PLAN_ENCRYPTION_KEY (or AWS_SECRET_ACCESS_KEY) must be at least 16 characters for OpenTofu plan encryption" >&2
     exit 2
   fi
+  local bind_sha="${PLAN_BIND_SHA:-$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo local)}"
   local key_json
-  key_json="$(jq -Rn --arg k "$key" '$k')"
+  key_json="$(jq -Rn --arg k "${key}:${bind_sha}:${stack_rel}" '$k')"
   TF_ENCRYPTION="$(printf 'key_provider "pbkdf2" "plan_key" {\n  passphrase = %s\n}\nmethod "aes_gcm" "plan_method" {\n  keys = key_provider.pbkdf2.plan_key\n}\nplan {\n  method   = method.aes_gcm.plan_method\n  enforced = true\n}\n' "$key_json")"
   export TF_ENCRYPTION
 }
@@ -137,7 +139,7 @@ case "$CMD" in
     ;;
   plan-summary)
     [ -n "$ARG2" ] || { echo "ERROR: plan-summary requires <stack_dir> [plan_out]" >&2; exit 2; }
-    configure_plan_encryption
+    configure_plan_encryption "$ARG2"
     start_dokploy_tcp_tunnel
     tmp_dir="$(mktemp -d)"
     chmod 700 "$tmp_dir"
@@ -164,7 +166,7 @@ case "$CMD" in
       echo "ERROR: plan sha256 mismatch for ${ARG2} (expected ${EXPECTED_PLAN_SHA256}, got ${actual_sha})" >&2
       exit 1
     fi
-    configure_plan_encryption
+    configure_plan_encryption "$ARG2"
     start_dokploy_tcp_tunnel
     tmp_dir="$(mktemp -d)"
     chmod 700 "$tmp_dir"

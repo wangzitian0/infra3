@@ -316,6 +316,18 @@ def test_run_iac_stack_uses_native_tofu_plan_encryption_end_to_end(tmp_path: Pat
     )
     assert wrong_key.returncode != 0
 
+    wrong_sha = subprocess.run(
+        ["bash", str(wrapper), "apply", "stacks/99-enc", str(plan_out)],
+        env={
+            **base_env,
+            "PLAN_BIND_SHA": "0" * 40,
+            "EXPECTED_PLAN_SHA256": sha,
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert wrong_sha.returncode != 0
+
     ok = subprocess.run(
         ["bash", str(wrapper), "apply", "stacks/99-enc", str(plan_out)],
         env={**base_env, "EXPECTED_PLAN_SHA256": sha},

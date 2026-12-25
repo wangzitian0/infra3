@@ -14,50 +14,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 STACK_DIR="$REPO_ROOT/stacks/00-foundation"
 IAC_HELPER="$REPO_ROOT/.github/actions/iac/run_iac_stack.sh"
-
-if [ "${1:-}" = "fmt-check" ]; then
-  exec tofu -chdir="$STACK_DIR" fmt -check
-fi
-
-# Phase 1: resolve 1Password item references via `op run --env-file=...` directly into child process memory.
-if [ "${INFRA3_OP_LOADED:-0}" != "1" ]; then
-  WS_DIR="${WS_PATH:-$HOME/agent_agy}"
-  OP_BIN="${INFRA3_OP_BIN:-$WS_DIR/.ws/bin/op}"
-  OP_TOKEN_FILE="${INFRA3_OP_TOKEN_FILE:-$WS_DIR/.ws/secrets/op-service-account.token}"
-  [ -x "$OP_BIN" ] || { echo "ERROR: 1Password wrapper missing: $OP_BIN" >&2; exit 1; }
-  [ -s "$OP_TOKEN_FILE" ] || { echo "ERROR: 1Password token file missing: $OP_TOKEN_FILE" >&2; exit 1; }
-  command -v jq >/dev/null 2>&1 || { echo "ERROR: jq missing" >&2; exit 1; }
-
-  vault_id="$("$OP_BIN" vault list --format json | jq -r 'if type == "array" and length == 1 then .[0].id else "" end')"
-  [ -n "$vault_id" ] || { echo "ERROR: expected exactly 1 visible 1Password vault" >&2; exit 1; }
-
-  op_env="$(mktemp)"
-  chmod 600 "$op_env"
-  trap 'rm -f "$op_env"' EXIT
-
-  "$OP_BIN" item list --vault "$vault_id" --format json | jq -r --arg v "$vault_id" '
-    (INDEX(.[]; .title)) as $m |
-    def id($t): ($m[$t].id // error("missing 1Password item: \($t)"));
-    "AWS_ACCESS_KEY_ID=op://\($v)/\(id("infra3/ci/cloudflare-tokens"))/R2_STATE_PROD_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY=op://\($v)/\(id("infra3/ci/cloudflare-tokens"))/R2_STATE_PROD_SECRET_ACCESS_KEY",
-    "AWS_ENDPOINT_URL_S3=op://\($v)/\(id("infra3/ci/cloudflare-tokens"))/R2_S3_ENDPOINT",
-    "PVE_TOKEN_ID=op://\($v)/\(id("infra3/ci/pve-token"))/PVE_TOKEN_ID",
-    "PVE_TOKEN_SECRET=op://\($v)/\(id("infra3/ci/pve-token"))/PVE_TOKEN_SECRET",
-    "TF_VAR_pve_api_endpoint=op://\($v)/\(id("infra3/ci/pve-token"))/PVE_API_ENDPOINT",
-    "TF_VAR_pve_node_name=op://\($v)/\(id("infra3/env/HOST_ISP_HW"))/HOST_NODE_NAME",
-    "TF_VAR_operator_lan_ip=op://\($v)/\(id("infra3/env/HOST_ISP_HW"))/OPS_LAN_IP",
-    "TF_VAR_lan_gateway_ip=op://\($v)/\(id("infra3/env/NETWORK"))/ONT_LAN_IP",
-    "TF_VAR_cloudflare_api_token=op://\($v)/\(id("infra3/ci/cloudflare-tokens"))/CF_CI_API_TOKEN",
-    "TF_VAR_cloudflare_account_id=op://\($v)/\(id("infra3/env/CLOUD_SECRETS"))/CF_ACCOUNT_ID",
-    "TF_VAR_owner_email=op://\($v)/\(id("infra3/env/IDENTITY"))/OWNER_EMAIL",
-    "TF_VAR_ai_email=op://\($v)/\(id("infra3/env/IDENTITY"))/AI_EMAIL",
-    "SSH_PUB_PRIMARY=op://\($v)/\(id("ops00/ssh-key"))/public_key",
-    (if $m["Infra-SSH"] != null then "SSH_PUB_SECONDARY=op://\($v)/\($m["Infra-SSH"].id)/public key" else empty end)
-  ' > "$op_env"
-
-  INFRA3_OP_LOADED=1 "$OP_BIN" run --no-masking --env-file="$op_env" -- "$0" "$@"
-  exit $?
-fi
+ORIG_ARGS=("$@")
 
 CMD="${1:-}"
 shift || true
@@ -119,6 +76,68 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
+case "$CMD" in
+  fmt-check)
+    exec tofu -chdir="$STACK_DIR" fmt -check
+    ;;
+  init|validate|plan-summary|verify-firewalls)
+    ;;
+  apply)
+    [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: apply requires --confirm-approved-sha <40-char-hex>" >&2; exit 2; }
+    [[ "$EXPECTED_PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "ERROR: apply requires --expected-plan-sha256 <64-char-hex>" >&2; exit 2; }
+    [ -s "$PLAN_FILE" ] || { echo "ERROR: encrypted plan file missing: $PLAN_FILE (run plan-summary first)" >&2; exit 2; }
+    head_sha="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+    [ "$head_sha" = "$APPROVED_SHA" ] || { echo "ERROR: HEAD ($head_sha) does not match approved SHA ($APPROVED_SHA)" >&2; exit 1; }
+    [ -z "$(git -C "$REPO_ROOT" status --porcelain)" ] || { echo "ERROR: working tree is dirty; refusing apply" >&2; exit 1; }
+    actual_sha="$(sha256sum "$PLAN_FILE" | awk '{print $1}')"
+    [ "$actual_sha" = "$EXPECTED_PLAN_SHA256" ] || { echo "ERROR: plan sha256 mismatch (expected $EXPECTED_PLAN_SHA256, got $actual_sha)" >&2; exit 1; }
+    ;;
+  *)
+    echo "Usage: bash stacks/00-foundation/run.sh <fmt-check|init|validate|plan-summary|verify-firewalls|apply> [options]" >&2
+    exit 2
+    ;;
+esac
+
+# Resolve 1Password item references via `op run --env-file=...` only after local CLI/git pre-flight passes.
+if [ "${INFRA3_OP_LOADED:-0}" != "1" ]; then
+  WS_DIR="${WS_PATH:-$HOME/agent_agy}"
+  OP_BIN="${INFRA3_OP_BIN:-$WS_DIR/.ws/bin/op}"
+  OP_TOKEN_FILE="${INFRA3_OP_TOKEN_FILE:-$WS_DIR/.ws/secrets/op-service-account.token}"
+  [ -x "$OP_BIN" ] || { echo "ERROR: 1Password wrapper missing: $OP_BIN" >&2; exit 1; }
+  [ -s "$OP_TOKEN_FILE" ] || { echo "ERROR: 1Password token file missing: $OP_TOKEN_FILE" >&2; exit 1; }
+  command -v jq >/dev/null 2>&1 || { echo "ERROR: jq missing" >&2; exit 1; }
+
+  vault_id="$("$OP_BIN" vault list --format json | jq -r 'if type == "array" and length == 1 then .[0].id else "" end')"
+  [ -n "$vault_id" ] || { echo "ERROR: expected exactly 1 visible 1Password vault" >&2; exit 1; }
+
+  op_env="$(mktemp)"
+  chmod 600 "$op_env"
+  trap 'rm -f "$op_env"' EXIT
+
+  "$OP_BIN" item list --vault "$vault_id" --format json | jq -r --arg v "$vault_id" '
+    (INDEX(.[]; .title)) as $m |
+    def id($t): ($m[$t].id // error("missing 1Password item: \($t)"));
+    "AWS_ACCESS_KEY_ID=op://\($v)/\(id("infra3/ci/cloudflare-tokens"))/R2_STATE_PROD_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY=op://\($v)/\(id("infra3/ci/cloudflare-tokens"))/R2_STATE_PROD_SECRET_ACCESS_KEY",
+    "AWS_ENDPOINT_URL_S3=op://\($v)/\(id("infra3/ci/cloudflare-tokens"))/R2_S3_ENDPOINT",
+    "PVE_TOKEN_ID=op://\($v)/\(id("infra3/ci/pve-token"))/PVE_TOKEN_ID",
+    "PVE_TOKEN_SECRET=op://\($v)/\(id("infra3/ci/pve-token"))/PVE_TOKEN_SECRET",
+    "TF_VAR_pve_api_endpoint=op://\($v)/\(id("infra3/ci/pve-token"))/PVE_API_ENDPOINT",
+    "TF_VAR_pve_node_name=op://\($v)/\(id("infra3/env/HOST_ISP_HW"))/HOST_NODE_NAME",
+    "TF_VAR_operator_lan_ip=op://\($v)/\(id("infra3/env/HOST_ISP_HW"))/OPS_LAN_IP",
+    "TF_VAR_lan_gateway_ip=op://\($v)/\(id("infra3/env/NETWORK"))/ONT_LAN_IP",
+    "TF_VAR_cloudflare_api_token=op://\($v)/\(id("infra3/ci/cloudflare-tokens"))/CF_CI_API_TOKEN",
+    "TF_VAR_cloudflare_account_id=op://\($v)/\(id("infra3/env/CLOUD_SECRETS"))/CF_ACCOUNT_ID",
+    "TF_VAR_owner_email=op://\($v)/\(id("infra3/env/IDENTITY"))/OWNER_EMAIL",
+    "TF_VAR_ai_email=op://\($v)/\(id("infra3/env/IDENTITY"))/AI_EMAIL",
+    "SSH_PUB_PRIMARY=op://\($v)/\(id("ops00/ssh-key"))/public_key",
+    (if $m["Infra-SSH"] != null then "SSH_PUB_SECONDARY=op://\($v)/\($m["Infra-SSH"].id)/public key" else empty end)
+  ' > "$op_env"
+
+  INFRA3_OP_LOADED=1 "$OP_BIN" run --no-masking --env-file="$op_env" -- "$0" "${ORIG_ARGS[@]}"
+  exit $?
+fi
+
 export AWS_REGION="auto"
 export PLAN_ENCRYPTION_KEY="${AWS_SECRET_ACCESS_KEY:?}"
 export TF_VAR_pve_api_token="${PVE_TOKEN_ID:?}=${PVE_TOKEN_SECRET:?}"
@@ -136,7 +155,12 @@ if sys.argv[2] != expected:
     sys.exit(1)
 ' "$REPO_ROOT/facts.yaml" "${TF_VAR_lan_gateway_ip:?}"
 
-key_json="$(jq -Rn --arg k "$PLAN_ENCRYPTION_KEY" '$k')"
+tree_state="clean"
+if [ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]; then
+  tree_state="dirty:$(git -C "$REPO_ROOT" status --porcelain | sha256sum | awk '{print $1}')"
+fi
+bind_sha="${APPROVED_SHA:-$(git -C "$REPO_ROOT" rev-parse HEAD)}"
+key_json="$(jq -Rn --arg k "${PLAN_ENCRYPTION_KEY}:${bind_sha}:${tree_state}:stacks/00-foundation" '$k')"
 TF_ENCRYPTION="$(printf 'key_provider "pbkdf2" "plan_key" {\n  passphrase = %s\n}\nmethod "aes_gcm" "plan_method" {\n  keys = key_provider.pbkdf2.plan_key\n}\nplan {\n  method   = method.aes_gcm.plan_method\n  enforced = true\n}\n' "$key_json")"
 export TF_ENCRYPTION
 
@@ -148,7 +172,7 @@ verify_pve_vm_firewalls() {
 import json, os, pathlib, ssl, sys, urllib.request, yaml
 
 facts = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
-endpoint = os.environ["TF_VAR_pve_api_endpoint"].rstrip("/")
+endpoint = os.environ["TF_VAR_pve_api_endpoint"].rstrip("/").removesuffix("/api2/json")
 token = os.environ["TF_VAR_pve_api_token"]
 node = os.environ["TF_VAR_pve_node_name"]
 ctx = ssl.create_default_context()
@@ -225,14 +249,6 @@ case "$CMD" in
     verify_pve_vm_firewalls
     ;;
   apply)
-    [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: apply requires --confirm-approved-sha <40-char-hex>" >&2; exit 2; }
-    [[ "$EXPECTED_PLAN_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "ERROR: apply requires --expected-plan-sha256 <64-char-hex>" >&2; exit 2; }
-    [ -s "$PLAN_FILE" ] || { echo "ERROR: encrypted plan file missing: $PLAN_FILE (run plan-summary first)" >&2; exit 2; }
-    head_sha="$(git -C "$REPO_ROOT" rev-parse HEAD)"
-    [ "$head_sha" = "$APPROVED_SHA" ] || { echo "ERROR: HEAD ($head_sha) does not match approved SHA ($APPROVED_SHA)" >&2; exit 1; }
-    [ -z "$(git -C "$REPO_ROOT" status --porcelain)" ] || { echo "ERROR: working tree is dirty; refusing apply" >&2; exit 1; }
-    actual_sha="$(sha256sum "$PLAN_FILE" | awk '{print $1}')"
-    [ "$actual_sha" = "$EXPECTED_PLAN_SHA256" ] || { echo "ERROR: plan sha256 mismatch (expected $EXPECTED_PLAN_SHA256, got $actual_sha)" >&2; exit 1; }
     tmp_dir="$(mktemp -d)"
     chmod 700 "$tmp_dir"
     tofu -chdir="$STACK_DIR" show -json "$PLAN_FILE" > "$tmp_dir/plan.json"
@@ -241,9 +257,5 @@ case "$CMD" in
     verify_pve_vm_firewalls
     tofu -chdir="$STACK_DIR" plan -input=false -no-color -detailed-exitcode >/dev/null
     echo "PASS: stacks/00-foundation converged with 0 post-apply drift and 6/6 PVE VM firewalls active"
-    ;;
-  *)
-    echo "Usage: bash stacks/00-foundation/run.sh <fmt-check|init|validate|plan-summary|verify-firewalls|apply> [options]" >&2
-    exit 2
     ;;
 esac
