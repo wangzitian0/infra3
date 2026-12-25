@@ -45,10 +45,11 @@ jobs:
           .venv/bin/ruff check .
           .venv/bin/python -m lib.hygiene
           .venv/bin/python -m lib.names --check
-          # The formal check runs a repository script; no tracked file may change while it runs.
-          .venv/bin/python -m lib.formal --check-wiki
-          git diff --exit-code
+          # `check` goes first: it runs a repository script, and nothing has run that script yet.
+          # The diff finds accidental edits to tracked files only. It is not a security control.
           .venv/bin/python -m lib.formal check
+          git diff --exit-code
+          .venv/bin/python -m lib.formal --check-wiki
           git diff --exit-code
           bash -n scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
           shellcheck scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh

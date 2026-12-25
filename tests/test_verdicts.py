@@ -167,6 +167,13 @@ def test_any_clause_edit_breaks_its_pin(monkeypatch: pytest.MonkeyPatch, edit: s
     assert len(errors) == 1 and "R-017:no_repo_prod_secrets" in errors[0]
 
 
+def test_clause_forms_that_the_digest_would_blur_are_rejected() -> None:
+    r, p, q = z3.Real("r"), z3.Bool("p"), z3.Bool("q")
+    for expr in (r > 1, z3.AtMost(p, q, 1), z3.ForAll([p], p)):
+        with pytest.raises(ValueError, match="cannot be pinned"):
+            verify_mod._canonical(expr)
+
+
 def test_verify_repo_enforces_the_pins() -> None:
     bare = {**RATCHET, "pinned_clauses": {}, "undecided_clauses": ["R-999:nope"]}
     errors = "\n".join(verify_repo(FACTS, LAWS, bare, priors=PRIORS).hard_errors)

@@ -156,20 +156,25 @@ def bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
 def _canonical(expr: z3.ExprRef) -> str:
     if z3.is_int_value(expr):
         return str(expr.as_long())
+    decl = expr.decl() if z3.is_app(expr) else None
+    if decl is None or decl.params() or not (z3.is_bool(expr) or z3.is_int(expr)):
+        raise ValueError(f"clause form cannot be pinned: {expr}")
     args = " ".join(_canonical(c) for c in expr.children())
-    return f"({expr.decl().name()} {args})" if args else expr.decl().name()
+    return f"({decl.name()} {args})" if args else decl.name()
 
 
 def clause_pins() -> dict[str, dict[str, str]]:
     """Return a digest of the gate and expression of every registered clause."""
     w = build_world("pin_")
-    return {
-        lid: {
-            tag: hashlib.sha256(f"{gate} {_canonical(expr)}".encode()).hexdigest()[:16]
-            for gate, tag, expr in SPECS[lid].clauses_fn(w)
-        }
-        for lid in sorted(SPECS)
-    }
+    pins: dict[str, dict[str, str]] = {}
+    for lid in sorted(SPECS):
+        tags = pins.setdefault(lid, {})
+        for gate, tag, expr in SPECS[lid].clauses_fn(w):
+            if tag in tags:
+                raise ValueError(f"{lid}: duplicate clause tag {tag}")
+            text = f"{gate} {_canonical(expr)}"
+            tags[tag] = hashlib.sha256(text.encode()).hexdigest()[:16]
+    return pins
 
 
 def clause_pin_errors(pinned: dict[str, dict[str, str]], undecided: list[str]) -> list[str]:
