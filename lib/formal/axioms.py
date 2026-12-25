@@ -6,8 +6,8 @@ from typing import Any
 
 import z3
 
-from lib.formal.derivation import derive_l1_thresholds
-from lib.formal.registry import register_axioms
+from lib.engine.derivation import derive_l1_thresholds
+from lib.engine.registry import register_axioms
 from lib.formal.world import World, reaches_via_ssh_pivots, z3_backoff_elapsed
 from lib.ssot import (
     FOLLOW_MAIN_TIERS,

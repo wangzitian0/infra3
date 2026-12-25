@@ -6,20 +6,18 @@ import argparse
 import json
 from pathlib import Path
 
-from lib.formal.laws import (
+from lib.engine.laws import (
     load_confirmed_laws,
     load_laws,
     load_proposals,
     load_ratchet,
     validate_law_files,
 )
-from lib.formal.plan_verify import verify_stack_plan
-from lib.formal.priors import load_priors
-from lib.formal.prove import prove_laws
-from lib.formal.verify import verify_repo
-from lib.formal.wiki import render_wiki
-from lib.formal.world import WIKI_PATH
-from lib.ssot import FACTS_PATH, load_facts
+from lib.engine.paths import FACTS_PATH, WIKI_PATH, load_facts
+from lib.engine.priors import load_priors
+from lib.engine.prove import prove_laws
+from lib.engine.verify import verify_repo, verify_stack_plan
+from lib.engine.wiki import render_wiki
 
 
 def _run_prove() -> int:
@@ -100,11 +98,11 @@ def _cmd_render_wiki(check_only: bool) -> int:
     )
     if check_only:
         if not WIKI_PATH.is_file():
-            print(f"missing {WIKI_PATH}; run python3 -m lib.formal render-wiki")
+            print(f"missing {WIKI_PATH}; run python3 -m lib.engine render-wiki")
             return 1
         actual = WIKI_PATH.read_text(encoding="utf-8")
         if actual != rendered:
-            print(f"{WIKI_PATH} is out of date; run python3 -m lib.formal render-wiki")
+            print(f"{WIKI_PATH} is out of date; run python3 -m lib.engine render-wiki")
             return 1
         print(f"OK: {WIKI_PATH} matches laws/")
         return 0

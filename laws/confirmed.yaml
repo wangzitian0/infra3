@@ -5,7 +5,7 @@ laws:
     status: Confirmed
     priority: P0
     depends_on: []
-    enforced_by: [MOD-01, MOD-02, MOD-07]
+    enforced_by: [MOD-01, MOD-07]
     ratchet_at: V-M1-01
     predicate: r001_sovereignty
     sources:
@@ -22,7 +22,7 @@ laws:
     status: Confirmed
     priority: P0
     depends_on: [R-001]
-    enforced_by: [MOD-04, MOD-07, MOD-08]
+    enforced_by: [MOD-07, MOD-08]
     ratchet_at: V-M2-08
     predicate: r002_reversion_sla
     prior_refs: [measured_baselines]
@@ -39,7 +39,7 @@ laws:
     status: Confirmed
     priority: P0
     depends_on: []
-    enforced_by: [MOD-02, MOD-08]
+    enforced_by: [MOD-08]
     ratchet_at: V-M2-09
     predicate: r003_downtime_budget
     prior_refs: [sla, outage_priors, rejected_mitigations]
@@ -106,7 +106,7 @@ laws:
     status: Deprecated
     priority: P0
     superseded_by: R-017
-    depends_on: [R-001]
+    depends_on: [R-017]
     enforced_by: [MOD-01, MOD-03, MOD-04]
     ratchet_at: V-M2-01
     sources:
@@ -119,7 +119,7 @@ laws:
     status: Confirmed
     priority: P0
     depends_on: [R-004]
-    enforced_by: [MOD-02, MOD-03]
+    enforced_by: [MOD-02]
     ratchet_at: V-M1-01
     predicate: r008_zero_client_browser_ops
     params:
@@ -138,7 +138,7 @@ laws:
     status: Confirmed
     priority: P0
     depends_on: [R-003]
-    enforced_by: [MOD-02, MOD-03, MOD-06, MOD-08]
+    enforced_by: [MOD-02]
     ratchet_at: V-M3-06
     predicate: r009_single_center_vps_decoupled
     prior_refs: [sla]
@@ -157,7 +157,7 @@ laws:
     status: Confirmed
     priority: P0
     depends_on: [R-004]
-    enforced_by: [MOD-02, MOD-03]
+    enforced_by: [MOD-03]
     ratchet_at: V-M1-01
     predicate: r010_wan_boundary
     sources:
@@ -190,7 +190,7 @@ laws:
     status: Confirmed
     priority: P0
     depends_on: []
-    enforced_by: [MOD-03, MOD-04]
+    enforced_by: [MOD-03, MOD-04, MOD-05, MOD-06, MOD-07]
     ratchet_at: V-M1-01
     predicate: r012_ssot_and_private_dns
     clauses:
@@ -235,7 +235,7 @@ laws:
     status: Confirmed
     priority: P0
     depends_on: [R-012]
-    enforced_by: [MOD-04, MOD-06]
+    enforced_by: [MOD-06]
     ratchet_at: V-M2-07
     predicate: r015_sdk_contract_compat
     params:
@@ -254,7 +254,7 @@ laws:
     status: Confirmed
     priority: P0
     depends_on: [R-012, R-013]
-    enforced_by: [MOD-02, MOD-04, MOD-06]
+    enforced_by: [MOD-04]
     ratchet_at: V-M2-10
     predicate: r016_replaceability_and_rebuild
     params:
@@ -272,11 +272,11 @@ laws:
       - "No persistent server stores irreplaceable state solely on local VM disks outside declarative IaC and the `3` external rebuild sources."
 
   - id: R-017
-    title: Public-Repository Anti-Poisoning, Hygiene, and 9-Path Human Trust Root
+    title: Public-Repository Anti-Poisoning, Hygiene, and 10-Path Engine Trust Root
     status: Confirmed
     priority: P0
     depends_on: [R-001]
-    enforced_by: [MOD-01, MOD-04]
+    enforced_by: [MOD-01]
     ratchet_at: V-M1-01
     predicate: r017_public_repo_trust_root
     prior_refs: [github_public_repo_governance]
@@ -288,11 +288,11 @@ laws:
       - /.github/CODEOWNERS
       - /.github/actions/
       - /.github/workflows/
-      - /laws/confirmed.yaml
-      - /laws/priors.yaml
-      - /laws/ratchet.yaml
-      - /lib/formal/verify.py
+      - /laws/
+      - /lib/__init__.py
+      - /lib/engine/
       - /production.json
+      - /pyproject.toml
       - /scripts/ansible_pull_run.sh
       - /stacks/00-foundation/
     clauses:
@@ -300,7 +300,7 @@ laws:
       - "The GitHub `production` environment locks deployments to `main` with `$OWNER_GITHUB` required reviewer approval, and repository-level Secrets hold zero `production` credentials."
       - "Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts."
       - "Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs."
-      - "`.github/CODEOWNERS` locks the exact 10-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/priors.yaml`, `/laws/ratchet.yaml`, `/lib/formal/verify.py`, `/production.json`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`."
+      - "`.github/CODEOWNERS` locks the exact 10-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/`, `/lib/__init__.py`, `/lib/engine/`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`."
 
   - id: R-018
     title: Single Production Pointer, Tagging, and Zero Production Touch on Merge to main
@@ -323,7 +323,7 @@ laws:
     status: Confirmed
     priority: P1
     depends_on: [R-013]
-    enforced_by: [MOD-02, MOD-04, MOD-08]
+    enforced_by: [MOD-02, MOD-04]
     ratchet_at: V-M2-10
     predicate: r019_cold_boot_self_healing
     prior_refs: [measured_baselines, component_capabilities]
@@ -349,14 +349,14 @@ laws:
     clauses:
       - "Every service deploys through one declarative `modules/stack` invocation, and `preview`, `staging`, and `production` each support both passive event/batch scheduling and active on-demand dispatch."
       - "`preview` advances strictly serially (`active_runs <= 1`, `cancel-in-progress: false`) from `train_prev -> train_next`, running upstream `app_verify` on ephemeral empty stores, destroying temporary containers and volumes afterward regardless of outcome (`> 2h` orphan sweep), and minting immutable `train-X.Y.Z` tags only after all-green runs (`diff == 0` exits without minting; red apps pin back to `last_green >= prod_pin`)."
-      - "All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `staging` holds representative small-sample seeds (`staging-reset <= 180s`, never full production dumps) and runs `app_benchmark`, while every task mounted on any `Hook(production, event, phase)` satisfies `writes == false`."
+      - "All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `staging` holds representative small-sample seeds (`staging-reset <= 180s`, never full production dumps) and runs `app_benchmark`, while on `production` only the named `stack_converge` task on `Hook(production, deploy, op)` may mutate state to apply the approved manifest and every `pre`, `post`, and `audit` hook task satisfies `writes == false`."
 
   - id: R-021
     title: Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups
     status: Confirmed
     priority: P0
     depends_on: [R-003, R-013]
-    enforced_by: [MOD-04, MOD-05, MOD-08]
+    enforced_by: [MOD-05, MOD-08]
     ratchet_at: V-M3-03
     predicate: r021_worm_backup_protection
     prior_refs: [replication_topologies, component_capabilities, measured_baselines]
@@ -392,7 +392,7 @@ laws:
     status: Confirmed
     priority: P1
     depends_on: [R-002]
-    enforced_by: [MOD-05, MOD-07, MOD-08]
+    enforced_by: [MOD-07, MOD-08]
     ratchet_at: V-M2-09
     predicate: r023_circuit_breakers
     prior_refs: [measured_baselines, proxmox_memory_and_lvm_thin]
@@ -424,7 +424,7 @@ laws:
     status: Confirmed
     priority: P1
     depends_on: [R-003]
-    enforced_by: [MOD-04, MOD-06, MOD-08]
+    enforced_by: [MOD-06]
     ratchet_at: V-M3-07
     predicate: r025_control_plane_glue_ratio
     params:
@@ -440,8 +440,8 @@ laws:
     title: Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover
     status: Confirmed
     priority: P1
-    depends_on: [R-003]
-    enforced_by: [MOD-02, MOD-05, MOD-06]
+    depends_on: [R-009, R-021]
+    enforced_by: [MOD-05, MOD-06]
     ratchet_at: V-M2-01
     predicate: r026_single_layer_overcommit
     prior_refs: [proxmox_memory_and_lvm_thin]

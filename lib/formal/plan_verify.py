@@ -1,12 +1,9 @@
-"""Per-stack OpenTofu `tofu show -json` formal plan verification (#79 Slice 6)."""
+"""Per-stack OpenTofu `tofu show -json` plan IR extractors (#79 Slice 6)."""
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
-from typing import Any, Literal
-
-import z3
+from typing import Any
 
 from lib.formal.ir_artifacts import (
     STATEFUL_PROTECTED_RESOURCE_TYPES,
@@ -15,52 +12,12 @@ from lib.formal.ir_artifacts import (
     validate_openbao_policy_least_privilege,
 )
 from lib.formal.ir_inventory import RepoIR, extract_flows
-from lib.formal.laws import load_laws
-from lib.formal.priors import load_priors
-from lib.formal.registry import SPECS, build_axioms
-from lib.formal.verify import bind_ir_assertions, premise_solver, undecided_clauses
-from lib.formal.world import build_world
-from lib.ssot import FACTS_PATH, OUT_OF_POOL_HOSTS, load_facts
+from lib.ssot import OUT_OF_POOL_HOSTS
 
-PlanVerifyStatus = Literal["PASS", "FAIL", "NOT_COVERED"]
-
-COVERED_PLAN_STACKS: dict[str, tuple[tuple[str, str], ...]] = {
-    "stacks/00-foundation": (
-        ("R-005", "V-M2-02"),
-        ("R-019", "V-M2-10"),
-        ("R-021", "V-M2-02"),
-        ("R-026", "V-M2-02"),
-    ),
-    "stacks/15-secrets/prod": (
-        ("R-011", "V-M2-01"),
-        ("R-021", "V-M2-02"),
-    ),
-    "stacks/15-secrets/nonprod": (
-        ("R-011", "V-M2-01"),
-        ("R-021", "V-M2-02"),
-    ),
-}
+__all__ = ["extract_stack_plan_ir"]
 
 _FORBIDDEN_FOUNDATION_TOKENS = (*sorted(OUT_OF_POOL_HOSTS), "Sys.Modify", "Perm.Modify")
 _DESTRUCTIVE_ACTIONS = frozenset({"delete", "forget"})
-
-
-@dataclass
-class StackPlanVerifyResult:
-    stack: str
-    status: PlanVerifyStatus
-    applicable_gates: tuple[tuple[str, str], ...] = ()
-    passed_gates: list[str] = field(default_factory=list)
-    errors: list[str] = field(default_factory=list)
-
-
-def normalize_stack_rel(stack: str) -> str:
-    cleaned = stack.strip().strip("/").replace("\\", "/")
-    if cleaned.startswith("./"):
-        cleaned = cleaned[2:]
-    if not cleaned.startswith("stacks/"):
-        cleaned = f"stacks/{cleaned}"
-    return cleaned
 
 
 def _iter_planned_resources(plan_json: dict[str, Any]) -> list[dict[str, Any]]:
@@ -214,13 +171,25 @@ def _extract_foundation_plan_ir(
 
 
 def _extract_secrets_plan_ir(
-    ir: RepoIR, stack_rel: str, plan_json: dict[str, Any], facts: dict[str, Any]
+    ir: RepoIR, plan_json: dict[str, Any], facts: dict[str, Any]
 ) -> None:
     extract_flows(ir, r028_confirmed=False)
     b = ir.scalar_bindings
-    b["bot_access_ai_or_prod_vault"] = False
-    b["bot_access_prod_or_backup_r2"] = False
-    b["staging_access_prod_or_backup_r2"] = False
+    ir.assume(
+        "bot_access_ai_or_prod_vault",
+        False,
+        "out-of-plan R-011 symbol during 15-secrets plan check",
+    )
+    ir.assume(
+        "bot_access_prod_or_backup_r2",
+        False,
+        "out-of-plan R-011 symbol during 15-secrets plan check",
+    )
+    ir.assume(
+        "staging_access_prod_or_backup_r2",
+        False,
+        "out-of-plan R-011 symbol during 15-secrets plan check",
+    )
 
     bad_locks: list[str] = []
     pol_errs: list[str] = []
@@ -245,9 +214,6 @@ def _extract_secrets_plan_ir(
         if rt not in allowed_types:
             bad_locks.append(f"{addr}:unclassified_resource_type({rt})")
             continue
-        if stack_rel == "stacks/15-secrets/nonprod":
-            pol_errs.append(f"{addr}:nonprod_plan_declares_forbidden_{rt}")
-            continue
         if rt == "vault_policy":
             vals = res["values"]
             pol_name = str(vals.get("name") or "")
@@ -271,9 +237,7 @@ def _extract_secrets_plan_ir(
                 )
             )
 
-    if stack_rel == "stacks/15-secrets/prod" and not active and not (
-        plan_json.get("resource_changes") or ()
-    ):
+    if not active and not (plan_json.get("resource_changes") or ()):
         pol_errs.append("empty 15-secrets/prod plan contains zero resources or changes")
 
     b["keep_vms_dual_delete_protected"] = not bad_locks
@@ -284,74 +248,11 @@ def _extract_secrets_plan_ir(
         ir.fail_context[("R-011", "V-M2-01")] = f"15-secrets policy escalation: {pol_errs}"
 
 
-def verify_stack_plan(
-    stack: str,
-    plan_json: dict[str, Any],
-    *,
-    facts: dict[str, Any] | None = None,
-    laws: list[dict[str, Any]] | None = None,
-    priors: dict[str, Any] | None = None,
-) -> StackPlanVerifyResult:
-    """Verify a single stack's `tofu show -json` plan against its applicable Z3 law specs."""
-    norm_stack = normalize_stack_rel(stack)
-    gates = COVERED_PLAN_STACKS.get(norm_stack)
-    if gates is None:
-        return StackPlanVerifyResult(
-            stack=norm_stack,
-            status="NOT_COVERED",
-            errors=[f"{norm_stack}: not covered by a formal plan extractor"],
-        )
-    if not isinstance(plan_json, dict):
-        return StackPlanVerifyResult(
-            stack=norm_stack,
-            status="FAIL",
-            applicable_gates=gates,
-            errors=[f"{norm_stack}: plan JSON root must be a JSON object"],
-        )
-
-    ref_facts = facts if facts is not None else load_facts(FACTS_PATH)
-    ref_laws = laws if laws is not None else load_laws()
-    ref_priors = priors if priors is not None else load_priors()
-    ir = RepoIR(facts=ref_facts, priors=ref_priors)
+def extract_stack_plan_ir(
+    ir: RepoIR, norm_stack: str, plan_json: dict[str, Any], facts: dict[str, Any]
+) -> None:
+    """Populate `ir` from a single covered stack's `tofu show -json` plan."""
     if norm_stack == "stacks/00-foundation":
-        _extract_foundation_plan_ir(ir, plan_json, ref_facts)
+        _extract_foundation_plan_ir(ir, plan_json, facts)
     else:
-        _extract_secrets_plan_ir(ir, norm_stack, plan_json, ref_facts)
-
-    w = build_world("plan_", facts=ref_facts)
-    axioms = [
-        (f"ax_{i}", a) for i, a in enumerate(build_axioms(w, ref_facts, ref_priors, ref_laws))
-    ]
-    ir_tracked = bind_ir_assertions(w, ir)
-    premises = premise_solver(axioms + ir_tracked)
-
-    res = StackPlanVerifyResult(stack=norm_stack, status="PASS", applicable_gates=gates)
-    for lid, gate in gates:
-        spec = SPECS.get(lid)
-        if spec is None:
-            res.errors.append(f"{lid} [{gate}]: missing Z3 spec")
-            continue
-        clauses = [(tag, expr) for g, tag, expr in spec.clauses_fn(w) if g == gate]
-        solver = z3.Solver()
-        solver.set("random_seed", 0)
-        for lbl, expr in axioms:
-            solver.assert_and_track(expr, lbl)
-        for lbl, expr in ir_tracked:
-            solver.assert_and_track(expr, lbl)
-        for tag, expr in clauses:
-            solver.assert_and_track(expr, f"clause:{tag}")
-        if solver.check() == z3.sat:
-            undecided = undecided_clauses(premises, clauses)
-            if undecided:
-                res.errors.append(f"{lid} [{gate}]: the plan does not decide {undecided}")
-            else:
-                res.passed_gates.append(
-                    f"{lid} [{gate}]: {len(clauses)} clause(s) proved from the plan and inventory"
-                )
-        else:
-            ctx_msg = ir.fail_context.get((lid, gate), "Z3 UNSAT on stack plan")
-            res.errors.append(f"{lid} [{gate}]: {ctx_msg}")
-
-    if res.errors:
-        res.status = "FAIL"
-    return res
+        _extract_secrets_plan_ir(ir, plan_json, facts)

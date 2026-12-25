@@ -12,15 +12,15 @@ PYTEST="${PYTEST:-.venv/bin/pytest}"
 
 if [ "${1:-}" = "--fix" ]; then
   "$PY" -m lib.names --generate
-  "$PY" -m lib.hygiene --sync-skills
-  "$PY" -m lib.formal render-wiki
+  "$PY" -m lib.engine.hygiene --sync-skills
+  "$PY" -m lib.engine render-wiki
 fi
 
 "$RUFF" check .
-"$PY" -m lib.hygiene
+"$PY" -m lib.engine.hygiene
 "$PY" -m lib.names --check
-"$PY" -m lib.formal --check-wiki
-"$PY" -m lib.formal check
+"$PY" -m lib.engine --check-wiki
+"$PY" -m lib.engine check
 bash -n scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh

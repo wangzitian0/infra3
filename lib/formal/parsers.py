@@ -13,7 +13,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.constructor import DuplicateKeyError
 from ruamel.yaml.error import YAMLError
 
-from lib.hygiene import iter_ansible_tasks
+from lib.engine.hygiene import iter_ansible_tasks
 
 _RUSTFS_IMG_LINE_RE = re.compile(
     r"(?:image\s*[:=]\s*[\"']?(?:[\w.:-]+/)*rustfs(?:/rustfs)?:([^\s\"',\]}]+)"

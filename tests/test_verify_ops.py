@@ -5,18 +5,18 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
-from lib.formal import load_laws, load_priors, load_ratchet, validate_priors, verify_repo
-from lib.formal.config_extract import extract_code_and_alert_facts
-from lib.formal.derivation import (
+from lib.engine.derivation import (
     derive_retry_breaker_k,
     derived_min_backup_disk_gib,
     derived_operation_bound_sec,
 )
+from lib.engine.priors import parse_strict_semver
+from lib.formal import load_laws, load_priors, load_ratchet, validate_priors, verify_repo
+from lib.formal.config_extract import extract_code_and_alert_facts
 from lib.formal.parsers import (
     extract_hcl_providers,
     extract_hcl_resources,
 )
-from lib.formal.priors import parse_strict_semver
 from lib.ssot import FACTS_PATH, load_facts
 
 _CO_PATH = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"

@@ -117,9 +117,9 @@ verify_formal_plan() {
   local stack_rel="$1" plan_json="$2" formal_root py_bin cand_formal common_git rc=0
   formal_root="${INFRA3_FORMAL_ROOT:-}"
   if [ -z "$formal_root" ]; then
-    if [ -d "$REPO_ROOT/lib/formal" ]; then
+    if [ -d "$REPO_ROOT/lib/engine" ]; then
       formal_root="$REPO_ROOT"
-    elif cand_formal="$(cd "$SCRIPT_DIR/../../.." 2>/dev/null && pwd)" && [ -d "$cand_formal/lib/formal" ]; then
+    elif cand_formal="$(cd "$SCRIPT_DIR/../../.." 2>/dev/null && pwd)" && [ -d "$cand_formal/lib/engine" ]; then
       formal_root="$cand_formal"
     else
       formal_root="$REPO_ROOT"
@@ -139,7 +139,7 @@ verify_formal_plan() {
     fi
   fi
   PYTHONSAFEPATH=1 PYTHONPATH="${formal_root}${PYTHONPATH:+:$PYTHONPATH}" \
-    "$py_bin" -P -m lib.formal verify-plan --stack "$stack_rel" --plan-json "$plan_json" || rc=$?
+    "$py_bin" -P -m lib.engine verify-plan --stack "$stack_rel" --plan-json "$plan_json" || rc=$?
   if [ "$rc" -eq 0 ]; then
     return 0
   fi

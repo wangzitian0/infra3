@@ -16,6 +16,8 @@ import hcl2
 import yaml
 from dotenv import dotenv_values
 
+from lib.engine.hygiene import _COPY_MODULES, _SVC_MODULES, iter_ansible_tasks
+from lib.engine.priors import version_in_capability_interval
 from lib.formal.parsers import (
     extract_hcl_disks,
     extract_hcl_providers,
@@ -30,8 +32,6 @@ from lib.formal.parsers import (
     walk_hcl_tokens,
     yaml_installs_tailscale,
 )
-from lib.formal.priors import version_in_capability_interval
-from lib.hygiene import _COPY_MODULES, _SVC_MODULES, iter_ansible_tasks
 from lib.ssot import FACTS_PATH, OUT_OF_POOL_HOSTS, REPO_ROOT, load_facts
 
 SCAN_TEXT_SUFFIXES = frozenset({".yml", ".yaml", ".tf", ".py", ".sh"})

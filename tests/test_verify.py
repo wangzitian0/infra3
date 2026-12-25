@@ -250,6 +250,10 @@ def test_codeowners_10_paths_owners_and_duplicates_enforced(tmp_path: Path) -> N
     laws, facts, ratchet = load_laws(), load_facts(FACTS_PATH), load_ratchet()
     co_lines = _CO_PATH.read_text(encoding="utf-8").splitlines()
     assert len(co_lines) == 10
+    assert "/laws/ @wangzitian0" in co_lines
+    assert "/lib/__init__.py @wangzitian0" in co_lines
+    assert "/lib/engine/ @wangzitian0" in co_lines
+    assert "/pyproject.toml @wangzitian0" in co_lines
 
     bad_owner = tmp_path / "CO_owner"
     bad_owner.write_text(
@@ -730,7 +734,28 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     )
     iac_wf.write_text(orig_iac, encoding="utf-8")
 
-    # 2. R-020: mounting a mutating/unknown task or comment-spoofed digest drift fails closed.
+    # 2. R-020: stack_converge is honestly writes=True (allowed once on deploy.op);
+    # mounting a second writer, empty deploy.op, or any post/audit writer fails closed (#115).
+    from lib.formal.domains.release_train import RELEASE_TASKS
+
+    assert RELEASE_TASKS["stack_converge"].writes is True
+    assert "dual_mode_triggers_all_envs" in vr_base.assumed_facts
+    assert "preview_ephemeral_destroyed_after_run" in vr_base.assumed_facts
+
+    two_op_writers = dict(RELEASE_TRAIN_HOOKS)
+    two_op_writers[("production", "deploy", "op")] = ("stack_converge", "app_verify")
+    rt_two = extract_release_train_facts(mutated, prod_path, hooks=two_op_writers)
+    assert rt_two["prod_hook_mutating_task_count"] >= 1
+    assert any(
+        "Hook(production,deploy,op) mounts mutating task 'app_verify'" in e
+        for e in rt_two["errors"]
+    )
+
+    empty_op_hooks = dict(RELEASE_TRAIN_HOOKS)
+    empty_op_hooks[("production", "deploy", "op")] = ()
+    rt_empty_op = extract_release_train_facts(mutated, prod_path, hooks=empty_op_hooks)
+    assert rt_empty_op["dual_mode_triggers_all_envs"] is False
+
     bad_hooks = dict(RELEASE_TRAIN_HOOKS)
     bad_hooks[("production", "deploy", "post")] = ("health_probe", "app_verify")
     rt_bad = extract_release_train_facts(mutated, prod_path, hooks=bad_hooks)
@@ -977,7 +1002,10 @@ def test_assumed_ratchet_and_untracked_literal_bypass_fail_closed(tmp_path: Path
     vr_tight = verify_repo(facts, laws, tight_ratchet)
     assert any(e.startswith("ASSUMED_RATCHET:") for e in vr_tight.hard_errors)
 
-    # 2. Untracked literal detector catches direct, folded, branched, update(), and helper dicts.
+    # 2. Untracked literal detector lives in locked engine and catches direct, folded, branched,
+    # update(), and helper dicts across unlocked lib/formal extractors (#113).
+    assert detect_untracked_ir_literals.__module__ == "lib.engine.registry"
+    assert RepoIR.__module__ == "lib.engine.registry"
     assert detect_untracked_ir_literals() == []
     fake_ir = tmp_path / "fake_ir.py"
     fake_ir.write_text(
@@ -1185,7 +1213,7 @@ def test_per_stack_plan_verifier_15_secrets_foundation_and_uncovered(
         }
     ]
     assert verify_stack_plan("stacks/15-secrets/prod", after_none).status == "FAIL"
-    assert verify_stack_plan("stacks/15-secrets/nonprod", after_none).status == "FAIL"
+    assert verify_stack_plan("stacks/15-secrets/nonprod", after_none).status == "NOT_COVERED"
 
     # Case 3 (#79): stack without an extractor reports NOT_COVERED (exit 2), never PASS.
     pfile = tmp_path / "plan.json"

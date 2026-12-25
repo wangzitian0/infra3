@@ -48,13 +48,13 @@ jobs:
         run: |
           set -euo pipefail
           .venv/bin/ruff check .
-          .venv/bin/python -m lib.hygiene
+          .venv/bin/python -m lib.engine.hygiene
           .venv/bin/python -m lib.names --check
           # `check` goes first: it runs a repository script, and nothing has run that script yet.
           # The diff finds accidental edits to tracked files only. It is not a security control.
-          .venv/bin/python -m lib.formal check
+          .venv/bin/python -m lib.engine check
           git diff --exit-code
-          .venv/bin/python -m lib.formal --check-wiki
+          .venv/bin/python -m lib.engine --check-wiki
           git diff --exit-code
           bash -n scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
           shellcheck scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh

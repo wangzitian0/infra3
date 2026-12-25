@@ -1,10 +1,10 @@
 /.github/CODEOWNERS @wangzitian0
 /.github/actions/ @wangzitian0
 /.github/workflows/ @wangzitian0
-/laws/confirmed.yaml @wangzitian0
-/laws/priors.yaml @wangzitian0
-/laws/ratchet.yaml @wangzitian0
-/lib/formal/verify.py @wangzitian0
+/laws/ @wangzitian0
+/lib/__init__.py @wangzitian0
+/lib/engine/ @wangzitian0
 /production.json @wangzitian0
+/pyproject.toml @wangzitian0
 /scripts/ansible_pull_run.sh @wangzitian0
 /stacks/00-foundation/ @wangzitian0

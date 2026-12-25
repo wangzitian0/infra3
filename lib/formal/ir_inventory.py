@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
-import ast
 import ipaddress
 import json
 import re
 import subprocess
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from lib.engine.registry import (
+    EDGE_KINDS,
+    RepoIR,
+    detect_untracked_ir_literals,
+    record_ir_error,
+)
 from lib.ssot import (
     FOLLOW_MAIN_TIERS,
     PRODUCTION_PATH,
@@ -29,6 +33,16 @@ from lib.ssot import (
     vps_canary_allowlist,
 )
 
+__all__ = [
+    "EDGE_KINDS",
+    "RepoIR",
+    "detect_untracked_ir_literals",
+    "extract_capacity",
+    "extract_flows",
+    "record_ir_error",
+    "validate_production_json",
+]
+
 _REQUIRED_POS_CAP_KEYS = (
     "host_ram_gb",
     "ops00_ram_gb",
@@ -38,172 +52,6 @@ _REQUIRED_POS_CAP_KEYS = (
     "thin_pool_gib",
     "host_backup_disk_gib",
 )
-EDGE_KINDS = (
-    "ssh_edge",
-    "any_flow_edge",
-    "prod_s3_edge",
-    "bao_edge",
-    "ctrl_edge",
-    "non_telemetry_data_edge",
-)
-_UNSET = object()
-
-
-def _eval_const_expr(node: ast.AST) -> Any:
-    """Return constant bool/int/str value if node is compile-time constant, else _UNSET."""
-    if isinstance(node, ast.Constant):
-        return node.value
-    if isinstance(node, ast.UnaryOp):
-        sub = _eval_const_expr(node.operand)
-        if sub is _UNSET:
-            return _UNSET
-        if isinstance(node.op, ast.Not):
-            return not sub
-        if isinstance(node.op, ast.USub) and isinstance(sub, (int, float)):
-            return -sub
-        if isinstance(node.op, ast.UAdd) and isinstance(sub, (int, float)):
-            return +sub
-    if isinstance(node, ast.BoolOp):
-        vals = [_eval_const_expr(v) for v in node.values]
-        if any(v is _UNSET for v in vals):
-            return _UNSET
-        return all(vals) if isinstance(node.op, ast.And) else any(vals)
-    if isinstance(node, ast.IfExp):
-        b1 = _eval_const_expr(node.body)
-        b2 = _eval_const_expr(node.orelse)
-        if b1 is not _UNSET and b2 is not _UNSET and b1 == b2 and type(b1) is type(b2):
-            return b1
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id in {"bool", "int"}
-        and len(node.args) == 1
-        and not node.keywords
-    ):
-        arg = _eval_const_expr(node.args[0])
-        if arg is not _UNSET:
-            return bool(arg) if node.func.id == "bool" else int(arg)
-    return _UNSET
-
-
-def _is_bindings_container(node: ast.AST) -> bool:
-    return (isinstance(node, ast.Name) and node.id in {"b", "scalar_bindings"}) or (
-        isinstance(node, ast.Attribute) and node.attr == "scalar_bindings"
-    )
-
-
-@dataclass
-class RepoIR:
-    """Strongly-typed repository fact snapshot fed directly into Z3 World bindings."""
-
-    facts: dict[str, Any]
-    priors: dict[str, Any]
-    scalar_bindings: dict[str, bool | int] = field(default_factory=dict)
-    assumed_facts: dict[str, str] = field(default_factory=dict)
-    proxy_facts: set[str] = field(default_factory=set)
-    live_facts: dict[str, str] = field(default_factory=dict)
-    flow_edges_by_kind: dict[str, dict[tuple[str, str], str]] = field(
-        default_factory=lambda: {k: {} for k in EDGE_KINDS}
-    )
-    pending_gates: dict[tuple[str, str], str] = field(default_factory=dict)
-    extraction_errors: dict[tuple[str, str], list[str]] = field(default_factory=dict)
-    pass_summaries: dict[tuple[str, str], str] = field(default_factory=dict)
-    fail_context: dict[tuple[str, str], str] = field(default_factory=dict)
-
-    def assume(self, symbol: str, value: bool | int, reason: str) -> None:
-        """Bind a placeholder literal explicitly as ASSUMED (never silently reported as PASS)."""
-        if not reason.strip():
-            raise ValueError(f"assumed literal {symbol!r} requires a non-empty reason")
-        self.scalar_bindings[symbol] = value
-        self.assumed_facts[symbol] = reason.strip()
-
-    def proxy(self, symbol: str, value: bool | int, reason: str) -> None:
-        """Bind a value computed from something weaker than the law asks for (also ASSUMED)."""
-        self.assume(symbol, value, reason)
-        self.proxy_facts.add(symbol)
-
-
-def detect_untracked_ir_literals(
-    paths: tuple[Path, ...] | None = None,
-) -> list[str]:
-    """Fail closed if any constant literal binding or helper return key bypasses RepoIR.assume()."""
-    base_dir = Path(__file__).resolve().parent
-    targets = paths or (
-        base_dir / "ir.py",
-        Path(__file__).resolve(),
-        base_dir / "ir_artifacts.py",
-        base_dir / "domains" / "release_train.py",
-    )
-    assigns: dict[str, list[tuple[str, int, Any]]] = {}
-    errs: list[str] = []
-    for p in targets:
-        tree = ast.parse(p.read_text(encoding="utf-8"), filename=p.name)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                if _is_bindings_container(node.func.value) and node.func.attr in {
-                    "update",
-                    "setdefault",
-                }:
-                    errs.append(
-                        f"{p.name}:{node.lineno}: forbidden {node.func.attr}() on scalar_bindings"
-                    )
-            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Subscript):
-                if _is_bindings_container(node.target.value):
-                    errs.append(
-                        f"{p.name}:{node.lineno}: forbidden annotated assignment on scalar_bindings"
-                    )
-            if isinstance(node, ast.Assign):
-                for tgt in node.targets:
-                    if isinstance(tgt, ast.Subscript) and _is_bindings_container(tgt.value):
-                        if isinstance(tgt.slice, ast.Constant) and isinstance(
-                            tgt.slice.value, str
-                        ):
-                            cval = _eval_const_expr(node.value)
-                            assigns.setdefault(tgt.slice.value, []).append(
-                                (p.name, node.lineno, cval)
-                            )
-                        else:
-                            cval = _eval_const_expr(node.value)
-                            if cval is not _UNSET:
-                                errs.append(
-                                    f"{p.name}:{node.lineno}: dynamic subscript key "
-                                    "assigning constant literal on scalar_bindings"
-                                )
-            if isinstance(node, ast.FunctionDef) and node.name.startswith("extract_"):
-                ret_keys: dict[str, list[tuple[int, Any]]] = {}
-                for sub in ast.walk(node):
-                    if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Dict):
-                        for k_node, v_node in zip(sub.value.keys, sub.value.values, strict=True):
-                            if (
-                                isinstance(k_node, ast.Constant)
-                                and isinstance(k_node.value, str)
-                                and k_node.value != "present"
-                            ):
-                                ret_keys.setdefault(k_node.value, []).append(
-                                    (sub.lineno, _eval_const_expr(v_node))
-                                )
-                for key_name, entries in sorted(ret_keys.items()):
-                    if all(val is not _UNSET for _, val in entries):
-                        distinct = {(type(val), val) for _, val in entries}
-                        if len(distinct) == 1 and isinstance(entries[0][1], (bool, int)):
-                            errs.append(
-                                f"{p.name}:{entries[0][0]}: untracked constant key {key_name!r} "
-                                f"in {node.name}(); use ir.assume()"
-                            )
-    for sym, locs in sorted(assigns.items()):
-        if all(cval is not _UNSET for _, _, cval in locs):
-            distinct = {(type(cval), cval) for _, _, cval in locs}
-            if len(distinct) == 1:
-                fname, lineno, _ = locs[0]
-                errs.append(
-                    f"{fname}:{lineno}: untracked literal binding b[{sym!r}]; "
-                    "use ir.assume(symbol, value, reason)"
-                )
-    return errs
-
-
-def record_ir_error(ir: RepoIR, law_id: str, gate: str, msg: str) -> None:
-    ir.extraction_errors.setdefault((law_id, gate), []).append(msg)
 
 
 class _AppPin(BaseModel):

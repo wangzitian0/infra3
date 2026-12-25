@@ -7,6 +7,8 @@ from pathlib import Path
 
 import z3
 
+from lib.engine.priors import version_in_capability_interval
+from lib.engine.prove import prove_non_vacuous
 from lib.formal import (
     PREDICATES,
     WIKI_PATH,
@@ -26,8 +28,6 @@ from lib.formal import (
     validate_priors,
     validate_world_coupling,
 )
-from lib.formal.priors import version_in_capability_interval
-from lib.formal.prove import prove_non_vacuous
 from lib.ssot import FACTS_PATH, load_facts
 
 
