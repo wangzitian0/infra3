@@ -476,7 +476,7 @@ def build_repo_ir(
         ir.fail_context[("R-013", "V-M2-01")] = f"1password/connect reference(s): {connect_hits}"
     ir.fail_context.setdefault(("R-013", "V-M2-03"), "R-013 backoff quota breach")
     dk_status, dk_detail = extract_dokploy_unseal_fact(root)
-    dk_timers = extract_dokploy_unseal_timers(root)
+    dk_timers = extract_dokploy_unseal_timers(root) if dk_status == "PASS" else None
     if dk_timers is not None:
         probe_sec = dk_timers.get("UNSEAL_WAN_PROBE_INTERVAL_SEC", 0)
         init_sec = dk_timers.get("UNSEAL_BACKOFF_INITIAL_SEC", 0)

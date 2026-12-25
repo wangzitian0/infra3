@@ -194,6 +194,17 @@ def test_r003_and_r013_priors_mutations_fail_closed(tmp_path: Path) -> None:
             for e in vr_lag.hard_errors
         ), vr_lag.hard_errors
 
+    # Domain-invalid unseal.env values scope strictly to R-013/R-019 [V-M2-03] (no 36-gate blowup).
+    for idx, kw in enumerate(
+        ({"probe": -1}, {"initial": 0}, {"mult": 0}, {"cap": 0})
+    ):
+        r_dom = _make_unseal_root(f"bad_dom_{idx}", **kw)
+        vr_dom = verify_repo(facts, laws, ratchet, _CO_PATH, root=r_dom)
+        assert vr_dom.hard_errors, kw
+        assert all(
+            e.startswith(("R-013 [V-M2-03]:", "R-019 [V-M2-03]:")) for e in vr_dom.hard_errors
+        ), vr_dom.hard_errors
+
 
 def test_r012_single_point_perturbation() -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))

@@ -535,21 +535,21 @@ def extract_capacity(ir: RepoIR) -> None:
     b["net_gw_balloon"] = any(
         bool(machines[n].get("balloon"))
         or int(machines[n].get("min_ram_gb", machines[n].get("ram_gb", 0)))
-        != int(machines[n].get("max_ram_gb", machines[n].get("ram_gb", 0)))
+        != int(machines[n].get("ram_gb", 0))
         for n in net_gws
     )
     b["net_gw_swap_gb"] = max((int(machines[n].get("swap_gib", 0)) for n in net_gws), default=0)
     b["data_ctrl_balloon"] = any(
         bool(machines[n].get("balloon"))
         or int(machines[n].get("min_ram_gb", machines[n].get("ram_gb", 0)))
-        != int(machines[n].get("max_ram_gb", machines[n].get("ram_gb", 0)))
+        != int(machines[n].get("ram_gb", 0))
         for n in stateful
     )
     b["burst_balloon"] = (
         all(
             bool(machines[n].get("balloon"))
             and int(machines[n].get("min_ram_gb", machines[n].get("ram_gb", 0)))
-            < int(machines[n].get("max_ram_gb", machines[n].get("ram_gb", 0)))
+            < int(machines[n].get("ram_gb", 0))
             for n in burst
         )
         if burst
@@ -605,6 +605,30 @@ def extract_capacity(ir: RepoIR) -> None:
             seen_wg[wg_ip] = name
         if m.get("external"):
             continue
+        m_ram = m.get("ram_gb")
+        if not is_strict_int(m_ram) or m_ram < 1:
+            record_ir_error(
+                ir,
+                "R-026",
+                "V-M2-01",
+                f"machine {name!r} ram_gb must be an integer >= 1 (got {m_ram!r})",
+            )
+        if "max_ram_gb" in m:
+            record_ir_error(
+                ir,
+                "R-026",
+                "V-M2-01",
+                f"machine {name!r} must use ram_gb (not max_ram_gb) to match OpenTofu locals.tf",
+            )
+        if "min_ram_gb" in m:
+            m_min = m.get("min_ram_gb")
+            if not is_strict_int(m_min) or m_min < 1 or (is_strict_int(m_ram) and m_min > m_ram):
+                record_ir_error(
+                    ir,
+                    "R-026",
+                    "V-M2-01",
+                    f"machine {name!r} min_ram_gb must be in [1, ram_gb] (got {m_min!r})",
+                )
         vm_ip = ipaddress.ip_address(str(m["ip"]))
         if vm_ip in seen_vm:
             record_ir_error(

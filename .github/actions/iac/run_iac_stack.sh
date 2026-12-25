@@ -122,8 +122,8 @@ verify_formal_plan() {
       py_bin="python3"
     fi
   fi
-  PYTHONPATH="${INFRA3_FORMAL_ROOT:-$REPO_ROOT}${PYTHONPATH:+:$PYTHONPATH}" \
-    "$py_bin" -m lib.formal verify-plan --stack "$stack_rel" --plan-json "$plan_json" || rc=$?
+  PYTHONSAFEPATH=1 PYTHONPATH="${INFRA3_FORMAL_ROOT:-$REPO_ROOT}${PYTHONPATH:+:$PYTHONPATH}" \
+    "$py_bin" -P -m lib.formal verify-plan --stack "$stack_rel" --plan-json "$plan_json" || rc=$?
   if [ "$rc" -eq 0 ]; then
     return 0
   fi

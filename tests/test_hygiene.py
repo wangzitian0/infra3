@@ -76,6 +76,24 @@ def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
     retired_ops_min["capacity"]["ops00_min_ram_gb"] = 2
     assert any("ops00_min_ram_gb is retired" in e for e in _validate_capacity(retired_ops_min))
 
+    # Per-VM RAM bounds: reject min_ram_gb <= 0 (floating_mb=0 / negative floor) and max_ram_gb.
+    for bad_min in (-5, 0):
+        bad_vm_min = copy.deepcopy(load_facts(FACTS_PATH))
+        bad_vm_min["machines"]["ubuntu100"]["min_ram_gb"] = bad_min
+        assert any(
+            "min_ram_gb must be in [1, ram_gb]" in e for e in _validate_capacity(bad_vm_min)
+        )
+
+    masked_max = copy.deepcopy(load_facts(FACTS_PATH))
+    masked_max["machines"]["ubuntu100"]["ram_gb"] = 50
+    masked_max["machines"]["ubuntu100"]["max_ram_gb"] = 9
+    errs_masked = _validate_capacity(masked_max)
+    assert any("not max_ram_gb" in e for e in errs_masked)
+    assert any(
+        e.startswith("R-026 ")
+        for e in verify_repo(masked_max, load_laws(), load_ratchet()).hard_errors
+    )
+
     # vCPU > 8 fails R-026 cluster width.
     over_vcpu = copy.deepcopy(load_facts(FACTS_PATH))
     over_vcpu["machines"]["prod00"]["cpu"] = 10

@@ -133,8 +133,8 @@ def compute_ram_summary(facts: dict[str, Any]) -> dict[str, int]:
     for spec in machines.values():
         if spec.get("external"):
             continue
-        m_max = int(spec.get("max_ram_gb", spec.get("ram_gb", 0)))
-        m_min = int(spec.get("min_ram_gb", spec.get("ram_gb", m_max)))
+        m_max = int(spec.get("ram_gb", 0))
+        m_min = int(spec.get("min_ram_gb", m_max)) if spec.get("balloon") else m_max
         pool_min += m_min
         pool_max += m_max
         max_vcpu = max(max_vcpu, int(spec.get("cpu", 0)))

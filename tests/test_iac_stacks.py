@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import hcl2
@@ -651,6 +652,34 @@ def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) ->
     )
     assert res.returncode == 0, res.stderr
     assert f"-chdir={ROOT / 'stacks/15-secrets/prod'}" in log_file.read_text(encoding="utf-8")
+
+    # Poisoned cwd/lib/formal (detached .iac checkout) must not shadow INFRA3_FORMAL_ROOT.
+    detached_cwd = tmp_path / "detached_iac"
+    (detached_cwd / "lib" / "formal").mkdir(parents=True)
+    (detached_cwd / "lib" / "formal" / "__init__.py").write_text(
+        'raise RuntimeError("cwd shadowed INFRA3_FORMAL_ROOT")\n', encoding="utf-8"
+    )
+    plan_json_path = tmp_path / "noop_plan.json"
+    plan_json_path.write_text(
+        json.dumps({"resource_changes": [noop_kv]}), encoding="utf-8"
+    )
+    env_shadow = dict(env)
+    env_shadow["INFRA3_FORMAL_ROOT"] = str(ROOT)
+    env_shadow["INFRA3_FORMAL_PYTHON"] = sys.executable
+    res_shadow = subprocess.run(
+        [
+            "bash",
+            str(copied),
+            "verify-formal-plan",
+            "stacks/15-secrets/prod",
+            str(plan_json_path),
+        ],
+        cwd=str(detached_cwd),
+        env=env_shadow,
+        capture_output=True,
+        text=True,
+    )
+    assert res_shadow.returncode == 0, res_shadow.stdout + res_shadow.stderr
 
 
 def test_15_secrets_stateful_mounts_prevent_destroy_and_exhaustive_check(tmp_path: Path) -> None:

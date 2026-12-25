@@ -1113,21 +1113,25 @@ def extract_dokploy_unseal_fact(
 
     env_vals = dotenv_values(stream=io.StringIO(unseal_env_content))
     del op_quota
+    domain_mins = {
+        "UNSEAL_WAN_PROBE_INTERVAL_SEC": 0,
+        "UNSEAL_BACKOFF_INITIAL_SEC": 1,
+        "UNSEAL_BACKOFF_MULTIPLIER": 1,
+        "UNSEAL_BACKOFF_CAP_SEC": 1,
+    }
     bad: list[str] = []
-    for key in (
-        "UNSEAL_WAN_PROBE_INTERVAL_SEC",
-        "UNSEAL_BACKOFF_INITIAL_SEC",
-        "UNSEAL_BACKOFF_MULTIPLIER",
-        "UNSEAL_BACKOFF_CAP_SEC",
-    ):
+    for key, min_domain in domain_mins.items():
         raw = env_vals.get(key)
         if raw is None:
             bad.append(f"missing {key}")
             continue
         try:
-            int(str(raw).strip())
+            parsed = int(str(raw).strip())
         except ValueError:
             bad.append(f"non-integer {key}={raw!r}")
+            continue
+        if parsed < min_domain:
+            bad.append(f"{key}={parsed} < {min_domain}")
     if bad:
         return "FAIL", f"dokploy00 unseal.env schema violations: {', '.join(bad)}"
     return "PASS", "dokploy00 OpenBao unseal service and unseal.env parameters extracted"
