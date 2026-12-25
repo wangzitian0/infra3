@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
@@ -217,17 +218,13 @@ AXIOMS: list[AxiomFn] = []
 PREDICATES: dict[str, PredicateFn] = {}
 SPECS: dict[str, SpecEntry] = {}
 THEOREMS: list[TheoremFn] = []
-_REGISTERED = False
 
 
 def ensure_formal_registered() -> None:
     """Register unlocked domain axioms, release-train specs, and law specs once."""
-    global _REGISTERED
-    if not _REGISTERED:
-        importlib.import_module("lib.formal.axioms")
-        importlib.import_module("lib.formal.domains")
-        importlib.import_module("lib.formal.specs")
-        _REGISTERED = True
+    for mod_name in ("lib.formal.axioms", "lib.formal.domains", "lib.formal.specs"):
+        if mod_name not in sys.modules:
+            importlib.import_module(mod_name)
 
 
 def register_axioms(fn: AxiomFn) -> AxiomFn:
