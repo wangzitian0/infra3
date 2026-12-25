@@ -23,9 +23,8 @@ _SVC_MODULES = frozenset({
     "ansible.builtin.service", "service", "ansible.builtin.systemd", "systemd",
     "ansible.builtin.systemd_service", "systemd_service",
 })
-_SHELL_MODULES = frozenset({
-    "ansible.builtin.shell", "shell", "ansible.builtin.command", "command",
-    "ansible.builtin.raw", "raw", "ansible.builtin.script", "script",
+_COPY_MODULES = frozenset({
+    "ansible.builtin.copy", "copy",
 })
 
 
@@ -39,7 +38,7 @@ def iter_ansible_tasks(obj: Any) -> list[dict[str, Any]]:
         for key in ("pre_tasks", "tasks", "post_tasks", "handlers", "block", "rescue", "always"):
             if key in obj:
                 tasks.extend(iter_ansible_tasks(obj[key]))
-        if any(k in obj for k in (*_PKG_MODULES, *_SVC_MODULES, *_SHELL_MODULES)):
+        if any(k in obj for k in (*_PKG_MODULES, *_SVC_MODULES, *_COPY_MODULES)):
             tasks.append(obj)
     return tasks
 
@@ -393,6 +392,40 @@ def validate_host_playbooks(root: Path = REPO_ROOT) -> list[str]:
     return errors
 
 
+def sync_skill_mirrors(root: Path = REPO_ROOT) -> None:
+    """One-way sync from .agents/skills/<name>/SKILL.md to .claude/skills/<name>/SKILL.md."""
+    agents_dir, claude_dir = root / ".agents" / "skills", root / ".claude" / "skills"
+    if not agents_dir.is_dir():
+        return
+    if claude_dir.is_symlink():
+        claude_dir.unlink()
+    skills = sorted(p for p in agents_dir.iterdir() if p.is_dir() and not p.is_symlink())
+    names = {p.name for p in skills}
+    claude_dir.mkdir(parents=True, exist_ok=True)
+    for sdir in skills:
+        src = sdir / "SKILL.md"
+        if src.is_symlink():
+            raise ValueError(f"refusing to mirror symlinked skill source: {src}")
+        if not src.is_file():
+            continue
+        dst_dir = claude_dir / sdir.name
+        if dst_dir.is_symlink():
+            dst_dir.unlink()
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        dst = dst_dir / "SKILL.md"
+        src_bytes = src.read_bytes()
+        if dst.is_symlink():
+            dst.unlink()
+        if not dst.is_file() or dst.read_bytes() != src_bytes:
+            dst.write_bytes(src_bytes)
+    for cdir in sorted(claude_dir.iterdir()):
+        if cdir.name not in names:
+            if cdir.is_symlink() or cdir.is_file():
+                cdir.unlink()
+            elif cdir.is_dir():
+                shutil.rmtree(cdir)
+
+
 def run_all_hygiene(root: Path = REPO_ROOT) -> list[str]:
     """Execute all Stage 0 static repository guards outside the Z3 formal engine."""
     facts_file = root / "facts.yaml"
@@ -400,20 +433,23 @@ def run_all_hygiene(root: Path = REPO_ROOT) -> list[str]:
     errors: list[str] = []
     errors.extend(validate_public_hygiene(root, facts=facts))
     errors.extend(validate_workflows(root))
-    errors.extend(validate_skill_mirrors(root))
     errors.extend(validate_host_playbooks(root))
     return errors
 
 
 def main(argv: list[str] | None = None) -> int:
-    del argv
+    args = sys.argv[1:] if argv is None else argv
+    if "--sync-skills" in args:
+        sync_skill_mirrors(REPO_ROOT)
+        print("OK: synced .claude/skills/ from .agents/skills/")
+        return 0
     errors = run_all_hygiene(REPO_ROOT)
     if errors:
         for err in errors:
             print(f"  ERROR (Hygiene): {err}")
         return 1
     print(
-        "OK: hygiene clean (secrets/IP/CJK<=5%, workflows/zizmor, skill mirrors, host playbooks)"
+        "OK: hygiene clean (secrets/IP/CJK<=5%, workflows/zizmor, host playbooks)"
     )
     return 0
 

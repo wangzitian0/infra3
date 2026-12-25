@@ -310,15 +310,69 @@ def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
     dk_dir = tmp_path / "dk_bad" / "hosts" / "dokploy00"
     dk_dir.mkdir(parents=True)
     (dk_dir / "playbook.yml").write_text(
-        '- name: disable backoff\n  tasks:\n    - shell: echo "openbao # c"\n'
+        "- tasks:\n"
+        "    - ansible.builtin.copy:\n"
+        "        dest: /etc/openbao/unseal.env\n"
+        "        content: |\n"
+        "          UNSEAL_BACKOFF_INITIAL_SEC=5\n"
+        "          UNSEAL_BACKOFF_MULTIPLIER=2\n"
+        "          UNSEAL_BACKOFF_CAP_SEC=300\n"
+        "    - ansible.builtin.systemd:\n"
+        "        name: infra3-openbao-unseal\n"
+        "        enabled: true\n"
     )
     assert extract_dokploy_unseal_fact(tmp_path / "dk_bad")[0] == "FAIL"
     dk_ok = tmp_path / "dk_ok" / "hosts" / "dokploy00"
     dk_ok.mkdir(parents=True)
     (dk_ok / "playbook.yml").write_text(
-        "- tasks:\n    - shell: openbao-unseal --backoff-cap 1200\n"
+        "- tasks:\n"
+        "    - ansible.builtin.copy:\n"
+        "        dest: /etc/openbao/unseal.env\n"
+        "        content: |\n"
+        "          UNSEAL_BACKOFF_INITIAL_SEC=5\n"
+        "          UNSEAL_BACKOFF_MULTIPLIER=2\n"
+        "          UNSEAL_BACKOFF_CAP_SEC=1200\n"
+        "    - ansible.builtin.systemd:\n"
+        "        name: infra3-openbao-unseal\n"
+        "        enabled: true\n"
     )
     assert extract_dokploy_unseal_fact(tmp_path / "dk_ok")[0] == "PASS"
+
+    dk_dup = tmp_path / "dk_dup" / "hosts" / "dokploy00"
+    dk_dup.mkdir(parents=True)
+    (dk_dup / "playbook.yml").write_text(
+        "- tasks:\n"
+        "    - ansible.builtin.copy:\n"
+        "        dest: /etc/openbao/unseal.env\n"
+        "        content: |\n"
+        "          UNSEAL_BACKOFF_INITIAL_SEC=5\n"
+        "          UNSEAL_BACKOFF_MULTIPLIER=2\n"
+        "          UNSEAL_BACKOFF_CAP_SEC=1200\n"
+        "    - ansible.builtin.systemd:\n"
+        "        name: infra3-openbao-unseal\n"
+        "        enabled: true\n"
+        "    - ansible.builtin.systemd:\n"
+        "        name: infra3-openbao-unseal\n"
+        "        enabled: false\n"
+    )
+    assert extract_dokploy_unseal_fact(tmp_path / "dk_dup")[0] == "FAIL"
+
+    dk_disabled = tmp_path / "dk_disabled" / "hosts" / "dokploy00"
+    dk_disabled.mkdir(parents=True)
+    (dk_disabled / "playbook.yml").write_text(
+        "- tasks:\n"
+        "    - ansible.builtin.copy:\n"
+        "        dest: /etc/openbao/unseal.env\n"
+        "        content: |\n"
+        "          UNSEAL_BACKOFF_INITIAL_SEC=5\n"
+        "          UNSEAL_BACKOFF_MULTIPLIER=2\n"
+        "          UNSEAL_BACKOFF_CAP_SEC=1200\n"
+        "    - ansible.builtin.systemd:\n"
+        "        name: infra3-openbao-unseal\n"
+        "        enabled: true\n"
+        "        state: stopped\n"
+    )
+    assert extract_dokploy_unseal_fact(tmp_path / "dk_disabled")[0] == "FAIL"
 
     r7 = copy.deepcopy(load_facts(FACTS_PATH))
     r7["machines"]["runner01"] = {
