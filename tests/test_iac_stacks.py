@@ -409,6 +409,34 @@ def test_iac_workflow_enforces_plan_binding_and_single_stack_apply() -> None:
     assert 'bash scripts/run_iac_stack.sh "$TARGET_ACTION"' not in wf
 
 
+def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) -> None:
+    fake_runner_temp = tmp_path / "runner_temp"
+    fake_runner_temp.mkdir()
+    copied = fake_runner_temp / "run_iac_stack.sh"
+    shutil.copy2(ROOT / "scripts" / "run_iac_stack.sh", copied)
+    copied.chmod(0o755)
+
+    state_file = tmp_path / "state.json"
+    log_file = tmp_path / "tofu.log"
+    state_file.write_text(json.dumps({"plan": {"resource_changes": []}}), encoding="utf-8")
+    bin_dir = _make_stub_tofu(tmp_path, state_file, log_file)
+
+    env = dict(os.environ)
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    env["PLAN_DIGEST_KEY"] = "unit-test-hmac-key"
+    env["GITHUB_WORKSPACE"] = str(ROOT)
+    env.pop("REPO_ROOT", None)
+
+    res = subprocess.run(
+        ["bash", str(copied), "plan-summary", "stacks/15-secrets/prod"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    assert f"-chdir={ROOT / 'stacks/15-secrets/prod'}" in log_file.read_text(encoding="utf-8")
+
+
 def test_15_secrets_stateful_mounts_prevent_destroy_and_exhaustive_check(tmp_path: Path) -> None:
     from lib.formal import load_laws, load_ratchet, verify_repo
     from lib.ssot import FACTS_PATH, load_facts
