@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import hcl2
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,8 +80,103 @@ def test_15_secrets_state_split_and_cross_env_deny_policies() -> None:
     assert 'path "${vault_mount.kv.path}/data/+/staging/*"' in prod_text
     assert 'path "${vault_mount.kv.path}/data/+/production/*"' in prod_text
     assert 'capabilities = ["deny"]' in prod_text
-    assert 'path "kv/data/+/production/*"' in nonprod_text
-    assert 'capabilities = ["deny"]' in nonprod_text
+
+
+def _extract_resource_map(tf_ast: dict) -> dict[tuple[str, str], dict]:
+    out: dict[tuple[str, str], dict] = {}
+    for block in tf_ast.get("resource") or ():
+        for rtype, entries in block.items():
+            if rtype.startswith("__"):
+                continue
+            for name, body in entries.items():
+                if not name.startswith("__"):
+                    out[(_unquote_hcl_str(rtype), _unquote_hcl_str(name))] = body
+    return out
+
+
+def _unquote_hcl_str(raw: str) -> str:
+    s = raw.strip()
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        return s[1:-1]
+    return s
+
+
+def _strip_heredoc(raw: str) -> str:
+    s = _unquote_hcl_str(raw)
+    m = re.match(r"^<<-?([A-Za-z_][A-Za-z0-9_]*)\n(.*)\n\s*\1$", s, re.DOTALL)
+    if m:
+        return m.group(2)
+    return s
+
+
+def _extract_ci_nonprod_policy_rules(prod_res: dict[tuple[str, str], dict]) -> dict[str, set[str]]:
+    raw_policy = prod_res[("vault_policy", "ci_nonprod")]["policy"]
+    policy_hcl = (
+        _strip_heredoc(raw_policy)
+        .replace("${vault_mount.kv.path}", "kv")
+        .replace("${vault_auth_backend.approle.path}", "approle")
+    )
+    policy_ast = hcl2.loads(policy_hcl)
+    rules: dict[str, set[str]] = {}
+    for block in policy_ast.get("path") or ():
+        for raw_path, body in block.items():
+            if raw_path.startswith("__"):
+                continue
+            caps = {_unquote_hcl_str(c) for c in (body.get("capabilities") or ())}
+            rules[_unquote_hcl_str(raw_path)] = caps
+    return rules
+
+
+def test_15_secrets_ci_nonprod_cannot_write_policies_or_roles() -> None:
+    prod_ast = hcl2.loads((ROOT / "stacks/15-secrets/prod/main.tf").read_text(encoding="utf-8"))
+    nonprod_ast = hcl2.loads(
+        (ROOT / "stacks/15-secrets/nonprod/main.tf").read_text(encoding="utf-8")
+    )
+
+    prod_res = _extract_resource_map(prod_ast)
+    for required in (
+        ("vault_policy", "prod_apps"),
+        ("vault_policy", "staging_apps"),
+        ("vault_policy", "ci_nonprod"),
+        ("vault_approle_auth_backend_role", "prod_apps"),
+        ("vault_approle_auth_backend_role", "staging_apps"),
+        ("vault_approle_auth_backend_role", "ci_nonprod"),
+    ):
+        assert required in prod_res, f"missing {required} in stacks/15-secrets/prod/main.tf"
+
+    nonprod_res = _extract_resource_map(nonprod_ast)
+    assert not nonprod_res, f"stacks/15-secrets/nonprod must declare zero resources: {nonprod_res}"
+    removed = {}
+    for block in nonprod_ast.get("removed") or ():
+        raw_from = block.get("from", "")
+        addr = raw_from[2:-1] if raw_from.startswith("${") and raw_from.endswith("}") else raw_from
+        lc = (block.get("lifecycle") or [{}])[0]
+        removed[addr] = lc.get("destroy")
+    assert removed.get("vault_policy.staging_apps") is False
+    assert removed.get("vault_approle_auth_backend_role.staging_apps") is False
+
+    rules = _extract_ci_nonprod_policy_rules(prod_res)
+
+    for required_deny in (
+        "sys/policies/*",
+        "auth/approle/role/*",
+        "kv/data/+/production/*",
+        "kv/metadata/+/production/*",
+    ):
+        assert rules.get(required_deny) == {"deny"}, f"expected deny on {required_deny}"
+
+    mutating = {"create", "update", "delete", "sudo"}
+    for path_key, caps in rules.items():
+        if path_key.startswith("sys/policies") or (
+            path_key.startswith("auth/") and "/role" in path_key
+        ):
+            assert not (caps & mutating), (
+                f"ci_nonprod must not hold {sorted(caps & mutating)} on {path_key}"
+            )
+        if caps & {"create", "update", "delete"}:
+            assert path_key.startswith(("kv/data/+/staging/", "kv/metadata/+/staging/")), (
+                f"unexpected write grant for ci_nonprod on {path_key}: {sorted(caps)}"
+            )
 
 
 def test_iac_stacks_tofu_fmt_check() -> None:
