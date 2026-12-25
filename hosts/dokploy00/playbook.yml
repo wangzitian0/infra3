@@ -174,9 +174,8 @@
         mode: "0640"
         content: |
           ui = true
-          disable_mlock = true
 
-          storage "file" {
+          storage "pebbledb" {
             path = "/var/lib/openbao/data"
           }
 
