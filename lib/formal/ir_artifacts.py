@@ -486,6 +486,46 @@ def extract_ansible_pull_script_errors(root: Path) -> list[str]:
 
 _UNSEAL_SERVICE_NAMES = frozenset({"infra3-openbao-unseal", "infra3-openbao-unseal.service"})
 _TRUTHY_ENABLED = frozenset({"true", "yes", "1"})
+_FALSY_BOOL = frozenset({"false", "no", "0"})
+UNSEAL_WAN_PROBE_MAX_SEC = 5
+
+
+def extract_dokploy_unseal_timers(root: Path) -> dict[str, int] | None:
+    """Return parsed integer unseal timer settings from dokploy00 playbook, or None if absent."""
+    pb = root / "hosts" / "dokploy00" / "playbook.yml"
+    if not pb.is_file():
+        return None
+    errs: list[str] = []
+    try:
+        data = strict_yaml_load(pb.read_text(encoding="utf-8"), pb.name, errs)
+    except Exception:
+        return None
+    if errs:
+        return None
+    copy_tasks: list[dict[str, Any]] = []
+    for task in iter_ansible_tasks(data):
+        for mod in _COPY_MODULES & set(task):
+            args = task.get(mod)
+            if isinstance(args, dict) and str(args.get("dest") or "") == "/etc/openbao/unseal.env":
+                copy_tasks.append(args)
+    if len(copy_tasks) != 1 or not isinstance(copy_tasks[0].get("content"), str):
+        return None
+    env_vals = dotenv_values(stream=io.StringIO(copy_tasks[0]["content"]))
+    parsed: dict[str, int] = {}
+    for key in (
+        "UNSEAL_WAN_PROBE_INTERVAL_SEC",
+        "UNSEAL_BACKOFF_INITIAL_SEC",
+        "UNSEAL_BACKOFF_MULTIPLIER",
+        "UNSEAL_BACKOFF_CAP_SEC",
+    ):
+        raw = env_vals.get(key)
+        if raw is None:
+            continue
+        try:
+            parsed[key] = int(str(raw).strip())
+        except ValueError:
+            continue
+    return parsed
 
 
 def extract_dokploy_unseal_fact(
@@ -527,6 +567,14 @@ def extract_dokploy_unseal_fact(
     copy_entry = copy_tasks[0]
     if copy_entry["when"] is False:
         return "FAIL", "dokploy00 OpenBao unseal task must not be disabled with when: false"
+    force_val = copy_entry["args"].get("force")
+    if force_val is False or (
+        isinstance(force_val, str) and force_val.strip().lower() in _FALSY_BOOL
+    ):
+        return (
+            "FAIL",
+            "dokploy00 /etc/openbao/unseal.env copy task must not set force: false",
+        )
     has_enabled_svc = False
     for svc_entry in svc_tasks:
         if svc_entry["when"] is False:
@@ -537,7 +585,7 @@ def extract_dokploy_unseal_fact(
             isinstance(en, str) and en.strip().lower() in _TRUTHY_ENABLED
         )
         svc_enabled_false = en is False or (
-            isinstance(en, str) and en.strip().lower() in {"false", "no", "0"}
+            isinstance(en, str) and en.strip().lower() in _FALSY_BOOL
         )
         masked = sargs.get("masked")
         svc_masked = masked is True or (
@@ -571,6 +619,20 @@ def extract_dokploy_unseal_fact(
         "UNSEAL_BACKOFF_CAP_SEC": int((op_quota or {}).get("unseal_backoff_cap_sec", 1200)),
     }
     bad: list[str] = []
+    probe_raw = env_vals.get("UNSEAL_WAN_PROBE_INTERVAL_SEC")
+    if probe_raw is None:
+        bad.append("missing UNSEAL_WAN_PROBE_INTERVAL_SEC")
+    else:
+        try:
+            probe_sec = int(str(probe_raw).strip())
+        except ValueError:
+            bad.append(f"non-integer UNSEAL_WAN_PROBE_INTERVAL_SEC={probe_raw!r}")
+        else:
+            if probe_sec < 1 or probe_sec > UNSEAL_WAN_PROBE_MAX_SEC:
+                bad.append(
+                    f"UNSEAL_WAN_PROBE_INTERVAL_SEC={probe_sec} "
+                    f"outside [1, {UNSEAL_WAN_PROBE_MAX_SEC}]"
+                )
     for key, min_val in bounds.items():
         raw = env_vals.get(key)
         if raw is None:
@@ -584,8 +646,8 @@ def extract_dokploy_unseal_fact(
         if parsed < min_val:
             bad.append(f"{key}={parsed} < {min_val}")
     if bad:
-        return "FAIL", f"dokploy00 unseal.env backoff violations: {', '.join(bad)}"
-    return "PASS", "dokploy00 OpenBao unseal service and unseal.env backoff bounds verified"
+        return "FAIL", f"dokploy00 unseal.env timer/backoff violations: {', '.join(bad)}"
+    return "PASS", "dokploy00 OpenBao unseal service and two-timer unseal.env bounds verified"
 
 
 def extract_non_gw_tailscale_hits(root: Path, gw_names: set[str]) -> list[str]:

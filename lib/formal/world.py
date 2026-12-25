@@ -185,7 +185,8 @@ class World:
     connect_server_deployed: z3.BoolRef
     reusable_ts_auth_key_in_op: z3.BoolRef
     runtime_op_qps: z3.ArithRef
-    unseal_waits_for_wan: z3.BoolRef
+    host_unseal_wan_probe_sec: z3.ArithRef
+    host_unseal_read_backoff_sec: z3.ArithRef
     unseal_backoff_initial_sec: z3.ArithRef
     unseal_backoff_multiplier: z3.ArithRef
     unseal_backoff_cap_sec: z3.ArithRef

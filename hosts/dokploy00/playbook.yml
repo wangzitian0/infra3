@@ -224,20 +224,21 @@
         mode: "0755"
       notify: Restart infra3-openbao-unseal
 
-    - name: Seed non-secret OpenBao auto-unseal defaults if absent
+    - name: Write managed non-secret OpenBao auto-unseal defaults
       ansible.builtin.copy:
         dest: /etc/openbao/unseal.env
         owner: root
         group: root
         mode: "0600"
-        force: false
         content: |
           OPENBAO_ADDR=http://127.0.0.1:{{ bao_port }}
           OP_SERVICE_ACCOUNT_TOKEN_FILE=/etc/openbao/op-service-account.token
           OP_VAULT_PROD_NAME=infra3-prod
+          UNSEAL_WAN_PROBE_INTERVAL_SEC=5
           UNSEAL_BACKOFF_INITIAL_SEC=5
           UNSEAL_BACKOFF_MULTIPLIER=2
           UNSEAL_BACKOFF_CAP_SEC=1200
+      notify: Restart infra3-openbao-unseal
 
     - name: Install OpenBao auto-unseal systemd service
       ansible.builtin.copy:

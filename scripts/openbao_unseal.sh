@@ -12,6 +12,7 @@ OP_UNSEAL_ITEM="${OP_UNSEAL_ITEM:-openbao-unseal}"
 OP_UNSEAL_FIELD="${OP_UNSEAL_FIELD:-unseal_key}"
 OP_BIN="${OP_BIN:-op}"
 UNSEAL_WAN_PROBE_URL="${UNSEAL_WAN_PROBE_URL:-https://my.1password.com}"
+UNSEAL_WAN_PROBE_INTERVAL_SEC="${UNSEAL_WAN_PROBE_INTERVAL_SEC:-5}"
 UNSEAL_BACKOFF_INITIAL_SEC="${UNSEAL_BACKOFF_INITIAL_SEC:-5}"
 UNSEAL_BACKOFF_MULTIPLIER="${UNSEAL_BACKOFF_MULTIPLIER:-2}"
 UNSEAL_BACKOFF_CAP_SEC="${UNSEAL_BACKOFF_CAP_SEC:-1200}"
@@ -30,6 +31,7 @@ require_int_min() {
   fi
 }
 
+require_int_min "UNSEAL_WAN_PROBE_INTERVAL_SEC" "$UNSEAL_WAN_PROBE_INTERVAL_SEC" 1
 require_int_min "UNSEAL_BACKOFF_INITIAL_SEC" "$UNSEAL_BACKOFF_INITIAL_SEC" 5
 require_int_min "UNSEAL_BACKOFF_MULTIPLIER" "$UNSEAL_BACKOFF_MULTIPLIER" 2
 require_int_min "UNSEAL_BACKOFF_CAP_SEC" "$UNSEAL_BACKOFF_CAP_SEC" 1200
@@ -168,11 +170,20 @@ while true; do
     fi
   fi
 
-  if curl -fsSI --max-time 5 "$UNSEAL_WAN_PROBE_URL" >/dev/null 2>&1; then
-    if attempt_unseal_once; then
-      echo "OpenBao unsealed successfully on attempt ${attempt}"
-      exit 0
+  if ! curl -fsSI --max-time 5 "$UNSEAL_WAN_PROBE_URL" >/dev/null 2>&1; then
+    if [ "$UNSEAL_MAX_ATTEMPTS" -gt 0 ] && [ "$attempt" -ge "$UNSEAL_MAX_ATTEMPTS" ]; then
+      echo "ERROR: OpenBao unseal failed after ${attempt} attempts" >&2
+      exit 1
     fi
+    echo "OpenBao unseal attempt ${attempt} waiting for WAN; sleeping ${UNSEAL_WAN_PROBE_INTERVAL_SEC}s"
+    "$SLEEP_BIN" "$UNSEAL_WAN_PROBE_INTERVAL_SEC"
+    attempt=$((attempt + 1))
+    continue
+  fi
+
+  if attempt_unseal_once; then
+    echo "OpenBao unsealed successfully on attempt ${attempt}"
+    exit 0
   fi
 
   if [ "$UNSEAL_MAX_ATTEMPTS" -gt 0 ] && [ "$attempt" -ge "$UNSEAL_MAX_ATTEMPTS" ]; then
@@ -180,7 +191,7 @@ while true; do
     exit 1
   fi
 
-  echo "OpenBao unseal attempt ${attempt} deferred; sleeping ${delay}s (exponential backoff cap=${UNSEAL_BACKOFF_CAP_SEC}s)"
+  echo "OpenBao unseal attempt ${attempt} failed after WAN probe; sleeping ${delay}s (exponential backoff cap=${UNSEAL_BACKOFF_CAP_SEC}s)"
   "$SLEEP_BIN" "$delay"
   delay=$((delay * UNSEAL_BACKOFF_MULTIPLIER))
   if [ "$delay" -gt "$UNSEAL_BACKOFF_CAP_SEC" ]; then

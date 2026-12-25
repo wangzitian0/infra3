@@ -19,6 +19,7 @@ from lib.formal.ir_artifacts import (
     extract_ansible_pull_script_errors,
     extract_compose_db_swap_errors,
     extract_dokploy_unseal_fact,
+    extract_dokploy_unseal_timers,
     extract_foundation_facts,
     extract_module_stack_facts,
     extract_non_gw_tailscale_hits,
@@ -368,11 +369,13 @@ def build_repo_ir(
     b["unseal_backoff_cap_sec"] = int(op_q["unseal_backoff_cap_sec"])
     b["daily_op_cli_calls"] = int(op_q["system_max_cli_calls_per_day"])
     b["secrets_tmpfs_only"] = True
-    b["unseal_waits_for_wan"] = True
     if connect_hits:
         ir.fail_context[("R-013", "V-M2-01")] = f"1password/connect reference(s): {connect_hits}"
     ir.fail_context.setdefault(("R-013", "V-M2-01"), "R-013 backoff quota breach")
     dk_status, dk_detail = extract_dokploy_unseal_fact(root, op_q)
+    dk_timers = extract_dokploy_unseal_timers(root) or {}
+    b["host_unseal_wan_probe_sec"] = dk_timers.get("UNSEAL_WAN_PROBE_INTERVAL_SEC", 0)
+    b["host_unseal_read_backoff_sec"] = dk_timers.get("UNSEAL_BACKOFF_INITIAL_SEC", 0)
     if dk_status == "PENDING":
         ir.pending_gates[("R-013", "V-M2-03")] = dk_detail
     elif dk_status == "FAIL":

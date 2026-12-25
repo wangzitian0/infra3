@@ -76,7 +76,13 @@ def r013_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
             w.daily_op_cli_calls * w.op_cli_http_fanout <= w.op_account_daily_http_limit,
         ),
         ("V-M2-01", "secrets_tmpfs_only", w.secrets_tmpfs_only),
-        ("V-M2-03", "unseal_waits_for_wan", w.unseal_waits_for_wan),
+        ("V-M2-03", "host_wan_probe_interval_pos", w.host_unseal_wan_probe_sec >= 1),
+        ("V-M2-03", "host_wan_probe_interval_le_5s", w.host_unseal_wan_probe_sec <= 5),
+        (
+            "V-M2-03",
+            "host_read_backoff_ge_initial",
+            w.host_unseal_read_backoff_sec >= w.unseal_backoff_initial_sec,
+        ),
     ]
 
 
