@@ -34,6 +34,7 @@ def main_requires_codeowner(rulesets: list[dict[str, Any]]) -> bool:
     return any(
         rs["enforcement"] == "active"
         and "~DEFAULT_BRANCH" in rs["conditions"]["ref_name"]["include"]
+        and not rs["conditions"]["ref_name"]["exclude"]
         and rule["type"] == "pull_request"
         and rule["parameters"]["require_code_owner_review"] is True
         for rs in rulesets

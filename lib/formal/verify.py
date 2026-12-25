@@ -227,6 +227,11 @@ def verify_repo(
         live_facts=dict(sorted(ir.live_facts.items())),
     )
     result.hard_errors.extend(f"LIVE_FACTS: {err}" for err in live_errs)
+    present = {f"{lid}:{tag}" for lid, spec in SPECS.items() for _g, tag, _e in spec.clauses_fn(w)}
+    pins = ratchet.get("pinned_clauses") or {}
+    pinned = {f"{lid}:{tag}" for lid, tags in pins.items() for tag in tags}
+    for gone in sorted((pinned | allowed_undecided) - present):
+        result.hard_errors.append(f"CLAUSE_PIN: {gone} is in laws/ratchet.yaml but has no clause")
     for raw_lit_err in detect_untracked_ir_literals():
         result.hard_errors.append(f"ASSUMED_BYPASS: {raw_lit_err}")
     if len(ir.assumed_facts) > max_assumed:
@@ -327,12 +332,19 @@ def verify_repo(
                             ),
                         )
                     else:
+                        live_syms = _gate_assumed_symbols(
+                            w, clauses, ir.live_facts, bound_scalars, inter_deps
+                        )
                         msg = ir.pass_summaries.get(
                             (lid, gate),
                             f"{len(clauses)} clause(s) proved from the facts",
                         )
                         record_finding(
-                            result, ratcheted, default_gate, lid, Finding("PASS", msg, gate=gate)
+                            result,
+                            ratcheted,
+                            default_gate,
+                            lid,
+                            Finding("PASS", msg, gate=gate, rests_on=tuple(live_syms)),
                         )
                 continue
 

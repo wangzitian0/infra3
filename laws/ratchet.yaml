@@ -6,3 +6,218 @@ max_assumed_facts: 55
 undecided_clauses:
   - R-002:bot_rollback_le_derived  # no measured rollback time yet
   - R-003:costly_mitigation_saves_floor  # general rule; the repository holds no value for it
+# A clause listed here cannot be removed without an owner decision. New clauses may be added.
+pinned_clauses:
+  R-001:
+    - no_owner_cred_on_machine
+    - ai_holds_infra_custody
+    - no_fourth_entry_account
+    - owner_pr_causal_closure
+    - owner_can_self_merge
+    - bot_no_ai_or_prod_vault
+    - bot_no_prod_or_backup_r2
+    - bot_no_ops_shared_chrome
+  R-002:
+    - bot_rollback_le_derived
+    - bot_memory_external
+    - bot_memory_versioned
+    - egress_recall_ge_derived
+    - staging_reset_le_derived
+  R-003:
+    - baseline_within_budget
+    - drift_2x_within_budget
+    - fiber_shock_within_budget
+    - costly_mitigation_saves_floor
+    - rejected_mitigations_pruned
+  R-004:
+    - gw_down_channel_survival
+    - cf_local_audtag_enforced
+    - root_ssh_disabled
+    - ts_max_nodes_le_3
+    - ts_node_count_bounded
+  R-005:
+    - iac_token_scoped_to_pool
+    - workstation_fw_restricted
+    - host_rollback_timer_pos
+    - host_rollback_timer_cap
+    - host_manual_edit_logged
+    - rescue_outside_iac
+  R-008:
+    - no_fourth_entry_account
+    - web_desktop_and_tty
+    - rescue_browser_app_count
+    - no_bypass_outside_vnc_ws
+  R-009:
+    - home_independent_of_vps
+    - vps_offline_autonomy_days
+    - vps_federation_disabled
+  R-010:
+    - zero_inbound_wan_ports
+    - no_public_ipv6_ra
+    - pool_outbound_tcp25_blocked
+  R-011:
+    - pool_no_home_lan_multihop
+    - home_lan_no_ops
+    - non_gw_ipfilter_enabled
+    - gw_inner_ipfilter_false
+    - gw_outer_ipfilter_true
+    - ts_gw_no_host_or_ops
+    - nonprod_no_prod_multihop
+    - nonprod_no_prod_s3_multihop
+    - bot_no_prod_multihop
+    - bot_no_prod_s3_multihop
+    - bot_no_ctrl_multihop
+    - nonprod_no_non_telemetry_data
+    - no_reverse_prod_to_nonprod
+    - no_inbound_to_bot_sandbox
+    - vps_canary_allowlist
+    - staging_no_prod_vault_or_dk
+    - staging_no_prod_or_backup_r2
+    - bot_no_prod_or_backup_r2
+  R-012:
+    - single_editable_facts
+    - derived_files_parity
+    - names_bijective
+    - internal_dns_zero_public
+  R-013:
+    - no_connect_server
+    - no_reusable_ts_auth_key
+    - runtime_op_qps_zero
+    - unseal_backoff_initial_ge_5
+    - unseal_backoff_mult_ge_2
+    - unseal_backoff_cap_ge_1200
+    - unseal_11th_call_gt_3600s
+    - unseal_calls_per_hr_bound
+    - daily_op_cli_bound
+    - daily_op_http_fanout_bound
+    - secrets_tmpfs_only
+    - host_wan_probe_interval_pos
+    - host_wan_probe_interval_le_5s
+    - host_read_backoff_ge_initial
+  R-015:
+    - no_authentik_deployed
+    - no_cross_repo_ledger
+    - telemetry_no_health_break
+    - sdk_no_code_rewrite
+  R-016:
+    - dokploy_only_in_stack_module
+    - swap_touch_points_bounded
+    - platform_exceptions_bounded
+    - external_rebuild_sources_bounded
+    - no_irreplaceable_local_state
+    - sidecar_configs_inlined
+  R-017:
+    - collaborators_only_pr
+    - external_wf_approval_required
+    - gh_prod_env_owner_on_main
+    - no_repo_prod_secrets
+    - public_hygiene_clean
+    - actions_sha_pinned
+    - no_retired_runner
+    - ai_cannot_weaken_own_gate
+  R-018:
+    - main_merge_no_prod_mutation
+    - single_iac_pointer
+    - no_unapproved_main_facts_read
+    - prod_train_tag_dual_approval
+  R-019:
+    - openbao_retries_until_wan
+    - unseal_horizon_gt_ont_sync
+    - all_vms_onboot_and_ordered
+  R-020:
+    - one_service_one_stack_module
+    - dual_mode_triggers_all_envs
+    - serial_single_lane_runs
+    - no_cancel_in_progress
+    - preview_destroyed_after_run
+    - no_red_or_empty_train_minted
+    - red_rollback_ge_prod_pin
+    - same_manifest_and_digest_across_envs
+    - staging_no_full_prod_dump
+    - staging_reset_le_derived_sla
+    - prod_hooks_strictly_readonly
+  R-021:
+    - reject_wan_write_coupling
+    - worm_lock_enabled
+    - worm_token_no_delete
+    - backup_mount_verified
+    - host_backup_disk_ge_derived
+    - rustfs_disk_full_safety
+    - docker_driver_safety
+    - deploy_zero_trust_auth
+    - keep_vms_dual_delete_protected
+    - prod_rpo_within_diurnal
+    - nonprod_rpo_within_weekly
+    - daily_alert_gt_period_plus_run
+    - daily_alert_le_2x_period
+    - weekly_alert_gt_period_plus_run
+    - weekly_alert_le_2x_period
+    - worm_retention_gt_verify_plus_restore
+    - worm_retention_gt_weekly_alert
+  R-022:
+    - homer_eight_summary_sections
+    - homer_seven_alert_codes
+    - homer_max_age_positive
+    - homer_max_age_le_900s
+    - homer_stale_renders_unknown
+    - oob_watchdog_independent_of_home
+    - im_alerts_only_on_real_fault
+  R-023:
+    - storage_halt_le_thin_max
+    - storage_warn_lead_time
+    - storage_watchdog_auto_halt
+    - container_autostart_and_arp
+    - l4_upstream_hard_quota
+    - retry_breaker_le_k
+    - error_page_ge_retry_max
+    - alert_pages_on_breaker_open
+    - egress_recall_ge_derived
+  R-024:
+    - new_vm_no_tailscale
+    - new_vm_no_public_dns
+    - bot_sandbox_no_tailscale
+    - ts_max_nodes_le_3
+    - single_control_via_gateway
+  R-025:
+    - glue_to_compose_ratio_le_bound
+    - no_duplicate_app_test_glue
+  R-026:
+    - usable_ram_matches_prior
+    - cluster_vcpu_matches_prior
+    - max_vm_vcpu_le_cluster
+    - prod_weight_gt_nonprod
+    - net_gw_no_balloon
+    - net_gw_swap_zero
+    - stateful_no_balloon
+    - burst_balloon_enabled
+    - burst_swap_ge_2
+    - burst_no_container_overcommit
+    - no_dual_layer_overcommit
+    - total_min_includes_host
+    - min_ram_le_two_thirds
+    - max_ram_le_four_thirds
+    - disk_within_thin_pool_limit
+    - vps_min_restore_drills_ge_2
+    - vps_restore_drills_ge_min
+    - all_disks_discard_enabled
+    - data_db_no_container_swap
+  R-027:
+    - ops00_physical_workstation
+    - ops00_zero_host_ram_footprint
+    - ops00_frees_at_least_8gb
+    - ops00_outside_iac_preserved
+    - ops00_ts_budget_preserved
+  R-028:
+    - wg_home_initiated_only
+    - vps_non_wg_ports_zero
+    - vps_no_home_or_ctrl_init
+  R-029:
+    - direct_r2_presigned_enabled
+    - large_object_threshold_le_100mb
+    - no_home_uplink_hairpin
+    - r2_creds_tmpfs_and_env_isolated
+  R-030:
+    - egress_vm_slot_reserved_disjoint
+    - node2_subnet_reserved_disjoint
+    - egress_vm_outbound_via_vps_only
+    - egress_vm_no_prod_ctrl_or_lan

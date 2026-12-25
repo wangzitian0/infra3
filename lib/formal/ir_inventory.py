@@ -100,6 +100,7 @@ class RepoIR:
     priors: dict[str, Any]
     scalar_bindings: dict[str, bool | int] = field(default_factory=dict)
     assumed_facts: dict[str, str] = field(default_factory=dict)
+    proxy_facts: set[str] = field(default_factory=set)
     live_facts: dict[str, str] = field(default_factory=dict)
     flow_edges_by_kind: dict[str, dict[tuple[str, str], str]] = field(
         default_factory=lambda: {k: {} for k in EDGE_KINDS}
@@ -115,6 +116,11 @@ class RepoIR:
             raise ValueError(f"assumed literal {symbol!r} requires a non-empty reason")
         self.scalar_bindings[symbol] = value
         self.assumed_facts[symbol] = reason.strip()
+
+    def proxy(self, symbol: str, value: bool | int, reason: str) -> None:
+        """Bind a value computed from something weaker than the law asks for (also ASSUMED)."""
+        self.assume(symbol, value, reason)
+        self.proxy_facts.add(symbol)
 
 
 def detect_untracked_ir_literals(

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import re
-import runpy
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 import hcl2
+import yaml
 from dotenv import dotenv_values
 
 from lib.formal.parsers import (
@@ -1376,33 +1379,55 @@ def _strip_js_comments_and_strings(src: str) -> str:
     return "".join(out)
 
 
+# The script runs in its own process, so that it cannot change the engine that judges it.
+_EVALUATOR_RUNNER = """
+import json, runpy, sys
+job = json.load(sys.stdin)
+ns = runpy.run_path(job["script"])
+out = [ns["evaluate_snapshot"](s, job["alerts"], now_ts=job["now"]) for s in job["snapshots"]]
+print(json.dumps({"max_age": ns["DEFAULT_MAX_AGE_SEC"], "results": out}))
+"""
+
+
 def _run_alert_evaluator(eval_py: Path, alerts_yaml: Path) -> tuple[int, set[str], bool, list[str]]:
-    """Run evaluate_snapshot: return (max age, codes raised, UNKNOWN on no data, errors)."""
+    """Run evaluate_snapshot: return (max age, codes raised, status follows the data, errors)."""
+    now = 1_000_000
+    good = {"generated_at_unix": now, **_HEALTHY_SNAPSHOT}
+    faults = [{**good, **fault} for fault in _ALERT_FAULTS.values()]
+    no_data = [{**good, "generated_at_unix": now - 901}] + [
+        {k: v for k, v in good.items() if k != metric} for metric in good
+    ]
     try:
-        ns = runpy.run_path(str(eval_py))
-        evaluate, max_age = ns["evaluate_snapshot"], ns["DEFAULT_MAX_AGE_SEC"]
-        cfg = strict_yaml_load(alerts_yaml.read_text(encoding="utf-8"), "homer/alerts.yaml", [])
-        now = 1_000_000
-        good = {"generated_at_unix": now, **_HEALTHY_SNAPSHOT}
-        codes = {
-            code
-            for code, fault in _ALERT_FAULTS.items()
-            if code in {x["code"] for x in evaluate({**good, **fault}, cfg, now_ts=now)["alerts"]}
+        job = {
+            "script": str(eval_py),
+            "alerts": yaml.safe_load(alerts_yaml.read_text(encoding="utf-8")),
+            "now": now,
+            "snapshots": [good, *faults, *no_data],
         }
-        errs = [f"evaluator raises no {c} alert" for c in sorted(_ALERT_FAULTS.keys() - codes)]
-        no_data = [{**good, "generated_at_unix": now - 901}] + [
-            {k: v for k, v in good.items() if k != metric} for metric in good
-        ]
-        not_unknown = [
-            s for s in no_data if evaluate(s, cfg, now_ts=now)["status"] != "UNKNOWN"
-        ]
-        if not_unknown:
-            errs.append(f"{len(not_unknown)} stale or incomplete snapshot(s) are not UNKNOWN")
-        if evaluate(good, cfg, now_ts=now)["status"] != "GREEN":
-            errs.append("a healthy snapshot is not GREEN")
+        done = subprocess.run(
+            [sys.executable, "-c", _EVALUATOR_RUNNER],
+            input=json.dumps(job),
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=20,
+        )
+        reply = json.loads(done.stdout)
+        max_age, results = reply["max_age"], reply["results"]
+        if len(results) != len(job["snapshots"]) or type(max_age) is not int:
+            raise ValueError("incomplete result")
+        statuses = [r["status"] for r in results]
+        raised = [{x["code"] for x in r["alerts"]} for r in results[1 : 1 + len(faults)]]
     except Exception as exc:
         return 0, set(), False, [f"homer_alert_evaluator.py does not run: {exc!r}"]
-    return max_age if type(max_age) is int else 0, codes, not not_unknown, errs
+    codes = {code for code, got in zip(_ALERT_FAULTS, raised, strict=True) if code in got}
+    errs = [f"evaluator raises no {c} alert" for c in sorted(_ALERT_FAULTS.keys() - codes)]
+    wrong = sum(s != "UNKNOWN" for s in statuses[1 + len(faults) :])
+    if wrong:
+        errs.append(f"{wrong} stale or incomplete snapshot(s) are not UNKNOWN")
+    if statuses[0] != "GREEN":
+        errs.append("a healthy snapshot is not GREEN")
+    return max_age, codes, not wrong and statuses[0] == "GREEN", errs
 
 
 def extract_homer_and_watchdog_facts(root: Path) -> dict[str, Any]:

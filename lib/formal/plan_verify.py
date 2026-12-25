@@ -346,7 +346,7 @@ def verify_stack_plan(
                 res.errors.append(f"{lid} [{gate}]: the plan does not decide {undecided}")
             else:
                 res.passed_gates.append(
-                    f"{lid} [{gate}]: {len(clauses)} clause(s) proved from the plan"
+                    f"{lid} [{gate}]: {len(clauses)} clause(s) proved from the plan and inventory"
                 )
         else:
             ctx_msg = ir.fail_context.get((lid, gate), "Z3 UNSAT on stack plan")

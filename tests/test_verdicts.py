@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ import z3
 from lib.formal import load_laws, load_priors, load_ratchet, verify_repo
 from lib.formal import verify as verify_mod
 from lib.formal.ir import build_repo_ir
+from lib.formal.ir_artifacts import _run_alert_evaluator
 from lib.formal.live import LIVE_FACTS_REL, MAX_VALID_DAYS, apply_live_facts
 from lib.ssot import FACTS_PATH, REPO_ROOT, load_facts
 from scripts.probe_live_facts import main_requires_codeowner, production_locked_to_owner_on_main
@@ -68,11 +70,14 @@ def _apply(tmp_path: Path, today: date, **over: Any) -> tuple[Any, list[str]]:
     return ir, apply_live_facts(ir, path, today)
 
 
-def test_live_reading_replaces_the_assumption_until_it_expires(tmp_path: Path) -> None:
-    ir, errs = _apply(tmp_path, DAY + timedelta(days=MAX_VALID_DAYS))
+def test_agreeing_reading_lapses_and_contradicting_reading_stays(tmp_path: Path) -> None:
+    last_day = DAY + timedelta(days=MAX_VALID_DAYS)
+    ir, errs = _apply(tmp_path, last_day, value=True)
+    assert errs == [] and "worm_lock_enabled" in ir.live_facts
+    ir, errs = _apply(tmp_path, last_day + timedelta(days=1), value=True)
+    assert errs == [] and not ir.live_facts
+    ir, errs = _apply(tmp_path, last_day + timedelta(days=1), value=False)
     assert errs == [] and ir.scalar_bindings["worm_lock_enabled"] is False
-    ir, errs = _apply(tmp_path, DAY + timedelta(days=MAX_VALID_DAYS + 1))
-    assert errs == [] and ir.scalar_bindings["worm_lock_enabled"] is True and not ir.live_facts
 
 
 def test_false_live_reading_breaks_its_gate(
@@ -89,6 +94,8 @@ def test_false_live_reading_breaks_its_gate(
     "over",
     [
         {"name": "no_such_fact"},
+        {"name": "openbao_boot_retries_until_wan"},  # computed, so not replaceable
+        {"observed_on": 1},
         {"value": 1},
         {"observed_on": (DAY + timedelta(days=1)).isoformat()},
         {"source": ""},
@@ -119,13 +126,47 @@ def test_probe_reads_github_settings_strictly() -> None:
 
     def ruleset(enforcement: str, review: bool) -> dict[str, Any]:
         rule = {"type": "pull_request", "parameters": {"require_code_owner_review": review}}
-        include = {"ref_name": {"include": ["~DEFAULT_BRANCH"]}}
+        include = {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}
         return {"enforcement": enforcement, "conditions": include, "rules": [rule]}
 
     assert main_requires_codeowner([ruleset("active", True)]) is True
     assert main_requires_codeowner([ruleset("disabled", True), ruleset("active", False)]) is False
 
 
-def test_recorded_live_facts_name_real_assumptions() -> None:
+def test_recorded_live_facts_apply_today() -> None:
+    path = REPO_ROOT / LIVE_FACTS_REL
+    assert path.is_file()
     ir = build_repo_ir(FACTS, PRIORS, LAWS)
-    assert apply_live_facts(ir, REPO_ROOT / LIVE_FACTS_REL, date(9999, 1, 1)) == []
+    assert apply_live_facts(ir, path, datetime.now(UTC).date()) == []
+
+
+def test_removed_clause_and_unknown_undecided_entry_fail(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = verify_mod.SPECS["R-017"]
+    kept = replace(
+        spec, clauses_fn=lambda w: [c for c in spec.clauses_fn(w) if c[1] != "no_repo_prod_secrets"]
+    )
+    monkeypatch.setitem(verify_mod.SPECS, "R-017", kept)
+    errors = verify_repo(FACTS, LAWS, RATCHET, priors=PRIORS).hard_errors
+    assert len(errors) == 1 and "CLAUSE_PIN: R-017:no_repo_prod_secrets" in errors[0]
+    monkeypatch.undo()
+    odd = {**RATCHET, "undecided_clauses": [*RATCHET["undecided_clauses"], "R-999:nope"]}
+    assert any("R-999:nope" in e for e in verify_repo(FACTS, LAWS, odd, priors=PRIORS).hard_errors)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "raise SystemExit(0)\n",
+        "import lib.formal.verify as v\nv.undecided_clauses = lambda *a: []\n",
+        "def evaluate_snapshot(*a, **k):\n    return {'status': 'UNKNOWN', 'alerts': []}\n"
+        "DEFAULT_MAX_AGE_SEC = 300\n",
+    ],
+)
+def test_evaluator_cannot_change_the_judge(tmp_path: Path, body: str) -> None:
+    judge = verify_mod.undecided_clauses
+    script = tmp_path / "evaluator.py"
+    script.write_text(body, encoding="utf-8")
+    alerts = REPO_ROOT / "services" / "homer" / "alerts.yaml"
+    _age, codes, status_ok, errs = _run_alert_evaluator(script, alerts)
+    assert codes == set() and status_ok is False and errs
+    assert verify_mod.undecided_clauses is judge
