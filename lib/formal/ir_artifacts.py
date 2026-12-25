@@ -484,16 +484,129 @@ _NONPROD_FORBIDDEN_NONPROD_STACK_TYPES = frozenset(
     }
 )
 _OPENBAO_MUTATING_CAPS = frozenset({"create", "update", "delete", "patch", "sudo"})
+_OPENBAO_READONLY_CAPS = frozenset({"read", "list"})
+_OPENBAO_STAGING_KV_RW_CAPS = frozenset({"create", "read", "update", "delete", "list"})
 _OPENBAO_REQUIRED_CI_NONPROD_DENIES = (
     "sys/policies/*",
     "auth/approle/role/*",
     "kv/data/+/production/*",
     "kv/metadata/+/production/*",
 )
-_OPENBAO_WILDCARD_COVERS_PROD = frozenset(
-    {"*", "kv/*", "kv/data/*", "kv/metadata/*", "kv/data/+/*", "kv/metadata/+/*"}
+_OPENBAO_FORBIDDEN_WRITE_PATTERNS = (
+    "sys/policies",
+    "sys/policies/*",
+    "sys/policy",
+    "sys/policy/*",
+    "auth/+/role",
+    "auth/+/role/*",
+    "auth/+/roles",
+    "auth/+/roles/*",
 )
-_OPENBAO_PATH_BLOCK_RE = re.compile(r'path\s+"[^"]+"\s*\{[^{}]*\}', re.DOTALL)
+_OPENBAO_FORBIDDEN_PROD_PATTERNS = (
+    "kv/data/+/production",
+    "kv/data/+/production/*",
+    "kv/metadata/+/production",
+    "kv/metadata/+/production/*",
+)
+_OPENBAO_ALLOWED_CI_SYS_READ_PATHS = frozenset({"sys/mounts", "sys/mounts/*", "sys/auth"})
+_OPENBAO_ALLOWED_CI_STAGING_KV_RE = re.compile(
+    r"^kv/(?:data|metadata)/(?:[A-Za-z0-9_.-]+|\+)/staging/.+$"
+)
+_OPENBAO_ALLOWED_APP_STAGING_KV_RE = re.compile(
+    r"^kv/(?:data|metadata)/[A-Za-z0-9_.-]+/staging/.+$"
+)
+_OPENBAO_PATH_HEADER_RE = re.compile(r'path\s+"[^"]+"\s*\{')
+
+
+def _tokenize_openbao_glob(pattern: str) -> list[tuple[str, str]]:
+    tokens: list[tuple[str, str]] = []
+    for ch in pattern:
+        if ch == "*":
+            tokens.append(("STAR", ""))
+        elif ch == "+":
+            tokens.append(("NON_SLASH", ""))
+            tokens.append(("NON_SLASH_STAR", ""))
+        else:
+            tokens.append(("LIT", ch))
+    return tokens
+
+
+def _glob_step(tok: tuple[str, str], ch: str, idx: int) -> int | None:
+    kind, val = tok
+    if kind == "STAR":
+        return idx
+    if kind == "NON_SLASH_STAR":
+        return idx if ch != "/" else None
+    if kind == "NON_SLASH":
+        return idx + 1 if ch != "/" else None
+    if kind == "LIT" and ch == val:
+        return idx + 1
+    return None
+
+
+def _openbao_glob_overlaps(pat_a: str, pat_b: str) -> bool:
+    """Exact regular-language intersection for OpenBao path globs ('*'=any, '+'=[^/]+)."""
+    ta = _tokenize_openbao_glob(pat_a)
+    tb = _tokenize_openbao_glob(pat_b)
+    alphabet = {"/", "\x00"}
+    for kind, val in (*ta, *tb):
+        if kind == "LIT":
+            alphabet.add(val)
+    start = (0, 0)
+    queue = [start]
+    seen = {start}
+    while queue:
+        i, j = queue.pop()
+        if i == len(ta) and j == len(tb):
+            return True
+        if i < len(ta) and ta[i][0] in {"STAR", "NON_SLASH_STAR"} and (i + 1, j) not in seen:
+            seen.add((i + 1, j))
+            queue.append((i + 1, j))
+        if j < len(tb) and tb[j][0] in {"STAR", "NON_SLASH_STAR"} and (i, j + 1) not in seen:
+            seen.add((i, j + 1))
+            queue.append((i, j + 1))
+        if i < len(ta) and j < len(tb):
+            for ch in alphabet:
+                ni = _glob_step(ta[i], ch, i)
+                nj = _glob_step(tb[j], ch, j)
+                if ni is not None and nj is not None and (ni, nj) not in seen:
+                    seen.add((ni, nj))
+                    queue.append((ni, nj))
+    return False
+
+
+def _extract_balanced_openbao_path_blocks(text: str) -> tuple[list[str], str | None]:
+    """Extract `path "..." { ... }` blocks supporting nested braces (e.g. allowed_parameters)."""
+    blocks: list[str] = []
+    pos = 0
+    while True:
+        m = _OPENBAO_PATH_HEADER_RE.search(text, pos)
+        if m is None:
+            break
+        start = m.start()
+        idx = m.end()
+        depth = 1
+        in_str = False
+        esc = False
+        while idx < len(text) and depth > 0:
+            ch = text[idx]
+            if esc:
+                esc = False
+            elif ch == "\\" and in_str:
+                esc = True
+            elif ch == '"':
+                in_str = not in_str
+            elif not in_str:
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+            idx += 1
+        if depth != 0:
+            return [], "unbalanced_braces_in_path_block"
+        blocks.append(text[start:idx])
+        pos = idx
+    return blocks, None
 
 
 def _strip_hcl_heredoc(raw: str) -> str:
@@ -503,37 +616,36 @@ def _strip_hcl_heredoc(raw: str) -> str:
 
 
 def _normalize_openbao_policy_hcl(raw: str) -> str:
-    text = (
+    return (
         raw.replace("${vault_mount.kv.path}", "kv")
         .replace("${vault_auth_backend.approle.path}", "approle")
         .replace("${sp}", "app/staging/secret")
     )
-    return text
 
 
 def _parse_openbao_policy_rules(
     raw_policy: Any, label: str
-) -> tuple[dict[str, set[str]], list[str]]:
+) -> tuple[dict[str, set[str]], set[str], list[str]]:
     if not isinstance(raw_policy, str):
-        return {}, [f"{label}:non_string_policy"]
+        return {}, set(), [f"{label}:non_string_policy"]
     stripped = _strip_hcl_heredoc(raw_policy)
     normalized = _normalize_openbao_policy_hcl(stripped)
-    rules: dict[str, set[str]] = {}
     try:
         ast = hcl2.loads(normalized)
         path_blocks = ast.get("path") or ()
     except Exception:
-        # Handle Terraform string expressions (e.g. join/concat) containing path heredocs.
-        matches = _OPENBAO_PATH_BLOCK_RE.findall(normalized)
-        if not matches:
-            return {}, [f"{label}:unparseable_policy"]
+        matches, berr = _extract_balanced_openbao_path_blocks(normalized)
+        if berr or not matches:
+            return {}, set(), [f"{label}:{berr or 'unparseable_policy'}"]
         try:
             ast = hcl2.loads("\n\n".join(matches))
             path_blocks = ast.get("path") or ()
         except Exception as exc:
-            return {}, [f"{label}:unparseable_policy:{exc}"]
+            return {}, set(), [f"{label}:unparseable_policy:{exc}"]
     if not path_blocks:
-        return {}, [f"{label}:empty_policy_paths"]
+        return {}, set(), [f"{label}:empty_policy_paths"]
+    merged: dict[str, set[str]] = {}
+    tainted_non_deny: set[str] = set()
     for block in path_blocks:
         if not isinstance(block, dict):
             continue
@@ -542,8 +654,11 @@ def _parse_openbao_policy_rules(
                 continue
             pkey = str(hcl_unquote(raw_path))
             caps = {str(hcl_unquote(c)).lower() for c in (body.get("capabilities") or ())}
-            rules[pkey] = caps
-    return rules, []
+            merged.setdefault(pkey, set()).update(caps)
+            if caps != {"deny"}:
+                tainted_non_deny.add(pkey)
+    pure_denies = {p for p in merged if p not in tainted_non_deny and merged[p] == {"deny"}}
+    return merged, pure_denies, []
 
 
 def extract_staging_secret_escalation_errors(root: Path) -> list[str]:
@@ -605,28 +720,53 @@ def extract_staging_secret_escalation_errors(root: Path) -> list[str]:
                 )
                 if not is_nonprod:
                     continue
-                rules, perrs = _parse_openbao_policy_rules(body.get("policy"), f"{rel}:{lbl}")
+                rules, pure_denies, perrs = _parse_openbao_policy_rules(
+                    body.get("policy"), f"{rel}:{lbl}"
+                )
                 errs.extend(perrs)
                 if lbl == "ci_nonprod":
                     for req_deny in _OPENBAO_REQUIRED_CI_NONPROD_DENIES:
-                        if rules.get(req_deny) != {"deny"}:
+                        if req_deny not in pure_denies:
                             errs.append(f"{rel}:{lbl}:missing_deny:{req_deny}")
                 for pkey, caps in rules.items():
                     non_deny = caps - {"deny"}
                     if not non_deny:
                         continue
-                    if (
-                        pkey.startswith(("sys/policies", "sys/policy"))
-                        or (pkey.startswith("auth/") and "/role" in pkey)
-                        or pkey in {"*", "sys/*", "auth/*"}
-                    ) and (non_deny & _OPENBAO_MUTATING_CAPS):
+                    if (non_deny & _OPENBAO_MUTATING_CAPS) and any(
+                        _openbao_glob_overlaps(pkey, target)
+                        for target in _OPENBAO_FORBIDDEN_WRITE_PATTERNS
+                    ):
                         errs.append(
                             f"{rel}:{lbl}:policy_escalation_write({pkey}:{sorted(non_deny)})"
                         )
-                    if "production" in pkey.lower() or pkey in _OPENBAO_WILDCARD_COVERS_PROD:
+                    if any(
+                        _openbao_glob_overlaps(pkey, target)
+                        for target in _OPENBAO_FORBIDDEN_PROD_PATTERNS
+                    ):
                         errs.append(
                             f"{rel}:{lbl}:policy_covers_production({pkey}:{sorted(non_deny)})"
                         )
+                    # Enforce strict nonprod path + capability allowlist.
+                    if lbl == "ci_nonprod":
+                        ok_kv = bool(_OPENBAO_ALLOWED_CI_STAGING_KV_RE.match(pkey)) and (
+                            non_deny <= _OPENBAO_STAGING_KV_RW_CAPS
+                        )
+                        ok_sys = (
+                            pkey in _OPENBAO_ALLOWED_CI_SYS_READ_PATHS
+                            and non_deny <= _OPENBAO_READONLY_CAPS
+                        )
+                        if not (ok_kv or ok_sys):
+                            errs.append(
+                                f"{rel}:{lbl}:disallowed_nonprod_grant({pkey}:{sorted(non_deny)})"
+                            )
+                    else:
+                        if not (
+                            _OPENBAO_ALLOWED_APP_STAGING_KV_RE.match(pkey)
+                            and non_deny <= _OPENBAO_READONLY_CAPS
+                        ):
+                            errs.append(
+                                f"{rel}:{lbl}:disallowed_nonprod_grant({pkey}:{sorted(non_deny)})"
+                            )
         if not found_ci_nonprod:
             errs.append("missing vault_policy.ci_nonprod in stacks/15-secrets/prod")
         if not found_staging_apps:
