@@ -3,22 +3,23 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
-from lib.names import FACTS_PATH, load_facts
-from lib.validate import (
+from lib.formal import load_laws, load_ratchet, verify_repo
+from lib.formal.checks.capacity_secrets import validate_capacity
+from lib.formal.checks.rescue_net import validate_flows
+from lib.formal.checks.sovereignty import validate_production_json
+from lib.hygiene import (
     cjk_file_stats,
-    validate_all,
-    validate_capacity,
-    validate_flows,
-    validate_production_json,
     validate_public_hygiene,
     validate_skill_mirrors,
     validate_source_line_limits,
     validate_workflows,
 )
+from lib.names import FACTS_PATH, load_facts
 
 
 def test_repo_validates_clean() -> None:
-    assert validate_all() == []
+    vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet())
+    assert vr.hard_errors == []
 
 
 def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:

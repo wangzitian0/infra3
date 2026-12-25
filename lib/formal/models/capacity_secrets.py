@@ -8,52 +8,9 @@ import z3
 
 from lib.formal.priors import effective_outage_c_hr
 from lib.formal.prove import law_assertions, prove_non_vacuous
-from lib.formal.registry import (
-    register_axioms,
-    register_clauses,
-    register_predicate,
-    register_theorems,
-)
-from lib.formal.world import ClauseSpec, World, build_axioms, build_world, z3_backoff_elapsed
+from lib.formal.registry import register_axioms, register_predicate, register_theorems
+from lib.formal.world import World, build_axioms, build_world, z3_backoff_elapsed
 from lib.ssot import compute_disk_summary, compute_ram_summary
-
-register_clauses(
-    "R-003",
-    (
-        ClauseSpec(1, "formal_proof"),
-        ClauseSpec(2, "repo_check", "V-M2-09"),
-        ClauseSpec(3, "repo_check", "V-M2-09"),
-    ),
-)
-register_clauses(
-    "R-012",
-    (
-        ClauseSpec(1, "repo_check", "V-M1-01"),
-        ClauseSpec(2, "repo_check", "V-M1-01"),
-        ClauseSpec(3, "repo_check", "V-M1-01"),
-        ClauseSpec(4, "live_probe", "V-M1-01"),
-    ),
-)
-register_clauses(
-    "R-013",
-    (
-        ClauseSpec(1, "repo_check", "V-M2-01"),
-        ClauseSpec(2, "live_probe", "V-M2-03"),
-        ClauseSpec(3, "repo_check", "V-M2-03"),
-        ClauseSpec(4, "live_probe", "V-M2-03"),
-    ),
-)
-register_clauses("R-014", (ClauseSpec(1, "repo_check", "V-M2-01"),))
-register_clauses(
-    "R-026",
-    (
-        ClauseSpec(1, "repo_check", "V-M2-01"), ClauseSpec(2, "repo_check", "V-M2-01"),
-        ClauseSpec(3, "repo_check", "V-M2-06"), ClauseSpec(4, "repo_check", "V-M2-01"),
-        ClauseSpec(5, "repo_check", "V-M2-06"), ClauseSpec(6, "repo_check", "V-M2-01"),
-        ClauseSpec(7, "repo_check", "V-M2-01"), ClauseSpec(8, "repo_check", "V-M2-01"),
-        ClauseSpec(9, "repo_check", "V-M2-02"), ClauseSpec(10, "live_probe", "V-M3-03"),
-    ),
-)
 
 
 @register_axioms
@@ -116,17 +73,6 @@ def capacity_secrets_axioms(
         w.total_min_ram_gb <= w.total_max_ram_gb,
         w.total_disk_gib >= 0,
         w.thin_pool_gib >= 1,
-        w.double_paging_oom_risk
-        == z3.Or(
-            z3.And(w.net_gw_balloon, w.net_gw_swap_gb > 0),
-            w.data_ctrl_balloon,
-            w.data_db_container_swap,
-            z3.And(
-                w.burst_balloon,
-                z3.Or(w.burst_swap_gb < 2, w.burst_container_dynamic_overcommit),
-            ),
-        ),
-        w.thin_pool_snapshot_headroom_gib == w.thin_pool_gib - w.total_disk_gib,
     ]
 
 
@@ -172,11 +118,6 @@ def r013_secrets_and_op_quota(w: World) -> z3.BoolRef:
     )
 
 
-@register_predicate("r014_no_connect_server")
-def r014_no_connect_server(w: World) -> z3.BoolRef:
-    return z3.Not(w.connect_server_deployed)
-
-
 @register_predicate("r026_single_layer_overcommit")
 def r026_single_layer_overcommit(w: World) -> z3.BoolRef:
     return z3.And(
@@ -188,6 +129,7 @@ def r026_single_layer_overcommit(w: World) -> z3.BoolRef:
         z3.Not(w.data_db_container_swap),
         w.burst_swap_gb >= 2,
         z3.Not(w.burst_container_dynamic_overcommit),
+        z3.Implies(w.burst_balloon, z3.Not(w.burst_container_dynamic_overcommit)),
         w.total_min_ram_gb >= w.host_reserved_ram_gb,
         (w.host_reserved_ram_gb + w.total_min_ram_gb) * 3 <= w.host_usable_ram_gb * 2,
         (w.host_reserved_ram_gb + w.total_max_ram_gb) * 3 <= w.host_usable_ram_gb * 4,
@@ -249,6 +191,15 @@ def capacity_secrets_theorems(
     disk = compute_disk_summary(facts)
     w9 = build_world("t_r26_")
     ax9 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w9, facts, priors, laws))]
+    double_paging = z3.Or(
+        z3.And(w9.net_gw_balloon, w9.net_gw_swap_gb > 0),
+        w9.data_ctrl_balloon,
+        w9.data_db_container_swap,
+        z3.And(
+            w9.burst_balloon,
+            z3.Or(w9.burst_swap_gb < 2, w9.burst_container_dynamic_overcommit),
+        ),
+    )
     out["F-R026-CONCURRENT-BURST-NO-DOUBLE-PAGING"] = prove_non_vacuous(
         [
             *ax9,
@@ -260,10 +211,7 @@ def capacity_secrets_theorems(
             ("fact_burst_balloon", w9.burst_balloon == z3.BoolVal(True)),
             ("fact_burst_swap", w9.burst_swap_gb == 2),
         ],
-        (
-            "neg_safety",
-            z3.Or(w9.double_paging_oom_risk, w9.thin_pool_snapshot_headroom_gib <= 200),
-        ),
+        ("neg_safety", z3.Or(double_paging, w9.thin_pool_gib - w9.total_disk_gib <= 200)),
         required_laws={"R-026"},
     )
     return out

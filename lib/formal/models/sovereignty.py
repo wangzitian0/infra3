@@ -1,4 +1,4 @@
-"""L0 sovereignty, public-repo trust root, runner retirement, and promotion Z3 models."""
+"""L0 sovereignty, public-repo trust root, and promotion Z3 models."""
 
 from __future__ import annotations
 
@@ -7,43 +7,8 @@ from typing import Any
 import z3
 
 from lib.formal.prove import law_assertions, prove_non_vacuous
-from lib.formal.registry import (
-    register_axioms,
-    register_clauses,
-    register_predicate,
-    register_theorems,
-)
-from lib.formal.world import ClauseSpec, World, build_axioms, build_world
-
-register_clauses(
-    "R-001",
-    (
-        ClauseSpec(1, "live_probe", "V-M1-01"),
-        ClauseSpec(2, "live_probe", "V-M1-01"),
-        ClauseSpec(3, "repo_check", "V-M2-01"),
-        ClauseSpec(4, "formal_proof"),
-        ClauseSpec(5, "live_probe", "V-M1-01"),
-    ),
-)
-register_clauses("R-007", (ClauseSpec(1, "repo_check", "V-M2-01"),))
-register_clauses(
-    "R-017",
-    (
-        ClauseSpec(1, "live_probe", "V-M1-01"),
-        ClauseSpec(2, "live_probe", "V-M1-01"),
-        ClauseSpec(3, "repo_check", "V-M1-01"),
-        ClauseSpec(4, "repo_check", "V-M1-01"),
-        ClauseSpec(5, "repo_check", "V-M1-01"),
-    ),
-)
-register_clauses(
-    "R-018",
-    (
-        ClauseSpec(1, "repo_check", "V-M1-01"),
-        ClauseSpec(2, "repo_check", "V-M1-01"),
-        ClauseSpec(3, "live_probe", "V-M1-01"),
-    ),
-)
+from lib.formal.registry import register_axioms, register_predicate, register_theorems
+from lib.formal.world import World, build_axioms, build_world
 
 
 @register_axioms
@@ -57,29 +22,13 @@ def sovereignty_axioms(
     return [
         w.owner_can_self_merge
         == z3.Or(z3.Not(w.ruleset_requires_codeowner), w.owner_in_bypass_actors),
-        w.ai_can_weaken_own_gate == z3.Not(w.codeowners_locks_10_trust_root),
+        w.ai_can_weaken_own_gate == z3.Not(w.codeowners_locks_trust_root),
         w.main_merge_mutates_prod
         == z3.Or(
             z3.Not(w.single_iac_pointer),
             w.unapproved_main_facts_read,
             z3.Not(w.gh_prod_env_requires_owner_on_main),
             w.repo_secrets_hold_prod_creds,
-        ),
-        w.prod_mutated_without_owner
-        == z3.Or(
-            z3.And(w.fault_bot_merges_unapproved_main_pr, w.main_merge_mutates_prod),
-            w.ai_can_weaken_own_gate,
-        ),
-        w.attacker_gains_owner_sovereignty
-        == z3.And(w.fault_host_and_ai_compromised, w.owner_cred_on_any_machine),
-        w.attacker_hijacks_gh_prod_deploy
-        == z3.And(
-            w.fault_host_and_ai_compromised,
-            z3.Or(
-                z3.Not(w.gh_prod_env_requires_owner_on_main),
-                w.repo_secrets_hold_prod_creds,
-                z3.Not(w.codeowners_locks_10_trust_root),
-            ),
         ),
     ]
 
@@ -95,11 +44,6 @@ def r001_sovereignty(w: World) -> z3.BoolRef:
         w.owner_pr_includes_causal_closure,
         w.owner_can_self_merge,
     )
-
-
-@register_predicate("r007_no_pool_runner")
-def r007_no_pool_runner(w: World) -> z3.BoolRef:
-    return z3.Not(w.pool_ci_runner_present)
 
 
 @register_predicate("r017_public_repo_trust_root")
@@ -137,14 +81,14 @@ def sovereignty_theorems(
     w7 = build_world("t_r17_18_")
     ax7 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w7, facts, priors, laws))]
     out["F-R017-R018-COMPROMISED-COLLABORATOR-MAIN-MERGE"] = prove_non_vacuous(
-        [
-            *ax7,
-            *law_assertions(w7, confirmed, {"R-017", "R-018"}),
-            ("fault_bot_merges_unapproved_main_pr", w7.fault_bot_merges_unapproved_main_pr),
-        ],
+        [*ax7, *law_assertions(w7, confirmed, {"R-017", "R-018"})],
         (
             "neg_isolation",
-            z3.Or(w7.prod_mutated_without_owner, z3.Not(w7.codeowners_locks_10_trust_root)),
+            z3.Or(
+                w7.main_merge_mutates_prod,
+                w7.ai_can_weaken_own_gate,
+                z3.Not(w7.codeowners_locks_trust_root),
+            ),
         ),
         required_laws={"R-017", "R-018"},
     )
@@ -152,14 +96,15 @@ def sovereignty_theorems(
     w8 = build_world("t_mod01_")
     ax8 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w8, facts, priors, laws))]
     out["F-MOD01-EXTREME-HOST-OR-AI-COMPROMISE"] = prove_non_vacuous(
-        [
-            *ax8,
-            *law_assertions(w8, confirmed, {"R-001", "R-017"}),
-            ("fault_host_and_ai_compromised", w8.fault_host_and_ai_compromised),
-        ],
+        [*ax8, *law_assertions(w8, confirmed, {"R-001", "R-017"})],
         (
             "neg_l0_survival",
-            z3.Or(w8.attacker_gains_owner_sovereignty, w8.attacker_hijacks_gh_prod_deploy),
+            z3.Or(
+                w8.owner_cred_on_any_machine,
+                z3.Not(w8.gh_prod_env_requires_owner_on_main),
+                w8.repo_secrets_hold_prod_creds,
+                z3.Not(w8.codeowners_locks_trust_root),
+            ),
         ),
         required_laws={"R-001", "R-017"},
     )

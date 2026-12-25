@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from typing import Any
 
 import yaml
@@ -16,20 +17,147 @@ from lib.formal.parsers import (
 from lib.formal.priors import compute_backoff_11th_call_sec, effective_outage_c_hr, validate_priors
 from lib.formal.registry import register_check
 from lib.formal.verify import Finding, VerifyContext
-from lib.names import VALID_ENVS
+from lib.hygiene import validate_skill_mirrors
+from lib.names import VALID_ENVS, validate_names_parity
 from lib.ssot import (
     FOLLOW_MAIN_TIERS,
+    OUT_OF_POOL_HOSTS,
+    PRODUCTION_PINNED_TIERS,
     REPO_ROOT,
+    REQUIRED_KEEP_TIERS,
+    RETIRED_RUNNER_RE,
+    VALID_TIERS,
     compute_disk_summary,
     compute_ram_summary,
     get_internal_domain,
     machines_by_tier,
 )
-from lib.validate import validate_capacity, validate_names_parity
 
 _DB_IMAGE_TOKENS = (
     "postgres", "pgvector", "timescale", "clickhouse", "redis", "valkey", "mysql", "mariadb",
 )
+_REQUIRED_POS_CAP_KEYS = (
+    "host_ram_gb", "ops00_ram_gb", "ops00_disk_gib", "total_ram_gb",
+    "cluster_vcpu_limit", "thin_pool_gib", "host_backup_disk_gib",
+)
+
+
+def _is_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def validate_capacity(facts: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    cap = facts.get("capacity") or {}
+    for key in _REQUIRED_POS_CAP_KEYS:
+        val = cap.get(key)
+        if not _is_int(val) or val <= 0:
+            errors.append(f"capacity.{key} must be an explicit positive integer (got {val!r})")
+    ops_min = cap.get("ops00_min_ram_gb")
+    if ops_min is not None and (not _is_int(ops_min) or ops_min < 0):
+        errors.append(f"capacity.ops00_min_ram_gb must be a non-negative integer (got {ops_min!r})")
+    if errors:
+        return errors
+
+    machines = facts["machines"]
+    ram = compute_ram_summary(facts)
+    if ram["total_min_ram_gb"] * 3 > ram["usable_ram_gb"] * 2:
+        errors.append(
+            f"Guaranteed min RAM allocation {ram['total_min_ram_gb']} GB "
+            + f"exceeds 2/3 host floor {ram['usable_ram_gb'] * 2 / 3:.2f} GB (R-026)"
+        )
+    if ram["total_max_ram_gb"] * 3 > ram["usable_ram_gb"] * 4:
+        errors.append(
+            f"Overcommit max RAM allocation {ram['total_max_ram_gb']} GB "
+            + f"exceeds 4/3 host ceiling {ram['usable_ram_gb'] * 4 / 3:.2f} GB (R-026)"
+        )
+    if ram["max_vm_vcpu"] > ram["cluster_vcpu_limit"]:
+        errors.append(
+            f"VM vCPU allocation {ram['max_vm_vcpu']} "
+            + f"exceeds single-cluster width {ram['cluster_vcpu_limit']} (R-026)"
+        )
+    disk = compute_disk_summary(facts)
+    if disk["total_disk_gib"] > disk["max_disk_gib"]:
+        errors.append(
+            f"Disk allocation {disk['total_disk_gib']} GiB exceeds "
+            + f"{disk['thin_pool_max_pct']}% thin-pool limit ({disk['max_disk_gib']:.2f} GiB)"
+        )
+    for req_tier in sorted(REQUIRED_KEEP_TIERS):
+        tier_hosts = sorted(machines_by_tier(facts, req_tier))
+        if not tier_hosts:
+            errors.append(f"tier {req_tier!r} must declare at least one machine")
+        for name in tier_hosts:
+            if not machines[name].get("keep"):
+                errors.append(f"machine {name!r} must exist and set keep: true")
+    for name in sorted(machines_by_tier(facts, "bot_sandbox")):
+        if machines[name].get("keep") is not False:
+            errors.append(f"machine {name!r} must set keep: false (v2.1 disposable bot_os)")
+    for name in sorted(machines):
+        if name in OUT_OF_POOL_HOSTS:
+            errors.append(
+                f"out-of-pool rescue/operator host {name!r} must not be in managed machines (R-005)"
+            )
+        if RETIRED_RUNNER_RE.match(name):
+            errors.append(f"machine {name!r} matches retired CI runner pattern (R-007)")
+
+    allowed_follow = set(machines_by_tier(facts, FOLLOW_MAIN_TIERS))
+    prod_pinned = set(machines_by_tier(facts, PRODUCTION_PINNED_TIERS))
+    net_gws = set(machines_by_tier(facts, "net_gateway"))
+    lan_reserved = (facts.get("networks", {}).get("lan", {}) or {}).get("reserved") or {}
+    non_gw_lan_ips = {str(v) for k, v in lan_reserved.items() if k not in net_gws}
+    vm_net = ipaddress.ip_network(facts["networks"]["vm_internal"]["cidr"])
+    wg_net = ipaddress.ip_network(facts["networks"]["wireguard"]["cidr"])
+    res_egress_raw = facts["networks"].get("reserved_egress_vm")
+    res_egress = ipaddress.ip_address(str(res_egress_raw)) if res_egress_raw else None
+    res_wg = {
+        ipaddress.ip_address(str(v))
+        for v in (facts["networks"]["wireguard"].get("reserved") or {}).values()
+    }
+    seen_vm: dict[Any, str] = {}
+    seen_wg: dict[Any, str] = {}
+    for name, m in machines.items():
+        if m.get("tier") not in VALID_TIERS:
+            errors.append(f"machine {name!r} must declare a valid tier (got {m.get('tier')!r})")
+        if m.get("follow") == "main" and name not in allowed_follow:
+            errors.append(
+                f"machine {name!r} cannot set follow: main (must stay pinned by production.json)"
+            )
+        if name in prod_pinned and m.get("follow") is not None:
+            errors.append(f"production machine {name!r} must not set 'follow'")
+        if m.get("lan_ip") is not None and name not in net_gws:
+            errors.append(
+                f"non-gateway machine {name!r} must not claim a home LAN address (R-005/R-011)"
+            )
+        if name in net_gws:
+            gw_lan = str(m.get("lan_ip") or "")
+            exp_lan = str(lan_reserved.get(name) or "")
+            if not gw_lan or gw_lan != exp_lan:
+                errors.append(f"gateway {name!r} lan_ip {gw_lan!r} != reserved {exp_lan!r}")
+        if "wg_ip" in m:
+            wg_ip = ipaddress.ip_address(str(m["wg_ip"]))
+            if wg_ip not in wg_net:
+                errors.append(f"machine {name!r} wg_ip {wg_ip} outside {wg_net}")
+            if wg_ip in res_wg:
+                errors.append(f"machine {name!r} wg_ip {wg_ip} collides with reserved WireGuard IP")
+            if wg_ip in seen_wg:
+                errors.append(f"duplicate wg_ip {wg_ip}: {seen_wg[wg_ip]} and {name}")
+            seen_wg[wg_ip] = name
+        if m.get("external"):
+            continue
+        vm_ip = ipaddress.ip_address(str(m["ip"]))
+        if vm_ip in seen_vm:
+            errors.append(f"duplicate ip {vm_ip}: {seen_vm[vm_ip]} and {name}")
+        if vm_ip not in vm_net:
+            errors.append(f"machine {name!r} ip {vm_ip} outside {vm_net}")
+        if res_egress and vm_ip == res_egress:
+            errors.append(f"machine {name!r} ip {vm_ip} collides with reserved_egress_vm")
+        if m.get("lan_ip") is not None and str(m["lan_ip"]) in non_gw_lan_ips:
+            errors.append(f"managed VM {name!r} claims reserved host IP {m['lan_ip']}")
+        seen_vm[vm_ip] = name
+        exp_ipf = name not in net_gws
+        if m.get("ipfilter") is not exp_ipf:
+            errors.append(f"machine {name!r} must set ipfilter: {str(exp_ipf).lower()}")
+    return errors
 
 
 @register_check("R-003")
@@ -71,14 +199,25 @@ def check_r012(ctx: VerifyContext) -> list[Finding]:
         if (ctx.root == REPO_ROOT or names_path.is_file())
         else []
     )
-    ok = internal_dom == expected_dom and declared_envs == expected_envs and not names_errs
+    mirror_errs = (
+        validate_skill_mirrors(ctx.root)
+        if (ctx.root == REPO_ROOT or (ctx.root / ".agents" / "skills").is_dir())
+        else []
+    )
+    ok = (
+        internal_dom == expected_dom
+        and declared_envs == expected_envs
+        and not names_errs
+        and not mirror_errs
+    )
     return [
         Finding(
             "PASS" if ok else "FAIL",
             f"internal_domain={internal_dom}, envs={sorted(declared_envs)}, "
-            + "and names.json parity hold"
+            + "names.json and skill mirrors parity hold"
             if ok
-            else f"SSOT drift: dom={internal_dom} envs={sorted(declared_envs)} names={names_errs}",
+            else f"SSOT drift: dom={internal_dom} envs={sorted(declared_envs)} "
+            + f"names={names_errs} skills={mirror_errs}",
         )
     ]
 
@@ -189,19 +328,6 @@ def check_r013(ctx: VerifyContext) -> list[Finding]:
     return findings
 
 
-@register_check("R-014")
-def check_r014(ctx: VerifyContext) -> list[Finding]:
-    hits = _find_connect_refs(ctx)
-    return [
-        Finding(
-            "PASS" if not hits else "FAIL",
-            "deprecated 1password/connect container absent across repo"
-            if not hits
-            else f"deprecated 1password/connect container referenced in {hits}",
-        )
-    ]
-
-
 def _check_compose_db_swap(compose_files: list) -> list[str]:
     bad: list[str] = []
     for cf in compose_files:
@@ -243,13 +369,11 @@ def check_r026(ctx: VerifyContext) -> list[Finding]:
     stateful_names = machines_by_tier(facts, {"shared_data", "prod_app", "deploy_ctrl"})
     ram, disk = compute_ram_summary(facts), compute_disk_summary(facts)
     pve_p = ctx.priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"]
-    errs: list[str] = []
+    errs: list[str] = list(validate_capacity(facts))
     if ram["usable_ram_gb"] != pve_p["host_usable_ram_gb_const"]:
         errs.append(f"usable_ram_gb={ram['usable_ram_gb']} != priors")
     if ram["cluster_vcpu_limit"] != pve_p["host_cluster_vcpu_const"]:
         errs.append(f"cluster_vcpu_limit={ram['cluster_vcpu_limit']} != priors")
-    if ram["max_vm_vcpu"] > ram["cluster_vcpu_limit"]:
-        errs.append(f"max_vm_vcpu={ram['max_vm_vcpu']} > {ram['cluster_vcpu_limit']}")
     top_w = min((int(machines[n].get("weight", 0)) for n in top_names), default=0)
     low_w = max((int(machines[n].get("weight", 0)) for n in lower_names), default=0)
     if top_w <= low_w:
@@ -272,16 +396,9 @@ def check_r026(ctx: VerifyContext) -> list[Finding]:
         m_min = int(s.get("min_ram_gb", s.get("ram_gb", m_max)))
         if m_min >= m_max or not s.get("balloon") or int(s.get("swap_gib", 0)) < 2:
             errs.append(f"{n} elastic tier must set min<max, balloon=true, swap>=2")
-    total_min = ram["total_min_ram_gb"]
-    total_max = ram["total_max_ram_gb"]
-    if total_min < ram["host_ram_gb"] or total_min * 3 > ram["usable_ram_gb"] * 2:
-        errs.append(f"total_min_ram={total_min} outside [{ram['host_ram_gb']}, 2/3 usable]")
-    if total_max * 3 > ram["usable_ram_gb"] * 4:
-        errs.append(f"total_max_ram={total_max} exceeds 4/3 usable")
-    if disk["total_disk_gib"] * 100 > disk["thin_pool_gib"] * disk["thin_pool_max_pct"]:
-        errs.append(
-            f"total_disk_gib={disk['total_disk_gib']} exceeds {disk['thin_pool_max_pct']}%"
-        )
+    total_min, total_max = ram["total_min_ram_gb"], ram["total_max_ram_gb"]
+    if total_min < ram["host_ram_gb"]:
+        errs.append(f"total_min_ram={total_min} < host_ram_gb={ram['host_ram_gb']}")
     if pve_p["vps_min_restore_drills_before_wipe"] < 2:
         errs.append("vps_min_restore_drills_before_wipe must be >= 2")
 

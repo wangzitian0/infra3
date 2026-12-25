@@ -8,51 +8,9 @@ import z3
 
 from lib.formal.laws import law_param
 from lib.formal.prove import law_assertions, prove_non_vacuous
-from lib.formal.registry import (
-    PREDICATES,
-    register_axioms,
-    register_clauses,
-    register_predicate,
-    register_theorems,
-)
-from lib.formal.world import ClauseSpec, World, build_axioms, build_world
+from lib.formal.registry import PREDICATES, register_axioms, register_predicate, register_theorems
+from lib.formal.world import World, build_axioms, build_world
 
-register_clauses(
-    "R-004",
-    (
-        ClauseSpec(1, "live_probe", "V-M1-01"),
-        ClauseSpec(2, "live_probe", "V-M1-01"),
-        ClauseSpec(3, "live_probe", "V-M1-01"),
-    ),
-)
-register_clauses(
-    "R-005",
-    (
-        ClauseSpec(1, "repo_check", "V-M2-01"),
-        ClauseSpec(2, "repo_check", "V-M2-02"),
-        ClauseSpec(3, "live_probe", "V-M2-01"),
-    ),
-)
-register_clauses(
-    "R-010",
-    (
-        ClauseSpec(1, "live_probe", "V-M1-01"),
-        ClauseSpec(2, "live_probe", "V-M1-01"),
-        ClauseSpec(3, "repo_check", "V-M1-01"),
-    ),
-)
-register_clauses(
-    "R-011",
-    (
-        ClauseSpec(1, "repo_check", "V-M2-01"),
-        ClauseSpec(2, "repo_check", "V-M2-01"),
-        ClauseSpec(3, "repo_check", "V-M2-01"),
-        ClauseSpec(4, "repo_check", "V-M2-01"),
-        ClauseSpec(5, "live_probe", "V-M2-01"),
-    ),
-)
-
-# Captured dynamically from R-005 params inside predicate evaluation via helper.
 _DEFAULT_ROLLBACK_MAX_MIN = 10
 
 
@@ -82,7 +40,6 @@ def rescue_net_axioms(
         w.rescue_via_cf == z3.Or(w.inbound_wan_port_count > 0, z3.And(w.host_outbound_cf, w.cf_up)),
         w.rescue_via_ts == z3.Or(w.inbound_wan_port_count > 0, z3.And(w.host_outbound_ts, w.ts_up)),
         w.rescue_survives == z3.Or(w.rescue_via_cf, w.rescue_via_ts),
-        w.external_reachability_any == z3.Or(w.inbound_wan_port_count > 0, w.rescue_survives),
         w.pool_reaches_home_lan_multihop
         == z3.Or(
             w.pool_to_home_lan,
@@ -114,48 +71,6 @@ def rescue_net_axioms(
         ),
         w.bot_reaches_openbao_or_dokploy_multihop
         == z3.Or(w.bot_to_ctrl, z3.And(w.bot_to_nonprod, w.nonprod_to_ctrl)),
-        w.rescue_destroyed_by_iac
-        == z3.And(
-            w.fault_bad_iac_apply,
-            z3.Or(w.rescue_managed_by_iac, z3.Not(w.iac_token_scoped_to_pool)),
-        ),
-        w.host_lockout_duration_min
-        == z3.If(
-            z3.Not(w.fault_bad_host_fw_edit),
-            0,
-            z3.If(w.host_rollback_timer_minutes > 0, w.host_rollback_timer_minutes, 1440),
-        ),
-        w.prod_or_home_compromised_from_low_tier
-        == z3.Or(
-            z3.And(
-                w.fault_bot_compromised,
-                z3.Or(
-                    w.bot_reaches_prod_multihop,
-                    w.bot_reaches_prod_s3_multihop,
-                    w.bot_reaches_openbao_or_dokploy_multihop,
-                    w.pool_reaches_home_lan_multihop,
-                    w.bot_access_ops_shared_chrome,
-                ),
-            ),
-            z3.And(
-                w.fault_nonprod_compromised,
-                z3.Or(
-                    w.nonprod_reaches_prod_multihop,
-                    w.nonprod_reaches_prod_s3_multihop,
-                    w.pool_reaches_home_lan_multihop,
-                ),
-            ),
-        ),
-        w.home_compromised_from_vps
-        == z3.And(
-            w.fault_vps_compromised,
-            z3.Or(
-                w.vps_initiates_to_home_or_ctrl,
-                z3.Not(w.wg_home_initiated_only),
-                w.inbound_wan_port_count > 0,
-                w.vps_public_non_wg_open_ports > 0,
-            ),
-        ),
     ]
 
 
@@ -259,18 +174,15 @@ def rescue_net_theorems(
 
     w3 = build_world("t_r05_")
     ax3 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w3, facts, priors, laws))]
+    lockout_min = z3.If(w3.host_rollback_timer_minutes > 0, w3.host_rollback_timer_minutes, 1440)
     out["F-R005-IAC-OR-HOST-FW-FAULT"] = prove_non_vacuous(
-        [
-            *ax3,
-            *law_assertions(w3, confirmed, {"R-005"}),
-            ("fault_bad_iac_apply", w3.fault_bad_iac_apply),
-            ("fault_bad_host_fw_edit", w3.fault_bad_host_fw_edit),
-        ],
+        [*ax3, *law_assertions(w3, confirmed, {"R-005"})],
         (
             "neg_survival",
             z3.Or(
-                w3.rescue_destroyed_by_iac,
-                w3.host_lockout_duration_min > w3.host_rollback_max_minutes,
+                w3.rescue_managed_by_iac,
+                z3.Not(w3.iac_token_scoped_to_pool),
+                lockout_min > w3.host_rollback_max_minutes,
             ),
         ),
         required_laws={"R-005"},
@@ -282,14 +194,18 @@ def rescue_net_theorems(
         [
             *ax4,
             *law_assertions(w4, confirmed, {"R-001", "R-011"}),
-            ("fault_bot_compromised", w4.fault_bot_compromised),
-            ("fault_nonprod_compromised", w4.fault_nonprod_compromised),
             ("topo_nonprod_to_ctrl_enabled", w4.nonprod_to_ctrl),
         ],
         (
             "neg_isolation",
             z3.Or(
-                w4.prod_or_home_compromised_from_low_tier,
+                w4.bot_reaches_prod_multihop,
+                w4.bot_reaches_prod_s3_multihop,
+                w4.bot_reaches_openbao_or_dokploy_multihop,
+                w4.nonprod_reaches_prod_multihop,
+                w4.nonprod_reaches_prod_s3_multihop,
+                w4.pool_reaches_home_lan_multihop,
+                w4.bot_access_ops_shared_chrome,
                 w4.ctrl_to_prod_unauthed,
                 w4.bot_to_nonprod,
                 w4.pool_to_home_lan,
@@ -298,7 +214,6 @@ def rescue_net_theorems(
         required_laws={"R-001", "R-011"},
     )
 
-    # Resolve R-028 regardless of Proposal or Confirmed status (fixes promotion drop bug).
     r028 = by_id.get("R-028")
     if r028 and r028.get("predicate"):
         w10 = build_world("t_r28_")
@@ -308,9 +223,16 @@ def rescue_net_theorems(
                 *ax10,
                 *law_assertions(w10, confirmed, {"R-010"}),
                 ("R-028", PREDICATES[r028["predicate"]](w10)),
-                ("fault_vps_compromised", w10.fault_vps_compromised),
             ],
-            ("neg_vps_isolation", w10.home_compromised_from_vps),
+            (
+                "neg_vps_isolation",
+                z3.Or(
+                    w10.vps_initiates_to_home_or_ctrl,
+                    z3.Not(w10.wg_home_initiated_only),
+                    w10.inbound_wan_port_count > 0,
+                    w10.vps_public_non_wg_open_ports > 0,
+                ),
+            ),
             required_laws={"R-010", "R-028"},
             advisory=r028.get("status") != "Confirmed",
         )

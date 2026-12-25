@@ -4,14 +4,173 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from typing import Any
+
+import networkx as nx
 
 from lib.formal.parsers import load_hcl_file, walk_hcl_tokens
 from lib.formal.registry import register_check
 from lib.formal.verify import Finding, VerifyContext
-from lib.ssot import OUT_OF_POOL_HOSTS, machines_by_tier
-from lib.validate import validate_flows
+from lib.ssot import (
+    FOLLOW_MAIN_TIERS,
+    OUT_OF_POOL_HOSTS,
+    all_deploy_ctrl_endpoints,
+    machines_by_tier,
+    prod_s3_endpoint,
+    shared_endpoint,
+    vps_canary_allowlist,
+)
 
 _HCL_FORBIDDEN_TOKENS = (*sorted(OUT_OF_POOL_HOSTS), "Sys.Modify", "Perm.Modify")
+
+
+def _is_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def flow_edges(facts: dict[str, Any]) -> list[tuple[str, str, set[int]]]:
+    """Expand enabled flows (including 'all_vms') into (src, dst, port_set) edges."""
+    pool = [
+        name for name, spec in (facts.get("machines") or {}).items()
+        if isinstance(spec, dict) and not spec.get("external")
+    ]
+    edges: list[tuple[str, str, set[int]]] = []
+    for flow in facts.get("flows") or ():
+        if not flow.get("enabled", True):
+            continue
+        raw_src, dst = str(flow.get("from", "")), str(flow.get("to", ""))
+        ports = {int(p) for p in (flow.get("ports") or ()) if _is_int(p)}
+        for src in (pool if raw_src == "all_vms" else [raw_src]):
+            edges.append((src, dst, ports))
+    return edges
+
+
+def multihop_can_reach(
+    facts: dict[str, Any], src: str, target_dst: str, target_port: int | None = None
+) -> list[str] | None:
+    """Return shortest path if src reaches target_dst(:port) directly or via SSH (22) pivots."""
+    pivot_graph = nx.DiGraph()
+    direct_sources: set[str] = set()
+    for u, v, ports in flow_edges(facts):
+        if v == "internet" or u == v:
+            continue
+        if v == target_dst and (target_port is None or target_port in ports or 22 in ports):
+            direct_sources.add(u)
+        if 22 in ports:
+            pivot_graph.add_edge(u, v)
+    if src in direct_sources:
+        return [src, target_dst]
+    if src not in pivot_graph:
+        return None
+    best: list[str] | None = None
+    for mid in sorted(direct_sources):
+        if mid not in pivot_graph or not nx.has_path(pivot_graph, src, mid):
+            continue
+        path = [*nx.shortest_path(pivot_graph, src, mid), target_dst]
+        if best is None or len(path) < len(best):
+            best = path
+    return best
+
+
+def validate_flows(facts: dict[str, Any]) -> list[str]:
+    errors: list[str] = []
+    machines = facts["machines"]
+    non_ext = [n for n, m in machines.items() if isinstance(m, dict) and not m.get("external")]
+    lan_net = ipaddress.ip_network(facts["networks"]["lan"]["cidr"])
+    reserved_lan = set(facts["networks"]["lan"]["reserved"].values())
+    canary_allowlist = vps_canary_allowlist(facts)
+    bao_host, bao_port = shared_endpoint(facts, "bao")
+    s3_host, s3_port = prod_s3_endpoint(facts)
+    ctrl_eps = all_deploy_ctrl_endpoints(facts)
+    net_gws = set(machines_by_tier(facts, "net_gateway"))
+    bot_hosts = set(machines_by_tier(facts, "bot_sandbox"))
+    nonprod_and_bot = set(machines_by_tier(facts, FOLLOW_MAIN_TIERS))
+    prod_hosts = set(machines_by_tier(facts, "prod_app"))
+    data_hosts = set(machines_by_tier(facts, "shared_data"))
+    vps_hosts = set(machines_by_tier(facts, "external_vps"))
+    allowed_data_ports: dict[str, set[int]] = {}
+    for key in ("otlp", "analytics"):
+        if key in (facts.get("shared") or {}):
+            h, p = shared_endpoint(facts, key)
+            allowed_data_ports.setdefault(h, set()).add(p)
+
+    for idx, flow in enumerate(facts.get("flows", ())):
+        src, dst = flow.get("from"), flow.get("to")
+        ports, deny_ports = flow.get("ports"), flow.get("deny_ports", ())
+        enabled, phase = flow.get("enabled", True), flow.get("phase")
+        if not isinstance(ports, list) or not ports or not all(
+            _is_int(p) and 1 <= p <= 65535 for p in ports
+        ):
+            errors.append(f"flow[{idx}]: ports must be a non-empty list of valid integer ports")
+            continue
+        if src not in machines and src != "all_vms":
+            errors.append(f"flow[{idx}]: unknown source {src!r}")
+        if dst not in machines and dst != "internet":
+            errors.append(f"flow[{idx}]: unknown destination {dst!r}")
+        if enabled and dst in reserved_lan:
+            errors.append(f"flow[{idx}]: forbidden flow targeting LAN/management {dst!r}")
+        elif enabled and isinstance(dst, str) and dst not in machines and dst != "internet":
+            try:
+                if ipaddress.ip_network(dst, strict=False).overlaps(lan_net):
+                    errors.append(f"flow[{idx}]: forbidden flow overlapping LAN {dst!r}")
+            except ValueError:
+                pass
+        if enabled and 25 in ports:
+            errors.append(f"flow[{idx}]: SMTP TCP 25 is forbidden on enabled flows (R-010)")
+        if enabled and dst in net_gws and 22 in ports:
+            errors.append(f"flow[{idx}]: SSH to gateway {dst!r}:22 exposes $HOME_LAN_CIDR (R-011)")
+        if src in bot_hosts and enabled and dst == bao_host and bao_port in ports:
+            errors.append(
+                f"flow[{idx}]: {src} must not reach {bao_host}:{bao_port} OpenBao (R-011)"
+            )
+        if enabled and src in (prod_hosts | data_hosts) and dst in nonprod_and_bot:
+            errors.append(
+                f"flow[{idx}]: reverse flow {src}->{dst} violates one-way egress (R-011)"
+            )
+        if enabled and dst in bot_hosts and src != dst:
+            errors.append(
+                f"flow[{idx}]: inbound flow {src}->{dst} into bot_sandbox is forbidden (R-011)"
+            )
+        if src in vps_hosts and enabled:
+            allow = canary_allowlist.get(dst)
+            if phase != "m3_8_canary":
+                errors.append(f"flow[{idx}]: pre-wipe {src} cannot have enabled flow to {dst!r}")
+            elif allow is None or not set(ports).issubset(allow):
+                errors.append(
+                    f"flow[{idx}]: {src} canary flow to {dst!r}:{ports} exceeds allowlist"
+                )
+        if (src in nonprod_and_bot or src == "all_vms") and enabled:
+            if dst in prod_hosts:
+                errors.append(f"flow[{idx}]: {src} must not reach {dst} (Q9 isolation)")
+            if dst == s3_host and s3_port in ports:
+                errors.append(f"flow[{idx}]: {src} must not reach {s3_host}:{s3_port} prod S3 (Q9)")
+        if src == "all_vms" and dst == "internet":
+            if not isinstance(deny_ports, list) or 25 not in deny_ports:
+                errors.append(f"flow[{idx}]: outbound internet flow must deny port 25")
+
+    edges = flow_edges(facts)
+    for src in non_ext:
+        for gw in sorted(net_gws):
+            if src != gw and (p := multihop_can_reach(facts, src, gw, 22)):
+                errors.append(f"{src}->gateway:{gw}:22 via {p}")
+    for src in sorted(nonprod_and_bot):
+        for ph in sorted(prod_hosts):
+            if p := multihop_can_reach(facts, src, ph):
+                errors.append(f"{src}->{ph} via {p}")
+        if p := multihop_can_reach(facts, src, s3_host, s3_port):
+            errors.append(f"{src}->{s3_host}:{s3_port} via {p}")
+        pivots = {src} | {
+            mid for mid in non_ext if mid != src and multihop_can_reach(facts, src, mid, 22)
+        }
+        for u, v, ports in edges:
+            if u in pivots and v in allowed_data_ports:
+                if extra := sorted(ports - allowed_data_ports[v]):
+                    errors.append(f"{src}(via {u})->{v} non-telemetry ports {extra}")
+    for src in sorted(bot_hosts):
+        for h, port in [(bao_host, bao_port), *ctrl_eps]:
+            if p := multihop_can_reach(facts, src, h, port):
+                errors.append(f"{src}->{h}:{port} via {p}")
+    return errors
 
 
 @register_check("R-004")

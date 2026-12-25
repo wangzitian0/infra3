@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, fields
-from typing import Any, Literal
+from typing import Any
 
 import z3
 
@@ -19,21 +19,10 @@ CODEOWNERS_PATH = REPO_ROOT / ".github" / "CODEOWNERS"
 VALID_STATUSES = frozenset({"Proposal", "Confirmed", "Deprecated-Pending", "Deprecated"})
 EXPECTED_OWNER_HANDLE = "@wangzitian0"
 
-ClauseSurface = Literal["formal_proof", "repo_check", "live_probe"]
-
-
-@dataclass(frozen=True)
-class ClauseSpec:
-    """Explicit mapping from a 1-indexed law clause to its verification surface."""
-
-    clause: int
-    surface: ClauseSurface
-    gate: str | None = None
-
 
 @dataclass(frozen=True)
 class World:
-    """Shared Z3 state grouped by IaC entity: principals, nodes, topology, and configs/SLAs."""
+    """Real architectural Z3 state grouped by: principals, nodes, topology, and configs/SLAs."""
 
     # 1. L0 Principals, Custody & Trust Root (R-001, R-017, R-018)
     owner_cred_on_any_machine: z3.BoolRef
@@ -53,15 +42,14 @@ class World:
     repo_secrets_hold_prod_creds: z3.BoolRef
     public_hygiene_clean: z3.BoolRef
     actions_sha_pinned: z3.BoolRef
-    codeowners_locks_10_trust_root: z3.BoolRef
+    codeowners_locks_trust_root: z3.BoolRef
     ai_can_weaken_own_gate: z3.BoolRef
     main_merge_mutates_prod: z3.BoolRef
     single_iac_pointer: z3.BoolRef
     unapproved_main_facts_read: z3.BoolRef
     prod_uses_train_tag_and_dual_approval: z3.BoolRef
 
-    # 2. L1-L2 Nodes, Quotas & Capacity (R-003, R-007, R-019, R-024, R-026)
-    pool_ci_runner_present: z3.BoolRef
+    # 2. L1-L2 Nodes, Quotas & Capacity (R-003, R-019, R-024, R-026)
     host_usable_ram_gb: z3.ArithRef
     host_cluster_vcpu: z3.ArithRef
     max_vm_vcpu: z3.ArithRef
@@ -81,7 +69,6 @@ class World:
     thin_pool_gib: z3.ArithRef
     thin_pool_max_pct: z3.ArithRef
     all_disks_discard_enabled: z3.BoolRef
-    thin_pool_snapshot_headroom_gib: z3.ArithRef
     vps_restore_drills_before_wipe: z3.ArithRef
     vps_min_restore_drills: z3.ArithRef
     all_vms_onboot_and_ordered: z3.BoolRef
@@ -106,7 +93,6 @@ class World:
     rescue_via_cf: z3.BoolRef
     rescue_via_ts: z3.BoolRef
     rescue_survives: z3.BoolRef
-    external_reachability_any: z3.BoolRef
     root_ssh_disabled: z3.BoolRef
     ts_node_count: z3.ArithRef
     ts_max_nodes: z3.ArithRef
@@ -144,7 +130,7 @@ class World:
     vps_public_non_wg_open_ports: z3.ArithRef
     vps_initiates_to_home_or_ctrl: z3.BoolRef
 
-    # 4. L3-L5 Configs, Secrets, SLAs & Causal Fault Outcomes
+    # 4. L3-L5 Configs, Secrets, Backups & Recovery SLAs (R-002, R-003, R-013, R-019, R-021, R-023)
     annual_downtime_budget_c_hr: z3.ArithRef
     baseline_expected_downtime_c_hr: z3.ArithRef
     black_swan_fiber_c_hr: z3.ArithRef
@@ -214,29 +200,6 @@ class World:
     derived_retry_breaker_k: z3.ArithRef
     alert_error_page_threshold: z3.ArithRef
     alert_pages_on_breaker_open: z3.BoolRef
-    fault_bad_iac_apply: z3.BoolRef
-    fault_bad_host_fw_edit: z3.BoolRef
-    rescue_destroyed_by_iac: z3.BoolRef
-    host_lockout_duration_min: z3.ArithRef
-    fault_bot_compromised: z3.BoolRef
-    fault_nonprod_compromised: z3.BoolRef
-    prod_or_home_compromised_from_low_tier: z3.BoolRef
-    fault_bot_merges_unapproved_main_pr: z3.BoolRef
-    prod_mutated_without_owner: z3.BoolRef
-    fault_host_and_ai_compromised: z3.BoolRef
-    attacker_gains_owner_sovereignty: z3.BoolRef
-    attacker_hijacks_gh_prod_deploy: z3.BoolRef
-    double_paging_oom_risk: z3.BoolRef
-    fault_vps_compromised: z3.BoolRef
-    home_compromised_from_vps: z3.BoolRef
-    fault_ransomware_wipes_accessible_storage: z3.BoolRef
-    fault_backup_disk_unmounted: z3.BoolRef
-    worm_backup_destroyed: z3.BoolRef
-    host_rootfs_filled_by_unmounted_backup: z3.BoolRef
-    fault_bot_prompt_injected: z3.BoolRef
-    bot_unbounded_external_damage: z3.BoolRef
-    fault_power_cut_slow_ont_60s: z3.BoolRef
-    cold_boot_requires_human: z3.BoolRef
 
 
 def build_world(prefix: str = "") -> World:

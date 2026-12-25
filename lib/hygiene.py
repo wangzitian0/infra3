@@ -307,3 +307,58 @@ def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
             )
             errors.append(f"zizmor {ident} ({sev}) at {vpath}: {item.get('desc', '')}")
     return errors
+
+
+MAX_SOURCE_FILE_LINES = 600
+_SOURCE_LINE_CHECK_PREFIXES = ("lib/", "scripts/", "tests/")
+_SOURCE_LINE_CHECK_SUFFIXES = (".py", ".sh")
+
+
+def validate_skill_mirrors(root: Path = REPO_ROOT) -> list[str]:
+    errors: list[str] = []
+    agents_dir, claude_dir = root / ".agents" / "skills", root / ".claude" / "skills"
+    if not agents_dir.is_dir():
+        return errors
+    skills = sorted(p for p in agents_dir.iterdir() if p.is_dir())
+    for sdir in skills:
+        src, dst = sdir / "SKILL.md", claude_dir / sdir.name / "SKILL.md"
+        if src.is_symlink():
+            errors.append(f"{src.relative_to(root)} must be a physical file, not a symlink")
+        if not src.is_file():
+            errors.append(f"missing {src.relative_to(root)}")
+            continue
+        if dst.is_symlink():
+            errors.append(f"{dst.relative_to(root)} must be a physical file, not a symlink")
+        elif not dst.is_file():
+            errors.append(f"missing mirrored skill {dst.relative_to(root)}")
+        elif dst.read_bytes() != src.read_bytes():
+            errors.append(f"skill mirror drift: {dst.relative_to(root)} != {src.relative_to(root)}")
+    if claude_dir.is_dir():
+        names = {p.name for p in skills}
+        for cdir in sorted(p for p in claude_dir.iterdir() if p.is_dir()):
+            if cdir.name not in names:
+                errors.append(f"orphan skill mirror: {cdir.relative_to(root)}")
+    return errors
+
+
+def validate_source_line_limits(
+    root: Path = REPO_ROOT, *, max_lines: int = MAX_SOURCE_FILE_LINES
+) -> list[str]:
+    errors: list[str] = []
+    for path in _iter_repo_files(root):
+        rel = path.relative_to(root).as_posix()
+        if not rel.startswith(_SOURCE_LINE_CHECK_PREFIXES) or not rel.endswith(
+            _SOURCE_LINE_CHECK_SUFFIXES
+        ):
+            continue
+        if not path.is_file():
+            continue
+        try:
+            count = len(path.read_text(encoding="utf-8").splitlines())
+        except UnicodeDecodeError:
+            continue
+        if count > max_lines:
+            errors.append(
+                f"source file {rel} has {count} lines (must not exceed {max_lines}-line limit)"
+            )
+    return errors

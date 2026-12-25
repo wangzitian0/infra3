@@ -9,7 +9,6 @@ from typing import Any, Literal
 from lib.formal.priors import load_priors
 from lib.formal.registry import (
     CHECKS,
-    CLAUSES,
     find_duplicate_codeowners_paths,
     parse_codeowners_owners,
 )
@@ -108,9 +107,7 @@ def verify_repo(
             continue
         lid = law["id"]
         gate = str(law.get("ratchet_at") or "")
-        specs = CLAUSES.get(lid) or ()
-        all_proof_only = bool(specs) and all(s.surface == "formal_proof" for s in specs)
-        if gate in ratcheted and lid not in CHECKS and not all_proof_only:
+        if gate in ratcheted and lid not in CHECKS:
             result.hard_errors.append(
                 f"{lid} [{gate}]: ratcheted Confirmed law missing repo check"
             )

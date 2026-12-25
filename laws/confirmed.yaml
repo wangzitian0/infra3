@@ -96,7 +96,6 @@ laws:
     depends_on: [R-001]
     enforced_by: [MOD-01, MOD-03, MOD-04]
     ratchet_at: V-M2-01
-    predicate: r007_no_pool_runner
     sources:
       - "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/"
     clauses:
@@ -175,7 +174,6 @@ laws:
     depends_on: [R-013]
     enforced_by: [MOD-01, MOD-04]
     ratchet_at: V-M2-03
-    predicate: r014_no_connect_server
     sources:
       - "https://developer.1password.com/docs/service-accounts/rate-limits/"
     clauses:

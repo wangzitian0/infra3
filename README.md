@@ -13,7 +13,7 @@ Declarative home-centric infrastructure, SSOT naming, formal legislative checks,
 | [`lib/names.py`](lib/names.py) | Bidirectional coordinate/name codec generating `names.json` |
 | [`names.json`](names.json) | Generated forward and reverse name lookup tables (`DO NOT EDIT`) |
 | [`production.json`](production.json) | Single `train-X.Y.Z` production release pin for the 40-char `.iac` SHA and app `vX.Y.Z` `sha256:` image digests |
-| [`lib/validate.py`](lib/validate.py) | Fail-closed checks for capacity, isolation, `production.json`, hygiene (`<= 5%` CJK), source size (`<= 600` lines), and skill mirrors |
+| [`lib/hygiene.py`](lib/hygiene.py) | Public-repo hygiene (`<= 5%` CJK), workflow (`zizmor`), skill mirrors, and `<= 600`-line source checks |
 | [`lib/formal/`](lib/formal/__init__.py) | 3-pillar formal engine (`prove`, `verify`, `check`, `render-wiki`) |
 | [`lib/remote_dev.py`](lib/remote_dev.py) | SSH config generator and non-mutating isolation probe for `ubuntu102` |
 | [`hosts/`](hosts/README.md) | Version-pinned `ansible-pull` playbooks (including `ubuntu102` `bot_os` sandbox) |
@@ -30,7 +30,6 @@ uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/ruff check .
 .venv/bin/python -m lib.names --check
-.venv/bin/python -m lib.validate
 .venv/bin/python -m lib.formal --check-wiki
 .venv/bin/python -m lib.formal check
 bash -n scripts/*.sh

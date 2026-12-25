@@ -12,56 +12,8 @@ from lib.formal.priors import (
     derived_operation_bound_sec,
 )
 from lib.formal.prove import law_assertions, prove_non_vacuous
-from lib.formal.registry import (
-    register_axioms,
-    register_clauses,
-    register_predicate,
-    register_theorems,
-)
-from lib.formal.world import ClauseSpec, World, build_axioms, build_world
-
-register_clauses(
-    "R-002",
-    (
-        ClauseSpec(1, "live_probe", "V-M2-08"),
-        ClauseSpec(2, "live_probe", "V-M2-08"),
-        ClauseSpec(3, "live_probe", "V-M2-07"),
-        ClauseSpec(4, "live_probe", "V-M2-08"),
-    ),
-)
-register_clauses(
-    "R-019",
-    (
-        ClauseSpec(1, "repo_check", "V-M2-01"),
-        ClauseSpec(2, "live_probe", "V-M2-10"),
-        ClauseSpec(3, "repo_check", "V-M2-10"),
-    ),
-)
-register_clauses(
-    "R-021",
-    (
-        ClauseSpec(1, "live_probe", "V-M3-03"),
-        ClauseSpec(2, "repo_check", "V-M2-02"),
-        ClauseSpec(3, "live_probe", "V-M3-03"),
-        ClauseSpec(4, "repo_check", "V-M2-01"),
-    ),
-)
-register_clauses(
-    "R-023",
-    (
-        ClauseSpec(1, "repo_check", "V-M2-09"),
-        ClauseSpec(2, "live_probe", "V-M2-09"),
-        ClauseSpec(3, "live_probe", "V-M2-08"),
-    ),
-)
-register_clauses(
-    "R-024",
-    (
-        ClauseSpec(1, "repo_check", "V-M2-02"),
-        ClauseSpec(2, "repo_check", "V-M2-02"),
-        ClauseSpec(3, "live_probe", "V-M2-02"),
-    ),
-)
+from lib.formal.registry import register_axioms, register_predicate, register_theorems
+from lib.formal.world import World, build_axioms, build_world
 
 
 @register_axioms
@@ -130,49 +82,6 @@ def operations_axioms(
         w.nonprod_derived_rpo_hours == w.code_nonprod_backup_period_hours,
         w.deploy_zero_trust_authenticated
         == z3.Or(w.dokploy_provider_supports_cf_headers, w.deploy_uses_cf_tcp_tunnel_forwarder),
-        w.worm_backup_destroyed
-        == z3.And(
-            w.fault_ransomware_wipes_accessible_storage,
-            z3.Or(
-                z3.Not(w.worm_lock_enabled),
-                w.worm_machine_token_can_delete,
-                w.worm_retention_days * 24
-                <= w.code_auto_integrity_verify_hours + w.cold_restore_derived_hours,
-            ),
-        ),
-        w.host_rootfs_filled_by_unmounted_backup
-        == z3.And(
-            w.fault_backup_disk_unmounted,
-            z3.Or(
-                z3.Not(w.backup_mount_verified_before_write),
-                w.host_backup_disk_gib < w.derived_min_backup_disk_gib,
-            ),
-        ),
-        w.bot_unbounded_external_damage
-        == z3.And(
-            w.fault_bot_prompt_injected,
-            z3.Or(
-                z3.Not(w.l4_upstream_hard_quota_enforced),
-                w.code_same_error_retry_max > w.derived_retry_breaker_k,
-                w.alert_error_page_threshold < w.code_same_error_retry_max,
-                z3.Not(w.alert_pages_on_breaker_open),
-                w.code_egress_recall_delay_sec < w.derived_recall_min_sec,
-                w.bot_snapshot_rollback_sec > w.derived_rollback_sla_sec,
-                z3.Not(w.bot_memory_external_preserved),
-                w.staging_reset_sec > w.derived_staging_reset_sla_sec,
-            ),
-        ),
-        w.cold_boot_requires_human
-        == z3.And(
-            w.fault_power_cut_slow_ont_60s,
-            z3.Or(
-                z3.Not(w.all_vms_onboot_and_ordered),
-                z3.Not(w.openbao_boot_retries_until_wan),
-                w.unseal_11th_call_elapsed_sec <= w.ont_cold_sync_derived_sec,
-                z3.Not(w.unseal_waits_for_wan),
-                w.unseal_calls_per_hour > w.op_host_unseal_max_per_hr,
-            ),
-        ),
     ]
 
 
@@ -263,15 +172,17 @@ def operations_theorems(
     w11 = build_world("t_r21_")
     ax11 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w11, facts, priors, laws))]
     out["F-R021-RANSOMWARE-AND-UNMOUNTED-BACKUP-SURVIVAL"] = prove_non_vacuous(
-        [
-            *ax11,
-            *law_assertions(w11, confirmed, {"R-021"}),
-            ("fault_ransomware", w11.fault_ransomware_wipes_accessible_storage),
-            ("fault_unmounted_backup", w11.fault_backup_disk_unmounted),
-        ],
+        [*ax11, *law_assertions(w11, confirmed, {"R-021"})],
         (
             "neg_backup_survival",
-            z3.Or(w11.worm_backup_destroyed, w11.host_rootfs_filled_by_unmounted_backup),
+            z3.Or(
+                z3.Not(w11.worm_lock_enabled),
+                w11.worm_machine_token_can_delete,
+                w11.worm_retention_days * 24
+                <= w11.code_auto_integrity_verify_hours + w11.cold_restore_derived_hours,
+                z3.Not(w11.backup_mount_verified_before_write),
+                w11.host_backup_disk_gib < w11.derived_min_backup_disk_gib,
+            ),
         ),
         required_laws={"R-021"},
     )
@@ -279,24 +190,37 @@ def operations_theorems(
     w12 = build_world("t_r02_r23_")
     ax12 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w12, facts, priors, laws))]
     out["F-R002-R023-BOT-PROMPT-INJECTION-CONTAINED"] = prove_non_vacuous(
-        [
-            *ax12,
-            *law_assertions(w12, confirmed, {"R-002", "R-023"}),
-            ("fault_prompt_injected", w12.fault_bot_prompt_injected),
-        ],
-        ("neg_containment", w12.bot_unbounded_external_damage),
+        [*ax12, *law_assertions(w12, confirmed, {"R-002", "R-023"})],
+        (
+            "neg_containment",
+            z3.Or(
+                z3.Not(w12.l4_upstream_hard_quota_enforced),
+                w12.code_same_error_retry_max > w12.derived_retry_breaker_k,
+                w12.alert_error_page_threshold < w12.code_same_error_retry_max,
+                z3.Not(w12.alert_pages_on_breaker_open),
+                w12.code_egress_recall_delay_sec < w12.derived_recall_min_sec,
+                w12.bot_snapshot_rollback_sec > w12.derived_rollback_sla_sec,
+                z3.Not(w12.bot_memory_external_preserved),
+                w12.staging_reset_sec > w12.derived_staging_reset_sla_sec,
+            ),
+        ),
         required_laws={"R-002", "R-023"},
     )
 
     w13 = build_world("t_r13_r19_")
     ax13 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w13, facts, priors, laws))]
     out["F-R013-R019-POWER-CUT-SLOW-ONT-ZERO-TOUCH-BOOT"] = prove_non_vacuous(
-        [
-            *ax13,
-            *law_assertions(w13, confirmed, {"R-013", "R-019"}),
-            ("fault_power_cut_slow_ont", w13.fault_power_cut_slow_ont_60s),
-        ],
-        ("neg_zero_touch", w13.cold_boot_requires_human),
+        [*ax13, *law_assertions(w13, confirmed, {"R-013", "R-019"})],
+        (
+            "neg_zero_touch",
+            z3.Or(
+                z3.Not(w13.all_vms_onboot_and_ordered),
+                z3.Not(w13.openbao_boot_retries_until_wan),
+                w13.unseal_11th_call_elapsed_sec <= w13.ont_cold_sync_derived_sec,
+                z3.Not(w13.unseal_waits_for_wan),
+                w13.unseal_calls_per_hour > w13.op_host_unseal_max_per_hr,
+            ),
+        ),
         required_laws={"R-013", "R-019"},
     )
     return out

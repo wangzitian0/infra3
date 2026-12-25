@@ -9,7 +9,6 @@ from lib.formal.laws import (
     load_laws,
     load_proposals,
     load_ratchet,
-    validate_clause_coverage,
     validate_law_files,
     validate_laws,
     validate_world_coupling,
@@ -22,7 +21,7 @@ from lib.formal.priors import (
     validate_priors,
 )
 from lib.formal.prove import ProofResult, prove_laws, prove_theorems
-from lib.formal.registry import CHECKS, CLAUSES, PREDICATES
+from lib.formal.registry import CHECKS, PREDICATES
 from lib.formal.verify import Finding, VerifyContext, VerifyResult, verify_repo
 from lib.formal.wiki import render_wiki
 from lib.formal.world import (
@@ -38,7 +37,6 @@ from lib.formal.world import (
 
 __all__ = [
     "CHECKS",
-    "CLAUSES",
     "CODEOWNERS_PATH",
     "CONFIRMED_PATH",
     "PREDICATES",
@@ -65,7 +63,6 @@ __all__ = [
     "prove_laws",
     "prove_theorems",
     "render_wiki",
-    "validate_clause_coverage",
     "validate_law_files",
     "validate_laws",
     "validate_priors",

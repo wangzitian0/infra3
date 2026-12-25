@@ -13,19 +13,18 @@ from lib.formal import (
     load_ratchet,
     verify_repo,
 )
-from lib.formal.checks.capacity_secrets import _check_compose_db_swap, _check_dokploy_playbook
-from lib.formal.checks.sovereignty import check_r018
+from lib.formal.checks.capacity_secrets import (
+    _check_compose_db_swap,
+    _check_dokploy_playbook,
+    validate_capacity,
+)
+from lib.formal.checks.rescue_net import validate_flows
+from lib.formal.checks.sovereignty import check_r018, validate_production_json
 from lib.formal.parsers import extract_hcl_disks, extract_hcl_vm_resources
+from lib.hygiene import validate_public_hygiene, validate_workflows
 from lib.names import FACTS_PATH, build_names_table, load_facts
 from lib.remote_dev import build_probe_script
 from lib.ssot import compute_disk_summary, get_internal_domain, vps_canary_allowlist
-from lib.validate import (
-    validate_capacity,
-    validate_flows,
-    validate_production_json,
-    validate_public_hygiene,
-    validate_workflows,
-)
 
 _CO_PATH = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
 
@@ -37,8 +36,8 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
     vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet())
     assert vr.hard_errors == []
     for lid in (
-        "R-001", "R-002", "R-003", "R-004", "R-005", "R-007", "R-010", "R-011",
-        "R-012", "R-013", "R-014", "R-017", "R-018", "R-019", "R-021", "R-023",
+        "R-001", "R-002", "R-003", "R-004", "R-005", "R-010", "R-011",
+        "R-012", "R-013", "R-017", "R-018", "R-019", "R-021", "R-023",
         "R-024", "R-026",
     ):
         assert any(msg.startswith(f"{lid} ") for msg in vr.passed_checks), f"{lid} not passing"
@@ -120,7 +119,7 @@ def test_r012_single_point_perturbation() -> None:
         "host_usable_ram_gb_const"
     ] = 90
     vr = verify_repo(
-        bad, load_laws(), {"ratcheted_gates": ["V-M1-01", "V-M2-01"], "pending_gates": []},
+        bad, load_laws(), {"ratcheted_gates": ["V-M1-01", "V-M2-01"]},
         codeowners_path=_CO_PATH, priors=perturbed_priors,
     )
     assert any("18200" in e and "19000" in e for e in vr.hard_errors)
@@ -166,7 +165,7 @@ def test_tristate_ratchet_and_multihop_isolation_checks(tmp_path: Path) -> None:
     bad_facts = copy.deepcopy(facts)
     bad_facts["machines"]["runner00"] = {"tier": "nonprod_app", "ip": "10.73.1.10", "ram_gb": 1}
     assert any(
-        e.startswith("R-007 [V-M2-01]:")
+        e.startswith("R-017 [V-M1-01]:") and "runner00" in e
         for e in verify_repo(bad_facts, laws, {"ratcheted_gates": ["V-M1-01"]}).hard_errors
     )
 
@@ -288,7 +287,8 @@ def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
         "min_ram_gb": 0, "disk_gib": 10, "ipfilter": True,
     }
     assert any(
-        e.startswith("R-007 ") for e in verify_repo(r7, load_laws(), load_ratchet()).hard_errors
+        e.startswith("R-017 ") and "runner01" in e
+        for e in verify_repo(r7, load_laws(), load_ratchet()).hard_errors
     )
 
     (tmp_path / "scripts").mkdir()

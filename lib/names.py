@@ -203,6 +203,15 @@ def render_json(table: dict[str, Any]) -> str:
     return json.dumps(table, indent=2, sort_keys=False) + "\n"
 
 
+def validate_names_parity(facts: dict[str, Any], names_path: Path = NAMES_PATH) -> list[str]:
+    if not names_path.is_file():
+        return [f"missing {names_path}; run python3 -m lib.names --generate"]
+    expected = render_json(build_names_table(facts))
+    if names_path.read_text(encoding="utf-8") != expected:
+        return [f"{names_path} differs from generated output of facts.yaml"]
+    return []
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)

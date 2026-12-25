@@ -22,7 +22,6 @@ from lib.formal import (
     prove_laws,
     prove_theorems,
     render_wiki,
-    validate_clause_coverage,
     validate_law_files,
     validate_laws,
     validate_priors,
@@ -123,11 +122,11 @@ def test_law_file_status_boundaries_and_schema_guards(tmp_path: Path) -> None:
     bad_proposals.write_text(
         "schema_version: 1\nproposals:\n"
         "  - id: R-902\n    title: Promoted entry\n    status: Confirmed\n"
-        "    priority: P2\n    predicate: r007_no_pool_runner\n    clauses: ['Bad.']\n",
+        "    priority: P2\n    predicate: r001_sovereignty\n    clauses: ['Bad.']\n",
         encoding="utf-8",
     )
     ratchet = tmp_path / "ratchet.yaml"
-    ratchet.write_text("schema_version: 1\nratcheted_gates: []\npending_gates: []\n")
+    ratchet.write_text("schema_version: 1\nratcheted_gates: []\n")
     errs = validate_law_files(bad_confirmed, bad_proposals, ratchet)
     assert any("Proposal status is disallowed in confirmed.yaml" in e for e in errs)
     assert any("only allows status 'Proposal'" in e for e in errs)
@@ -141,7 +140,7 @@ def test_law_file_status_boundaries_and_schema_guards(tmp_path: Path) -> None:
             "priority": "P0",
             "superseded_by": "R-999",
             "enforced_by": ["MOD-99"],
-            "predicate": "r007_no_pool_runner",
+            "predicate": "r001_sovereignty",
             "clauses": ["Dup."],
         }
     )
@@ -155,20 +154,25 @@ def test_law_file_status_boundaries_and_schema_guards(tmp_path: Path) -> None:
     derrs = validate_laws(dep_laws)
     assert any("MOD-99" in e for e in derrs)
 
+    # Deprecated tombstone with an active predicate is rejected.
+    zombie_laws = [
+        {**law, "predicate": "r001_sovereignty"} if law["id"] == "R-007" else law
+        for law in load_laws()
+    ]
+    assert any("tombstone" in e for e in validate_laws(zombie_laws))
+
     pr_pending = prove_laws(
         [
-            {**law, "status": "Deprecated-Pending"} if law["id"] == "R-007" else law
+            {**law, "status": "Deprecated-Pending", "predicate": "r018_single_iac_promotion"}
+            if law["id"] == "R-007"
+            else law
             for law in load_laws()
         ]
     )
     assert pr_pending.consistent is True
     assert any("Deprecated-Pending law R-007" in n for n in pr_pending.advisory_notices)
 
-    assert validate_clause_coverage(load_laws()) == []
     assert validate_world_coupling() == []
-    extra_clause = copy.deepcopy(load_laws())
-    extra_clause[0]["clauses"].append("Unmapped clause.")
-    assert any("CLAUSES" in e for e in validate_clause_coverage(extra_clause))
     bad_prior = copy.deepcopy(load_laws())
     bad_prior[1]["prior_refs"].append("nonexistent_prior")
     assert any("nonexistent_prior" in e for e in validate_laws(bad_prior))
@@ -313,14 +317,14 @@ def test_ten_adversarial_counterexample_traps_caught() -> None:
         ["R-004"],
         [
             ("gw_dn", z3.Not(w4.gw_up)),
-            ("naive", z3.Not(w4.external_reachability_any)),
+            ("naive", z3.Not(z3.Or(w4.inbound_wan_port_count > 0, w4.rescue_survives))),
             ("ts", w4.ts_up),
         ],
         laws,
     )
     w5 = build_world("t5_")
     assert "R-017" in _solve_unsat_core(
-        "t5_", ["R-017"], [("unlock", z3.Not(w5.codeowners_locks_10_trust_root))], laws,
+        "t5_", ["R-017"], [("unlock", z3.Not(w5.codeowners_locks_trust_root))], laws,
     )
     w6 = build_world("t6_")
     assert "R-018" in _solve_unsat_core(

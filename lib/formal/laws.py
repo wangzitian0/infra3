@@ -12,7 +12,7 @@ import z3
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from lib.formal.priors import known_prior_refs, load_priors, validate_priors
-from lib.formal.registry import CLAUSES, PREDICATES, PredicateFn
+from lib.formal.registry import CHECKS, PREDICATES, PredicateFn
 from lib.formal.world import (
     CONFIRMED_PATH,
     PROPOSALS_PATH,
@@ -64,8 +64,10 @@ class LawModel(BaseModel):
     def _check_status_fields(self) -> LawModel:
         if self.status in {"Deprecated", "Deprecated-Pending"} and not self.superseded_by:
             raise ValueError("deprecated law must declare valid superseded_by ref")
-        if self.status != "Proposal" and not self.predicate:
-            raise ValueError("non-Proposal law must declare predicate")
+        if self.status in {"Confirmed", "Deprecated-Pending"} and not self.predicate:
+            raise ValueError("active law must declare predicate")
+        if self.status == "Deprecated" and self.predicate is not None:
+            raise ValueError("Deprecated tombstone law must not declare an active Z3 predicate")
         for key, (op, limit) in _LAW_PARAM_BOUNDS.get(self.id, {}).items():
             if key not in self.params:
                 continue
@@ -107,7 +109,6 @@ class RatchetModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal[1]
     ratcheted_gates: list[GateId] = Field(default_factory=list)
-    pending_gates: list[GateId] = Field(default_factory=list)
 
 
 def law_param(laws: list[dict[str, Any]], law_id: str, key: str, default: int) -> int:
@@ -151,7 +152,6 @@ def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
         raise ValueError(f"{path} must be a YAML mapping")
     return {
         "ratcheted_gates": list(data.get("ratcheted_gates") or ()),
-        "pending_gates": list(data.get("pending_gates") or ()),
     }
 
 
@@ -193,31 +193,6 @@ def collect_symbol_names(exprs: list[z3.ExprRef]) -> set[str]:
         else:
             stack.extend(cur.children())
     return names
-
-
-def validate_clause_coverage(
-    laws: list[dict[str, Any]],
-    clause_specs: dict[str, tuple[Any, ...]] | None = None,
-) -> list[str]:
-    """Verify non-Proposal laws map all 1..k clauses cleanly."""
-    specs_map = clause_specs if clause_specs is not None else CLAUSES
-    errors: list[str] = []
-    for law in laws:
-        if law.get("status") not in {"Confirmed", "Deprecated", "Deprecated-Pending"}:
-            continue
-        lid = str(law.get("id", ""))
-        clauses = law.get("clauses") or ()
-        expected = set(range(1, len(clauses) + 1))
-        specs = specs_map.get(lid)
-        if specs is None:
-            errors.append(f"{lid}: missing CLAUSES registration")
-            continue
-        actual = [s.clause for s in specs]
-        if len(actual) != len(set(actual)) or set(actual) != expected:
-            errors.append(
-                f"{lid}: CLAUSES indices {sorted(actual)} do not match 1..{len(clauses)}"
-            )
-    return errors
 
 
 def validate_world_coupling(
@@ -288,6 +263,11 @@ def validate_laws(
                 errors.append(f"{lid}: unknown prior_ref {pref!r}")
 
     for lid, law in by_id.items():
+        if lid in CHECKS and law.get("status") == "Deprecated":
+            errors.append(
+                f"{lid}: Deprecated law must not register an active repo check "
+                + f"(move to {law.get('superseded_by')})"
+            )
         for dep in law.get("depends_on") or ():
             if dep not in by_id:
                 errors.append(f"{lid}: dangling depends_on reference {dep!r}")
@@ -300,7 +280,6 @@ def validate_laws(
         for u, v, *_ in nx.find_cycle(graph, orientation="original"):
             errors.append(f"dependency cycle involving {u} -> {v}")
 
-    errors.extend(validate_clause_coverage(laws))
     errors.extend(
         validate_world_coupling(
             extra_predicates=extra_predicates,

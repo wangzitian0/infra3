@@ -29,11 +29,11 @@ All non-production changes (feature and scaffolding code, `facts.yaml`, `lib/`, 
 5. **Public-repo CI locks (`R-007`, `R-017`):** In-home `runner00` is retired. CI and deployments run on GitHub-hosted runners using Cloudflare Access service tokens, with collaborator-only PRs, fork workflow approval, `production` environment reviewer locks restricted to `main`, and 11-path `.github/CODEOWNERS`.
 6. **Digital-worker sandbox (`ubuntu102`):** never place the agent-vault token, or any credential that reaches production, on `ubuntu102`; never enable SSH `ForwardAgent` to it. Design v2.1 configures it as a disposable `bot_os` sandbox (`keep: false`, `follow: main`, `6 GB` RAM + `4 GB` Swap, `80 GiB` disk) isolated from `prod00`, `data00:9000`, and `dokploy00:8200`.
 7. **Manual L0/L1 operation persistence:** Persist every manual host, BIOS, router, rescue-surface, or drill operation outside IaC to the private Google Drive L0/L1 field operations log (`$GDRIVE_OPS_LOG_DOC`) with timestamp, change summary, and verification output; keep secret values and rescue domains/procedures exclusively in 1Password.
-8. **English-primary repository text:** Regardless of the language used in conversation with the owner (for example, discussing or confirming requirements in Chinese), write and translate every text file, law clause, code comment, docstring, commit message, issue, and pull request in this repository in English. `python3 -m lib.validate` enforces a per-file CJK character cap of `<= 5%` so occasional display characters are tolerated while bulk non-English text is rejected.
+8. **English-primary repository text:** Regardless of the language used in conversation with the owner (for example, discussing or confirming requirements in Chinese), write and translate every text file, law clause, code comment, docstring, commit message, issue, and pull request in this repository in English. `lib/hygiene.py` (via `python3 -m lib.formal verify`) enforces a per-file CJK character cap of `<= 5%` so occasional display characters are tolerated while bulk non-English text is rejected.
 
 ## Merge gate
 
-- Every PR must pass the `ci` check on the current `head SHA` (`ruff check .`, `python3 -m lib.names --check`, `python3 -m lib.validate`, `bash -n scripts/*.sh`, `pytest -q`).
+- Every PR must pass the `ci` check on the current `head SHA` (`ruff check .`, `python3 -m lib.names --check`, `python3 -m lib.formal check`, `bash -n scripts/*.sh`, `pytest -q`).
 - Resolve review findings weighted by literal `severity: <level>` tags (`>= 1.0` blocks merge; use `ws-pr-gate --merge`).
 - Gate, workflow, and rule edits require an independent read-only audit of the head SHA stating whether the gate is `stricter`, `equal`, or `looser`.
 

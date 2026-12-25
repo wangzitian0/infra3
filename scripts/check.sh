@@ -17,7 +17,6 @@ fi
 
 "$RUFF" check .
 "$PY" -m lib.names --check
-"$PY" -m lib.validate
 "$PY" -m lib.formal --check-wiki
 "$PY" -m lib.formal check
 bash -n scripts/*.sh

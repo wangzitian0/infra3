@@ -1,4 +1,4 @@
-"""Minimal 5-table registration hub for axioms, predicates, theorems, checks, and clauses."""
+"""Minimal 4-table registration hub for axioms, predicates, theorems, and repo checks."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 import z3
 
-from lib.formal.world import ClauseSpec, World
+from lib.formal.world import World
 
 AxiomFn = Callable[[World, dict[str, Any], dict[str, Any], list[dict[str, Any]]], list[z3.BoolRef]]
 PredicateFn = Callable[[World], z3.BoolRef]
@@ -21,7 +21,6 @@ AXIOMS: list[AxiomFn] = []
 PREDICATES: dict[str, PredicateFn] = {}
 THEOREMS: list[TheoremFn] = []
 CHECKS: dict[str, CheckFn] = {}
-CLAUSES: dict[str, tuple[ClauseSpec, ...]] = {}
 
 
 def register_axioms(fn: AxiomFn) -> AxiomFn:
@@ -52,12 +51,6 @@ def register_check(law_id: str) -> Callable[[CheckFn], CheckFn]:
         return fn
 
     return decorator
-
-
-def register_clauses(law_id: str, specs: tuple[ClauseSpec, ...]) -> None:
-    if law_id in CLAUSES:
-        raise ValueError(f"duplicate clause specs for {law_id!r}")
-    CLAUSES[law_id] = specs
 
 
 def parse_codeowners_owners(path: Path) -> dict[str, tuple[str, ...]]:

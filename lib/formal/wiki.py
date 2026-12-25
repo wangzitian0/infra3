@@ -7,7 +7,7 @@ from typing import Any
 from lib.formal.laws import compute_impact
 from lib.formal.priors import compute_backoff_11th_call_sec, effective_outage_c_hr, load_priors
 from lib.formal.prove import prove_theorems
-from lib.formal.registry import CLAUSES
+from lib.formal.registry import CHECKS, PREDICATES
 
 
 def render_wiki(
@@ -43,19 +43,20 @@ def render_wiki(
         )
         lines.append("")
         lines.append(f"Depends on: {deps} · Enforced by: {mods}")
+        if law.get("status") == "Deprecated":
+            lines.append(f"Tombstone: superseded by `{law.get('superseded_by', '-')}`")
+        else:
+            pred = str(law.get("predicate") or "-")
+            pred_tag = f"`{pred}`" if pred in PREDICATES else "-"
+            chk_tag = "registered" if law["id"] in CHECKS else "none"
+            lines.append(f"Verification: Z3 predicate {pred_tag} · Repo check: {chk_tag}")
         if law.get("prior_refs"):
             lines.append(f"Priors: {', '.join(law['prior_refs'])}")
         if law.get("sources"):
             lines.append(f"Sources: {', '.join(law['sources'])}")
         lines.append("")
-        clause_map = {s.clause: s for s in CLAUSES.get(law["id"], ())}
         for idx, clause in enumerate(law.get("clauses") or (), start=1):
-            spec = clause_map.get(idx)
-            if spec is not None:
-                tag = f"`{spec.surface} @ {spec.gate}`" if spec.gate else f"`{spec.surface}`"
-                lines.append(f"{idx}. {clause} [{tag}]")
-            else:
-                lines.append(f"{idx}. {clause}")
+            lines.append(f"{idx}. {clause}")
         lines.append("")
 
     lines.append("## Proposal Inbox (`laws/proposals.yaml`, non-blocking)")

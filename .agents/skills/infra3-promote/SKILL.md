@@ -19,6 +19,6 @@ Apps publish their own self-verified `vX.Y.Z` release tags and immutable image d
 ## Checks before preparing a promotion PR
 
 1. `python3 -m lib.names --check`
-2. `python3 -m lib.validate`
+2. `python3 -m lib.formal check`
 3. Verify staging health and version labels match the candidate digest and `iac` commit.
 4. Verify `scripts/ansible_pull_run.sh --resolve-only --source-dir . --host prod00` resolves the expected `iac` commit.

@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from lib.formal.parsers import iter_shell_commands
 from lib.formal.registry import register_check
 from lib.formal.verify import Finding, VerifyContext
 from lib.formal.world import EXPECTED_OWNER_HANDLE
-from lib.ssot import REPO_ROOT, RETIRED_RUNNER_RE
-from lib.validate import validate_production_json, validate_public_hygiene, validate_workflows
+from lib.hygiene import validate_public_hygiene, validate_source_line_limits, validate_workflows
+from lib.ssot import PRODUCTION_PATH, REPO_ROOT, RETIRED_RUNNER_RE
 
 _BOT_FORBIDDEN_REFS = (
     "wangzitian0/dev_env",
@@ -21,6 +25,105 @@ _BOT_FORBIDDEN_REFS = (
     "op://infra3-staging/",
     ":9222",
 )
+
+
+class _AppPin(BaseModel):
+    version: str
+    images: dict[str, str] = Field(min_length=1)
+
+    @field_validator("version")
+    @classmethod
+    def _check_ver(cls, v: str) -> str:
+        if not re.match(r"^v\d+\.\d+\.\d+\Z", v):
+            raise ValueError("version must match vX.Y.Z")
+        return v
+
+    @field_validator("images")
+    @classmethod
+    def _check_digests(cls, imgs: dict[str, str]) -> dict[str, str]:
+        for comp, digest in imgs.items():
+            if not re.match(r"^sha256:[0-9a-f]{64}\Z", digest):
+                raise ValueError(f"images.{comp} must be a sha256:<64-hex> digest")
+        return imgs
+
+
+class _ProductionPin(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    train: str
+    iac: str
+    apps: dict[str, _AppPin]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_legacy_and_extra(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if "hosts" in data:
+                raise ValueError("legacy 'hosts' key is retired; use single 'iac' field (R-018)")
+            extra = sorted(set(data) - {"train", "iac", "apps"})
+            if extra:
+                raise ValueError(f"unexpected keys: {extra}")
+        return data
+
+    @field_validator("train")
+    @classmethod
+    def _check_train(cls, v: str) -> str:
+        if not re.match(r"^train-\d+\.\d+\.\d+\Z", v):
+            raise ValueError(f"'train' must match train-X.Y.Z (got {v!r})")
+        return v
+
+    @field_validator("iac")
+    @classmethod
+    def _check_iac(cls, v: str) -> str:
+        if not re.match(r"^[0-9a-f]{40}\Z", v):
+            raise ValueError(f"'iac' must be a 40-char hex commit SHA (got {v!r})")
+        return v
+
+
+def _ancestry_target_ref(git_root: Path) -> str:
+    for ref in ("refs/remotes/origin/main", "refs/heads/main", "HEAD"):
+        chk = subprocess.run(
+            ["git", "-C", str(git_root), "rev-parse", "--verify", "--quiet", ref],
+            capture_output=True, text=True,
+        )
+        if chk.returncode == 0:
+            return ref
+    return "HEAD"
+
+
+def validate_production_json(
+    path: Path = PRODUCTION_PATH, *, repo_root: Path | None = None
+) -> list[str]:
+    if not path.is_file():
+        return [f"missing {path}"]
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return [f"invalid JSON in {path}: {exc}"]
+    try:
+        pin = _ProductionPin.model_validate(raw)
+    except ValidationError as exc:
+        return [
+            f"production.json {'.'.join(str(x) for x in e['loc'])}: {e['msg']}"
+            for e in exc.errors()
+        ]
+    git_root = (
+        repo_root if repo_root is not None else (REPO_ROOT if path == PRODUCTION_PATH else None)
+    )
+    if git_root is not None and (git_root / ".git").exists():
+        cat = subprocess.run(
+            ["git", "-C", str(git_root), "cat-file", "-t", pin.iac],
+            capture_output=True, text=True,
+        )
+        if cat.returncode != 0 or cat.stdout.strip() != "commit":
+            return [f"production.json 'iac' commit {pin.iac} not found in git history"]
+        target = _ancestry_target_ref(git_root)
+        anc = subprocess.run(
+            ["git", "-C", str(git_root), "merge-base", "--is-ancestor", pin.iac, target],
+            capture_output=True, text=True,
+        )
+        if anc.returncode != 0:
+            return [f"production.json 'iac' commit {pin.iac} is not an ancestor of {target}"]
+    return []
 
 
 @register_check("R-001")
@@ -70,19 +173,6 @@ def check_r001(ctx: VerifyContext) -> list[Finding]:
     return findings
 
 
-@register_check("R-007")
-def check_r007(ctx: VerifyContext) -> list[Finding]:
-    runners = sorted(n for n in ctx.facts["machines"] if RETIRED_RUNNER_RE.match(n))
-    return [
-        Finding(
-            "PASS" if not runners else "FAIL",
-            "retired CI runners absent from facts.yaml"
-            if not runners
-            else f"retired CI runner(s) still present in facts.yaml: {runners}",
-        )
-    ]
-
-
 @register_check("R-017")
 def check_r017(ctx: VerifyContext) -> list[Finding]:
     req_co = set(ctx.laws_by_id["R-017"].get("required_codeowners") or ())
@@ -101,24 +191,33 @@ def check_r017(ctx: VerifyContext) -> list[Finding]:
     bad_owners = sorted(
         path for path, owners in actual_owners.items() if owners != (EXPECTED_OWNER_HANDLE,)
     )
+    runners = sorted(n for n in ctx.facts["machines"] if RETIRED_RUNNER_RE.match(n))
     wf_errs = validate_workflows(ctx.root) if (ctx.root / ".github" / "workflows").is_dir() else []
     check_hyg = ctx.root == REPO_ROOT or (ctx.root / "facts.yaml").is_file()
     hyg_errs = validate_public_hygiene(ctx.root, facts=ctx.facts) if check_hyg else []
+    line_errs = (
+        validate_source_line_limits(ctx.root)
+        if (ctx.root == REPO_ROOT or (ctx.root / "lib").is_dir())
+        else []
+    )
     ok = (
         not count_err
         and not missing_co
         and not extra_co
         and not dup_co
         and not bad_owners
+        and not runners
         and not wf_errs
         and not hyg_errs
+        and not line_errs
     )
     detail = (
         f"exact {len(req_co)} trust-root CODEOWNERS paths locked to {EXPECTED_OWNER_HANDLE}, "
-        + "actions SHA-pinned, hygiene clean"
+        + "no retired runners, actions SHA-pinned, hygiene and line limits clean"
         if ok
         else f"trust-root errors: count={count_err} missing={missing_co} extra={extra_co} "
-        + f"dups={dup_co} bad_owners={bad_owners} wf={wf_errs} hygiene={hyg_errs}"
+        + f"dups={dup_co} bad_owners={bad_owners} runners={runners} "
+        + f"wf={wf_errs} hygiene={hyg_errs} lines={line_errs}"
     )
     return [Finding("PASS" if ok else "FAIL", detail)]
 
