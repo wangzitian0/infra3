@@ -154,7 +154,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     alerts_cfg = yaml.safe_load(args.alerts.read_text(encoding="utf-8"))
     if args.snapshot.is_file():
-        snapshot = json.loads(args.snapshot.read_text(encoding="utf-8"))
+        try:
+            snapshot = dict(json.loads(args.snapshot.read_text(encoding="utf-8")))
+        except (TypeError, ValueError):
+            snapshot = {}  # unreadable counts as stale
         result = evaluate_snapshot(snapshot, alerts_cfg, max_age_sec=args.max_age_sec)
     else:
         result = {"status": "UNKNOWN", "alerts": [], "reason": "snapshot_missing"}

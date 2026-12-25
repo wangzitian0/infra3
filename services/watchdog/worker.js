@@ -61,14 +61,19 @@ async function runWatchdog(env, sendCronAlerts) {
     }
   }
 
-  let recording = null;
-  if (sendCronAlerts && env.WATCHDOG_STATE) {
-    // Started here, checked last: a storage fault must not hold back the alert, nor the reverse.
-    recording = recordOutage(env.WATCHDOG_STATE, currentFailures.length > 0, Date.now()).catch(
-      (err) => err,
-    );
+  // The alert goes first. The outage is recorded even when the alert fails, and the reverse.
+  try {
+    await sendAlert(env, failures, currentFailures, sendCronAlerts);
+  } finally {
+    if (sendCronAlerts && env.WATCHDOG_STATE) {
+      await recordOutage(env.WATCHDOG_STATE, currentFailures.length > 0, Date.now());
+    }
   }
+  return { checked: targets.length, failures: currentFailures, notified: failures.length };
+}
 
+// Remembers what is failing only after the message was accepted, so a failed send is retried.
+async function sendAlert(env, failures, currentFailures, sendCronAlerts) {
   if (failures.length > 0 && env.ALERT_WEBHOOK_URL) {
     await fetch(env.ALERT_WEBHOOK_URL, {
       method: "POST",
@@ -88,16 +93,12 @@ async function runWatchdog(env, sendCronAlerts) {
       if (reply.code) throw new Error(`webhook_rejected_${reply.code}`);
     });
   }
-
   if (sendCronAlerts && env.WATCHDOG_STATE) {
     await env.WATCHDOG_STATE.put(
       "failing_urls",
       JSON.stringify(currentFailures.map((item) => item.url)),
     );
   }
-  const recordError = await recording;
-  if (recordError) throw recordError;
-  return { checked: targets.length, failures: currentFailures, notified: failures.length };
 }
 
 async function probe(url, headers) {

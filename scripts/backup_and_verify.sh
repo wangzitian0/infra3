@@ -30,6 +30,26 @@ dump_pg_container() {
     > "$out_dir/postgres_counts.txt"
 }
 
+# A re-created local repository has a new key. Copying it over the old one makes both unreadable,
+# so stop unless the remote is empty or holds the same repository.
+require_same_repo() {
+  local repo="$1" remote="$2" tmp rc=0
+  tmp="$(mktemp -d)"
+  rclone copyto "${remote}/config" "$tmp/config" || rc=$?
+  # rclone: 3 = directory not found, 4 = file not found
+  if [ "$rc" != 0 ] && [ "$rc" != 3 ] && [ "$rc" != 4 ]; then
+    rm -rf "$tmp"
+    echo "ERROR: cannot read the offsite repository ${remote}" >&2
+    return 1
+  fi
+  if [ -f "$tmp/config" ] && ! cmp -s "$repo/config" "$tmp/config"; then
+    rm -rf "$tmp"
+    echo "ERROR: ${remote} holds a different restic repository, nothing copied. Restore it to ${repo} first" >&2
+    return 1
+  fi
+  rm -rf "$tmp"
+}
+
 cmd="${1:-}"
 if [ -z "$cmd" ]; then
   usage >&2
@@ -150,12 +170,14 @@ PY
     if [ -n "$r2_dest" ]; then
       command -v rclone >/dev/null 2>&1 || { echo "ERROR: rclone required for --r2-dest" >&2; exit 1; }
       # The bucket is object-locked: "sync" fails as soon as a prune drops a locked pack, so only add.
-      # --immutable: a re-created local repository must not overwrite the remote key and config.
-      rclone copy --immutable --exclude "locks/**" "$repo" "${r2_dest}/restic-repo"
+      # --checksum: a restored local repository has new file times but the same content.
+      require_same_repo "$repo" "${r2_dest}/restic-repo"
+      rclone copy --immutable --checksum --exclude "locks/**" "$repo" "${r2_dest}/restic-repo"
       rclone copy "$manifest" "$r2_dest"
     fi
     if [ -n "$drive_dest" ]; then
       command -v rclone >/dev/null 2>&1 || { echo "ERROR: rclone required for --drive-dest" >&2; exit 1; }
+      require_same_repo "$repo" "${drive_dest}/restic-repo"
       rclone sync "$repo" "${drive_dest}/restic-repo"
       rclone copy "$manifest" "$drive_dest"
     fi

@@ -510,11 +510,13 @@ const incident = JSON.parse(kvStore.get("incidents").trim());
 statusMap = {{ "https://a.example/health": 530, "https://b.example/access": 200 }};
 const sentBefore = webhookCalls.length;
 webhookCode = 19001;
+let keptAfterReject = null;
 for (const code of [19001, 0, 0]) {{
   webhookCode = code;
   waited = [];
   await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
   await Promise.allSettled(waited);
+  keptAfterReject ??= kvStore.has("outage_since_ms");
 }}
 const sentAfterReject = webhookCalls.length - sentBefore;
 
@@ -540,6 +542,7 @@ console.log(JSON.stringify({{
   incidentMinutes: incident.duration_minutes,
   sentAfterReject,
   sentWithBrokenKv,
+  outageKeptAfterReject: keptAfterReject,
 }}));
 """
     proc = subprocess.run(
@@ -562,6 +565,7 @@ console.log(JSON.stringify({{
         "incidentMinutes": 6,
         "sentAfterReject": 2,
         "sentWithBrokenKv": 1,
+        "outageKeptAfterReject": True,
     }
 
 
@@ -612,6 +616,8 @@ def test_alert_evaluator_sends_each_new_alert_once(tmp_path: Path) -> None:
         assert "GUARD_SNAPSHOT_STALE" in received[-1]["content"]["text"]
         assert run(disk_pct=90) == 2
         assert len(received) == sent + 1
+        snap.write_text("{broken", encoding="utf-8")
+        assert subprocess.run(cmd, env=os.environ | {"ALERT_WEBHOOK_URL": url}).returncode == 3
         # The webhook URL is a secret: it never reaches the log.
         bad = {**os.environ, "ALERT_WEBHOOK_URL": "open.example/hook/s3cret-token"}
         snap.write_text(json.dumps({"generated_at_unix": int(time.time()), "oom_count": 5}))
@@ -629,7 +635,12 @@ def test_production_backup_needs_offsite_targets_and_never_deletes_in_r2(tmp_pat
     log = tmp_path / "rclone.log"
     stub = tmp_path / "bin" / "rclone"
     stub.parent.mkdir()
-    stub.write_text(f'#!/bin/sh\necho "$@" >> {log}\n', encoding="utf-8")
+    remote_config = tmp_path / "remote-config"
+    stub.write_text(
+        f'#!/bin/sh\necho "$@" >> {log}\n'
+        f'if [ "$1" = copyto ] && [ -f {remote_config} ]; then cp {remote_config} "$3"; fi\n',
+        encoding="utf-8",
+    )
     stub.chmod(0o755)
     env = {
         **os.environ,
@@ -652,4 +663,12 @@ def test_production_backup_needs_offsite_targets_and_never_deletes_in_r2(tmp_pat
     env["BACKUP_DRIVE_DEST"] = "drive:prod00"
     subprocess.run(cmd, env=env, capture_output=True, text=True, check=True)
     r2_calls = [c for c in log.read_text(encoding="utf-8").splitlines() if "r2:bucket" in c]
-    assert r2_calls and all(c.startswith("copy ") for c in r2_calls)
+    assert [c.split()[0] for c in r2_calls] == ["copyto", "copy", "copy"]
+
+    # A different repository offsite (the local one was lost and re-created): copy nothing.
+    log.write_text("", encoding="utf-8")
+    remote_config.write_text("config of the old repository", encoding="utf-8")
+    other = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
+    assert other.returncode != 0
+    assert "different restic repository" in other.stderr
+    assert [c.split()[0] for c in log.read_text(encoding="utf-8").splitlines()] == ["copyto"]
