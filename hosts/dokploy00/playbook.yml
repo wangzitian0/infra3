@@ -1,7 +1,18 @@
-- name: Configure dokploy00 baseline
+- name: Configure dokploy00 control plane (OpenBao and Dokploy)
   hosts: localhost
   connection: local
   become: true
+  vars:
+    infra3_facts: "{{ lookup('file', playbook_dir ~ '/../../facts.yaml') | from_yaml }}"
+    dokploy_ip: "{{ infra3_facts.machines.dokploy00.ip }}"
+    dokploy_port: "{{ infra3_facts.machines.dokploy00.control_port }}"
+    swap_size_mb: "{{ (infra3_facts.machines.dokploy00.swap_gib | int) * 1024 }}"
+    bao_port: "{{ infra3_facts.shared.bao.port }}"
+    bao_fqdn: "{{ infra3_facts.shared.bao.internal_label }}.in.{{ infra3_facts.domain }}"
+    openbao_version: "2.7.4"
+    openbao_deb_url: "https://github.com/openbao/openbao/releases/download/v2.7.4/openbao_2.7.4_linux_amd64.deb"
+    openbao_deb_sha256: "sha256:7798f67147dbde874f3169ded29fa1fb9978034a5eda2f03c190e2f8e4361816"
+    dokploy_version: "v0.32.0"
   handlers:
     - name: Restart journald
       ansible.builtin.systemd:
@@ -10,4 +21,293 @@
   tasks:
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
-    # M2-3 adds 2 GB swap, Dokploy (ADVERTISE_ADDR from facts.yaml), and OpenBao (auto-unseal via op read retries; no Connect).
+
+    - name: Check whether /swapfile already exists
+      ansible.builtin.stat:
+        path: /swapfile
+      register: swapfile_stat
+
+    - name: Allocate 2 GiB swapfile for control-plane memory headroom
+      ansible.builtin.shell: |
+        set -euo pipefail
+        fallocate -l {{ swap_size_mb }}M /swapfile || dd if=/dev/zero of=/swapfile bs=1M count={{ swap_size_mb }}
+        chmod 0600 /swapfile
+        mkswap /swapfile
+      args:
+        executable: /bin/bash
+        creates: /swapfile
+      when: not swapfile_stat.stat.exists
+
+    - name: Ensure /swapfile is listed in /etc/fstab
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^/swapfile\s'
+        line: '/swapfile none swap sw 0 0'
+        state: present
+
+    - name: Enable /swapfile if not active
+      ansible.builtin.shell: |
+        set -euo pipefail
+        swapon --show=NAME --noheadings | grep -qx '/swapfile' || swapon /swapfile
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Tune vm.swappiness for dokploy00
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/50-infra3-dokploy00.conf
+        mode: "0644"
+        content: |
+          vm.swappiness = 10
+
+    - name: Apply vm.swappiness immediately when drifted
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ "$(sysctl -n vm.swappiness)" != "10" ]; then
+          sysctl -w vm.swappiness=10
+          echo "changed"
+        fi
+      args:
+        executable: /bin/bash
+      register: swappiness_apply
+      changed_when: "'changed' in swappiness_apply.stdout"
+
+    - name: Install Docker Engine with overlay2 and bounded logs
+      ansible.builtin.import_tasks: ../common/docker.yml
+
+    - name: Install 1Password CLI repository key and source
+      ansible.builtin.shell: |
+        set -euo pipefail
+        tmp="$(mktemp)"
+        tmp_gpg="$(mktemp)"
+        trap 'rm -f "$tmp" "$tmp_gpg"' EXIT
+        curl -fsSL https://downloads.1password.com/linux/keys/1password.asc -o "$tmp"
+        gpg --no-tty --batch --yes --dearmor -o "$tmp_gpg" "$tmp"
+        install -m 0644 "$tmp_gpg" /etc/apt/keyrings/1password-archive-keyring.gpg
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/1password-archive-keyring.gpg] https://downloads.1password.com/linux/debian/$(dpkg --print-architecture) stable main" \
+          > /etc/apt/sources.list.d/1password.list
+      args:
+        executable: /bin/bash
+        creates: /etc/apt/sources.list.d/1password.list
+      register: op_repo
+
+    - name: Refresh apt cache after adding 1Password repository
+      ansible.builtin.apt:
+        lock_timeout: 300
+        update_cache: true
+      when: op_repo is changed
+
+    - name: Install 1Password CLI for OpenBao auto-unseal
+      ansible.builtin.apt:
+        lock_timeout: 300
+        name: 1password-cli
+        state: present
+
+    - name: Check installed OpenBao version
+      ansible.builtin.command: dpkg-query -W -f='${Version}' openbao
+      register: openbao_installed
+      changed_when: false
+      failed_when: false
+
+    - name: Download pinned OpenBao release package
+      ansible.builtin.get_url:
+        url: "{{ openbao_deb_url }}"
+        dest: "/tmp/openbao_{{ openbao_version }}_linux_amd64.deb"
+        checksum: "{{ openbao_deb_sha256 }}"
+        mode: "0644"
+      when: openbao_installed.rc != 0 or openbao_installed.stdout != openbao_version
+
+    - name: Install pinned OpenBao release package
+      ansible.builtin.apt:
+        lock_timeout: 300
+        deb: "/tmp/openbao_{{ openbao_version }}_linux_amd64.deb"
+      when: openbao_installed.rc != 0 or openbao_installed.stdout != openbao_version
+
+    - name: Remove temporary OpenBao deb artifact
+      ansible.builtin.file:
+        path: "/tmp/openbao_{{ openbao_version }}_linux_amd64.deb"
+        state: absent
+
+    - name: Ensure OpenBao group exists
+      ansible.builtin.group:
+        name: openbao
+        system: true
+        state: present
+
+    - name: Ensure OpenBao system user exists
+      ansible.builtin.user:
+        name: openbao
+        group: openbao
+        system: true
+        home: /var/lib/openbao
+        create_home: false
+        shell: /usr/sbin/nologin
+        state: present
+
+    - name: Create OpenBao persistent storage directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: openbao
+        group: openbao
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: /var/lib/openbao, mode: "0750" }
+        - { path: /var/lib/openbao/data, mode: "0700" }
+
+    - name: Ensure OpenBao config and systemd drop-in directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - /etc/openbao
+        - /etc/systemd/system/openbao.service.d
+
+    - name: Write OpenBao server configuration
+      ansible.builtin.copy:
+        dest: /etc/openbao/openbao.hcl
+        owner: root
+        group: openbao
+        mode: "0640"
+        content: |
+          ui = true
+          disable_mlock = true
+
+          storage "file" {
+            path = "/var/lib/openbao/data"
+          }
+
+          listener "tcp" {
+            address     = "0.0.0.0:{{ bao_port }}"
+            tls_disable = 1
+          }
+
+          api_addr = "http://{{ bao_fqdn }}:{{ bao_port }}"
+      register: openbao_hcl
+
+    - name: Configure OpenBao systemd drop-in for persistent storage and auto-unseal
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/openbao.service.d/10-infra3-persist.conf
+        mode: "0644"
+        content: |
+          [Unit]
+          Wants=infra3-openbao-unseal.service
+
+          [Service]
+          ReadWritePaths=/var/lib/openbao
+      register: openbao_dropin
+
+    - name: Install OpenBao WAN-gated exponential-backoff auto-unseal script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/openbao_unseal.sh"
+        dest: /usr/local/sbin/infra3-openbao-unseal
+        mode: "0755"
+
+    - name: Seed non-secret OpenBao auto-unseal defaults if absent
+      ansible.builtin.copy:
+        dest: /etc/openbao/unseal.env
+        owner: root
+        group: root
+        mode: "0600"
+        force: false
+        content: |
+          OPENBAO_ADDR=http://127.0.0.1:{{ bao_port }}
+          OP_SERVICE_ACCOUNT_TOKEN_FILE=/etc/openbao/op-service-account.token
+          OP_VAULT_PROD_NAME=infra3-prod
+          UNSEAL_BACKOFF_INITIAL_SEC=5
+          UNSEAL_BACKOFF_MULTIPLIER=2
+          UNSEAL_BACKOFF_CAP_SEC=1200
+
+    - name: Install OpenBao auto-unseal systemd service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/infra3-openbao-unseal.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Infra3 OpenBao WAN-gated exponential backoff auto-unseal
+          After=openbao.service network-online.target
+          Requires=openbao.service
+          PartOf=openbao.service
+
+          [Service]
+          Type=simple
+          EnvironmentFile=-/etc/openbao/unseal.env
+          ExecStart=/usr/local/sbin/infra3-openbao-unseal
+          Restart=on-failure
+          RestartSec=5s
+
+          [Install]
+          WantedBy=multi-user.target openbao.service
+      register: openbao_unseal_unit
+
+    - name: Reload systemd when OpenBao units change
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: openbao_dropin is changed or openbao_unseal_unit is changed
+
+    - name: Enable and start OpenBao service
+      ansible.builtin.systemd:
+        name: openbao
+        enabled: true
+        state: "{{ 'restarted' if (openbao_hcl is changed or openbao_dropin is changed) else 'started' }}"
+
+    - name: Wait for OpenBao seal-status API on localhost
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ bao_port }}/v1/sys/seal-status"
+        method: GET
+        status_code: [200]
+      register: openbao_status
+      retries: 20
+      delay: 2
+      until: openbao_status.status == 200
+
+    - name: Enable and start OpenBao auto-unseal service
+      ansible.builtin.systemd:
+        name: infra3-openbao-unseal
+        enabled: true
+        state: "{{ 'restarted' if openbao_unseal_unit is changed else 'started' }}"
+
+    - name: Inspect existing Dokploy service image
+      ansible.builtin.shell: |
+        set -euo pipefail
+        docker service inspect dokploy --format '{{ '{{' }}.Spec.TaskTemplate.ContainerSpec.Image{{ '}}' }}' 2>/dev/null || true
+      args:
+        executable: /bin/bash
+      register: dokploy_current_image
+      changed_when: false
+
+    - name: Install Dokploy control plane without pre-existing Swarm
+      ansible.builtin.shell: |
+        set -euo pipefail
+        tmp="$(mktemp)"
+        trap 'rm -f "$tmp"' EXIT
+        curl -fsSL https://dokploy.com/install.sh -o "$tmp"
+        ADVERTISE_ADDR="{{ dokploy_ip }}" DOKPLOY_VERSION="{{ dokploy_version }}" bash "$tmp"
+      args:
+        executable: /bin/bash
+      when: dokploy_current_image.stdout | trim == ""
+
+    - name: Converge Dokploy service image to pinned version
+      ansible.builtin.shell: |
+        set -euo pipefail
+        docker pull "dokploy/dokploy:{{ dokploy_version }}"
+        docker service update --image "dokploy/dokploy:{{ dokploy_version }}" dokploy
+      args:
+        executable: /bin/bash
+      when:
+        - dokploy_current_image.stdout | trim != ""
+        - not (dokploy_current_image.stdout | trim).startswith("dokploy/dokploy:" ~ dokploy_version)
+
+    - name: Wait for Dokploy control plane HTTP endpoint
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ dokploy_port }}/"
+        method: GET
+        follow_redirects: none
+        status_code: [200, 302, 307]
+      register: dokploy_http
+      retries: 40
+      delay: 3
+      until: dokploy_http.status in [200, 302, 307]

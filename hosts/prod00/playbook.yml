@@ -1,7 +1,10 @@
-- name: Configure prod00 baseline
+- name: Configure prod00 production application host
   hosts: localhost
   connection: local
   become: true
+  vars:
+    infra3_facts: "{{ lookup('file', playbook_dir ~ '/../../facts.yaml') | from_yaml }}"
+    prod_ip: "{{ infra3_facts.machines.prod00.ip }}"
   handlers:
     - name: Restart journald
       ansible.builtin.systemd:
@@ -10,4 +13,31 @@
   tasks:
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
-    # M2-6 adds pinned Docker/Swarm (internal IP), container restart timer, and daily backup timer.
+
+    - name: Install Docker Engine with overlay2 and bounded logs
+      ansible.builtin.import_tasks: ../common/docker.yml
+
+    - name: Pre-initialize single-node Docker Swarm on prod00
+      ansible.builtin.shell: |
+        set -euo pipefail
+        state="$(docker info --format '{{ '{{' }}.Swarm.LocalNodeState{{ '}}' }}')"
+        if [ "$state" != "active" ]; then
+          docker swarm init --advertise-addr "{{ prod_ip }}"
+          echo "initialized"
+        fi
+      args:
+        executable: /bin/bash
+      register: swarm_init
+      changed_when: "'initialized' in swarm_init.stdout"
+
+    - name: Ensure attachable dokploy-network overlay exists
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if ! docker network inspect dokploy-network >/dev/null 2>&1; then
+          docker network create --driver overlay --attachable dokploy-network
+          echo "created"
+        fi
+      args:
+        executable: /bin/bash
+      register: overlay_net
+      changed_when: "'created' in overlay_net.stdout"

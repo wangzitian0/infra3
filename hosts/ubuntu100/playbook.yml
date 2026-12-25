@@ -1,7 +1,13 @@
-- name: Configure ubuntu100 baseline
+- name: Configure ubuntu100 staging host with lightweight Dokploy
   hosts: localhost
   connection: local
   become: true
+  vars:
+    infra3_facts: "{{ lookup('file', playbook_dir ~ '/../../facts.yaml') | from_yaml }}"
+    staging_ip: "{{ infra3_facts.machines.ubuntu100.ip }}"
+    dokploy_port: "{{ infra3_facts.machines.dokploy00.control_port }}"
+    swap_size_mb: "{{ (infra3_facts.machines.ubuntu100.swap_gib | int) * 1024 }}"
+    dokploy_version: "v0.32.0"
   handlers:
     - name: Restart journald
       ansible.builtin.systemd:
@@ -10,4 +16,106 @@
   tasks:
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
-    # M2-6 adds pinned Docker/Swarm (internal IP) for staging and restore drills.
+
+    - name: Check whether /swapfile already exists
+      ansible.builtin.stat:
+        path: /swapfile
+      register: swapfile_stat
+
+    - name: Allocate 2 GiB swapfile for staging memory spikes
+      ansible.builtin.shell: |
+        set -euo pipefail
+        fallocate -l {{ swap_size_mb }}M /swapfile || dd if=/dev/zero of=/swapfile bs=1M count={{ swap_size_mb }}
+        chmod 0600 /swapfile
+        mkswap /swapfile
+      args:
+        executable: /bin/bash
+        creates: /swapfile
+      when: not swapfile_stat.stat.exists
+
+    - name: Ensure /swapfile is listed in /etc/fstab
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^/swapfile\s'
+        line: '/swapfile none swap sw 0 0'
+        state: present
+
+    - name: Enable /swapfile if not active
+      ansible.builtin.shell: |
+        set -euo pipefail
+        swapon --show=NAME --noheadings | grep -qx '/swapfile' || swapon /swapfile
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Tune vm.swappiness for staging workload
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/50-infra3-ubuntu100.conf
+        mode: "0644"
+        content: |
+          vm.swappiness = 10
+
+    - name: Apply vm.swappiness immediately when drifted
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if [ "$(sysctl -n vm.swappiness)" != "10" ]; then
+          sysctl -w vm.swappiness=10
+          echo "changed"
+        fi
+      args:
+        executable: /bin/bash
+      register: swappiness_apply
+      changed_when: "'changed' in swappiness_apply.stdout"
+
+    - name: Ensure staging RustFS storage directory exists
+      ansible.builtin.file:
+        path: /srv/rustfs-staging
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install Docker Engine with overlay2 and bounded logs
+      ansible.builtin.import_tasks: ../common/docker.yml
+
+    - name: Inspect existing staging Dokploy service image
+      ansible.builtin.shell: |
+        set -euo pipefail
+        docker service inspect dokploy --format '{{ '{{' }}.Spec.TaskTemplate.ContainerSpec.Image{{ '}}' }}' 2>/dev/null || true
+      args:
+        executable: /bin/bash
+      register: dokploy_current_image
+      changed_when: false
+
+    - name: Install lightweight Dokploy on ubuntu100
+      ansible.builtin.shell: |
+        set -euo pipefail
+        tmp="$(mktemp)"
+        trap 'rm -f "$tmp"' EXIT
+        curl -fsSL https://dokploy.com/install.sh -o "$tmp"
+        ADVERTISE_ADDR="{{ staging_ip }}" DOKPLOY_VERSION="{{ dokploy_version }}" bash "$tmp"
+      args:
+        executable: /bin/bash
+      when: dokploy_current_image.stdout | trim == ""
+
+    - name: Converge staging Dokploy image to pinned version
+      ansible.builtin.shell: |
+        set -euo pipefail
+        docker pull "dokploy/dokploy:{{ dokploy_version }}"
+        docker service update --image "dokploy/dokploy:{{ dokploy_version }}" dokploy
+      args:
+        executable: /bin/bash
+      when:
+        - dokploy_current_image.stdout | trim != ""
+        - not (dokploy_current_image.stdout | trim).startswith("dokploy/dokploy:" ~ dokploy_version)
+
+    - name: Wait for staging Dokploy HTTP endpoint
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ dokploy_port }}/"
+        method: GET
+        follow_redirects: none
+        status_code: [200, 302, 307]
+      register: dokploy_http
+      retries: 40
+      delay: 3
+      until: dokploy_http.status in [200, 302, 307]

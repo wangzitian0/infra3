@@ -251,7 +251,7 @@ def test_live_repo_gate_b_passes_all_ratcheted_gates() -> None:
         assert any(msg.startswith(f"{lid} ") for msg in gb.passed_checks), f"{lid} not passing"
     assert any(msg.startswith("R-005 [V-M2-02]:") for msg in gb.passed_checks)
     assert any(msg.startswith("R-026 [V-M2-02]:") for msg in gb.passed_checks)
-    assert any(msg.startswith("R-013 [V-M2-03]:") for msg in gb.pending_findings)
+    assert any(msg.startswith("R-013 [V-M2-03]:") for msg in gb.passed_checks)
     assert any(msg.startswith("R-026 [V-M2-06]:") for msg in gb.pending_findings)
 
 
@@ -318,8 +318,17 @@ def test_tristate_fail_blocks_unratcheted_and_pending_escalates_on_ratchet(tmp_p
     assert any("R-005 [V-M2-02]:" in e for e in gb_m22_pending.hard_errors)
     assert any("R-026 [V-M2-02]:" in e for e in gb_m22_pending.hard_errors)
 
-    gb_m23 = check_repo(facts, laws, {"ratcheted_gates": ["V-M1-01", "V-M2-03"]})
-    assert any("R-013 [V-M2-03]:" in e for e in gb_m23.hard_errors)
+    gb_m23_live = check_repo(facts, laws, {"ratcheted_gates": ["V-M1-01", "V-M2-03"]})
+    assert gb_m23_live.hard_errors == []
+
+    gb_m23_pending = check_repo(
+        facts,
+        laws,
+        {"ratcheted_gates": ["V-M1-01", "V-M2-03"]},
+        codeowners_path=co,
+        root=empty_root,
+    )
+    assert any("R-013 [V-M2-03]:" in e for e in gb_m23_pending.hard_errors)
 
 
 def test_clause_coverage_and_world_coupling_invariants() -> None:

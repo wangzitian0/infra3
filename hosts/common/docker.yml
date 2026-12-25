@@ -1,0 +1,79 @@
+- name: Install Docker repository prerequisites
+  ansible.builtin.apt:
+    lock_timeout: 300
+    update_cache: true
+    cache_valid_time: 3600
+    name:
+      - ca-certificates
+      - curl
+      - gnupg
+      - jq
+    state: present
+
+- name: Ensure apt keyring and Docker config directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - /etc/apt/keyrings
+    - /etc/docker
+
+- name: Configure Docker official GPG key and apt repository
+  ansible.builtin.shell: |
+    set -euo pipefail
+    tmp="$(mktemp)"
+    trap 'rm -f "$tmp"' EXIT
+    curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "$tmp"
+    install -m 0644 "$tmp" /etc/apt/keyrings/docker.asc
+    codename="$(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")"
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${codename} stable" \
+      > /etc/apt/sources.list.d/docker.list
+  args:
+    executable: /bin/bash
+    creates: /etc/apt/sources.list.d/docker.list
+  register: docker_repo
+
+- name: Write Docker daemon configuration (overlay2 and bounded json-file logs)
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    mode: "0644"
+    content: |
+      {
+        "storage-driver": "overlay2",
+        "log-driver": "json-file",
+        "log-opts": {
+          "max-size": "50m",
+          "max-file": "3"
+        }
+      }
+  register: docker_daemon_cfg
+
+- name: Refresh apt cache after adding Docker repository
+  ansible.builtin.apt:
+    lock_timeout: 300
+    update_cache: true
+  when: docker_repo is changed
+
+- name: Install Docker Engine packages
+  ansible.builtin.apt:
+    lock_timeout: 300
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+    state: present
+
+- name: Ensure Docker service is enabled and started
+  ansible.builtin.systemd:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Restart Docker when daemon configuration changes
+  ansible.builtin.systemd:
+    name: docker
+    state: restarted
+  when: docker_daemon_cfg is changed
