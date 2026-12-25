@@ -374,3 +374,17 @@
         daemon_reload: true
         enabled: true
         state: started
+
+    - name: Install bot_os circuit breaker and egress recall guardian
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/bot_os_guardian.py"
+        dest: /usr/local/bin/infra3-bot-guardian
+        mode: "0755"
+
+    - name: Ensure bot_os guardian state directory exists
+      ansible.builtin.file:
+        path: /var/lib/infra3-bot-guardian
+        state: directory
+        owner: "{{ dev_user }}"
+        group: "{{ dev_user }}"
+        mode: "0755"

@@ -1,0 +1,46 @@
+title: "Infra3 Operations"
+subtitle: "Stale metrics must display as UNKNOWN"
+header: true
+footer: false
+columns: "2"
+services:
+  - name: "1. Capacity"
+    items:
+      - name: "Thin Pool & RustFS Watermarks"
+        subtitle: "Warn 75% / halt ingest 85% / NVMe wear"
+        tag: "R-023"
+  - name: "2. Stability"
+    items:
+      - name: "Availability Ledger (99.5%)"
+        subtitle: "43.80 h/yr budget, auto-start, OOM count"
+        tag: "R-003"
+  - name: "3. Delivery"
+    items:
+      - name: "Release Trains & Drift"
+        subtitle: "Merge-to-prod time, CI status, drift count"
+        tag: "R-018"
+  - name: "4. Recovery"
+    items:
+      - name: "WORM R2 & Drive Backups"
+        subtitle: "Daily/weekly backup age & restore drills"
+        tag: "R-021"
+  - name: "5. Complexity"
+    items:
+      - name: "Repo Health & SSOT"
+        subtitle: "Zero hardcoded IPs, Z3 formal check"
+        tag: "R-012"
+  - name: "6. Repository Security"
+    items:
+      - name: "Public Repo Four Locks"
+        subtitle: "CODEOWNERS, prod approval, pending deploys"
+        tag: "R-017"
+  - name: "7. Network & Rescue"
+    items:
+      - name: "Dual Rescue Doors & ARP"
+        subtitle: "Cloudflare Access + Tailscale + ARP check"
+        tag: "R-004"
+  - name: "8. L4 Digital Worker"
+    items:
+      - name: "bot_os Guardian"
+        subtitle: "Heartbeat, open breakers, recall queue, spend"
+        tag: "R-002"

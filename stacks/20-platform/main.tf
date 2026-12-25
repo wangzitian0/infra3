@@ -65,5 +65,28 @@ module "platform" {
         }
       }
     }
+
+    homer = {
+      project_name        = "infra3-platform-homer"
+      project_description = "Single-page Infra3 operational dashboard on data00"
+      app                 = "homer"
+      env                 = "production"
+      version             = "v24.12.1"
+      server_id           = var.data00_server_id
+      compose_file        = file("${path.module}/../../services/homer/compose.yaml")
+      inline_configs = {
+        homer_config = file("${path.module}/../../services/homer/config.yml")
+      }
+      extra_env = {
+        PUBLIC_DOMAIN = "status.${local.facts.domain}"
+      }
+      domains = {
+        status = {
+          host         = "status.${local.facts.domain}"
+          service_name = "homer"
+          port         = 8080
+        }
+      }
+    }
   }
 }
