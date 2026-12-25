@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +12,8 @@ from typing import Any, Literal
 
 import z3
 
-from lib.formal.parsers import load_hcl_file, strict_yaml_load, walk_hcl_tokens
+from lib.formal.parsers import hcl_unquote, load_hcl_file, strict_yaml_load, walk_hcl_tokens
+from lib.formal.priors import parse_strict_semver
 from lib.formal.prove import law_assertions, prove_non_vacuous
 from lib.formal.registry import build_axioms, register_axioms, register_spec, register_theorems
 from lib.formal.world import World, build_world
@@ -21,8 +23,14 @@ TrainEvent = Literal["deploy", "benchmark", "audit", "reset"]
 TrainPhase = Literal["pre", "op", "post"]
 HookKey = tuple[TrainEnv, TrainEvent, TrainPhase]
 
-_ASSIGN_RESET_SLA_RE = re.compile(r"^\s*RESET_SLA_SECONDS\s*=\s*[\"']?(-?\d+)[\"']?(?:\s|$|#)")
+_ANY_RESET_SLA_MENTION_RE = re.compile(r"\bRESET_SLA_SECONDS\s*=")
+_STRICT_RESET_SLA_LINE_RE = re.compile(
+    r"^\s*(?:export\s+)?RESET_SLA_SECONDS\s*=\s*[\"']?(-?\d+)[\"']?\s*(?:#.*)?$"
+)
 _SHA256_DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
+_COMPOSE_TAG_DIGEST_RE = re.compile(
+    r"^(?P<repo>.+):(?P<ver>v\d+\.\d+\.\d+)@(?P<digest>sha256:[0-9a-f]{64})\Z"
+)
 _FORBIDDEN_PROD_WORKFLOW_TOKENS = (
     "staging_reset.sh",
     "app_verify",
@@ -87,30 +95,119 @@ RELEASE_TRAIN_HOOKS: dict[HookKey, tuple[str, ...]] = {
 
 
 def extract_staging_reset_sla_sec(root: Path) -> tuple[int | None, str | None]:
-    """Extract integer RESET_SLA_SECONDS from scripts/staging_reset.sh when present."""
+    """Extract sole positive integer RESET_SLA_SECONDS literal from scripts/staging_reset.sh."""
     script = root / "scripts" / "staging_reset.sh"
     if not script.is_file():
         return None, None
     found: list[int] = []
-    for raw in script.read_text(encoding="utf-8").splitlines():
+    for lineno, raw in enumerate(script.read_text(encoding="utf-8").splitlines(), start=1):
         if raw.lstrip().startswith("#"):
             continue
-        m = _ASSIGN_RESET_SLA_RE.match(raw)
-        if m:
-            found.append(int(m.group(1)))
-    if not found:
-        return None, "scripts/staging_reset.sh missing integer RESET_SLA_SECONDS assignment"
-    if len(set(found)) > 1 or found[-1] <= 0:
-        return None, f"scripts/staging_reset.sh invalid RESET_SLA_SECONDS values: {found}"
-    return found[-1], None
+        if not _ANY_RESET_SLA_MENTION_RE.search(raw):
+            continue
+        m = _STRICT_RESET_SLA_LINE_RE.match(raw)
+        if m is None:
+            return (
+                None,
+                f"scripts/staging_reset.sh:{lineno}: non-literal RESET_SLA_SECONDS assignment",
+            )
+        found.append(int(m.group(1)))
+    if len(found) != 1 or found[0] <= 0:
+        return (
+            None,
+            f"scripts/staging_reset.sh must define one positive RESET_SLA_SECONDS (got {found})",
+        )
+    return found[0], None
+
+
+def _load_pinned_iac_compose_text(
+    root: Path, production_path: Path, iac_sha: str, app_name: str
+) -> str | None:
+    """Return services/<app>/compose.yaml at production.json .iac when git history is available."""
+    if (
+        production_path == root / "production.json"
+        and (root / ".git").exists()
+        and re.fullmatch(r"[0-9a-f]{40}", iac_sha)
+    ):
+        has_commit = subprocess.run(
+            ["git", "-C", str(root), "cat-file", "-e", f"{iac_sha}^{{commit}}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if has_commit.returncode == 0:
+            proc = subprocess.run(
+                ["git", "-C", str(root), "show", f"{iac_sha}:services/{app_name}/compose.yaml"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return proc.stdout if proc.returncode == 0 else None
+    compose_path = root / "services" / app_name / "compose.yaml"
+    return compose_path.read_text(encoding="utf-8") if compose_path.is_file() else None
+
+
+def _extract_staging_var_defaults(root: Path) -> tuple[dict[str, str], list[str]]:
+    """Extract default string literals from stacks/30-apps/staging/variables.tf."""
+    var_tf = root / "stacks" / "30-apps" / "staging" / "variables.tf"
+    if not var_tf.is_file():
+        return {}, []
+    try:
+        ast = load_hcl_file(var_tf)
+    except ValueError as exc:
+        return {}, [f"stacks/30-apps/staging/variables.tf:{exc}"]
+    defaults: dict[str, str] = {}
+    for blk in ast.get("variable") or ():
+        if not isinstance(blk, dict):
+            continue
+        for raw_name, body in blk.items():
+            if raw_name.startswith("__") or not isinstance(body, dict):
+                continue
+            if "default" in body and isinstance(body["default"], str):
+                defaults[str(hcl_unquote(raw_name))] = str(hcl_unquote(body["default"]))
+    return defaults, []
+
+
+def _verify_compose_service_image(
+    svc_map: dict[str, Any],
+    label: str,
+    comp: str,
+    expected_ver: str | None,
+    expected_digest: str | None,
+    errs: list[str],
+) -> tuple[str | None, str | None]:
+    """Verify service `comp` and sibling repo services share one immutable :vX.Y.Z@sha256 pin."""
+    comp_svc = svc_map.get(comp)
+    comp_img = str(comp_svc.get("image") or "") if isinstance(comp_svc, dict) else ""
+    m = _COMPOSE_TAG_DIGEST_RE.match(comp_img)
+    if m is None:
+        errs.append(f"{label} service {comp!r} image {comp_img!r} must pin :vX.Y.Z@sha256:<64-hex>")
+        return None, None
+    repo_prefix, ver, digest = m.group("repo"), m.group("ver"), m.group("digest")
+    if expected_ver and ver != expected_ver:
+        errs.append(f"{label} service {comp!r} version {ver!r} != expected {expected_ver!r}")
+    if expected_digest and digest != expected_digest:
+        errs.append(f"{label} service {comp!r} digest {digest} != expected {expected_digest}")
+    expected_suffix = f":{ver}@{digest}"
+    for other_name, other_svc in sorted(svc_map.items()):
+        if not isinstance(other_svc, dict):
+            continue
+        other_img = str(other_svc.get("image") or "")
+        if other_img.startswith(f"{repo_prefix}:") and not other_img.endswith(expected_suffix):
+            errs.append(
+                f"{label} service {other_name!r} drifts from {expected_suffix!r} "
+                f"(got {other_img!r})"
+            )
+    return ver, digest
 
 
 def _check_manifest_digest_parity(
     root: Path, production_path: Path
-) -> tuple[bool, bool, list[str]]:
-    """Verify same-compose and same-digest parity across production.json, services/, and 30-apps."""
+) -> tuple[bool, bool, bool, list[str]]:
+    """Verify .iac prod pin parity, HEAD staging<->compose parity, and candidate >= prod_pin."""
     errs: list[str] = []
     staging_full_dump = False
+    rollback_ge_prod = True
     stack_tokens: dict[str, str] = {}
     for env_sub in ("staging", "production"):
         tf_path = root / "stacks" / "30-apps" / env_sub / "main.tf"
@@ -132,78 +229,128 @@ def _check_manifest_digest_parity(
                     staging_full_dump = True
                     errs.append(f"stacks/30-apps/staging/main.tf mounts production path {bad_path}")
 
+    staging_defaults, var_errs = _extract_staging_var_defaults(root)
+    errs.extend(var_errs)
+
     if not production_path.is_file():
-        return False, staging_full_dump, [*errs, f"missing {production_path.name}"]
+        return (
+            False,
+            staging_full_dump,
+            rollback_ge_prod,
+            [*errs, f"missing {production_path.name}"],
+        )
     try:
         prod_data = json.loads(production_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        return False, staging_full_dump, [*errs, f"invalid JSON in {production_path.name}: {exc}"]
+        return (
+            False,
+            staging_full_dump,
+            rollback_ge_prod,
+            [*errs, f"invalid JSON in {production_path.name}: {exc}"],
+        )
 
     apps = prod_data.get("apps") if isinstance(prod_data, dict) else None
+    iac_sha = str(prod_data.get("iac") or "") if isinstance(prod_data, dict) else ""
     if not isinstance(apps, dict) or not apps:
-        return False, staging_full_dump, [*errs, "production.json 'apps' mapping must be non-empty"]
+        return (
+            False,
+            staging_full_dump,
+            rollback_ge_prod,
+            [*errs, "production.json 'apps' mapping must be non-empty"],
+        )
 
     for app_name, app_pin in sorted(apps.items()):
         if not isinstance(app_pin, dict):
             errs.append(f"production.json apps.{app_name} must be an object")
-            continue
-        compose_path = root / "services" / app_name / "compose.yaml"
-        if not compose_path.is_file():
-            errs.append(f"missing services/{app_name}/compose.yaml for pinned app {app_name!r}")
-            continue
-        yerrs: list[str] = []
-        try:
-            cdata = strict_yaml_load(
-                compose_path.read_text(encoding="utf-8"), compose_path.name, yerrs
-            )
-        except Exception as exc:
-            errs.append(f"services/{app_name}/compose.yaml: {exc}")
-            continue
-        if yerrs or not isinstance(cdata, dict):
-            errs.extend(f"services/{app_name}/compose.yaml:{e}" for e in yerrs)
-            continue
-        svc_map = cdata.get("services")
-        if not isinstance(svc_map, dict) or not svc_map:
-            errs.append(f"services/{app_name}/compose.yaml missing services mapping")
             continue
         pin_ver = str(app_pin.get("version") or "")
         images = app_pin.get("images") or {}
         if not isinstance(images, dict) or not images:
             errs.append(f"production.json apps.{app_name}.images must be non-empty")
             continue
+
+        # 1. Production pin parity against services/<app>/compose.yaml at pinned .iac commit.
+        iac_compose_txt = _load_pinned_iac_compose_text(root, production_path, iac_sha, app_name)
+        if iac_compose_txt is None:
+            errs.append(f"missing services/{app_name}/compose.yaml for pinned app {app_name!r}")
+            continue
+        yerrs: list[str] = []
+        try:
+            iac_cdata = strict_yaml_load(iac_compose_txt, f"{app_name}/compose.yaml@iac", yerrs)
+        except Exception as exc:
+            errs.append(f"services/{app_name}/compose.yaml@iac: {exc}")
+            continue
+        if (
+            yerrs
+            or not isinstance(iac_cdata, dict)
+            or not isinstance(iac_cdata.get("services"), dict)
+        ):
+            errs.extend(
+                f"services/{app_name}/compose.yaml@iac:{e}" for e in (yerrs or ["no services"])
+            )
+            continue
+
+        # 2. Working-tree HEAD compose <-> stacks/30-apps/staging/variables.tf parity.
+        head_compose_path = root / "services" / app_name / "compose.yaml"
+        if not head_compose_path.is_file():
+            errs.append(f"missing working-tree services/{app_name}/compose.yaml")
+            continue
+        hyerrs: list[str] = []
+        try:
+            head_cdata = strict_yaml_load(
+                head_compose_path.read_text(encoding="utf-8"), head_compose_path.name, hyerrs
+            )
+        except Exception as exc:
+            errs.append(f"services/{app_name}/compose.yaml: {exc}")
+            continue
+        if (
+            hyerrs
+            or not isinstance(head_cdata, dict)
+            or not isinstance(head_cdata.get("services"), dict)
+        ):
+            errs.extend(
+                f"services/{app_name}/compose.yaml:{e}" for e in (hyerrs or ["no services"])
+            )
+            continue
+
         for comp, digest in sorted(images.items()):
             d_str = str(digest)
             if not _SHA256_DIGEST_RE.fullmatch(d_str):
                 errs.append(f"apps.{app_name}.images.{comp} invalid sha256 digest {d_str!r}")
                 continue
-            comp_svc = svc_map.get(comp)
-            comp_img = str(comp_svc.get("image") or "") if isinstance(comp_svc, dict) else ""
-            expected_suffix = f":{pin_ver}@{d_str}" if pin_ver else f"@{d_str}"
-            if not comp_img.endswith(expected_suffix):
+            _verify_compose_service_image(
+                iac_cdata["services"],
+                f"services/{app_name}/compose.yaml@iac",
+                comp,
+                pin_ver,
+                d_str,
+                errs,
+            )
+            stg_ver = staging_defaults.get(f"{app_name}_version")
+            stg_dig = staging_defaults.get(f"{app_name}_image_digest")
+            head_ver, _head_dig = _verify_compose_service_image(
+                head_cdata["services"],
+                f"services/{app_name}/compose.yaml",
+                comp,
+                stg_ver,
+                stg_dig,
+                errs,
+            )
+            prod_sv = parse_strict_semver(pin_ver)
+            head_sv = parse_strict_semver(head_ver) if head_ver else None
+            if prod_sv is not None and head_sv is not None and head_sv < prod_sv:
+                rollback_ge_prod = False
                 errs.append(
-                    f"services/{app_name}/compose.yaml service {comp!r} image {comp_img!r} "
-                    f"must end with {expected_suffix!r}"
+                    f"services/{app_name}/compose.yaml candidate {head_ver} < prod pin {pin_ver}"
                 )
-                continue
-            repo_prefix = comp_img[: -len(expected_suffix)]
-            for other_name, other_svc in sorted(svc_map.items()):
-                if not isinstance(other_svc, dict):
-                    continue
-                other_img = str(other_svc.get("image") or "")
-                if other_img.startswith(f"{repo_prefix}:") and not other_img.endswith(
-                    expected_suffix
-                ):
-                    errs.append(
-                        f"services/{app_name}/compose.yaml service {other_name!r} drifts from "
-                        f"pinned {expected_suffix!r} (got {other_img!r})"
-                    )
+
         for env_sub in ("staging", "production"):
             toks = stack_tokens.get(env_sub, "")
             if f"services/{app_name}/compose.yaml" not in toks:
                 errs.append(
                     f"stacks/30-apps/{env_sub}/main.tf missing services/{app_name}/compose.yaml"
                 )
-    return not errs, staging_full_dump, errs
+    return not errs, staging_full_dump, rollback_ge_prod, errs
 
 
 def extract_release_train_facts(
@@ -306,6 +453,22 @@ def extract_release_train_facts(
             )
 
         jobs = wf_data.get("jobs")
+        if isinstance(jobs, dict):
+            for jname, jcfg in sorted(jobs.items()):
+                if not isinstance(jcfg, dict) or "concurrency" not in jcfg:
+                    continue
+                jconc = jcfg.get("concurrency")
+                if not isinstance(jconc, dict) or not str(jconc.get("group") or "").strip():
+                    max_active_runs = 2
+                    errs.append(
+                        f".github/workflows/iac.yml job {jname!r} invalid concurrency.group"
+                    )
+                if not isinstance(jconc, dict) or jconc.get("cancel-in-progress") is not False:
+                    cancel_in_progress = True
+                    errs.append(
+                        f".github/workflows/iac.yml job {jname!r} must not override "
+                        "cancel-in-progress: false"
+                    )
         prod_job = jobs.get("production") if isinstance(jobs, dict) else None
         if not isinstance(prod_job, dict) or prod_job.get("environment") != "production":
             prod_mutating += 1
@@ -329,7 +492,7 @@ def extract_release_train_facts(
         cancel_in_progress = True
         errs.append(".github/workflows/iac.yml must parse to a YAML mapping")
 
-    manifest_ok, staging_full_dump, parity_errs = _check_manifest_digest_parity(
+    manifest_ok, staging_full_dump, rollback_ge_prod, parity_errs = _check_manifest_digest_parity(
         root, production_path
     )
     errs.extend(parity_errs)
@@ -342,7 +505,7 @@ def extract_release_train_facts(
         "dual_mode_triggers_all_envs": dual_triggers_ok and deploy_phases_ok and hook_meta_ok,
         "preview_ephemeral_destroyed_after_run": preview_ephemeral_ok,
         "red_or_empty_preview_mints_train": False,
-        "red_candidate_rollback_ge_prod": True,
+        "red_candidate_rollback_ge_prod": rollback_ge_prod,
         "train_manifest_digest_identical_across_envs": manifest_ok,
         "staging_holds_full_prod_dump": staging_full_dump,
         "prod_hook_mutating_task_count": prod_mutating,

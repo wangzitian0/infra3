@@ -685,7 +685,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     )
     prod_path.write_text(orig_prod, encoding="utf-8")
 
-    # 3. R-002 + R-020: raising RESET_SLA_SECONDS above 180s fails both laws via Z3.
+    # 3. R-002 + R-020: raising or dynamically overriding RESET_SLA_SECONDS fails both laws.
     reset_sh = mutated / "scripts" / "staging_reset.sh"
     orig_reset = reset_sh.read_text(encoding="utf-8")
     reset_sh.write_text(
@@ -695,7 +695,89 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     vr_reset = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
     assert any(e.startswith("R-002 [V-M2-07]:") for e in vr_reset.hard_errors)
     assert any(e.startswith("R-020 [V-M2-07]:") for e in vr_reset.hard_errors)
+    reset_sh.write_text(orig_reset + "\nexport RESET_SLA_SECONDS=999\n", encoding="utf-8")
+    vr_reset_dup = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(e.startswith("R-002 [V-M2-07]:") for e in vr_reset_dup.hard_errors)
+    assert any(e.startswith("R-020 [V-M2-07]:") for e in vr_reset_dup.hard_errors)
     reset_sh.write_text(orig_reset, encoding="utf-8")
+
+    # 3b. R-020: non-prod staging upgrade (>= prod_pin) passes without deadlocking production.json,
+    # whereas downgrading staging below production.json fails red_rollback_ge_prod_pin.
+    stg_vars = mutated / "stacks" / "30-apps" / "staging" / "variables.tf"
+    orig_stg_vars = stg_vars.read_text(encoding="utf-8")
+    next_dig = "sha256:" + ("a" * 64)
+    canary_compose.write_text(
+        orig_canary.replace(f":v4.18.4@{pinned_digest}", f":v4.19.0@{next_dig}"),
+        encoding="utf-8",
+    )
+    stg_vars.write_text(
+        orig_stg_vars.replace('"v4.18.4"', '"v4.19.0"').replace(pinned_digest, next_dig),
+        encoding="utf-8",
+    )
+    # Give mutated a minimal git repo with production.json's .iac snapshot so .iac lookup succeeds.
+    iac_sha = "9637c46d4e592cc3564eafbb5d3897468ca9ffaf"
+    git_dir = tmp_path / "git_probe"
+    shutil.copytree(mutated, git_dir)
+    (git_dir / "services" / "canary" / "compose.yaml").write_text(orig_canary, encoding="utf-8")
+    subprocess.run(["git", "-C", str(git_dir), "init", "-b", "main"], check=True)
+    subprocess.run(
+        ["git", "-C", str(git_dir), "config", "user.email", "t@users.noreply.github.com"],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(git_dir), "config", "user.name", "T"], check=True)
+    subprocess.run(["git", "-C", str(git_dir), "add", "services/canary/compose.yaml"], check=True)
+    subprocess.run(["git", "-C", str(git_dir), "commit", "-m", "iac-pin"], check=True)
+    pinned_sha = subprocess.run(
+        ["git", "-C", str(git_dir), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    git_prod = git_dir / "production.json"
+    git_prod.write_text(orig_prod.replace(iac_sha, pinned_sha), encoding="utf-8")
+    (git_dir / "services" / "canary" / "compose.yaml").write_text(
+        orig_canary.replace(f":v4.18.4@{pinned_digest}", f":v4.19.0@{next_dig}"),
+        encoding="utf-8",
+    )
+    vr_stg_bump = verify_repo(facts, laws, ratchet, production_path=git_prod, root=git_dir)
+    assert vr_stg_bump.hard_errors == []
+
+    # Downgrading candidate to v4.17.0 (< v4.18.4 prod pin) fails red_rollback_ge_prod_pin.
+    (git_dir / "services" / "canary" / "compose.yaml").write_text(
+        orig_canary.replace(f":v4.18.4@{pinned_digest}", f":v4.17.0@{next_dig}"),
+        encoding="utf-8",
+    )
+    (git_dir / "stacks" / "30-apps" / "staging" / "variables.tf").write_text(
+        orig_stg_vars.replace('"v4.18.4"', '"v4.17.0"').replace(pinned_digest, next_dig),
+        encoding="utf-8",
+    )
+    vr_downgrade = verify_repo(facts, laws, ratchet, production_path=git_prod, root=git_dir)
+    assert any(
+        e.startswith("R-020 [V-M2-07]:") and "red_rollback_ge_prod_pin" in e
+        for e in vr_downgrade.hard_errors
+    )
+
+    # Onboarding a new app in production.json without advancing .iac fails closed.
+    new_app_dir = git_dir / "services" / "newapp"
+    new_app_dir.mkdir(parents=True)
+    (new_app_dir / "compose.yaml").write_text(orig_canary, encoding="utf-8")
+    git_prod.write_text(
+        orig_prod.replace(iac_sha, pinned_sha).replace(
+            '"apps": {',
+            '"apps": {"newapp": {"version": "v4.18.4", "images": {"app": "'
+            + pinned_digest
+            + '"}}, ',
+            1,
+        ),
+        encoding="utf-8",
+    )
+    vr_uncommitted_app = verify_repo(facts, laws, ratchet, production_path=git_prod, root=git_dir)
+    assert any(
+        e.startswith("R-020 [V-M2-07]:") and "same_manifest_and_digest_across_envs" in e
+        for e in vr_uncommitted_app.hard_errors
+    )
+    canary_compose.write_text(orig_canary, encoding="utf-8")
+    stg_vars.write_text(orig_stg_vars, encoding="utf-8")
 
     # 4. R-022: stale snapshot returning GREEN or DEFAULT_MAX_AGE_SEC > 900s or unguarded webhook.
     eval_py = mutated / "scripts" / "homer_alert_evaluator.py"
@@ -762,8 +844,8 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     )
     wd_js.write_text(orig_wd, encoding="utf-8")
 
-    # 5. R-025: bloating imperative scripts/ above 3:1 compose lines or adding app test glue fails.
-    bloat_sh = mutated / "scripts" / "bloat_glue.sh"
+    # 5. R-025: bloating glue in stacks/ or scripts/ above 3:1 or adding app test glue fails.
+    bloat_sh = mutated / "stacks" / "bloat_glue.sh"
     bloat_sh.write_text("#!/usr/bin/env bash\n" + ("echo glue\n" * 2000), encoding="utf-8")
     vr_bloat = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
     assert any(

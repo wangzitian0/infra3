@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import io
 import re
 from pathlib import Path
@@ -1143,6 +1144,10 @@ _REQUIRED_HOMER_ALERT_CODES = frozenset(
         "RESCUE_DOOR_DOWN",
     }
 )
+_REQUIRED_HOMER_SECTION_TAGS = frozenset(
+    {"R-002", "R-003", "R-004", "R-012", "R-017", "R-018", "R-021", "R-023"}
+)
+_CONTROL_PLANE_GLUE_DIRS = ("scripts", ".github/actions", "stacks")
 
 
 def _strip_js_comments_and_strings(src: str) -> str:
@@ -1244,7 +1249,18 @@ def extract_homer_and_watchdog_facts(root: Path) -> dict[str, Any]:
         if isinstance(cfg_data, dict):
             svcs = cfg_data.get("services")
             if isinstance(svcs, list) and compose_ok:
-                sections_count = len(svcs)
+                found_tags = {
+                    str(item.get("tag") or "")
+                    for sec in svcs
+                    if isinstance(sec, dict)
+                    for item in (sec.get("items") or ())
+                    if isinstance(item, dict)
+                }
+                missing_tags = sorted(_REQUIRED_HOMER_SECTION_TAGS - found_tags)
+                if missing_tags:
+                    errs.append(f"services/homer/config.yml missing law tags: {missing_tags}")
+                else:
+                    sections_count = len(svcs)
             cfg_unknown_subtitle = "UNKNOWN" in str(cfg_data.get("subtitle") or "")
         if not cfg_unknown_subtitle:
             errs.append("services/homer/config.yml subtitle must declare stale UNKNOWN display")
@@ -1262,6 +1278,7 @@ def extract_homer_and_watchdog_facts(root: Path) -> dict[str, Any]:
             tree = None
         if tree is not None:
             max_age_assignments: list[int | None] = []
+            eval_fns: list[ast.FunctionDef] = []
             for stmt in tree.body:
                 if isinstance(stmt, ast.Assign):
                     for tgt in stmt.targets:
@@ -1282,12 +1299,18 @@ def extract_homer_and_watchdog_facts(root: Path) -> dict[str, Any]:
                 ):
                     max_age_assignments.append(None)
                 elif isinstance(stmt, ast.FunctionDef) and stmt.name == "evaluate_snapshot":
-                    for sub in ast.walk(stmt):
-                        if not isinstance(sub, ast.Dict):
-                            continue
+                    eval_fns.append(stmt)
+            if len(eval_fns) != 1:
+                errs.append(
+                    f"homer_alert_evaluator.py must define exactly 1 evaluate_snapshot "
+                    f"(got {len(eval_fns)})"
+                )
+            else:
+                for sub in ast.walk(eval_fns[0]):
+                    if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Dict):
                         kv = {
                             k.value: v.value
-                            for k, v in zip(sub.keys, sub.values, strict=False)
+                            for k, v in zip(sub.value.keys, sub.value.values, strict=False)
                             if isinstance(k, ast.Constant)
                             and isinstance(k.value, str)
                             and isinstance(v, ast.Constant)
@@ -1295,9 +1318,21 @@ def extract_homer_and_watchdog_facts(root: Path) -> dict[str, Any]:
                         }
                         if kv.get("status") == "UNKNOWN":
                             eval_returns_unknown = True
-                        code_val = kv.get("code")
-                        if code_val in _REQUIRED_HOMER_ALERT_CODES:
-                            found_codes.add(code_val)
+                    elif isinstance(sub, ast.Call):
+                        for arg in sub.args:
+                            if not isinstance(arg, ast.Dict):
+                                continue
+                            kv = {
+                                k.value: v.value
+                                for k, v in zip(arg.keys, arg.values, strict=False)
+                                if isinstance(k, ast.Constant)
+                                and isinstance(k.value, str)
+                                and isinstance(v, ast.Constant)
+                                and isinstance(v.value, str)
+                            }
+                            code_val = kv.get("code")
+                            if code_val in _REQUIRED_HOMER_ALERT_CODES:
+                                found_codes.add(code_val)
             if len(max_age_assignments) == 1 and max_age_assignments[0] is not None:
                 max_age_sec = max_age_assignments[0]
             else:
@@ -1363,7 +1398,7 @@ def extract_glue_to_compose_ratio_facts(
     *,
     app_task_owners_ok: bool = True,
 ) -> dict[str, Any]:
-    """Count imperative scripts/*.{sh,py} lines vs declarative services/**/*.{yaml,yml,xml}."""
+    """Count unique control-plane *.{sh,py} lines vs declarative services/**/*.{yaml,yml,xml}."""
     services_dir = root / "services"
     compose_files = (
         sorted([*services_dir.rglob("compose.yaml"), *services_dir.rglob("compose.yml")])
@@ -1373,17 +1408,25 @@ def extract_glue_to_compose_ratio_facts(
     if len(compose_files) < 2:
         return {"present": False}
 
-    scripts_dir = root / "scripts"
     glue_lines = 0
+    seen_digests: set[str] = set()
     dup_files: list[str] = []
-    if scripts_dir.is_dir():
-        for p in sorted(scripts_dir.rglob("*")):
+    for sub in _CONTROL_PLANE_GLUE_DIRS:
+        gdir = root / sub
+        if not gdir.is_dir():
+            continue
+        for p in sorted(gdir.rglob("*")):
             if not p.is_file() or p.suffix.lower() not in {".sh", ".py"}:
                 continue
-            glue_lines += len(p.read_text(encoding="utf-8").splitlines())
             low_name = p.name.lower()
             if low_name.startswith(("app_verify", "app_benchmark", "test_app_")):
                 dup_files.append(p.relative_to(root).as_posix())
+            raw_bytes = p.read_bytes()
+            digest = hashlib.sha256(raw_bytes).hexdigest()
+            if digest in seen_digests:
+                continue
+            seen_digests.add(digest)
+            glue_lines += len(raw_bytes.decode("utf-8", errors="replace").splitlines())
 
     raw_compose_lines = sum(
         len(p.read_text(encoding="utf-8").splitlines())

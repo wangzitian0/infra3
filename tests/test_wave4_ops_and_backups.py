@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -349,6 +350,7 @@ def test_homer_alert_evaluator_six_red_conditions_and_stale_unknown(tmp_path: Pa
         ("DISK_WARN", {"disk_pct": alerts_cfg["STORAGE_WARN_PCT"]}),
         ("CONTAINER_OOM", {"oom_count": 2}),
         ("DAILY_BACKUP_STALE", {"daily_backup_age_hours": 49}),
+        ("WEEKLY_BACKUP_STALE", {"weekly_backup_age_hours": 193}),
         ("ARP_CONFLICT", {"arp_conflicts": 1}),
         ("L4_BREAKER_OPEN", {"open_breakers": 1}),
         ("RESCUE_DOOR_DOWN", {"cf_rescue_ok": False}),
@@ -458,3 +460,65 @@ def test_availability_ledger_and_backup_roundtrip(tmp_path: Path) -> None:
     st_payload = json.loads(status_json.read_text(encoding="utf-8"))
     assert Path(st_payload["archive"]).is_file()
     assert isinstance(st_payload["last_success_unix"], int)
+
+
+def test_cloudflare_watchdog_worker_scheduled_and_fault_only_webhook() -> None:
+    node_bin = shutil.which("node")
+    assert node_bin is not None, "node runtime required for Watchdog Worker behavioral test"
+    worker_url = (ROOT / "services" / "watchdog" / "worker.js").as_uri()
+    harness = f"""
+import worker from {json.dumps(worker_url)};
+
+const webhookCalls = [];
+let statusMap = {{}};
+globalThis.fetch = async (url, opts = {{}}) => {{
+  if (url === "https://hooks.example/alert") {{
+    webhookCalls.push(JSON.parse(opts.body));
+    return new Response("ok", {{ status: 200 }});
+  }}
+  const code = statusMap[url];
+  if (code === "THROW") throw new Error("wan_down");
+  return new Response("probe", {{ status: code }});
+}};
+
+const env = {{
+  WATCHDOG_TARGETS: "https://a.example/health, https://b.example/access",
+  ALERT_WEBHOOK_URL: "https://hooks.example/alert",
+}};
+
+// 1. Healthy 200 + Cloudflare Access 302/403 must return 200 and send ZERO webhooks.
+statusMap = {{ "https://a.example/health": 200, "https://b.example/access": 403 }};
+const okResp = await worker.fetch(new Request("https://watchdog.example/"), env);
+const okBody = await okResp.json();
+
+// 2. Outage (502 or network throw) via scheduled() Cron must send exactly 1 RED webhook.
+statusMap = {{ "https://a.example/health": "THROW", "https://b.example/access": 302 }};
+const waited = [];
+await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
+await Promise.all(waited);
+const failResp = await worker.fetch(new Request("https://watchdog.example/"), env);
+
+console.log(JSON.stringify({{
+  okStatus: okResp.status,
+  okFailures: okBody.failures.length,
+  failStatus: failResp.status,
+  webhookCount: webhookCalls.length,
+  firstWebhookStatus: webhookCalls[0]?.status,
+  firstFailureCount: webhookCalls[0]?.failures?.length,
+}}));
+"""
+    proc = subprocess.run(
+        [node_bin, "--input-type=module", "-e", harness],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    out = json.loads(proc.stdout.strip())
+    assert out == {
+        "okStatus": 200,
+        "okFailures": 0,
+        "failStatus": 503,
+        "webhookCount": 2,
+        "firstWebhookStatus": "RED",
+        "firstFailureCount": 1,
+    }

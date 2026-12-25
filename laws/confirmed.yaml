@@ -432,7 +432,7 @@ laws:
       - "https://docs.docker.com/reference/compose-file/"
       - "https://opentofu.org/docs/language/modules/"
     clauses:
-      - "Custom imperative control-plane glue (`scripts/*.{sh,py}`) must remain at most `3:1` in line count relative to declarative service manifests and inlined sidecar configs (`services/**/*.{yaml,yml,xml}`)."
+      - "Unique imperative control-plane glue across `scripts/`, `.github/actions/`, and `stacks/` (`*.{sh,py}`, deduplicating byte-identical `CODEOWNERS` wrapper mirrors) must remain at most `3:1` in line count relative to declarative service manifests and inlined sidecar configs (`services/**/*.{yaml,yml,xml}`)."
       - "Platform orchestration reuses open-source tools, managed cloud primitives, and upstream application verification tasks (`Hook(env, event, phase) -> Task[]`) without duplicating application-specific test glue inside `$INFRA_REPO`."
 
   - id: R-026
