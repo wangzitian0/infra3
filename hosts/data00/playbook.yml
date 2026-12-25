@@ -31,7 +31,7 @@
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
 
-    - name: Install xfsprogs, openssl, and rclone for storage and encrypted backups
+    - name: Install xfsprogs, restic, openssl, and rclone for storage and encrypted backups
       ansible.builtin.apt:
         lock_timeout: 300
         update_cache: true
@@ -40,6 +40,7 @@
           - xfsprogs
           - openssl
           - rclone
+          - restic
         state: present
 
     - name: Ensure /srv/rustfs mount point exists
@@ -182,13 +183,14 @@
         group: "10001"
         mode: "0755"
 
-    - name: Install runtime guard and backup verification scripts
+    - name: Install runtime guard, alert evaluator, and backup verification scripts
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../../scripts/{{ item.src }}"
         dest: "/usr/local/sbin/{{ item.dest }}"
         mode: "0755"
       loop:
         - { src: runtime_guards.sh, dest: infra3-runtime-guards }
+        - { src: homer_alert_evaluator.py, dest: infra3-alert-eval }
         - { src: backup_and_verify.sh, dest: infra3-backup-verify }
 
     - name: Install infra3-runtime-guards systemd service
@@ -197,12 +199,13 @@
         mode: "0644"
         content: |
           [Unit]
-          Description=Infra3 storage halt, container auto-start, and ARP guard
+          Description=Infra3 storage halt, OOM telemetry, and ARP guard
           After=docker.service
 
           [Service]
           Type=oneshot
-          ExecStart=/usr/local/sbin/infra3-runtime-guards --check-storage --path /srv/rustfs --autostart-containers --check-arp
+          ExecStart=/usr/local/sbin/infra3-runtime-guards --check-storage --path /srv/rustfs --check-arp --snapshot-out /run/infra3/snapshot.json
+      notify: Reload systemd daemon
 
     - name: Install infra3-runtime-guards systemd timer
       ansible.builtin.copy:
@@ -238,6 +241,50 @@
         - { path: /etc/infra3, mode: "0700" }
         - { path: /srv/backups, mode: "0700" }
         - { path: /var/lib/infra3, mode: "0755" }
+
+    - name: Install Homer alert thresholds configuration
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../services/homer/alerts.yaml"
+        dest: /etc/infra3/alerts.yaml
+        mode: "0644"
+
+    - name: Install infra3-alert-eval systemd service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/infra3-alert-eval.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Evaluate Infra3 operational snapshot against services/homer/alerts.yaml
+          After=infra3-runtime-guards.service
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/infra3-alert-eval --snapshot /run/infra3/snapshot.json --alerts /etc/infra3/alerts.yaml
+      notify: Reload systemd daemon
+
+    - name: Install infra3-alert-eval systemd timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/infra3-alert-eval.timer
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Run Infra3 alert snapshot evaluation every 2 minutes
+
+          [Timer]
+          OnBootSec=2min
+          OnUnitActiveSec=2min
+          Persistent=false
+
+          [Install]
+          WantedBy=timers.target
+      notify: Reload systemd daemon
+
+    - name: Enable infra3-alert-eval timer
+      ansible.builtin.systemd:
+        name: infra3-alert-eval.timer
+        daemon_reload: true
+        enabled: true
+        state: started
 
     - name: Install infra3-backup-verify systemd service
       ansible.builtin.copy:

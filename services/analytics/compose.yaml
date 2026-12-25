@@ -1,4 +1,46 @@
 services:
+  vault-agent:
+    init: true
+    image: openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
+    container_name: analytics-vault-agent
+    restart: always
+    mem_limit: 128m
+    entrypoint:
+      - sh
+      - -c
+      - |
+        umask 077
+        rm -f /secrets/app.env /tmp/.token /tmp/role_id /tmp/secret_id 2>/dev/null || true
+        if [ -z "$$VAULT_ROLE_ID" ] || [ -z "$$VAULT_SECRET_ID" ] || [ -z "$$VAULT_ADDR" ]; then
+          echo "VAULT_ADDR, VAULT_ROLE_ID, and VAULT_SECRET_ID are required"
+          exit 1
+        fi
+        printf '%s' "$$VAULT_ROLE_ID" > /tmp/role_id
+        printf '%s' "$$VAULT_SECRET_ID" > /tmp/secret_id
+        cat > /tmp/vault-agent.hcl <<'HCL'
+        auto_auth {
+          method "approle" { mount_path = "auth/approle" config = { role_id_file_path = "/tmp/role_id" secret_id_file_path = "/tmp/secret_id" remove_secret_id_file_after_reading = false } }
+          sink "file" { config = { path = "/tmp/.token" } }
+        }
+        template { source = "/tmp/secrets.ctmpl" destination = "/secrets/app.env" perms = 0444 }
+        HCL
+        printf '{{- with secret "kv/data/%s" -}}\n{{- range $$k, $$v := .Data.data }}\nexport {{ $$k }}='\''{{ printf "%%v" $$v | replaceAll "'\''" "'\''\"'\''\"'\''" }}'\''\n{{- end }}\n{{- end }}\n' "$$SECRET_PATH" > /tmp/secrets.ctmpl
+        exec bao agent -config=/tmp/vault-agent.hcl
+    environment:
+      VAULT_ADDR: "${VAULT_ADDR:?VAULT_ADDR is required}"
+      VAULT_ROLE_ID: "${VAULT_ROLE_ID:-}"
+      VAULT_SECRET_ID: "${VAULT_SECRET_ID:-}"
+      SECRET_PATH: "${SECRET_PATH:?SECRET_PATH is required}"
+    tmpfs: ["/tmp:size=4m,mode=1777"]
+    volumes: ["secrets:/secrets"]
+    networks: [egress]
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/app.env && test -s /tmp/.token || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
   op-postgres:
     image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     container_name: analytics-postgres
@@ -6,14 +48,24 @@ services:
     mem_limit: 512m
     memswap_limit: 512m
     cpus: 1.0
+    depends_on:
+      vault-agent:
+        condition: service_healthy
+    entrypoint:
+      - sh
+      - -c
+      - |
+        . /secrets/app.env
+        export POSTGRES_PASSWORD="$${ANALYTICS_PG_PASSWORD:-$${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}}"
+        exec docker-entrypoint.sh postgres
     environment:
       POSTGRES_USER: "${POSTGRES_USER:-openpanel}"
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
       POSTGRES_DB: "${POSTGRES_DB:-openpanel}"
     volumes:
       - /srv/infra3-data/analytics/postgres:/var/lib/postgresql/data
+      - secrets:/secrets:ro
     networks:
-      - dokploy-network
+      - backend
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-openpanel} -d $${POSTGRES_DB:-openpanel}"]
       interval: 15s
@@ -27,28 +79,45 @@ services:
     mem_limit: 256m
     memswap_limit: 256m
     cpus: 0.5
-    command: ["sh", "-c", "exec redis-server --requirepass \"$${REDIS_PASSWORD}\""]
-    environment:
-      REDIS_PASSWORD: "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"
+    depends_on:
+      vault-agent:
+        condition: service_healthy
+    entrypoint:
+      - sh
+      - -c
+      - |
+        . /secrets/app.env
+        pw="$${ANALYTICS_REDIS_PASSWORD:-$${REDIS_PASSWORD:?REDIS_PASSWORD is required}}"
+        exec redis-server --requirepass "$$pw"
     volumes:
       - /srv/infra3-data/analytics/redis:/data
+      - secrets:/secrets:ro
     networks:
-      - dokploy-network
+      - backend
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" --no-auth-warning ping | grep -q PONG"]
+      test: ["CMD-SHELL", ". /secrets/app.env && pw=\"$${ANALYTICS_REDIS_PASSWORD:-$${REDIS_PASSWORD:-}}\" && redis-cli -a \"$$pw\" --no-auth-warning ping | grep -q PONG"]
       interval: 15s
       timeout: 5s
       retries: 10
 
   op-ch:
-    # Pinned to OpenPanel v2 ClickHouse release by digest (4-part tag omitted for IPv4 hygiene scanner)
-    image: clickhouse/clickhouse-server@sha256:e019438e1e0539b0d1ce8380b628f1c06c5a0e641f368fc746acf4a8cf48d2f2
+    image: clickhouse/clickhouse-server:24.8.14.39@sha256:e019438e1e0539b0d1ce8380b628f1c06c5a0e641f368fc746acf4a8cf48d2f2
     container_name: analytics-ch
     restart: unless-stopped
     mem_limit: 3584m
     memswap_limit: 3584m
     cpus: 2.0
     cpu_shares: 512
+    depends_on:
+      vault-agent:
+        condition: service_healthy
+    entrypoint:
+      - sh
+      - -c
+      - |
+        . /secrets/app.env
+        export CLICKHOUSE_PASSWORD="$${ANALYTICS_CLICKHOUSE_PASSWORD:-$${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}}"
+        exec /entrypoint.sh
     environment:
       CLICKHOUSE_SKIP_USER_SETUP: "1"
       CLICKHOUSE_DB: openpanel
@@ -59,8 +128,9 @@ services:
         target: /etc/clickhouse-server/users.d/op-user-config.xml
     volumes:
       - /srv/infra3-data/analytics/clickhouse:/var/lib/clickhouse
+      - secrets:/secrets:ro
     networks:
-      - dokploy-network
+      - backend
     ulimits:
       nofile:
         soft: 262144
@@ -68,7 +138,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - "clickhouse-client -n -q 'CREATE TABLE IF NOT EXISTS default.__hc (t DateTime) ENGINE=MergeTree ORDER BY t TTL t + INTERVAL 10 MINUTE; INSERT INTO default.__hc VALUES (now()); SELECT 1 FROM default.__hc LIMIT 1'"
+        - ". /secrets/app.env && ch_pw=\"$${ANALYTICS_CLICKHOUSE_PASSWORD:-$${CLICKHOUSE_PASSWORD:-}}\" && clickhouse-client --user default --password \"$$ch_pw\" -n -q 'CREATE TABLE IF NOT EXISTS default.__hc (t DateTime) ENGINE=MergeTree ORDER BY t TTL t + INTERVAL 10 MINUTE; INSERT INTO default.__hc VALUES (now()); SELECT 1 FROM default.__hc LIMIT 1'"
       interval: 60s
       timeout: 5s
       retries: 5
@@ -84,19 +154,21 @@ services:
     mem_limit: 512m
     cpus: 1.0
     depends_on:
-      op-postgres:
-        condition: service_healthy
-      op-redis:
-        condition: service_healthy
-      op-ch:
-        condition: service_healthy
+      vault-agent: { condition: service_healthy }
+      op-postgres: { condition: service_healthy }
+      op-redis: { condition: service_healthy }
+      op-ch: { condition: service_healthy }
     command:
       - sh
       - -c
       - |
-        echo 'Running OpenPanel migrations...'
-        CI=true pnpm -r run migrate:deploy
-        exec pnpm start
+        . /secrets/app.env
+        pg_pw="$${ANALYTICS_PG_PASSWORD:-$${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}}"
+        rd_pw="$${ANALYTICS_REDIS_PASSWORD:-$${REDIS_PASSWORD:?REDIS_PASSWORD is required}}"
+        ch_pw="$${ANALYTICS_CLICKHOUSE_PASSWORD:-$${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}}"
+        export COOKIE_SECRET="$${ANALYTICS_COOKIE_SECRET:-$${COOKIE_SECRET:?COOKIE_SECRET is required}}"
+        export DATABASE_URL="postgresql://openpanel:$${pg_pw}@analytics-postgres:5432/openpanel" DATABASE_URL_DIRECT="postgresql://openpanel:$${pg_pw}@analytics-postgres:5432/openpanel" REDIS_URL="redis://:$${rd_pw}@analytics-redis:6379/0" CLICKHOUSE_URL="http://default:$${ch_pw}@analytics-ch:8123/openpanel"
+        CI=true pnpm -r run migrate:deploy && exec pnpm start
     environment: &op-env
       CONFIGURATION_SHA256: "${CONFIGURATION_SHA256:-}"
       NODE_ENV: production
@@ -106,11 +178,6 @@ services:
       BATCH_INTERVAL: "10000"
       ALLOW_REGISTRATION: "false"
       ALLOW_INVITATION: "true"
-      CLICKHOUSE_URL: "http://analytics-ch:8123/openpanel"
-      DATABASE_URL: "${DATABASE_URL:?DATABASE_URL is required}"
-      DATABASE_URL_DIRECT: "${DATABASE_URL:?DATABASE_URL is required}"
-      REDIS_URL: "${REDIS_URL:?REDIS_URL is required}"
-      COOKIE_SECRET: "${COOKIE_SECRET:?COOKIE_SECRET is required}"
       DASHBOARD_URL: "https://${PUBLIC_DOMAIN}"
       API_URL: "https://${PUBLIC_DOMAIN}/api"
       NEXT_PUBLIC_DASHBOARD_URL: "https://${PUBLIC_DOMAIN}"
@@ -118,7 +185,11 @@ services:
       EMAIL_SENDER: ""
     ports:
       - "3000:3000"
+    volumes:
+      - secrets:/secrets:ro
     networks:
+      - backend
+      - egress
       - dokploy-network
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:3000/healthcheck"]
@@ -145,11 +216,25 @@ services:
     mem_limit: 512m
     cpus: 1.0
     depends_on:
-      op-api:
-        condition: service_healthy
-    command: [node, .output/server/index.mjs]
+      vault-agent: { condition: service_healthy }
+      op-api: { condition: service_healthy }
+    command:
+      - sh
+      - -c
+      - |
+        . /secrets/app.env
+        pg_pw="$${ANALYTICS_PG_PASSWORD:-$${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}}"
+        rd_pw="$${ANALYTICS_REDIS_PASSWORD:-$${REDIS_PASSWORD:?REDIS_PASSWORD is required}}"
+        ch_pw="$${ANALYTICS_CLICKHOUSE_PASSWORD:-$${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}}"
+        export COOKIE_SECRET="$${ANALYTICS_COOKIE_SECRET:-$${COOKIE_SECRET:?COOKIE_SECRET is required}}"
+        export DATABASE_URL="postgresql://openpanel:$${pg_pw}@analytics-postgres:5432/openpanel" DATABASE_URL_DIRECT="postgresql://openpanel:$${pg_pw}@analytics-postgres:5432/openpanel" REDIS_URL="redis://:$${rd_pw}@analytics-redis:6379/0" CLICKHOUSE_URL="http://default:$${ch_pw}@analytics-ch:8123/openpanel"
+        exec node .output/server/index.mjs
     environment: *op-env
+    volumes:
+      - secrets:/secrets:ro
     networks:
+      - backend
+      - egress
       - dokploy-network
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:3000/api/healthcheck"]
@@ -174,12 +259,25 @@ services:
     mem_limit: 512m
     cpus: 1.0
     depends_on:
-      op-api:
-        condition: service_healthy
-    command: [node, dist/index.js]
+      vault-agent: { condition: service_healthy }
+      op-api: { condition: service_healthy }
+    command:
+      - sh
+      - -c
+      - |
+        . /secrets/app.env
+        pg_pw="$${ANALYTICS_PG_PASSWORD:-$${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}}"
+        rd_pw="$${ANALYTICS_REDIS_PASSWORD:-$${REDIS_PASSWORD:?REDIS_PASSWORD is required}}"
+        ch_pw="$${ANALYTICS_CLICKHOUSE_PASSWORD:-$${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}}"
+        export COOKIE_SECRET="$${ANALYTICS_COOKIE_SECRET:-$${COOKIE_SECRET:?COOKIE_SECRET is required}}"
+        export DATABASE_URL="postgresql://openpanel:$${pg_pw}@analytics-postgres:5432/openpanel" DATABASE_URL_DIRECT="postgresql://openpanel:$${pg_pw}@analytics-postgres:5432/openpanel" REDIS_URL="redis://:$${rd_pw}@analytics-redis:6379/0" CLICKHOUSE_URL="http://default:$${ch_pw}@analytics-ch:8123/openpanel"
+        exec node dist/index.js
     environment: *op-env
+    volumes:
+      - secrets:/secrets:ro
     networks:
-      - dokploy-network
+      - backend
+      - egress
     healthcheck:
       test: ["CMD", "curl", "-f", "http://127.0.0.1:3000/healthcheck"]
       interval: 30s
@@ -187,6 +285,16 @@ services:
       retries: 5
       start_period: 60s
 
+volumes:
+  secrets:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=10m,mode=1777"
+
 networks:
+  backend:
+    internal: true
+  egress: {}
   dokploy-network:
     external: true

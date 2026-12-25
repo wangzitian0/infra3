@@ -29,21 +29,21 @@ processors:
 
 exporters:
   clickhousetraces:
-    datasource: tcp://otlp-clickhouse:9000?database=signoz_traces
+    datasource: tcp://default:${env:CLICKHOUSE_PASSWORD}@otlp-clickhouse:9000?database=signoz_traces
     retry_on_failure:
       enabled: true
     sending_queue:
       enabled: true
       storage: file_storage
   signozclickhousemetrics:
-    dsn: tcp://otlp-clickhouse:9000
+    dsn: tcp://default:${env:CLICKHOUSE_PASSWORD}@otlp-clickhouse:9000
     retry_on_failure:
       enabled: true
     sending_queue:
       enabled: true
       storage: file_storage
   clickhouselogsexporter:
-    dsn: tcp://otlp-clickhouse:9000
+    dsn: tcp://default:${env:CLICKHOUSE_PASSWORD}@otlp-clickhouse:9000
     retry_on_failure:
       enabled: true
     sending_queue:

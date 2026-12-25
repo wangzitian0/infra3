@@ -93,6 +93,9 @@ paths = [
 ]
 """
 _IPV4_ANY_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_OCI_4PART_TAG_DIGEST_RE = re.compile(
+    r"(?<![:/])\b[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)+:((?:\d{1,3}\.){3}\d{1,3})@sha256:[0-9a-f]{64}\b"
+)
 _TS_ULA_RE = re.compile(rf"\b{re.escape(_TAILSCALE_ULA_PREFIX)}[0-9a-f:]*", re.IGNORECASE)
 
 
@@ -274,7 +277,9 @@ def validate_public_hygiene(
                     break
 
         if not rel.startswith("tests/"):
-            for candidate in _IPV4_ANY_RE.findall(text):
+            oci_tag_spans = {m.span(1) for m in _OCI_4PART_TAG_DIGEST_RE.finditer(text)}
+            for m in _IPV4_ANY_RE.finditer(text):
+                candidate = m.group(0)
                 addr, _ = _parse_ipv4_normalize(candidate)
                 if addr is None:
                     continue
@@ -284,7 +289,7 @@ def validate_public_hygiene(
                         + f"not allowed in public repo (Q39): {rel}"
                     )
                     break
-                if addr.is_global:
+                if addr.is_global and m.span(0) not in oci_tag_spans:
                     errors.append(
                         f"public IPv4 address {candidate} not allowed in public repo (Q39): {rel}"
                     )

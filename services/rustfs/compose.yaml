@@ -9,6 +9,7 @@ services:
       - sh
       - -c
       - |
+        umask 077
         rm -f /secrets/app.env /tmp/.token /tmp/role_id /tmp/secret_id 2>/dev/null || true
         if [ -z "$$VAULT_ROLE_ID" ] || [ -z "$$VAULT_SECRET_ID" ] || [ -z "$$VAULT_ADDR" ]; then
           echo "VAULT_ADDR, VAULT_ROLE_ID, and VAULT_SECRET_ID are required"
@@ -36,17 +37,19 @@ services:
           perms = 0444
         }
         HCL
-        printf '{{- with secret "kv/data/%s" -}}\n{{- range $$k, $$v := .Data.data }}\nexport {{ $$k }}='\''{{ $$v }}'\''\n{{- end }}\n{{- end }}\n' "$$SECRET_PATH" > /tmp/secrets.ctmpl
+        printf '{{- with secret "kv/data/%s" -}}\n{{- range $$k, $$v := .Data.data }}\nexport {{ $$k }}='\''{{ printf "%%v" $$v | replaceAll "'\''" "'\''\"'\''\"'\''" }}'\''\n{{- end }}\n{{- end }}\n' "$$SECRET_PATH" > /tmp/secrets.ctmpl
         exec bao agent -config=/tmp/vault-agent.hcl
     environment:
       VAULT_ADDR: "${VAULT_ADDR:?VAULT_ADDR is required}"
       VAULT_ROLE_ID: "${VAULT_ROLE_ID:-}"
       VAULT_SECRET_ID: "${VAULT_SECRET_ID:-}"
       SECRET_PATH: "${SECRET_PATH:?SECRET_PATH is required}"
+    tmpfs:
+      - /tmp:size=4m,mode=1777
     volumes:
       - secrets:/secrets
     networks:
-      - dokploy-network
+      - egress
     healthcheck:
       test: ["CMD-SHELL", "test -s /secrets/app.env && test -s /tmp/.token || exit 1"]
       interval: 30s
@@ -87,6 +90,7 @@ services:
           create_host_path: false
       - secrets:/secrets:ro
     networks:
+      - egress
       - dokploy-network
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9000/minio/health/live || exit 1"]
@@ -110,5 +114,6 @@ volumes:
       o: "size=10m,mode=1777"
 
 networks:
+  egress: {}
   dokploy-network:
     external: true

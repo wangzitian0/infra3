@@ -120,11 +120,17 @@ sys.exit(0)
     return bin_dir
 
 
-def test_runtime_guards_autostart_tabs_oom_and_halt_exclusion(tmp_path: Path) -> None:
+def test_runtime_guards_snapshot_export_and_no_container_lifecycle_interference(
+    tmp_path: Path,
+) -> None:
     guard = SCRIPTS / "runtime_guards.sh"
     state_file = tmp_path / "docker_state.json"
     log_file = tmp_path / "docker.log"
     halt_flag = tmp_path / "halt.flag"
+    snap_file = tmp_path / "snapshot.json"
+    bkp_status = tmp_path / "backup-status.json"
+    bkp_payload = {"last_success_unix": int(time.time()) - 7200, "archive": "/srv/backups/m.json"}
+    bkp_status.write_text(json.dumps(bkp_payload), encoding="utf-8")
     state_file.write_text(
         json.dumps(
             {
@@ -142,18 +148,6 @@ def test_runtime_guards_autostart_tabs_oom_and_halt_exclusion(tmp_path: Path) ->
                         "oom": True,
                     },
                     "c3": {
-                        "name": "infra3-production-canary-s3-init",
-                        "status": "exited",
-                        "policy": "no",
-                        "oom": False,
-                    },
-                    "c4": {
-                        "name": "infra3-db-migrator",
-                        "status": "exited",
-                        "policy": "on-failure",
-                        "oom": False,
-                    },
-                    "c5": {
                         "name": "truealpha-crawler",
                         "status": "running",
                         "policy": "unless-stopped",
@@ -167,8 +161,6 @@ def test_runtime_guards_autostart_tabs_oom_and_halt_exclusion(tmp_path: Path) ->
     bin_dir = _make_stub_docker(tmp_path, state_file, log_file)
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
 
-    # 1. Combined 90% storage halt + autostart stops crawler, restarts rustfs + worker (2),
-    # counts OOM_COUNT=1, skips s3-init & migrator, and does NOT restart halted crawler!
     r_halt = subprocess.run(
         [
             "bash",
@@ -178,7 +170,10 @@ def test_runtime_guards_autostart_tabs_oom_and_halt_exclusion(tmp_path: Path) ->
             "90",
             "--halt-flag",
             str(halt_flag),
-            "--autostart-containers",
+            "--snapshot-out",
+            str(snap_file),
+            "--backup-status-file",
+            str(bkp_status),
         ],
         env=env,
         capture_output=True,
@@ -186,54 +181,25 @@ def test_runtime_guards_autostart_tabs_oom_and_halt_exclusion(tmp_path: Path) ->
         check=True,
     )
     assert "STATUS=HALT pct=90" in r_halt.stdout
-    assert "AUTOSTART_DONE restarted=2 OOM_COUNT=1" in r_halt.stdout
+    assert "SNAPSHOT_OK" in r_halt.stdout
     assert halt_flag.is_file()
-    st_after_halt = json.loads(state_file.read_text(encoding="utf-8"))["containers"]
-    assert st_after_halt["c1"]["status"] == "running"
-    assert st_after_halt["c2"]["status"] == "running"
-    assert st_after_halt["c3"]["status"] == "exited"
-    assert st_after_halt["c4"]["status"] == "exited"
-    assert st_after_halt["c5"]["status"] == "exited"
-    assert "start truealpha-crawler" not in log_file.read_text(encoding="utf-8")
+    docker_calls = log_file.read_text(encoding="utf-8")
+    assert "start " not in docker_calls
+    assert "stop " not in docker_calls
+    snap = json.loads(snap_file.read_text(encoding="utf-8"))
+    assert snap["disk_pct"] == 90
+    assert snap["oom_count"] == 1
+    assert snap["daily_backup_age_hours"] == 2
 
-    # 2. Standalone autostart while halt_flag remains active still keeps crawler stopped.
-    r_still_halted = subprocess.run(
-        ["bash", str(guard), "--halt-flag", str(halt_flag), "--autostart-containers"],
-        env=env,
+    # Evaluator consumes the exported snapshot directly and flags DISK_WARN.
+    r_eval = subprocess.run(
+        [sys.executable, str(SCRIPTS / "homer_alert_evaluator.py"), "--snapshot", str(snap_file)],
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
     )
-    assert "AUTOSTART_DONE restarted=0 OOM_COUNT=1" in r_still_halted.stdout
-    assert (
-        json.loads(state_file.read_text(encoding="utf-8"))["containers"]["c5"]["status"]
-        == "exited"
-    )
-
-    # 3. Once disk drops to 70%, halt_flag is removed and autostart recovers the crawler.
-    r_recovered = subprocess.run(
-        [
-            "bash",
-            str(guard),
-            "--check-storage",
-            "--mock-pct",
-            "70",
-            "--halt-flag",
-            str(halt_flag),
-            "--autostart-containers",
-        ],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert "STATUS=OK pct=70" in r_recovered.stdout
-    assert "AUTOSTART_DONE restarted=1 OOM_COUNT=1" in r_recovered.stdout
-    assert not halt_flag.exists()
-    assert (
-        json.loads(state_file.read_text(encoding="utf-8"))["containers"]["c5"]["status"]
-        == "running"
-    )
+    assert r_eval.returncode == 2
+    assert any(a["code"] == "DISK_WARN" for a in json.loads(r_eval.stdout)["alerts"])
 
 
 def test_bot_os_guardian_breaker_quota_and_recall(tmp_path: Path) -> None:
@@ -422,6 +388,15 @@ def test_availability_ledger_and_backup_roundtrip(tmp_path: Path) -> None:
         check=True,
     )
     assert "RESTORE_VERIFY_OK" in r_ver.stdout
+    assert (unmounted / "restic-repo" / "config").is_file()
+    r_wrong_pw = subprocess.run(
+        ["bash", str(bkp), "restore-verify", "--archive", archive],
+        env={**os.environ, "BACKUP_PASSPHRASE": "wrong-passphrase-must-fail"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_wrong_pw.returncode != 0
 
     # scheduled-run fails closed on unmounted destination and writes status JSON when ok.
     status_json = tmp_path / "status" / "backup-status.json"
@@ -470,39 +445,59 @@ def test_cloudflare_watchdog_worker_scheduled_and_fault_only_webhook() -> None:
 import worker from {json.dumps(worker_url)};
 
 const webhookCalls = [];
+const seenProbeOpts = [];
 let statusMap = {{}};
 globalThis.fetch = async (url, opts = {{}}) => {{
   if (url === "https://hooks.example/alert") {{
     webhookCalls.push(JSON.parse(opts.body));
     return new Response("ok", {{ status: 200 }});
   }}
+  seenProbeOpts.push({{ url, headers: opts.headers || {{}}, redirect: opts.redirect }});
   const code = statusMap[url];
   if (code === "THROW") throw new Error("wan_down");
   return new Response("probe", {{ status: code }});
 }};
 
+const kvStore = new Map();
 const env = {{
   WATCHDOG_TARGETS: "https://a.example/health, https://b.example/access",
   ALERT_WEBHOOK_URL: "https://hooks.example/alert",
+  CF_ACCESS_CLIENT_ID: "cid-watchdog",
+  CF_ACCESS_CLIENT_SECRET: "csec-watchdog",
+  WATCHDOG_STATE: {{
+    async get(k) {{ return kvStore.get(k) ?? null; }},
+    async put(k, v) {{ kvStore.set(k, v); }},
+  }},
 }};
 
-// 1. Healthy 200 + Cloudflare Access 302/403 must return 200 and send ZERO webhooks.
-statusMap = {{ "https://a.example/health": 200, "https://b.example/access": 403 }};
+// 1. Healthy 200 on all targets returns 200 and sends ZERO webhooks.
+statusMap = {{ "https://a.example/health": 200, "https://b.example/access": 200 }};
 const okResp = await worker.fetch(new Request("https://watchdog.example/"), env);
 const okBody = await okResp.json();
 
-// 2. Outage (502 or network throw) via scheduled() Cron must send exactly 1 RED webhook.
+// 2. Access 302/403 or network throw via scheduled() Cron is now treated as RED failure!
 statusMap = {{ "https://a.example/health": "THROW", "https://b.example/access": 302 }};
-const waited = [];
+let waited = [];
 await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
 await Promise.all(waited);
+
+// 3. Repeated identical outage on next Cron tick sends 0 duplicate webhooks via WATCHDOG_STATE KV.
+waited = [];
+await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
+await Promise.all(waited);
+
+// 4. Direct HTTP fetch() still reports 503 with both failing endpoints.
 const failResp = await worker.fetch(new Request("https://watchdog.example/"), env);
+const failBody = await failResp.json();
 
 console.log(JSON.stringify({{
   okStatus: okResp.status,
   okFailures: okBody.failures.length,
+  probeRedirect: seenProbeOpts[0]?.redirect,
+  probeHasAccessId: seenProbeOpts[0]?.headers?.["CF-Access-Client-Id"] === "cid-watchdog",
   failStatus: failResp.status,
-  webhookCount: webhookCalls.length,
+  failCount: failBody.failures.length,
+  scheduledPlusFetchWebhooks: webhookCalls.length,
   firstWebhookStatus: webhookCalls[0]?.status,
   firstFailureCount: webhookCalls[0]?.failures?.length,
 }}));
@@ -517,8 +512,11 @@ console.log(JSON.stringify({{
     assert out == {
         "okStatus": 200,
         "okFailures": 0,
+        "probeRedirect": "manual",
+        "probeHasAccessId": True,
         "failStatus": 503,
-        "webhookCount": 2,
+        "failCount": 2,
+        "scheduledPlusFetchWebhooks": 1,
         "firstWebhookStatus": "RED",
-        "firstFailureCount": 1,
+        "firstFailureCount": 2,
     }

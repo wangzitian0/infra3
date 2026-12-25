@@ -3,26 +3,22 @@ variable "data00_server_id" {
   type        = string
 }
 
-variable "signoz_jwt_secret" {
-  description = "Tokenizer JWT secret for SigNoz web UI."
+variable "openbao_addr" {
+  description = "Internal OpenBao HTTP endpoint reachable from data00."
   type        = string
-  sensitive   = true
+  default     = ""
 }
 
-variable "analytics_pg_password" {
-  description = "PostgreSQL password for OpenPanel."
+variable "portal_role_id" {
+  description = "OpenBao AppRole role_id for the L4 platform stack on data00 (infra3-production-portal)."
   type        = string
   sensitive   = true
+  default     = ""
 }
 
-variable "analytics_redis_password" {
-  description = "Redis password for OpenPanel."
+variable "portal_secret_id" {
+  description = "OpenBao AppRole secret_id for the L4 platform stack on data00 (infra3-production-portal)."
   type        = string
   sensitive   = true
-}
-
-variable "analytics_cookie_secret" {
-  description = "Cookie signing secret for OpenPanel."
-  type        = string
-  sensitive   = true
+  default     = ""
 }

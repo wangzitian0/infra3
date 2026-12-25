@@ -10,7 +10,7 @@
     state: directory
     owner: zitian
     group: zitian
-    mode: "0755"
+    mode: "0750"
   loop:
     - /etc/dokploy
     - /etc/dokploy/applications
@@ -76,7 +76,14 @@
 - name: Ensure standalone dokploy-traefik container is running on dokploy-network
   ansible.builtin.shell: |
     set -euo pipefail
+    traefik_img="traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09"
     changed=0
+    if docker container inspect dokploy-traefik >/dev/null 2>&1; then
+      cur_img="$(docker container inspect -f '{{ '{{' }}.Config.Image{{ '}}' }}' dokploy-traefik)"
+      if [ "$cur_img" != "$traefik_img" ]; then
+        docker rm -f dokploy-traefik >/dev/null
+      fi
+    fi
     if ! docker container inspect dokploy-traefik >/dev/null 2>&1; then
       docker run -d \
         --name dokploy-traefik \
@@ -87,7 +94,7 @@
         -v /etc/dokploy/traefik/traefik.yml:/etc/traefik/traefik.yml:ro \
         -v /etc/dokploy/traefik/dynamic:/etc/dokploy/traefik/dynamic \
         -v /var/run/docker.sock:/var/run/docker.sock:ro \
-        traefik:v3.8.3 >/dev/null
+        "$traefik_img" >/dev/null
       changed=1
     elif [ "$(docker container inspect -f '{{ '{{' }}.State.Running{{ '}}' }}' dokploy-traefik)" != "true" ]; then
       docker start dokploy-traefik >/dev/null

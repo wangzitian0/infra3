@@ -1,4 +1,46 @@
 services:
+  vault-agent:
+    init: true
+    image: openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
+    container_name: otlp-vault-agent
+    restart: always
+    mem_limit: 128m
+    entrypoint:
+      - sh
+      - -c
+      - |
+        umask 077
+        rm -f /secrets/app.env /tmp/.token /tmp/role_id /tmp/secret_id 2>/dev/null || true
+        if [ -z "$$VAULT_ROLE_ID" ] || [ -z "$$VAULT_SECRET_ID" ] || [ -z "$$VAULT_ADDR" ]; then
+          echo "VAULT_ADDR, VAULT_ROLE_ID, and VAULT_SECRET_ID are required"
+          exit 1
+        fi
+        printf '%s' "$$VAULT_ROLE_ID" > /tmp/role_id
+        printf '%s' "$$VAULT_SECRET_ID" > /tmp/secret_id
+        cat > /tmp/vault-agent.hcl <<'HCL'
+        auto_auth {
+          method "approle" { mount_path = "auth/approle" config = { role_id_file_path = "/tmp/role_id" secret_id_file_path = "/tmp/secret_id" remove_secret_id_file_after_reading = false } }
+          sink "file" { config = { path = "/tmp/.token" } }
+        }
+        template { source = "/tmp/secrets.ctmpl" destination = "/secrets/app.env" perms = 0444 }
+        HCL
+        printf '{{- with secret "kv/data/%s" -}}\n{{- range $$k, $$v := .Data.data }}\nexport {{ $$k }}='\''{{ printf "%%v" $$v | replaceAll "'\''" "'\''\"'\''\"'\''" }}'\''\n{{- end }}\n{{- end }}\n' "$$SECRET_PATH" > /tmp/secrets.ctmpl
+        exec bao agent -config=/tmp/vault-agent.hcl
+    environment:
+      VAULT_ADDR: "${VAULT_ADDR:?VAULT_ADDR is required}"
+      VAULT_ROLE_ID: "${VAULT_ROLE_ID:-}"
+      VAULT_SECRET_ID: "${VAULT_SECRET_ID:-}"
+      SECRET_PATH: "${SECRET_PATH:?SECRET_PATH is required}"
+    tmpfs: ["/tmp:size=4m,mode=1777"]
+    volumes: ["secrets:/secrets"]
+    networks: [egress]
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/app.env && test -s /tmp/.token || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
   init-clickhouse:
     image: clickhouse/clickhouse-server:25.5.6@sha256:4536143e22dc9bddb217c7e610f6b7ed5e6efd8fefdbc61acdeadb5d8022213a
     container_name: otlp-clickhouse-init
@@ -11,18 +53,22 @@ services:
       - bash
       - -c
       - |
+        set -euo pipefail
         version="v0.0.1"
         node_os=$$(uname -s | tr '[:upper:]' '[:lower:]')
         node_arch=$$(uname -m | sed s/aarch64/arm64/ | sed s/x86_64/amd64/)
         wget -q -O /tmp/histogram-quantile.tar.gz "https://github.com/SigNoz/signoz/releases/download/histogram-quantile%2F$${version}/histogram-quantile_$${node_os}_$${node_arch}.tar.gz"
         tar -xzf /tmp/histogram-quantile.tar.gz -C /tmp
+        if [ "$${node_os}" = "linux" ] && [ "$${node_arch}" = "amd64" ]; then
+          echo "fc3168f98e9f3126506d96ef8d7e6057dd777fd72786cdc58e0e8c9de80dd997  /tmp/histogram-quantile" | sha256sum -c -
+        fi
         mkdir -p /var/lib/clickhouse/user_scripts
         mv /tmp/histogram-quantile /var/lib/clickhouse/user_scripts/histogramQuantile
         chmod +x /var/lib/clickhouse/user_scripts/histogramQuantile
     volumes:
       - /srv/infra3-data/otlp/user_scripts:/var/lib/clickhouse/user_scripts
     networks:
-      - dokploy-network
+      - egress
 
   zookeeper:
     image: zookeeper:3.9@sha256:0601c90128c8031369f926c6c8e65700434ab2b1bb25718f86636202ca23c5d6
@@ -38,7 +84,7 @@ services:
     volumes:
       - /srv/infra3-data/otlp/zookeeper:/data
     networks:
-      - dokploy-network
+      - backend
     healthcheck:
       test: ["CMD-SHELL", "echo stat | nc localhost 2181 || exit 1"]
       interval: 30s
@@ -57,10 +103,16 @@ services:
     cpus: 2.0
     cpu_shares: 512
     depends_on:
-      init-clickhouse:
-        condition: service_completed_successfully
-      zookeeper:
-        condition: service_healthy
+      vault-agent: { condition: service_healthy }
+      init-clickhouse: { condition: service_completed_successfully }
+      zookeeper: { condition: service_healthy }
+    entrypoint:
+      - sh
+      - -c
+      - |
+        . /secrets/app.env
+        export CLICKHOUSE_PASSWORD="$${OTLP_CLICKHOUSE_PASSWORD:-$${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}}"
+        exec /entrypoint.sh
     environment:
       CLICKHOUSE_DB: signoz
       CLICKHOUSE_USER: default
@@ -74,8 +126,9 @@ services:
     volumes:
       - /srv/infra3-data/otlp/clickhouse:/var/lib/clickhouse
       - /srv/infra3-data/otlp/user_scripts:/var/lib/clickhouse/user_scripts:ro
+      - secrets:/secrets:ro
     networks:
-      - dokploy-network
+      - backend
     ulimits:
       nproc: 65535
       nofile:
@@ -84,7 +137,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - "clickhouse-client -n -q 'CREATE TABLE IF NOT EXISTS default.__hc (t DateTime) ENGINE=MergeTree ORDER BY t TTL t + INTERVAL 10 MINUTE; INSERT INTO default.__hc VALUES (now()); SELECT 1 FROM default.__hc LIMIT 1'"
+        - ". /secrets/app.env && ch_pw=\"$${OTLP_CLICKHOUSE_PASSWORD:-$${CLICKHOUSE_PASSWORD:-}}\" && clickhouse-client --user default --password \"$$ch_pw\" -n -q 'CREATE TABLE IF NOT EXISTS default.__hc (t DateTime) ENGINE=MergeTree ORDER BY t TTL t + INTERVAL 10 MINUTE; INSERT INTO default.__hc VALUES (now()); SELECT 1 FROM default.__hc LIMIT 1'"
       interval: 60s
       timeout: 5s
       retries: 3
@@ -100,11 +153,19 @@ services:
     cpus: 0.5
     cpu_shares: 256
     depends_on:
-      clickhouse:
-        condition: service_healthy
-    command: ["sync", "--dsn", "tcp://default@otlp-clickhouse:9000"]
+      vault-agent: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+    entrypoint:
+      - sh
+      - -c
+      - |
+        . /secrets/app.env
+        ch_pw="$${OTLP_CLICKHOUSE_PASSWORD:-$${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}}"
+        exec /signoz-schema-migrator sync --dsn "tcp://default:$${ch_pw}@otlp-clickhouse:9000"
+    volumes:
+      - secrets:/secrets:ro
     networks:
-      - dokploy-network
+      - backend
 
   signoz:
     image: signoz/signoz:v0.105.1@sha256:fb35c8735205432881541610237a5f5adc33fdf7b330026936ad20edf29690b9
@@ -115,15 +176,22 @@ services:
     cpus: 1.5
     cpu_shares: 512
     depends_on:
-      schema-migrator:
-        condition: service_completed_successfully
-    command: ["--config=/root/config/prometheus.yml"]
+      vault-agent: { condition: service_healthy }
+      schema-migrator: { condition: service_completed_successfully }
+    entrypoint:
+      - sh
+      - -c
+      - |
+        . /secrets/app.env
+        ch_pw="$${OTLP_CLICKHOUSE_PASSWORD:-$${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}}"
+        export SIGNOZ_TOKENIZER_JWT_SECRET="$${SIGNOZ_JWT_SECRET:?SIGNOZ_JWT_SECRET is required}"
+        export SIGNOZ_TELEMETRYSTORE_CLICKHOUSE_DSN="tcp://default:$${ch_pw}@otlp-clickhouse:9000"
+        exec ./signoz server --config=/root/config/prometheus.yml
     environment:
       SIGNOZ_ALERTMANAGER_PROVIDER: signoz
-      SIGNOZ_TELEMETRYSTORE_CLICKHOUSE_DSN: "tcp://default@otlp-clickhouse:9000"
       SIGNOZ_SQLSTORE_SQLITE_PATH: /var/lib/signoz/signoz.db
-      SIGNOZ_TOKENIZER_JWT_SECRET: "${SIGNOZ_JWT_SECRET:?SIGNOZ_JWT_SECRET is required}"
       SIGNOZ_WEB_SELFREGISTRATION_ENABLED: "false"
+      SIGNOZ_TELEMETRYSTORE_DEFAULT_TTL_DAYS: "15"
       STORAGE: clickhouse
       GODEBUG: netdns=go
       TELEMETRY_ENABLED: "false"
@@ -134,7 +202,9 @@ services:
         target: /root/config/prometheus.yml
     volumes:
       - /srv/infra3-data/otlp/signoz:/var/lib/signoz
+      - secrets:/secrets:ro
     networks:
+      - backend
       - dokploy-network
     healthcheck:
       test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:8080/api/v1/health || exit 1"]
@@ -158,11 +228,15 @@ services:
     cpus: 1.0
     cpu_shares: 512
     depends_on:
-      signoz:
-        condition: service_healthy
-    command:
-      - --config=/etc/otel-collector-config.yaml
-      - --feature-gates=-pkg.translator.prometheus.NormalizeName
+      vault-agent: { condition: service_healthy }
+      signoz: { condition: service_healthy }
+    entrypoint:
+      - sh
+      - -c
+      - |
+        . /secrets/app.env
+        export CLICKHOUSE_PASSWORD="$${OTLP_CLICKHOUSE_PASSWORD:-$${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}}"
+        exec /signoz-otel-collector --config=/etc/otel-collector-config.yaml --feature-gates=-pkg.translator.prometheus.NormalizeName
     environment:
       OTEL_RESOURCE_ATTRIBUTES: "host.name=data00-otlp-collector,os.type=linux"
       LOW_CARDINAL_EXCEPTION_GROUPING: "false"
@@ -172,17 +246,29 @@ services:
         target: /etc/otel-collector-config.yaml
     volumes:
       - /srv/infra3-data/otlp/otel-queue:/var/lib/otelcol/file_storage
+      - secrets:/secrets:ro
     ports:
       - "4317:4317"
       - "4318:4318"
     networks:
-      - dokploy-network
+      - backend
+      - egress
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/13133' || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3
 
+volumes:
+  secrets:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=10m,mode=1777"
+
 networks:
+  backend:
+    internal: true
+  egress: {}
   dokploy-network:
     external: true

@@ -464,3 +464,21 @@ def test_host_playbooks_validate_yaml_and_ip_hygiene(tmp_path: Path) -> None:
     # Hosts directory no longer exempt from hardcoded internal/LAN IP hygiene.
     pb.write_text("- hosts: localhost\n  vars:\n    ip: 10.73.1.20\n", encoding="utf-8")
     assert any("hosts/node00/playbook.yml" in e for e in validate_public_hygiene(tmp_path))
+
+    # 4-part digest-pinned image tags pass hygiene while bare global IPv4 addresses still fail.
+    svc = tmp_path / "services" / "demo.yaml"
+    svc.parent.mkdir(parents=True)
+    svc.write_text(
+        "image: clickhouse/clickhouse-server:24.8.14.39@sha256:" + ("e" * 64) + "\n",
+        encoding="utf-8",
+    )
+    pb.write_text("- hosts: localhost\n  tasks: []\n", encoding="utf-8")
+    assert validate_public_hygiene(tmp_path) == []
+    svc.write_text("endpoint: http://24.8.14.39:8123\n", encoding="utf-8")
+    assert any("public IPv4 address 24.8.14.39" in e for e in validate_public_hygiene(tmp_path))
+    svc.write_text("smuggle: 10.73.1.40@sha256:" + ("e" * 64) + "\n", encoding="utf-8")
+    assert any(
+        "hardcoded internal/LAN IP 10.73.1.40" in e for e in validate_public_hygiene(tmp_path)
+    )
+    svc.write_text("smuggle: 24.8.14.39@sha256:" + ("e" * 64) + "\n", encoding="utf-8")
+    assert any("public IPv4 address 24.8.14.39" in e for e in validate_public_hygiene(tmp_path))
