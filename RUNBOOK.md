@@ -8,7 +8,7 @@
 1. Enable collaborator-only pull requests in GitHub repository settings (Lock 1).
 2. Set GitHub Actions fork approval to require approval for all outside collaborators (Lock 2).
 3. Protect `main` via ruleset: require pull requests, linear history, `ci` status check, Code Owner review (with Repository admin bypass), and auto-delete merged head branches (Lock 3).
-4. Enforce 11-path `.github/CODEOWNERS` (`/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/priors.yaml`, `/laws/ratchet.yaml`, `/lib/`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, `/stacks/00-foundation/`) and GitHub `production` environment required reviewers restricted to `main` (Lock 4).
+4. Enforce 9-path `.github/CODEOWNERS` (`/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/priors.yaml`, `/laws/ratchet.yaml`, `/production.json`, `/scripts/ansible_pull_run.sh`, `/stacks/00-foundation/`) and GitHub `production` environment required reviewers restricted to `main` (Lock 4).
 
 In-home `runner00` is retired (`R-007`); CI and deployments use GitHub-hosted runners with Cloudflare Access service tokens.
 
