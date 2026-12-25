@@ -1,5 +1,12 @@
 {
-  "train": "train-0.0.0",
-  "iac": "c52a3e837d58a0eb15f2f915776c6a879b127a79",
-  "apps": {}
+  "train": "train-0.1.0",
+  "iac": "715d87ee62410213eb09949095ecd8f602a86c8e",
+  "apps": {
+    "canary": {
+      "version": "v4.18.4",
+      "images": {
+        "app": "sha256:10ad105ca374b6c6fa9e9022cc7c30c1c2842480c13796ea0fdfd172d5dc1b7a"
+      }
+    }
+  }
 }
