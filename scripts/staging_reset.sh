@@ -4,11 +4,11 @@
 # Usage: bash scripts/staging_reset.sh [--remote]
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 RESET_SLA_SECONDS=180
 
 if [ "${1:-}" = "--remote" ]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+  REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
   domain="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])' "$REPO_ROOT/names.json")"
   target="ubuntu100.in.${domain}"
   exec ssh -o BatchMode=yes -o ConnectTimeout=10 -o ForwardAgent=no -l zitian "$target" "bash -s" < "$0"

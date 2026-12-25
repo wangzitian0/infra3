@@ -82,6 +82,8 @@ def test_10_base_access_and_hygiene_invariants() -> None:
     assert names_data["instances"]["portal:production"]["machine"] == "data00"
     assert "setsubtract(local.active_public_route_keys" in base_text
     assert "alltrue([for k, m in local.route_zone_matches : length(m) == 1])" in base_text
+    assert "for_each = local.managed_routes" in base_text
+    assert "local.zone_cnames" not in base_text
     iac_wf = (ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8")
     assert "print-tf-encryption stacks/10-base/nodes" in iac_wf
 
