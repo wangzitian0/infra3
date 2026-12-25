@@ -48,6 +48,7 @@ _LAW_PARAM_BOUNDS: dict[str, dict[str, tuple[str, int]]] = {
         "max_platform_swap_exceptions": ("le", 3),
         "max_external_rebuild_sources": ("le", 3),
     },
+    "R-025": {"max_glue_to_compose_ratio": ("le", 3)},
 }
 
 

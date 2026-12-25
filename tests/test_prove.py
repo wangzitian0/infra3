@@ -60,7 +60,7 @@ def test_laws_prove_consistent_non_redundant_and_necessary() -> None:
     assert pr.consistent is True
     assert pr.errors == []
     assert pr.unsat_core == []
-    assert len(pr.theorem_proofs) == 16
+    assert len(pr.theorem_proofs) == 20
     for tid, info in pr.theorem_proofs.items():
         assert info["proven"] is True, f"{tid} failed: {info}"
         assert info["vacuous"] is False, f"{tid} vacuous"
@@ -70,8 +70,9 @@ def test_laws_prove_consistent_non_redundant_and_necessary() -> None:
         assert info["non_redundant"] is True, f"{lid} unexpectedly redundant"
         assert info["omission_witness"], f"{lid} missing omission witness"
 
-    assert pr.proposal_checks["R-028"]["consistent"] is True
-    assert pr.proposal_checks["R-028"]["non_redundant"] is True
+    for pid in ("R-027", "R-028", "R-029", "R-030"):
+        assert pr.proposal_checks[pid]["consistent"] is True
+        assert pr.proposal_checks[pid]["non_redundant"] is True
 
 
 def test_conflicting_and_text_only_proposals_are_advisory() -> None:
@@ -193,14 +194,16 @@ def test_dead_weight_law_detection_and_r028_promotion_stays_proven() -> None:
     assert res["proven"] is False
     assert res["dead_weight_laws"] == ["R-B"]
 
-    # Promoting R-028 from Proposal -> Confirmed keeps F-R028 enforced (never dropped).
+    # Promoting R-028 and R-030 from Proposal -> Confirmed keeps F-R028 and F-R030 enforced.
     promoted = [
-        {**law, "status": "Confirmed"} if law["id"] == "R-028" else law
+        {**law, "status": "Confirmed"} if law["id"] in {"R-028", "R-030"} else law
         for law in load_laws()
     ]
     proofs = prove_theorems(promoted)
     assert proofs["F-R028-COMPROMISED-EXTERNAL-VPS"]["proven"] is True
     assert proofs["F-R028-COMPROMISED-EXTERNAL-VPS"]["advisory"] is False
+    assert proofs["F-R030-COMPROMISED-FIXED-EGRESS-PROXY"]["proven"] is True
+    assert proofs["F-R030-COMPROMISED-FIXED-EGRESS-PROXY"]["advisory"] is False
 
     # Tightening R-005 params.host_rollback_max_minutes flows into both predicate and F-R005.
     tighter_r5 = [
@@ -215,9 +218,9 @@ def test_dead_weight_law_detection_and_r028_promotion_stays_proven() -> None:
 def test_networkx_impact_closure_and_cycle_detection() -> None:
     laws = load_laws()
     assert compute_impact(laws, "R-004") == (
-        ["R-004", "R-005", "R-008", "R-010", "R-028"],
+        ["R-004", "R-005", "R-008", "R-010", "R-027", "R-028"],
         ["MOD-02", "MOD-03", "MOD-04", "MOD-06"],
-        ["V-M1-01", "V-M2-01", "V-M4-01"],
+        ["V-M1-01", "V-M2-01", "V-M4-01", "V-M4-02"],
     )
     r_d, m_d, v_d = compute_impact(laws, "R-002")
     assert r_d == ["R-002", "R-023"]
@@ -377,3 +380,32 @@ def test_requirements_wiki_matches_rendered_output() -> None:
     )
     assert WIKI_PATH.is_file()
     assert WIKI_PATH.read_text(encoding="utf-8") == expected
+
+
+def test_v22_complete_30_laws_id_set_and_r025_param_bounds() -> None:
+    """Assert full R-001..R-030 coverage matching Design V2.2 (#68 Done when)."""
+    laws = load_laws()
+    all_ids = [law["id"] for law in laws]
+    assert len(all_ids) == 30
+    assert set(all_ids) == {f"R-{i:03d}" for i in range(1, 31)}
+
+    confirmed_ids = [law["id"] for law in laws if law["status"] == "Confirmed"]
+    deprecated_ids = [law["id"] for law in laws if law["status"] == "Deprecated"]
+    proposal_ids = [law["id"] for law in laws if law["status"] == "Proposal"]
+
+    expected_v22_confirmed = [
+        "R-001", "R-002", "R-003", "R-004", "R-005",
+        "R-008", "R-009", "R-010", "R-011", "R-012", "R-013",
+        "R-015", "R-016", "R-017", "R-018", "R-019", "R-020",
+        "R-021", "R-022", "R-023", "R-024", "R-025", "R-026",
+    ]
+    assert confirmed_ids == expected_v22_confirmed
+    assert deprecated_ids == ["R-006", "R-007", "R-014"]
+    assert proposal_ids == ["R-027", "R-028", "R-029", "R-030"]
+
+    bad_r25 = copy.deepcopy(laws)
+    for law in bad_r25:
+        if law["id"] == "R-025":
+            law["params"]["max_glue_to_compose_ratio"] = 4
+    errs = validate_laws(bad_r25, facts=load_facts(FACTS_PATH), priors=load_priors())
+    assert any("max_glue_to_compose_ratio" in e for e in errs)

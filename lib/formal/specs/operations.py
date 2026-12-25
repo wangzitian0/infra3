@@ -146,6 +146,19 @@ def r021_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     ]
 
 
+@register_spec("R-022", "r022_single_page_status_and_watchdog")
+def r022_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
+    return [
+        ("V-M2-09", "homer_eight_summary_sections", w.homer_dashboard_sections_count >= 8),
+        ("V-M2-09", "homer_seven_alert_codes", w.homer_evaluator_alert_code_count >= 7),
+        ("V-M2-09", "homer_max_age_positive", w.homer_snapshot_max_age_sec >= 1),
+        ("V-M2-09", "homer_max_age_le_900s", w.homer_snapshot_max_age_sec <= 900),
+        ("V-M2-09", "homer_stale_renders_unknown", w.homer_stale_renders_unknown),
+        ("V-M2-09", "oob_watchdog_independent_of_home", w.oob_watchdog_independent_of_home),
+        ("V-M2-09", "im_alerts_only_on_real_fault", w.im_channel_alerts_only_on_real_fault),
+    ]
+
+
 @register_spec("R-023", "r023_circuit_breakers")
 def r023_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     return [
@@ -182,6 +195,19 @@ def r024_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ("V-M2-02", "bot_sandbox_no_tailscale", z3.Not(w.bot_sandbox_installs_tailscale)),
         ("V-M2-02", "ts_max_nodes_le_3", w.ts_max_nodes <= 3),
         ("V-M2-02", "single_control_via_gateway", w.internal_vm_single_control_via_gateway),
+    ]
+
+
+@register_spec("R-025", "r025_control_plane_glue_ratio")
+def r025_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
+    return [
+        (
+            "V-M3-07",
+            "glue_to_compose_ratio_le_bound",
+            w.control_plane_glue_lines
+            <= w.declarative_compose_lines * w.max_glue_to_compose_ratio,
+        ),
+        ("V-M3-07", "no_duplicate_app_test_glue", z3.Not(w.infra_duplicates_app_test_glue)),
     ]
 
 
@@ -252,5 +278,32 @@ def operations_theorems(
         ("neg_swap_or_rebuild", w15.rebuild_or_swap_blocked),
         required_laws={"R-012", "R-013", "R-015", "R-016"},
         world=w15,
+    )
+
+    w22 = build_world("t_r22_", facts=facts, ctx=ctx)
+    ax22 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w22, facts, priors, laws))]
+    out["F-R022-HOME-BLACKOUT-AND-STALE-COLLECTOR-DETECTION"] = prove_non_vacuous(
+        [
+            *ax22,
+            *law_assertions(w22, confirmed, {"R-022"}),
+            ("fault_blackout_or_hung", w22.fault_home_wan_blackout_or_collector_hung),
+        ],
+        ("neg_visibility", w22.silent_blind_outage_or_false_green),
+        required_laws={"R-022"},
+        world=w22,
+    )
+
+    w25 = build_world("t_r25_", facts=facts, ctx=ctx)
+    ax25 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w25, facts, priors, laws))]
+    out["F-R025-CONTROL-PLANE-GLUE-BLOAT-BOUNDED"] = prove_non_vacuous(
+        [
+            *ax25,
+            *law_assertions(w25, confirmed, {"R-025"}),
+            ("compose_baseline", w25.declarative_compose_lines == 1000),
+            ("fault_glue_sprawl", w25.fault_imperative_glue_sprawl),
+        ],
+        ("neg_glue_ceiling", w25.unmaintainable_control_plane_glue),
+        required_laws={"R-025"},
+        world=w25,
     )
     return out

@@ -257,6 +257,20 @@ def rescue_and_graph_axioms(
                 w.vps_public_non_wg_open_ports > 0,
             ),
         ),
+        w.ops00_host_ram_footprint_gb >= 0,
+        w.ops00_freed_host_ram_gb >= 0,
+        z3.Implies(w.ops00_is_physical_workstation, w.ops00_host_ram_footprint_gb == 0),
+        w.egress_proxy_pivots_into_prod_or_lan
+        == z3.And(
+            w.fault_egress_proxy_vm_compromised,
+            z3.Or(
+                w.egress_vm_reaches_prod_or_ctrl_or_lan,
+                z3.Not(w.egress_vm_outbound_via_vps_only),
+                z3.Not(w.egress_vm_slot_reserved_and_disjoint),
+                w.nonprod_reaches_prod_multihop,
+                w.pool_reaches_home_lan_multihop,
+            ),
+        ),
     ]
 
 
@@ -329,6 +343,7 @@ def capacity_and_secrets_axioms(
         w.total_max_ram_gb == w.host_reserved_ram_gb + w.guest_max_ram_gb,
         w.total_disk_gib >= 0,
         w.thin_pool_gib >= 1,
+        w.large_object_threshold_mb >= 1,
     ]
 
 
@@ -343,6 +358,7 @@ def operations_and_causal_axioms(
     max_touch = _law_param(laws, "R-016", "max_component_swap_touch_points", 2)
     max_exc = _law_param(laws, "R-016", "max_platform_swap_exceptions", 3)
     max_src = _law_param(laws, "R-016", "max_external_rebuild_sources", 3)
+    max_glue_ratio = _law_param(laws, "R-025", "max_glue_to_compose_ratio", 3)
     cycles = priors["replication_topologies"]["workload_cycles"]
     caps = priors["component_capabilities"]
     d = derive_l1_thresholds(priors)
@@ -397,6 +413,12 @@ def operations_and_causal_axioms(
         w.dokploy_provider_outside_stack_module >= 0,
         w.external_rebuild_source_count >= 1,
         w.max_external_rebuild_sources == max_src,
+        w.homer_dashboard_sections_count >= 0,
+        w.homer_evaluator_alert_code_count >= 0,
+        w.homer_snapshot_max_age_sec >= 0,
+        w.control_plane_glue_lines >= 0,
+        w.declarative_compose_lines >= 1,
+        w.max_glue_to_compose_ratio == max_glue_ratio,
         # Causal fault -> physical consequence axioms (non-tautological).
         w.offsite_worm_backup_destroyed
         == z3.And(
@@ -461,6 +483,28 @@ def operations_and_causal_axioms(
                 w.irreplaceable_local_only_state,
                 z3.Not(w.secrets_tmpfs_only),
                 z3.Not(w.single_editable_facts_source),
+            ),
+        ),
+        w.silent_blind_outage_or_false_green
+        == z3.And(
+            w.fault_home_wan_blackout_or_collector_hung,
+            z3.Or(
+                w.homer_dashboard_sections_count < 8,
+                w.homer_evaluator_alert_code_count < 7,
+                w.homer_snapshot_max_age_sec < 1,
+                w.homer_snapshot_max_age_sec > 900,
+                z3.Not(w.homer_stale_renders_unknown),
+                z3.Not(w.oob_watchdog_independent_of_home),
+                z3.Not(w.im_channel_alerts_only_on_real_fault),
+            ),
+        ),
+        w.unmaintainable_control_plane_glue
+        == z3.And(
+            w.fault_imperative_glue_sprawl,
+            z3.Or(
+                w.control_plane_glue_lines
+                > w.declarative_compose_lines * w.max_glue_to_compose_ratio,
+                w.infra_duplicates_app_test_glue,
             ),
         ),
     ]

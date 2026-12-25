@@ -111,6 +111,9 @@ class World:
     new_internal_vm_modifies_public_dns: z3.BoolRef
     bot_sandbox_installs_tailscale: z3.BoolRef
     internal_vm_single_control_via_gateway: z3.BoolRef
+    ops00_is_physical_workstation: z3.BoolRef
+    ops00_host_ram_footprint_gb: z3.ArithRef
+    ops00_freed_host_ram_gb: z3.ArithRef
 
     # 3. L1-L2 Topology, Rescue & Multi-Hop Reachability (R-004, R-005, R-008..R-012, R-028)
     inbound_wan_port_count: z3.ArithRef
@@ -172,6 +175,10 @@ class World:
     vps_federation_enabled_in_facts: z3.BoolRef
     vps_coupled_extra_downtime_c_hr: z3.ArithRef
     total_expected_downtime_c_hr: z3.ArithRef
+    egress_vm_slot_reserved_and_disjoint: z3.BoolRef
+    node2_subnet_reserved_and_disjoint: z3.BoolRef
+    egress_vm_outbound_via_vps_only: z3.BoolRef
+    egress_vm_reaches_prod_or_ctrl_or_lan: z3.BoolRef
 
     # 4. L3-L5 Configs, Secrets, Backups & Recovery SLAs (R-002, R-003, R-013, R-019, R-021, R-023)
     annual_downtime_budget_c_hr: z3.ArithRef
@@ -258,6 +265,28 @@ class World:
     external_rebuild_source_count: z3.ArithRef
     max_external_rebuild_sources: z3.ArithRef
     irreplaceable_local_only_state: z3.BoolRef
+    release_train_max_active_runs: z3.ArithRef
+    release_train_cancel_in_progress: z3.BoolRef
+    dual_mode_triggers_all_envs: z3.BoolRef
+    preview_ephemeral_destroyed_after_run: z3.BoolRef
+    red_or_empty_preview_mints_train: z3.BoolRef
+    red_candidate_rollback_ge_prod: z3.BoolRef
+    train_manifest_digest_identical_across_envs: z3.BoolRef
+    staging_holds_full_prod_dump: z3.BoolRef
+    prod_hook_mutating_task_count: z3.ArithRef
+    homer_dashboard_sections_count: z3.ArithRef
+    homer_evaluator_alert_code_count: z3.ArithRef
+    homer_snapshot_max_age_sec: z3.ArithRef
+    homer_stale_renders_unknown: z3.BoolRef
+    oob_watchdog_independent_of_home: z3.BoolRef
+    im_channel_alerts_only_on_real_fault: z3.BoolRef
+    control_plane_glue_lines: z3.ArithRef
+    declarative_compose_lines: z3.ArithRef
+    max_glue_to_compose_ratio: z3.ArithRef
+    infra_duplicates_app_test_glue: z3.BoolRef
+    large_online_objects_direct_r2: z3.BoolRef
+    large_object_threshold_mb: z3.ArithRef
+    large_object_hairpins_home_uplink: z3.BoolRef
 
     # 5. Causal Fault Triggers & Physical Consequences (eliminates A |- A tautologies)
     fault_compromised_collaborator_pushes_main: z3.BoolRef
@@ -281,6 +310,14 @@ class World:
     cold_boot_requires_human_or_hits_op_ban: z3.BoolRef
     fault_host_wiped_and_component_swapped: z3.BoolRef
     rebuild_or_swap_blocked: z3.BoolRef
+    fault_concurrent_app_releases_with_one_red: z3.BoolRef
+    untested_or_mutating_train_reaches_prod_or_tears_lock: z3.BoolRef
+    fault_home_wan_blackout_or_collector_hung: z3.BoolRef
+    silent_blind_outage_or_false_green: z3.BoolRef
+    fault_imperative_glue_sprawl: z3.BoolRef
+    unmaintainable_control_plane_glue: z3.BoolRef
+    fault_egress_proxy_vm_compromised: z3.BoolRef
+    egress_proxy_pivots_into_prod_or_lan: z3.BoolRef
 
     # 6. Dynamic Z3 EnumSort + TransitiveClosure Network Graph (non-scalar metadata)
     prefix: str

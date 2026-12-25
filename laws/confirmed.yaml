@@ -333,6 +333,23 @@ laws:
       - "OpenBao and dependent services retry unsealing autonomously via WAN-gated exponential backoff until network connectivity returns after power loss."
       - "Unseal retry horizon strictly exceeds `ont_optical_cold_sync` (`60s * 2 = 120s`); multi-cycle cold-boot drill counts live in `V-M2-10` verification fixtures rather than physical axioms."
 
+  - id: R-020
+    title: Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks
+    status: Confirmed
+    priority: P1
+    depends_on: [R-012, R-018]
+    enforced_by: [MOD-04, MOD-06]
+    ratchet_at: V-M2-07
+    predicate: r020_declarative_release_train
+    prior_refs: [measured_baselines]
+    sources:
+      - "https://docs.github.com/en/actions/using-jobs/using-concurrency"
+      - "https://docs.docker.com/reference/compose-file/services/#image"
+    clauses:
+      - "Every service deploys through one declarative `modules/stack` invocation, and `preview`, `staging`, and `production` each support both passive event/batch scheduling and active on-demand dispatch."
+      - "`preview` advances strictly serially (`active_runs <= 1`, `cancel-in-progress: false`) from `train_prev -> train_next`, running upstream `app_verify` on ephemeral empty stores, destroying temporary containers and volumes afterward regardless of outcome (`> 2h` orphan sweep), and minting immutable `train-X.Y.Z` tags only after all-green runs (`diff == 0` exits without minting; red apps pin back to `last_green >= prod_pin`)."
+      - "All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `staging` holds representative small-sample seeds (`staging-reset <= 180s`, never full production dumps) and runs `app_benchmark`, while every task mounted on any `Hook(production, event, phase)` satisfies `writes == false`."
+
   - id: R-021
     title: Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups
     status: Confirmed
@@ -352,6 +369,22 @@ laws:
       - "Persistent VMs (`keep: true`) enforce dual deletion protection in both OpenTofu (`prevent_destroy = true`) and Proxmox (`protection = true`), while disposable VMs (`keep: false`) remain rebuildable from code."
       - "Encrypted backups use compliance-mode object lock rejecting runtime token deletes, with retention strictly exceeding automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`)."
       - "Backup volumes verify the mount point before writing with capacity `>=` staged dump footprint (`2 * 80 + 40 = 200 GiB`), object stores and Docker drivers fall inside verified `component_capabilities` intervals, and missing native provider auth headers require `cloudflared access tcp` compensation."
+
+  - id: R-022
+    title: Single-Page Operational Dashboard and Out-of-Band Blackout Watchdog
+    status: Confirmed
+    priority: P1
+    depends_on: [R-003]
+    enforced_by: [MOD-08]
+    ratchet_at: V-M2-09
+    predicate: r022_single_page_status_and_watchdog
+    sources:
+      - "https://developers.cloudflare.com/workers/configuration/cron-triggers/"
+      - "https://github.com/bastienwirtz/homer"
+    clauses:
+      - "Homer provides a single-page operational summary across capacity, stability, delivery, recovery, complexity, repository security, dual rescue doors/ARP, and L4 digital-worker heartbeat/breakers/spend."
+      - "Missing or stale collector snapshots (`age > max_age_sec`, with `1 <= max_age_sec <= 900`) must explicitly evaluate to `UNKNOWN` rather than silently retaining stale green status."
+      - "An out-of-band Cloudflare Worker Cron Watchdog probes public health endpoints independently of home power or WAN and dispatches IM webhook alerts strictly on active faults (`failures > 0`) without alert storms."
 
   - id: R-023
     title: Storage Watermarks and L4 Runaway Circuit Breakers
@@ -384,6 +417,23 @@ laws:
       - "Adding an internal pool VM requires zero Tailscale installation and zero public DNS record changes, routing exclusively through `gateway00` and `*.$INTERNAL_DOMAIN`."
       - "The `bot_sandbox` host (`ubuntu102`) never installs or runs `tailscale`/`tailscaled`, keeping its network path inside the pool firewall envelope."
       - "Tailscale remains strictly restricted to the declared rescue/management node set (`<= 3` nodes) without expanding onto workload or sandbox VMs."
+
+  - id: R-025
+    title: Control-Plane Custom Glue Ceiling and Open-Source Reuse
+    status: Confirmed
+    priority: P1
+    depends_on: [R-003]
+    enforced_by: [MOD-04, MOD-06, MOD-08]
+    ratchet_at: V-M3-07
+    predicate: r025_control_plane_glue_ratio
+    params:
+      max_glue_to_compose_ratio: 3
+    sources:
+      - "https://docs.docker.com/reference/compose-file/"
+      - "https://opentofu.org/docs/language/modules/"
+    clauses:
+      - "Custom imperative control-plane glue (`scripts/*.{sh,py}`) must remain at most `3:1` in line count relative to declarative service manifests and inlined sidecar configs (`services/**/*.{yaml,yml,xml}`)."
+      - "Platform orchestration reuses open-source tools, managed cloud primitives, and upstream application verification tasks (`Hook(env, event, phase) -> Task[]`) without duplicating application-specific test glue inside `$INFRA_REPO`."
 
   - id: R-026
     title: Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover

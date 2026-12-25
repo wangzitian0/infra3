@@ -1,6 +1,7 @@
 """4-stage formal engine: RepoIR -> Z3 axioms/specs -> prover/verifier -> certificates."""
 
 from lib.formal import axioms as _axioms  # noqa: F401
+from lib.formal import domains as _domains  # noqa: F401
 from lib.formal import specs as _specs  # noqa: F401
 from lib.formal.cli import main
 from lib.formal.derivation import (

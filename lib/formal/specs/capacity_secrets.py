@@ -123,6 +123,24 @@ def r026_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     ]
 
 
+@register_spec("R-029", "r029_direct_r2_large_objects")
+def r029_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
+    return [
+        ("V-M4-03", "direct_r2_presigned_enabled", w.large_online_objects_direct_r2),
+        ("V-M4-03", "large_object_threshold_le_100mb", w.large_object_threshold_mb <= 100),
+        ("V-M4-03", "no_home_uplink_hairpin", z3.Not(w.large_object_hairpins_home_uplink)),
+        (
+            "V-M4-03",
+            "r2_creds_tmpfs_and_env_isolated",
+            z3.And(
+                w.secrets_tmpfs_only,
+                z3.Not(w.staging_access_prod_or_backup_r2),
+                z3.Not(w.bot_access_prod_or_backup_r2),
+            ),
+        ),
+    ]
+
+
 @register_theorems
 def capacity_secrets_theorems(
     laws: list[dict[str, Any]],

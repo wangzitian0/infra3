@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import io
 import re
 from pathlib import Path
@@ -1129,3 +1130,257 @@ def find_substring_hits(
         if found:
             hits.append(f"{rel}:{found}")
     return hits
+
+
+_REQUIRED_HOMER_ALERT_CODES = frozenset(
+    {
+        "DISK_WARN",
+        "CONTAINER_OOM",
+        "DAILY_BACKUP_STALE",
+        "WEEKLY_BACKUP_STALE",
+        "ARP_CONFLICT",
+        "L4_BREAKER_OPEN",
+        "RESCUE_DOOR_DOWN",
+    }
+)
+
+
+def _strip_js_comments(src: str) -> str:
+    """Strip // and /* */ comments from JS text while preserving string literals."""
+    out: list[str] = []
+    i, n = 0, len(src)
+    quote: str | None = None
+    while i < n:
+        ch = src[i]
+        if quote is not None:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(src[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+        elif ch in {'"', "'", "`"}:
+            quote = ch
+            out.append(ch)
+            i += 1
+        elif ch == "/" and i + 1 < n and src[i + 1] == "/":
+            i += 2
+            while i < n and src[i] != "\n":
+                i += 1
+        elif ch == "/" and i + 1 < n and src[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (src[i] == "*" and src[i + 1] == "/"):
+                i += 1
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _ast_int_literal(node: ast.AST) -> int | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(
+        node.value, bool
+    ):
+        return node.value
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        inner = _ast_int_literal(node.operand)
+        return -inner if inner is not None else None
+    return None
+
+
+def extract_homer_and_watchdog_facts(root: Path) -> dict[str, Any]:
+    """Extract Stage 1 Homer dashboard, evaluator AST, and out-of-band Watchdog facts (R-022)."""
+    homer_compose = root / "services" / "homer" / "compose.yaml"
+    homer_cfg = root / "services" / "homer" / "config.yml"
+    eval_py = root / "scripts" / "homer_alert_evaluator.py"
+    watchdog_js = root / "services" / "watchdog" / "worker.js"
+    targets = (homer_compose, homer_cfg, eval_py, watchdog_js)
+    if not any(p.is_file() for p in targets):
+        return {"present": False}
+
+    errs: list[str] = []
+    compose_ok = False
+    if not homer_compose.is_file():
+        errs.append("missing services/homer/compose.yaml")
+    else:
+        yerrs: list[str] = []
+        try:
+            cdata = strict_yaml_load(
+                homer_compose.read_text(encoding="utf-8"), "homer/compose.yaml", yerrs
+            )
+        except Exception as exc:
+            errs.append(f"services/homer/compose.yaml: {exc}")
+            cdata = None
+        if yerrs:
+            errs.extend(yerrs)
+        hsvc = (
+            ((cdata or {}).get("services") or {}).get("homer")
+            if isinstance(cdata, dict)
+            else None
+        )
+        compose_ok = isinstance(hsvc, dict) and isinstance(hsvc.get("healthcheck"), dict)
+        if not compose_ok:
+            errs.append("services/homer/compose.yaml missing homer service or healthcheck")
+
+    sections_count = 0
+    cfg_unknown_subtitle = False
+    if not homer_cfg.is_file():
+        errs.append("missing services/homer/config.yml")
+    else:
+        yerrs = []
+        try:
+            cfg_data = strict_yaml_load(
+                homer_cfg.read_text(encoding="utf-8"), "homer/config.yml", yerrs
+            )
+        except Exception as exc:
+            errs.append(f"services/homer/config.yml: {exc}")
+            cfg_data = None
+        if yerrs:
+            errs.extend(yerrs)
+        if isinstance(cfg_data, dict):
+            svcs = cfg_data.get("services")
+            if isinstance(svcs, list) and compose_ok:
+                sections_count = len(svcs)
+            cfg_unknown_subtitle = "UNKNOWN" in str(cfg_data.get("subtitle") or "")
+        if not cfg_unknown_subtitle:
+            errs.append("services/homer/config.yml subtitle must declare stale UNKNOWN display")
+
+    max_age_sec = 0
+    eval_returns_unknown = False
+    found_codes: set[str] = set()
+    if not eval_py.is_file():
+        errs.append("missing scripts/homer_alert_evaluator.py")
+    else:
+        try:
+            tree = ast.parse(eval_py.read_text(encoding="utf-8"), filename=str(eval_py))
+        except SyntaxError as exc:
+            errs.append(f"scripts/homer_alert_evaluator.py syntax error: {exc}")
+            tree = None
+        if tree is not None:
+            for stmt in tree.body:
+                if isinstance(stmt, ast.Assign):
+                    for tgt in stmt.targets:
+                        if isinstance(tgt, ast.Name) and tgt.id == "DEFAULT_MAX_AGE_SEC":
+                            val = _ast_int_literal(stmt.value)
+                            if val is not None:
+                                max_age_sec = val
+                elif (
+                    isinstance(stmt, ast.AnnAssign)
+                    and isinstance(stmt.target, ast.Name)
+                    and stmt.target.id == "DEFAULT_MAX_AGE_SEC"
+                    and stmt.value is not None
+                ):
+                    val = _ast_int_literal(stmt.value)
+                    if val is not None:
+                        max_age_sec = val
+                elif isinstance(stmt, ast.FunctionDef) and stmt.name == "evaluate_snapshot":
+                    for sub in ast.walk(stmt):
+                        if not isinstance(sub, ast.Dict):
+                            continue
+                        kv = {
+                            k.value: v.value
+                            for k, v in zip(sub.keys, sub.values, strict=False)
+                            if isinstance(k, ast.Constant)
+                            and isinstance(k.value, str)
+                            and isinstance(v, ast.Constant)
+                            and isinstance(v.value, str)
+                        }
+                        if kv.get("status") == "UNKNOWN":
+                            eval_returns_unknown = True
+                        code_val = kv.get("code")
+                        if code_val in _REQUIRED_HOMER_ALERT_CODES:
+                            found_codes.add(code_val)
+            if max_age_sec <= 0:
+                errs.append(f"invalid or missing DEFAULT_MAX_AGE_SEC={max_age_sec}")
+            if not eval_returns_unknown:
+                errs.append("evaluate_snapshot must return status='UNKNOWN' on missing/stale data")
+            missing_codes = sorted(_REQUIRED_HOMER_ALERT_CODES - found_codes)
+            if missing_codes:
+                errs.append(f"homer_alert_evaluator.py missing alert codes: {missing_codes}")
+
+    oob_watchdog_ok = False
+    im_fault_only_ok = False
+    if not watchdog_js.is_file():
+        errs.append("missing services/watchdog/worker.js")
+    else:
+        stripped = _strip_js_comments(watchdog_js.read_text(encoding="utf-8"))
+        oob_watchdog_ok = bool(
+            re.search(r"\bscheduled\s*\(", stripped)
+            and "WATCHDOG_TARGETS" in stripped
+            and "ALERT_WEBHOOK_URL" in stripped
+        )
+        webhook_calls = len(re.findall(r"fetch\s*\(\s*env\.ALERT_WEBHOOK_URL\b", stripped))
+        guarded_webhook = bool(
+            re.search(
+                r"if\s*\(\s*(?:failures\.length\s*>\s*0\s*&&\s*env\.ALERT_WEBHOOK_URL"
+                r"|env\.ALERT_WEBHOOK_URL\s*&&\s*failures\.length\s*>\s*0)\s*\)\s*\{\s*"
+                r"await\s+fetch\s*\(\s*env\.ALERT_WEBHOOK_URL\b",
+                stripped,
+            )
+        )
+        im_fault_only_ok = webhook_calls == 1 and guarded_webhook
+        if not oob_watchdog_ok:
+            errs.append(
+                "services/watchdog/worker.js missing Cron scheduled() handler or target/webhook env"
+            )
+        if not im_fault_only_ok:
+            errs.append(
+                "services/watchdog/worker.js must POST to ALERT_WEBHOOK_URL strictly when "
+                "failures.length > 0"
+            )
+
+    return {
+        "present": True,
+        "sections_count": sections_count,
+        "alert_code_count": len(found_codes),
+        "max_age_sec": max_age_sec,
+        "stale_renders_unknown": cfg_unknown_subtitle and eval_returns_unknown,
+        "oob_watchdog_ok": oob_watchdog_ok,
+        "im_fault_only_ok": im_fault_only_ok,
+        "errors": errs,
+    }
+
+
+def extract_glue_to_compose_ratio_facts(
+    root: Path,
+    *,
+    app_task_owners_ok: bool = True,
+) -> dict[str, Any]:
+    """Count imperative scripts/*.{sh,py} lines vs declarative services/**/*.{yaml,yml,xml}."""
+    services_dir = root / "services"
+    compose_files = (
+        sorted([*services_dir.rglob("compose.yaml"), *services_dir.rglob("compose.yml")])
+        if services_dir.is_dir()
+        else []
+    )
+    if len(compose_files) < 2:
+        return {"present": False}
+
+    scripts_dir = root / "scripts"
+    glue_lines = 0
+    dup_files: list[str] = []
+    if scripts_dir.is_dir():
+        for p in sorted(scripts_dir.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in {".sh", ".py"}:
+                continue
+            glue_lines += len(p.read_text(encoding="utf-8").splitlines())
+            low_name = p.name.lower()
+            if low_name.startswith(("app_verify", "app_benchmark", "test_app_")):
+                dup_files.append(p.relative_to(root).as_posix())
+
+    raw_compose_lines = sum(
+        len(p.read_text(encoding="utf-8").splitlines())
+        for p in sorted(services_dir.rglob("*"))
+        if p.is_file() and p.suffix.lower() in {".yaml", ".yml", ".xml"}
+    )
+    return {
+        "present": True,
+        "glue_lines": glue_lines,
+        "compose_lines": max(raw_compose_lines, 1),
+        "raw_compose_lines": raw_compose_lines,
+        "duplicates_app_glue": (not app_task_owners_ok) or bool(dup_files),
+        "dup_files": dup_files,
+    }
