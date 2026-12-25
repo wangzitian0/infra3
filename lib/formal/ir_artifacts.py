@@ -453,28 +453,44 @@ def extract_dokploy_unseal_fact(
 
     if not svc_tasks and not copy_tasks:
         return "PENDING", "dokploy00 OpenBao unseal unit not yet declared in playbook"
-    if len(svc_tasks) != 1 or len(copy_tasks) != 1:
+    if len(svc_tasks) < 1 or len(copy_tasks) != 1:
         return (
             "FAIL",
-            f"dokploy00 playbook must declare exactly 1 infra3-openbao-unseal service "
-            f"(got {len(svc_tasks)}) and 1 /etc/openbao/unseal.env copy task "
+            f"dokploy00 playbook must declare at least 1 infra3-openbao-unseal service "
+            f"(got {len(svc_tasks)}) and exactly 1 /etc/openbao/unseal.env copy task "
             f"(got {len(copy_tasks)})",
         )
-    svc_entry, copy_entry = svc_tasks[0], copy_tasks[0]
-    if svc_entry["when"] is False or copy_entry["when"] is False:
+    copy_entry = copy_tasks[0]
+    if copy_entry["when"] is False:
         return "FAIL", "dokploy00 OpenBao unseal task must not be disabled with when: false"
-    sargs = svc_entry["args"]
-    en = sargs.get("enabled")
-    svc_enabled = en is True or (isinstance(en, str) and en.strip().lower() in _TRUTHY_ENABLED)
-    masked = sargs.get("masked")
-    svc_masked = masked is True or (
-        isinstance(masked, str) and masked.strip().lower() in _TRUTHY_ENABLED
-    )
-    svc_state = str(sargs.get("state") or "").strip().lower()
-    if not svc_enabled or svc_masked or svc_state == "stopped":
+    has_enabled_svc = False
+    for svc_entry in svc_tasks:
+        if svc_entry["when"] is False:
+            return "FAIL", "dokploy00 OpenBao unseal task must not be disabled with when: false"
+        sargs = svc_entry["args"]
+        en = sargs.get("enabled")
+        svc_enabled_true = en is True or (
+            isinstance(en, str) and en.strip().lower() in _TRUTHY_ENABLED
+        )
+        svc_enabled_false = en is False or (
+            isinstance(en, str) and en.strip().lower() in {"false", "no", "0"}
+        )
+        masked = sargs.get("masked")
+        svc_masked = masked is True or (
+            isinstance(masked, str) and masked.strip().lower() in _TRUTHY_ENABLED
+        )
+        svc_state = str(sargs.get("state") or "").strip().lower()
+        if svc_enabled_false or svc_masked or svc_state == "stopped":
+            return (
+                "FAIL",
+                "dokploy00 infra3-openbao-unseal must be enabled, unmasked, and not stopped",
+            )
+        if svc_enabled_true:
+            has_enabled_svc = True
+    if not has_enabled_svc:
         return (
             "FAIL",
-            "dokploy00 infra3-openbao-unseal service must be enabled, unmasked, and not stopped",
+            "dokploy00 infra3-openbao-unseal service must include an enabled task",
         )
     unseal_env_content = copy_entry["args"].get("content")
     if not isinstance(unseal_env_content, str):
