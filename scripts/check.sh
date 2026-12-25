@@ -25,4 +25,19 @@ bash -n scripts/*.sh
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck scripts/*.sh
 fi
+if command -v tofu >/dev/null 2>&1; then
+  bash scripts/run_iac_stack.sh fmt-check
+  bash scripts/run_iac_stack.sh validate-all
+fi
+ANSIBLE_PB=""
+if [ -x ".venv/bin/ansible-playbook" ]; then
+  ANSIBLE_PB=".venv/bin/ansible-playbook"
+elif command -v ansible-playbook >/dev/null 2>&1; then
+  ANSIBLE_PB="ansible-playbook"
+fi
+if [ -n "$ANSIBLE_PB" ]; then
+  for pb in hosts/*/playbook.yml; do
+    "$ANSIBLE_PB" -i localhost, --syntax-check "$pb"
+  done
+fi
 "$PYTEST" -q

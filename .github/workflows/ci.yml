@@ -27,7 +27,13 @@ jobs:
           uv venv --python 3.12 .venv
           uv pip install --python .venv/bin/python -e ".[dev]"
 
-      - name: Run lint, SSOT checks, formal gates, shell syntax, and tests
+      - name: Set up OpenTofu
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: "1.13.13"
+          tofu_wrapper: false
+
+      - name: Run lint, SSOT checks, formal gates, IaC/playbook syntax, and tests
         run: |
           set -euo pipefail
           .venv/bin/ruff check .
@@ -37,4 +43,9 @@ jobs:
           .venv/bin/python -m lib.formal check
           bash -n scripts/*.sh
           shellcheck scripts/*.sh
+          bash scripts/run_iac_stack.sh fmt-check
+          bash scripts/run_iac_stack.sh validate-all
+          for pb in hosts/*/playbook.yml; do
+            .venv/bin/ansible-playbook -i localhost, --syntax-check "$pb"
+          done
           .venv/bin/pytest -q

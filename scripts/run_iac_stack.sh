@@ -244,19 +244,20 @@ case "$CMD" in
   validate-all)
     tmp_dir="$(mktemp -d)"
     chmod 700 "$tmp_dir"
-    for rel in \
-      stacks/10-base \
-      stacks/10-base/nodes \
-      stacks/15-secrets/prod \
-      stacks/15-secrets/nonprod \
-      stacks/20-platform \
-      stacks/30-apps/staging \
-      stacks/30-apps/production; do
+    mapfile -t stack_dirs < <(
+      find "$REPO_ROOT/stacks" -not -path '*/.terraform/*' -name '*.tf' -printf '%h\n' | sort -u
+    )
+    if [ "${#stack_dirs[@]}" -eq 0 ]; then
+      echo "ERROR: no OpenTofu stack directories found under stacks/" >&2
+      exit 1
+    fi
+    for dir in "${stack_dirs[@]}"; do
+      rel="${dir#"$REPO_ROOT/"}"
       data_dir="$tmp_dir/${rel//\//_}"
       mkdir -p "$data_dir"
       echo "==> validating $rel"
-      TF_DATA_DIR="$data_dir" tofu -chdir="$REPO_ROOT/$rel" init -backend=false -input=false -no-color >/dev/null
-      TF_DATA_DIR="$data_dir" tofu -chdir="$REPO_ROOT/$rel" validate -no-color
+      TF_DATA_DIR="$data_dir" tofu -chdir="$dir" init -backend=false -input=false -no-color >/dev/null
+      TF_DATA_DIR="$data_dir" tofu -chdir="$dir" validate -no-color
     done
     ;;
   plan-summary)
