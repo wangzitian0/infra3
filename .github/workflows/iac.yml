@@ -12,7 +12,6 @@ on:
       - "modules/**"
       - "stacks/**"
       - "services/**"
-      - ".github/tfcmt.yaml"
       - ".github/actions/**"
       - ".github/workflows/iac.yml"
   push:
@@ -24,7 +23,6 @@ on:
       - "modules/**"
       - "stacks/**"
       - "services/**"
-      - ".github/tfcmt.yaml"
       - ".github/actions/**"
       - ".github/workflows/iac.yml"
   workflow_dispatch:
@@ -135,7 +133,7 @@ jobs:
             if printf '%s\n' "$changed_files" | grep -qE '^production\.json$'; then
               prod_pin_changed="true"
             fi
-            if printf '%s\n' "$changed_files" | grep -qE '^(production\.json$|stacks/|modules/|services/|facts\.yaml$|names\.json$|\.github/tfcmt\.yaml$|\.github/actions/iac/run_iac_stack\.sh$|\.github/workflows/iac\.yml$)'; then
+            if printf '%s\n' "$changed_files" | grep -qE '^(production\.json$|stacks/|modules/|services/|facts\.yaml$|names\.json$|\.github/actions/iac/tfcmt\.yaml$|\.github/actions/iac/run_iac_stack\.sh$|\.github/workflows/iac\.yml$)'; then
               prod_pr_plan="true"
             fi
           fi
@@ -163,6 +161,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       !github.event.pull_request.head.repo.fork &&
+      (github.event.pull_request.user.login == 'wangzitian0' || github.event.pull_request.user.login == 'wangzitian-ai') &&
       (github.actor == 'wangzitian0' || github.actor == 'wangzitian-ai') &&
       needs.validate.outputs.prod_pr_plan == 'true'
     runs-on: ubuntu-latest
@@ -209,7 +208,7 @@ jobs:
           set -euo pipefail
           cp production.json "$RUNNER_TEMP/production.json"
           cp .github/actions/iac/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"
-          cp .github/tfcmt.yaml "$RUNNER_TEMP/tfcmt.yaml"
+          cp .github/actions/iac/tfcmt.yaml "$RUNNER_TEMP/tfcmt.yaml"
           chmod 755 "$RUNNER_TEMP/run_iac_stack.sh"
           plan_bind_sha="$CURRENT_SHA"
           if [ "$PROD_PIN_CHANGED" = "true" ]; then
@@ -770,7 +769,7 @@ jobs:
           set -euo pipefail
           cp production.json "$RUNNER_TEMP/production.json"
           cp .github/actions/iac/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"
-          cp .github/tfcmt.yaml "$RUNNER_TEMP/tfcmt.yaml"
+          cp .github/actions/iac/tfcmt.yaml "$RUNNER_TEMP/tfcmt.yaml"
           chmod 755 "$RUNNER_TEMP/run_iac_stack.sh"
           git checkout --detach "$IAC_SHA"
           cp "$RUNNER_TEMP/production.json" production.json
@@ -822,6 +821,12 @@ jobs:
           TF_VAR_cloudflare_zone_ids: ${{ secrets.CLOUDFLARE_ZONE_IDS_JSON || '{}' }}
         run: |
           set -euo pipefail
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 \
+            TF_VAR_cloudflare_api_token TF_VAR_cloudflare_account_id TF_VAR_cloudflare_zone_id \
+            TF_VAR_gateway00_tunnel_id TF_VAR_ci_staging_service_token_id TF_VAR_ci_production_service_token_id \
+            TF_VAR_owner_email TF_VAR_ai_email; do
+            [ -n "${!name:-}" ] || { echo "FAIL: missing required secret ${name} for stacks/10-base" >&2; exit 1; }
+          done
           if [ "$EVENT_NAME" = "push" ]; then
             mkdir -p "$RUNNER_TEMP/tfplan"
             plan_file="$RUNNER_TEMP/tfplan/10-base.tfplan"

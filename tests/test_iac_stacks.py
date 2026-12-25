@@ -941,9 +941,21 @@ sys.exit(0)
 
 
 def test_tfcmt_merge_to_apply_contracts() -> None:
-    tfcmt_cfg = (ROOT / ".github" / "tfcmt.yaml").read_text(encoding="utf-8")
-    assert "CombinedOutput" not in tfcmt_cfg
-    assert "ChangeOutsideTerraform" not in tfcmt_cfg
+    tfcmt_path = ROOT / ".github" / "actions" / "iac" / "tfcmt.yaml"
+    assert tfcmt_path.is_file()
+    assert not (ROOT / ".github" / "tfcmt.yaml").exists()
+    tfcmt_cfg = tfcmt_path.read_text(encoding="utf-8")
+    assert "when_parse_error:" in tfcmt_cfg
+    assert "when_plan_error:" in tfcmt_cfg
+    for forbidden in (
+        "CombinedOutput",
+        "ChangeOutsideTerraform",
+        ".Stdout",
+        ".Stderr",
+        ".ErrorMessages",
+    ):
+        assert forbidden not in tfcmt_cfg
+    assert "if and (eq .ExitCode 0) .Result" in tfcmt_cfg
 
     plat_tf = (ROOT / "stacks" / "20-platform" / "main.tf").read_text(encoding="utf-8")
     assert 'from = module.platform.dokploy_domain.route["homer:status"]' in plat_tf
@@ -952,10 +964,12 @@ def test_tfcmt_merge_to_apply_contracts() -> None:
     iac_wf = (ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8")
     assert "plan_production_pr:" in iac_wf
     assert "environment: production-plan" in iac_wf
+    assert "github.event.pull_request.user.login == 'wangzitian0'" in iac_wf
     assert (
         "github.event_name == 'push' && needs.validate.outputs.prod_pin_changed == 'true'"
         in iac_wf
     )
+    assert "missing required secret ${name} for stacks/10-base" in iac_wf
     assert "Mint release train tag on production.json push" in iac_wf
     assert "git/ref/tags/" in iac_wf
     assert "workflow_run" not in iac_wf

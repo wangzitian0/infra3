@@ -1,6 +1,6 @@
 templates:
   plan_title: "## {{if ne .ExitCode 0}}:x: {{end}}Plan: `{{.Vars.target}}`"
-  plan_result: "{{if .Result}}<pre><code>{{ .Result }}</code></pre>{{end}}"
+  plan_result: "{{if and (eq .ExitCode 0) .Result}}<pre><code>{{ .Result }}</code></pre>{{end}}"
   updated_resources: |
     {{if .CreatedResources}}
     * Create ({{len .CreatedResources}})
@@ -20,6 +20,9 @@ templates:
     ### :warning: Resource Deletion / Replacement Detected
     Unattended `push` auto-apply refuses deletions; explicit `workflow_dispatch` `confirm_destroy_targets` is required.
     {{end}}
+  parse_error_body: |
+    - Formal plan check: `{{.Vars.formal_status}}`
+    - Detailed output omitted (`Q39` public-repo policy). Inspect sanitized workflow summary or reproduce locally.
 
 terraform:
   plan:
@@ -32,9 +35,21 @@ terraform:
       {{template "deletion_warning" .}}
       {{template "plan_result" .}}
       {{template "updated_resources" .}}
+    when_parse_error:
+      template: |
+        ## :x: Plan Failed: `{{.Vars.target}}`
+        {{template "parse_error_body" .}}
+    when_plan_error:
+      template: |
+        ## :x: Plan Failed: `{{.Vars.target}}`
+        {{template "parse_error_body" .}}
   apply:
     template: |
       ## {{if eq .ExitCode 0}}:white_check_mark:{{else}}:x:{{end}} Apply: `{{.Vars.target}}`
       - Formal plan check: `{{.Vars.formal_status}}`
 
-      {{if .Result}}<pre><code>{{ .Result }}</code></pre>{{end}}
+      {{if and (eq .ExitCode 0) .Result}}<pre><code>{{ .Result }}</code></pre>{{end}}
+    when_parse_error:
+      template: |
+        ## :x: Apply Failed: `{{.Vars.target}}`
+        {{template "parse_error_body" .}}

@@ -172,7 +172,7 @@ post_tfcmt_failure_comment() {
     -owner "$TFCMT_REPO_OWNER" \
     -repo "$TFCMT_REPO_NAME" \
     -pr "$TFCMT_PR_NUMBER" \
-    -config "${TFCMT_CONFIG:-$REPO_ROOT/.github/tfcmt.yaml}" \
+    -config "${TFCMT_CONFIG:-$REPO_ROOT/.github/actions/iac/tfcmt.yaml}" \
     -var "target:${stack_rel}" \
     -var "formal_status:${formal_status}" \
     -var "destroy_targets:${destroy_targets}" \
@@ -267,7 +267,7 @@ case "$CMD" in
         -owner "${TFCMT_REPO_OWNER:?TFCMT_REPO_OWNER required}" \
         -repo "${TFCMT_REPO_NAME:?TFCMT_REPO_NAME required}" \
         -pr "${TFCMT_PR_NUMBER}" \
-        -config "${TFCMT_CONFIG:-$REPO_ROOT/.github/tfcmt.yaml}" \
+        -config "${TFCMT_CONFIG:-$REPO_ROOT/.github/actions/iac/tfcmt.yaml}" \
         -var "target:${ARG2}" \
         -var "formal_status:${LAST_FORMAL_STATUS}" \
         -var "destroy_targets:${d_targets:-none}" \
@@ -302,7 +302,7 @@ case "$CMD" in
         -owner "${TFCMT_REPO_OWNER:?TFCMT_REPO_OWNER required}" \
         -repo "${TFCMT_REPO_NAME:?TFCMT_REPO_NAME required}" \
         -sha "${TFCMT_SHA}" \
-        -config "${TFCMT_CONFIG:-$REPO_ROOT/.github/tfcmt.yaml}" \
+        -config "${TFCMT_CONFIG:-$REPO_ROOT/.github/actions/iac/tfcmt.yaml}" \
         -var "target:${ARG2}" \
         -var "formal_status:${LAST_FORMAL_STATUS}" \
         apply -- tofu -chdir="$REPO_ROOT/$ARG2" apply -input=false -no-color "$ARG3" >/dev/null || apply_ok=0
