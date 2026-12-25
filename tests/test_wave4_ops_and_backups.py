@@ -469,6 +469,7 @@ const env = {{
   WATCHDOG_TARGETS: "https://a.example/health, https://b.example/access",
   ALERT_WEBHOOK_URL: "https://hooks.example/alert",
   CF_ACCESS_CLIENT_ID: "cid-watchdog",
+  WATCHDOG_RETRY_MS: "0",
   CF_ACCESS_CLIENT_SECRET: "csec-watchdog",
   WATCHDOG_STATE: {{
     async get(k) {{ return kvStore.get(k) ?? null; }},
@@ -517,6 +518,15 @@ for (const code of [19001, 0, 0]) {{
 }}
 const sentAfterReject = webhookCalls.length - sentBefore;
 
+// 7. A storage fault does not hold back the alert.
+const broken = async () => {{ throw new Error("kv_down"); }};
+const brokenEnv = {{ ...env, WATCHDOG_STATE: {{ get: broken, put: broken, delete: broken }} }};
+const sentBeforeKvFault = webhookCalls.length;
+waited = [];
+await worker.scheduled({{}}, brokenEnv, {{ waitUntil: (p) => waited.push(p) }});
+await Promise.allSettled(waited);
+const sentWithBrokenKv = webhookCalls.length - sentBeforeKvFault;
+
 console.log(JSON.stringify({{
   okStatus: okResp.status,
   okFailures: okBody.failures.length,
@@ -529,6 +539,7 @@ console.log(JSON.stringify({{
   firstFailureCount: webhookCalls[0]?.content?.text.split("\\n").length - 1,
   incidentMinutes: incident.duration_minutes,
   sentAfterReject,
+  sentWithBrokenKv,
 }}));
 """
     proc = subprocess.run(
@@ -550,12 +561,13 @@ console.log(JSON.stringify({{
         "firstFailureCount": 2,
         "incidentMinutes": 6,
         "sentAfterReject": 2,
+        "sentWithBrokenKv": 1,
     }
 
 
 def test_alert_evaluator_sends_each_new_alert_once(tmp_path: Path) -> None:
     received: list[dict] = []
-    codes = [19001, 0, 0]  # Feishu rejects the first message with HTTP 200
+    codes = [19001] + [0] * 9  # Feishu rejects the first message with HTTP 200
 
     class Hook(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
@@ -588,6 +600,24 @@ def test_alert_evaluator_sends_each_new_alert_once(tmp_path: Path) -> None:
         assert run(disk_pct=91, oom_count=2) == 2
         assert "CONTAINER_OOM" in received[-1]["content"]["text"]
         assert "DISK_WARN" not in received[-1]["content"]["text"]
+        # Unmeasured values keep the host UNKNOWN; a cleared alert must still fire again.
+        assert run(disk_pct=50) == 3
+        assert run(disk_pct=90) == 2
+        assert "DISK_WARN" in received[-1]["content"]["text"]
+        # A dead guard timer is an alert too, sent once, and does not forget the open one.
+        sent = len(received)
+        assert run(generated_at_unix=1) == 3
+        assert run(generated_at_unix=1) == 3
+        assert len(received) == sent + 1
+        assert "GUARD_SNAPSHOT_STALE" in received[-1]["content"]["text"]
+        assert run(disk_pct=90) == 2
+        assert len(received) == sent + 1
+        # The webhook URL is a secret: it never reaches the log.
+        bad = {**os.environ, "ALERT_WEBHOOK_URL": "open.example/hook/s3cret-token"}
+        snap.write_text(json.dumps({"generated_at_unix": int(time.time()), "oom_count": 5}))
+        leak = subprocess.run(cmd, env=bad, capture_output=True, text=True, check=False)
+        assert leak.returncode == 1
+        assert "s3cret-token" not in leak.stdout + leak.stderr
     finally:
         server.shutdown()
 

@@ -36,23 +36,13 @@ async function runWatchdog(env, sendCronAlerts) {
   }
   const currentFailures = [];
   for (const url of targets) {
-    try {
-      const resp = await fetch(url, {
-        method: "GET",
-        headers: probeHeaders,
-        redirect: "manual",
-        cf: { cacheTtl: 0 },
-      });
-      if (resp.status < 200 || resp.status >= 300) {
-        currentFailures.push({ url, status: resp.status });
-      }
-    } catch (err) {
-      currentFailures.push({ url, error: String(err) });
+    let failure = await probe(url, probeHeaders);
+    if (failure) {
+      // One lost request is not an outage.
+      await new Promise((done) => setTimeout(done, Number(env.WATCHDOG_RETRY_MS ?? 5000)));
+      failure = await probe(url, probeHeaders);
     }
-  }
-
-  if (sendCronAlerts && env.WATCHDOG_STATE) {
-    await recordOutage(env.WATCHDOG_STATE, currentFailures.length > 0, Date.now());
+    if (failure) currentFailures.push(failure);
   }
 
   let failures = [];
@@ -69,6 +59,14 @@ async function runWatchdog(env, sendCronAlerts) {
       const prevSet = new Set(Array.isArray(prevUrls) ? prevUrls : []);
       failures = currentFailures.filter((item) => !prevSet.has(item.url));
     }
+  }
+
+  let recording = null;
+  if (sendCronAlerts && env.WATCHDOG_STATE) {
+    // Started here, checked last: a storage fault must not hold back the alert, nor the reverse.
+    recording = recordOutage(env.WATCHDOG_STATE, currentFailures.length > 0, Date.now()).catch(
+      (err) => err,
+    );
   }
 
   if (failures.length > 0 && env.ALERT_WEBHOOK_URL) {
@@ -97,7 +95,23 @@ async function runWatchdog(env, sendCronAlerts) {
       JSON.stringify(currentFailures.map((item) => item.url)),
     );
   }
+  const recordError = await recording;
+  if (recordError) throw recordError;
   return { checked: targets.length, failures: currentFailures, notified: failures.length };
+}
+
+async function probe(url, headers) {
+  try {
+    const resp = await fetch(url, {
+      method: "GET",
+      headers,
+      redirect: "manual",
+      cf: { cacheTtl: 0 },
+    });
+    return resp.status >= 200 && resp.status < 300 ? null : { url, status: resp.status };
+  } catch (err) {
+    return { url, error: String(err) };
+  }
 }
 
 // Append each finished outage to the "incidents" key, one JSON object per line. This is the
@@ -107,11 +121,14 @@ async function recordOutage(kv, down, nowMs) {
   if (down && !since) {
     await kv.put("outage_since_ms", String(nowMs));
   } else if (!down && since) {
+    const timestamp = new Date(Number(since)).toISOString();
+    const saved = (await kv.get("incidents")) ?? "";
     const line = JSON.stringify({
-      timestamp: new Date(Number(since)).toISOString(),
+      timestamp,
       duration_minutes: Math.round((nowMs - Number(since)) / 60000),
     });
-    await kv.put("incidents", `${(await kv.get("incidents")) ?? ""}${line}\n`);
+    // Already there when an earlier run saved the line but could not delete the marker.
+    if (!saved.includes(timestamp)) await kv.put("incidents", `${saved}${line}\n`);
     await kv.delete("outage_since_ms");
   }
 }

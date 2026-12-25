@@ -150,7 +150,8 @@ PY
     if [ -n "$r2_dest" ]; then
       command -v rclone >/dev/null 2>&1 || { echo "ERROR: rclone required for --r2-dest" >&2; exit 1; }
       # The bucket is object-locked: "sync" fails as soon as a prune drops a locked pack, so only add.
-      rclone copy --exclude "locks/**" "$repo" "${r2_dest}/restic-repo"
+      # --immutable: a re-created local repository must not overwrite the remote key and config.
+      rclone copy --immutable --exclude "locks/**" "$repo" "${r2_dest}/restic-repo"
       rclone copy "$manifest" "$r2_dest"
     fi
     if [ -n "$drive_dest" ]; then

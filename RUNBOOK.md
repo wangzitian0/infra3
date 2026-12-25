@@ -57,7 +57,7 @@ Create these files by hand **before** a release first brings the timers to the h
 | `BACKUP_R2_DEST`, `BACKUP_DRIVE_DEST` | rclone targets. Both are mandatory on the three production hosts |
 | `RCLONE_CONFIG_*` | credentials of the two rclone remotes |
 
-`/etc/infra3/alert.env` on `prod00` and `data00`: `ALERT_WEBHOOK_URL`, the Feishu bot webhook.
+`/etc/infra3/alert.env` on the three production hosts: `ALERT_WEBHOOK_URL`, the Feishu bot webhook.
 
 Check: `systemctl start infra3-backup-verify` succeeds, and `/var/lib/infra3/backup-status.json` holds the current time.
 

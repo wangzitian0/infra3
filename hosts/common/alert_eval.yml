@@ -24,7 +24,7 @@
       EnvironmentFile=/etc/infra3/alert.env
       # 2 = RED and 3 = UNKNOWN are results, not crashes.
       SuccessExitStatus=2 3
-      ExecStart=/usr/local/sbin/infra3-alert-eval --snapshot /run/infra3/snapshot.json --alerts /etc/infra3/alerts.yaml --notify-state /var/lib/infra3/alert-state.json
+      ExecStart=/usr/local/sbin/infra3-alert-eval --snapshot /run/infra3/snapshot.json --alerts /etc/infra3/alerts.yaml --notify-state /var/lib/infra3-alert/state.json
   notify: Reload systemd daemon
 
 - name: Install infra3-alert-eval systemd timer
