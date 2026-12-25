@@ -1,0 +1,235 @@
+services:
+  vault-agent:
+    init: true
+    image: openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
+    container_name: "${VAULT_AGENT_CONTAINER:?VAULT_AGENT_CONTAINER is required}"
+    restart: always
+    mem_limit: 128m
+    entrypoint:
+      - sh
+      - -c
+      - |
+        rm -f /secrets/app.env /vault/.token /vault/role_id /vault/secret_id 2>/dev/null || true
+        if [ -z "$$VAULT_ROLE_ID" ] || [ -z "$$VAULT_SECRET_ID" ] || [ -z "$$VAULT_ADDR" ]; then
+          echo "VAULT_ADDR, VAULT_ROLE_ID, and VAULT_SECRET_ID are required"
+          exit 1
+        fi
+        printf '%s' "$$VAULT_ROLE_ID" > /vault/role_id
+        printf '%s' "$$VAULT_SECRET_ID" > /vault/secret_id
+        cat > /tmp/vault-agent.hcl <<'HCL'
+        auto_auth {
+          method "approle" {
+            mount_path = "auth/approle"
+            config = {
+              role_id_file_path = "/vault/role_id"
+              secret_id_file_path = "/vault/secret_id"
+              remove_secret_id_file_after_reading = false
+            }
+          }
+          sink "file" {
+            config = { path = "/vault/.token" }
+          }
+        }
+        template {
+          source = "/tmp/secrets.ctmpl"
+          destination = "/secrets/app.env"
+          perms = 0440
+        }
+        HCL
+        cat > /tmp/secrets.ctmpl <<TMPL
+        {{- with secret "kv/data/$${SECRET_PATH}" -}}
+        {{- range $$k, $$v := .Data.data }}
+        export {{ $$k }}='{{ $$v }}'
+        {{- end }}
+        {{- end }}
+        TMPL
+        exec bao agent -config=/tmp/vault-agent.hcl
+    environment:
+      VAULT_ADDR: "${VAULT_ADDR:?VAULT_ADDR is required}"
+      VAULT_ROLE_ID: "${VAULT_ROLE_ID:-}"
+      VAULT_SECRET_ID: "${VAULT_SECRET_ID:-}"
+      SECRET_PATH: "${SECRET_PATH:?SECRET_PATH is required}"
+    volumes:
+      - secrets:/secrets
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /secrets/app.env && test -s /vault/.token || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  postgres:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    container_name: "${POSTGRES_CONTAINER:?POSTGRES_CONTAINER is required}"
+    restart: unless-stopped
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 0.5
+    depends_on:
+      vault-agent:
+        condition: service_healthy
+    entrypoint:
+      - sh
+      - -c
+      - |
+        . /secrets/app.env
+        export POSTGRES_USER="$${POSTGRES_USER:-todo}"
+        export POSTGRES_DB="$${POSTGRES_DB:-todo}"
+        exec docker-entrypoint.sh postgres
+    volumes:
+      - "${DATA_ROOT:?DATA_ROOT is required}/postgres:/var/lib/postgresql/data"
+      - secrets:/secrets:ro
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-todo} -d $${POSTGRES_DB:-todo}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    container_name: "${REDIS_CONTAINER:?REDIS_CONTAINER is required}"
+    restart: unless-stopped
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.25
+    depends_on:
+      vault-agent:
+        condition: service_healthy
+    entrypoint:
+      - sh
+      - -c
+      - |
+        . /secrets/app.env
+        exec redis-server --requirepass "$${REDIS_PASSWORD}"
+    volumes:
+      - "${DATA_ROOT:?DATA_ROOT is required}/redis:/data"
+      - secrets:/secrets:ro
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD-SHELL", ". /secrets/app.env && redis-cli -a \"$${REDIS_PASSWORD}\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  s3-init:
+    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.18.4@sha256:10ad105ca374b6c6fa9e9022cc7c30c1c2842480c13796ea0fdfd172d5dc1b7a
+    restart: "no"
+    depends_on:
+      vault-agent:
+        condition: service_healthy
+    environment:
+      S3_ENDPOINT: "${S3_ENDPOINT:?S3_ENDPOINT is required}"
+      S3_BUCKET: "${S3_BUCKET:?S3_BUCKET is required}"
+    command:
+      - sh
+      - -c
+      - |
+        . /secrets/app.env
+        python -c "from infra2_sdk.storage import S3; S3.from_env().ensure_bucket()"
+    volumes:
+      - secrets:/secrets:ro
+    networks:
+      - dokploy-network
+
+  app:
+    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.18.4@sha256:10ad105ca374b6c6fa9e9022cc7c30c1c2842480c13796ea0fdfd172d5dc1b7a
+    pull_policy: always
+    container_name: "${APP_CONTAINER:?APP_CONTAINER is required}"
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
+    cpu_shares: 512
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      s3-init:
+        condition: service_completed_successfully
+    command:
+      - sh
+      - -c
+      - ". /secrets/app.env && { [ ! -f /app/alembic.ini ] || alembic -c /app/alembic.ini upgrade head; } && exec python /app/app.py"
+    environment:
+      PORT: "${PORT:-8000}"
+      ENVIRONMENT: "${ENVIRONMENT:?ENVIRONMENT is required}"
+      SERVICE_VERSION: "${SERVICE_VERSION:?SERVICE_VERSION is required}"
+      GIT_COMMIT_SHA: "${GIT_COMMIT_SHA:-unknown}"
+      IMAGE_DIGEST: "${IMAGE_DIGEST:-}"
+      CONFIGURATION_SHA256: "${CONFIGURATION_SHA256:-}"
+      RELEASE_ID: "${RELEASE_ID:-}"
+      INFRA_SERVICE_ID: "${INFRA_SERVICE_ID:?INFRA_SERVICE_ID is required}"
+      S3_ENDPOINT: "${S3_ENDPOINT:?S3_ENDPOINT is required}"
+      S3_BUCKET: "${S3_BUCKET:?S3_BUCKET is required}"
+      S3_REGION: "${S3_REGION:-us-east-1}"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:?OTEL_EXPORTER_OTLP_ENDPOINT is required}"
+      OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-infra3-canary-todo}"
+      OPENPANEL_API_URL: "${OPENPANEL_API_URL:-}"
+      OPENPANEL_CLIENT_ID: "${OPENPANEL_CLIENT_ID:-}"
+      CANARY_DOMAIN: "${PUBLIC_DOMAIN:?PUBLIC_DOMAIN is required}"
+      CANARY_SERVICE_NAME: "canary-${ENVIRONMENT}"
+      REDIS_KEY_PREFIX: "canary:${ENVIRONMENT}:"
+      S3_KEY_PREFIX: "canary/${ENVIRONMENT}/"
+    volumes:
+      - secrets:/secrets:ro
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read()\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.canary-${ENVIRONMENT}.rule=Host(`${PUBLIC_DOMAIN}`)"
+      - "traefik.http.routers.canary-${ENVIRONMENT}.entrypoints=websecure"
+      - "traefik.http.routers.canary-${ENVIRONMENT}.tls=true"
+      - "traefik.http.services.canary-${ENVIRONMENT}.loadbalancer.server.port=8000"
+
+  worker:
+    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.18.4@sha256:10ad105ca374b6c6fa9e9022cc7c30c1c2842480c13796ea0fdfd172d5dc1b7a
+    pull_policy: always
+    container_name: "${APP_CONTAINER:?APP_CONTAINER is required}-worker"
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.25
+    cpu_shares: 256
+    depends_on:
+      app:
+        condition: service_healthy
+    command: ["python", "/app/worker.py", "--interval", "30", "--health-url", "http://app:8000/health"]
+    environment:
+      ENVIRONMENT: "${ENVIRONMENT:?ENVIRONMENT is required}"
+      SERVICE_VERSION: "${SERVICE_VERSION:?SERVICE_VERSION is required}"
+      INFRA_SERVICE_ID: "${INFRA_SERVICE_ID:?INFRA_SERVICE_ID is required}"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:?OTEL_EXPORTER_OTLP_ENDPOINT is required}"
+      OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-infra3-canary-todo}-worker"
+    networks:
+      - dokploy-network
+
+volumes:
+  secrets:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=10m,mode=0755"
+
+networks:
+  dokploy-network:
+    external: true
