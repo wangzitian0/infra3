@@ -12,9 +12,9 @@ from typing import Any, Literal
 
 import z3
 
+from lib.engine.priors import parse_strict_semver
+from lib.engine.registry import register_axioms, register_spec
 from lib.formal.parsers import hcl_unquote, load_hcl_file, strict_yaml_load, walk_hcl_tokens
-from lib.formal.priors import parse_strict_semver
-from lib.formal.registry import register_axioms, register_spec
 from lib.formal.world import World
 
 TrainEnv = Literal["preview", "staging", "production"]
@@ -61,7 +61,7 @@ RELEASE_TASKS: dict[str, ReleaseTask] = {
         "schema_check", "MOD-06", writes=False, needs_dataset=False, timeout_sec=120
     ),
     "stack_converge": ReleaseTask(
-        "stack_converge", "MOD-04", writes=False, needs_dataset=False, timeout_sec=600
+        "stack_converge", "MOD-04", writes=True, needs_dataset=False, timeout_sec=600
     ),
     "app_verify": ReleaseTask(
         "app_verify", "MOD-06", writes=True, needs_dataset=False, timeout_sec=300
@@ -366,6 +366,7 @@ def extract_release_train_facts(
 
     errs: list[str] = []
     prod_mutating = 0
+    seen_prod_converge = False
     hook_meta_ok = True
     max_reset_task_timeout = 0
     preview_bad_tasks: list[str] = []
@@ -392,10 +393,17 @@ def extract_release_train_facts(
                         f"timeout={t.timeout_sec}s > 180s"
                     )
             if env_name == "production" and t.writes:
-                prod_mutating += 1
-                errs.append(
-                    f"Hook({env_name},{event_name},{phase_name}) mounts mutating task {tname!r}"
-                )
+                if (
+                    (event_name, phase_name) == ("deploy", "op")
+                    and tname == "stack_converge"
+                    and not seen_prod_converge
+                ):
+                    seen_prod_converge = True
+                else:
+                    prod_mutating += 1
+                    errs.append(
+                        f"Hook({env_name},{event_name},{phase_name}) mounts mutating task {tname!r}"
+                    )
             if env_name == "preview" and t.needs_dataset:
                 preview_bad_tasks.append(f"{event_name}.{phase_name}:{tname}")
                 errs.append(
@@ -403,7 +411,7 @@ def extract_release_train_facts(
                 )
 
     deploy_phases_ok = all(
-        (env_name, "deploy", ph) in hooks
+        bool(hooks.get((env_name, "deploy", ph)))
         for env_name in ("preview", "staging", "production")
         for ph in ("pre", "op", "post")
     )
@@ -422,6 +430,7 @@ def extract_release_train_facts(
     max_active_runs = 1
     cancel_in_progress = False
     dual_triggers_ok = False
+    preview_workflow_present = False
     if isinstance(wf_data, dict):
         conc = wf_data.get("concurrency")
         if not isinstance(conc, dict) or not str(conc.get("group") or "").strip():
@@ -440,10 +449,20 @@ def extract_release_train_facts(
                 if isinstance(wd, dict)
                 else ()
             )
+            env_opt_set = {str(x) for x in env_opts}
             dual_triggers_ok = (
                 has_push
                 and isinstance(wd, dict)
-                and {"staging", "production"} <= {str(x) for x in env_opts}
+                and {"staging", "production"} <= env_opt_set
+            )
+            jobs_blk = wf_data.get("jobs") if isinstance(wf_data.get("jobs"), dict) else {}
+            prev_job = jobs_blk.get("preview")
+            preview_workflow_present = (
+                has_push
+                and isinstance(wd, dict)
+                and {"preview", "staging", "production"} <= env_opt_set
+                and isinstance(prev_job, dict)
+                and prev_job.get("environment") == "preview"
             )
         if not dual_triggers_ok:
             errs.append(
@@ -502,6 +521,7 @@ def extract_release_train_facts(
         "max_active_runs": max_active_runs,
         "cancel_in_progress": cancel_in_progress,
         "dual_mode_triggers_all_envs": dual_triggers_ok and deploy_phases_ok and hook_meta_ok,
+        "preview_workflow_present": preview_workflow_present,
         "preview_ephemeral_destroyed_after_run": preview_ephemeral_ok,
         "red_candidate_rollback_ge_prod": rollback_ge_prod,
         "train_manifest_digest_identical_across_envs": manifest_ok,

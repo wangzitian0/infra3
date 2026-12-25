@@ -12,7 +12,7 @@ from typing import Any
 from dotenv.parser import parse_stream
 from ruamel.yaml.error import YAMLError
 
-from lib.formal.derivation import L2_CODE_KEYS, L3_ALERT_KEYS
+from lib.engine.derivation import L2_CODE_KEYS, L3_ALERT_KEYS
 from lib.formal.parsers import strict_yaml_load
 
 _ALERT_NAME_TOKENS = ("alert", "watchdog", "monitor")

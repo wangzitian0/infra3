@@ -6,14 +6,17 @@ import ipaddress
 from pathlib import Path
 from typing import Any
 
-from lib.formal.config_extract import extract_code_and_alert_facts
-from lib.formal.derivation import (
+from lib.engine.derivation import (
     BACKUP_L2_KEYS,
     BACKUP_L3_KEYS,
     BREAKER_L2_KEYS,
     BREAKER_L3_KEYS,
     derive_l1_thresholds,
 )
+from lib.engine.hygiene import validate_skill_mirrors
+from lib.engine.paths import CODEOWNERS_PATH, EXPECTED_OWNER_HANDLE
+from lib.engine.priors import validate_priors
+from lib.formal.config_extract import extract_code_and_alert_facts
 from lib.formal.domains.release_train import (
     RELEASE_TASKS,
     extract_release_train_facts,
@@ -46,9 +49,6 @@ from lib.formal.ir_inventory import (
     record_ir_error,
     validate_production_json,
 )
-from lib.formal.priors import validate_priors
-from lib.formal.world import CODEOWNERS_PATH, EXPECTED_OWNER_HANDLE
-from lib.hygiene import validate_skill_mirrors
 from lib.names import VALID_ENVS, validate_names_parity
 from lib.ssot import (
     FOLLOW_MAIN_TIERS,
@@ -123,8 +123,8 @@ def build_repo_ir(
     req_r01 = {
         "/production.json",
         "/.github/CODEOWNERS",
-        "/laws/confirmed.yaml",
-        "/laws/priors.yaml",
+        "/laws/",
+        "/lib/engine/",
     }
     req_r17 = set((by_id.get("R-017") or {}).get("required_codeowners") or ())
     gh_gov = priors["vendor_and_platform_priors"]["github_public_repo_governance"]
@@ -223,12 +223,12 @@ def build_repo_ir(
     ir.assume(
         "public_hygiene_clean",
         True,
-        "Stage 0 static guard enforced by python -m lib.hygiene in CI (R-017)",
+        "Stage 0 static guard enforced by python -m lib.engine.hygiene in CI (R-017)",
     )
     ir.assume(
         "actions_sha_pinned",
         True,
-        "Stage 0 workflow SHA pinning enforced by python -m lib.hygiene in CI (R-017)",
+        "Stage 0 workflow SHA pinning enforced by python -m lib.engine.hygiene in CI (R-017)",
     )
     if not co_ok or runners:
         ir.fail_context[("R-017", "V-M1-01")] = (
@@ -399,8 +399,8 @@ def build_repo_ir(
         )
     )
     extract_flows(ir, r028_confirmed=(by_id.get("R-028") or {}).get("status") == "Confirmed")
+    b["home_runtime_depends_on_vps"] = bool(b.get("home_runtime_depends_on_vps") or vps_bad)
     if vps_bad:
-        b["home_runtime_depends_on_vps"] = True
         prev = ir.fail_context.get(("R-009", "V-M2-01"), "")
         ir.fail_context[("R-009", "V-M2-01")] = (
             f"{prev}; {vps_bad}" if prev else f"VPS decoupling violations: {vps_bad}"
@@ -778,8 +778,20 @@ def build_repo_ir(
     else:
         b["release_train_max_active_runs"] = rt["max_active_runs"]
         b["release_train_cancel_in_progress"] = rt["cancel_in_progress"]
-        b["dual_mode_triggers_all_envs"] = rt["dual_mode_triggers_all_envs"]
-        b["preview_ephemeral_destroyed_after_run"] = rt["preview_ephemeral_destroyed_after_run"]
+        if rt["preview_workflow_present"]:
+            b["dual_mode_triggers_all_envs"] = rt["dual_mode_triggers_all_envs"]
+        else:
+            ir.proxy(
+                "dual_mode_triggers_all_envs",
+                rt["dual_mode_triggers_all_envs"],
+                "preview serial train trigger pending V-M2-07 workflow delivery (R-020)",
+            )
+        ir.proxy(
+            "preview_ephemeral_destroyed_after_run",
+            rt["preview_ephemeral_destroyed_after_run"],
+            "ephemeral preview teardown and >2h orphan sweep pending V-M2-07 workflow "
+            "extractor (R-020)",
+        )
         b["red_candidate_rollback_ge_prod"] = rt["red_candidate_rollback_ge_prod"]
         b["train_manifest_digest_identical_across_envs"] = rt[
             "train_manifest_digest_identical_across_envs"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import z3
 
-from lib.formal.registry import register_spec
+from lib.engine.registry import register_spec
 from lib.formal.world import World
 
 

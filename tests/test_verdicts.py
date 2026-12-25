@@ -11,11 +11,11 @@ from typing import Any
 import pytest
 import z3
 
+from lib.engine import verify as verify_mod
+from lib.engine.live import LIVE_FACTS_REL, MAX_VALID_DAYS, apply_live_facts
 from lib.formal import load_laws, load_priors, load_ratchet, verify_repo
-from lib.formal import verify as verify_mod
 from lib.formal.ir import build_repo_ir
 from lib.formal.ir_artifacts import _run_alert_evaluator
-from lib.formal.live import LIVE_FACTS_REL, MAX_VALID_DAYS, apply_live_facts
 from lib.ssot import FACTS_PATH, REPO_ROOT, load_facts
 from scripts.probe_live_facts import main_requires_codeowner, production_locked_to_owner_on_main
 
@@ -184,7 +184,7 @@ def test_verify_repo_enforces_the_pins() -> None:
     "body",
     [
         "raise SystemExit(0)\n",
-        "import lib.formal.verify as v\nv.undecided_clauses = lambda *a: []\n",
+        "import lib.engine.verify as v\nv.undecided_clauses = lambda *a: []\n",
         "def evaluate_snapshot(*a, **k):\n    return {'status': 'UNKNOWN', 'alerts': []}\n"
         "DEFAULT_MAX_AGE_SEC = 300\n",
     ],

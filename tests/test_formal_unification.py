@@ -111,13 +111,14 @@ def test_tofu_show_json_plan_hook_catches_violations_via_z3() -> None:
 
 
 def test_stage0_hygiene_has_zero_formal_imports() -> None:
-    tree = ast.parse((Path(REPO_ROOT) / "lib" / "hygiene.py").read_text(encoding="utf-8"))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module:
-            assert not node.module.startswith("lib.formal"), node.module
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                assert not alias.name.startswith("lib.formal"), alias.name
+    for rel in (Path("lib") / "engine" / "hygiene.py", Path("lib") / "hygiene.py"):
+        tree = ast.parse((Path(REPO_ROOT) / rel).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                assert not node.module.startswith("lib.formal"), (rel, node.module)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert not alias.name.startswith("lib.formal"), (rel, alias.name)
 
 
 def test_gate_audit_regression_guards(tmp_path: Path) -> None:

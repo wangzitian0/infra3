@@ -7,11 +7,18 @@ from typing import Any
 
 import z3
 
-from lib.formal.laws import collect_symbol_names, validate_laws
-from lib.formal.priors import load_priors
-from lib.formal.registry import PREDICATES, THEOREMS, PredicateFn, build_axioms
+from lib.engine.laws import validate_laws
+from lib.engine.paths import load_facts
+from lib.engine.priors import load_priors
+from lib.engine.registry import (
+    PREDICATES,
+    THEOREMS,
+    PredicateFn,
+    build_axioms,
+    collect_symbol_names,
+    ensure_formal_registered,
+)
 from lib.formal.world import GRAPH_EDGE_FIELDS, World, build_world, eval_true_graph_edges
-from lib.ssot import load_facts
 
 
 @dataclass
@@ -141,6 +148,7 @@ def prove_theorems(
     ctx: z3.Context | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Run all registered universal causal fault-survival theorems."""
+    ensure_formal_registered()
     ref_facts = facts if facts is not None else load_facts()
     ref_priors = priors if priors is not None else load_priors()
     eff_ctx = ctx if ctx is not None else z3.Context()
@@ -159,6 +167,7 @@ def prove_laws(
     ctx: z3.Context | None = None,
 ) -> ProofResult:
     """Prove consistency, per-law non-redundancy, and causal survival theorems."""
+    ensure_formal_registered()
     ref_facts = facts if facts is not None else load_facts()
     ref_priors = priors if priors is not None else load_priors()
     all_preds = dict(PREDICATES)

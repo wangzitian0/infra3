@@ -10,17 +10,26 @@ import yaml
 import z3
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from lib.formal.priors import known_prior_refs, load_priors, validate_priors
-from lib.formal.registry import PREDICATES, SPECS, PredicateFn, build_axioms
-from lib.formal.world import (
+from lib.engine.paths import (
     CONFIRMED_PATH,
-    GRAPH_EDGE_FIELDS,
     PROPOSALS_PATH,
     RATCHET_PATH,
+    is_strict_int,
+)
+from lib.engine.priors import known_prior_refs, load_priors, validate_priors
+from lib.engine.registry import (
+    PREDICATES,
+    SPECS,
+    PredicateFn,
+    build_axioms,
+    collect_symbol_names,
+    ensure_formal_registered,
+)
+from lib.formal.world import (
+    GRAPH_EDGE_FIELDS,
     build_world,
     scalar_world_field_names,
 )
-from lib.ssot import is_strict_int
 
 
 def _non_empty(val: str) -> str:
@@ -199,24 +208,6 @@ def validate_law_files(
     return errors
 
 
-def collect_symbol_names(exprs: list[z3.ExprRef]) -> set[str]:
-    """Collect all uninterpreted Z3 constant and graph relation names referenced by exprs."""
-    names: set[str] = set()
-    visited: set[int] = set()
-    stack = list(exprs)
-    while stack:
-        cur = stack.pop()
-        eid = cur.get_id()
-        if eid in visited:
-            continue
-        visited.add(eid)
-        decl = cur.decl()
-        if decl.kind() == z3.Z3_OP_UNINTERPRETED:
-            names.add(decl.name())
-        stack.extend(cur.children())
-    return names
-
-
 def validate_world_coupling(
     extra_predicates: dict[str, PredicateFn] | None = None,
     facts: dict[str, Any] | None = None,
@@ -224,6 +215,7 @@ def validate_world_coupling(
     laws: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     """Verify every scalar World symbol and graph relation is referenced in axioms or specs."""
+    ensure_formal_registered()
     w = build_world(facts=facts)
     all_preds = dict(PREDICATES)
     if extra_predicates:
@@ -264,6 +256,7 @@ def validate_laws(
     priors: dict[str, Any] | None = None,
 ) -> list[str]:
     """Validate law schemas, refs, NetworkX DAG acyclicity, and World coupling."""
+    ensure_formal_registered()
     ref_priors = priors if priors is not None else load_priors()
     valid_prior_refs = known_prior_refs(ref_priors)
     known_preds = set(PREDICATES) | set(extra_predicates or {})

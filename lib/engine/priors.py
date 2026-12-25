@@ -17,13 +17,11 @@ from pydantic import (
     model_validator,
 )
 
-from lib.formal.derivation import (
+from lib.engine.derivation import (
     derive_retry_breaker_k,
     derived_operation_bound_sec,
 )
-from lib.ssot import REPO_ROOT
-
-PRIORS_PATH = REPO_ROOT / "laws" / "priors.yaml"
+from lib.engine.paths import PRIORS_PATH
 
 
 def _require_non_empty(val: str) -> str:

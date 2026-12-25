@@ -8,15 +8,31 @@ from typing import Any
 
 import z3
 
-from lib.ssot import REPO_ROOT, load_facts
+from lib.engine.paths import (
+    CODEOWNERS_PATH,
+    CONFIRMED_PATH,
+    EXPECTED_OWNER_HANDLE,
+    PROPOSALS_PATH,
+    RATCHET_PATH,
+    WIKI_PATH,
+    load_facts,
+)
 
-CONFIRMED_PATH = REPO_ROOT / "laws" / "confirmed.yaml"
-PROPOSALS_PATH = REPO_ROOT / "laws" / "proposals.yaml"
-RATCHET_PATH = REPO_ROOT / "laws" / "ratchet.yaml"
-WIKI_PATH = REPO_ROOT / "docs" / "wiki" / "Requirements.md"
-CODEOWNERS_PATH = REPO_ROOT / ".github" / "CODEOWNERS"
-
-EXPECTED_OWNER_HANDLE = "@wangzitian0"
+__all__ = [
+    "CODEOWNERS_PATH",
+    "CONFIRMED_PATH",
+    "EXPECTED_OWNER_HANDLE",
+    "GRAPH_EDGE_FIELDS",
+    "PROPOSALS_PATH",
+    "RATCHET_PATH",
+    "WIKI_PATH",
+    "World",
+    "build_world",
+    "eval_true_graph_edges",
+    "reaches_via_ssh_pivots",
+    "scalar_world_field_names",
+    "z3_backoff_elapsed",
+]
 _GRAPH_CACHE: dict[tuple[str, tuple[str, ...]], tuple[Any, ...]] = {}
 _NON_SCALAR_FIELDS = frozenset(
     {

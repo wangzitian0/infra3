@@ -10,16 +10,63 @@ from typing import Any, Literal
 
 import z3
 
-from lib.formal.ir import EDGE_KINDS, RepoIR, build_repo_ir
-from lib.formal.ir_inventory import detect_untracked_ir_literals
-from lib.formal.laws import collect_symbol_names
-from lib.formal.live import LIVE_FACTS_REL, apply_live_facts
-from lib.formal.priors import load_priors
-from lib.formal.registry import SPECS, build_axioms
-from lib.formal.world import CODEOWNERS_PATH, World, build_world
-from lib.ssot import PRODUCTION_PATH, REPO_ROOT, machines_by_tier
+from lib.engine.laws import load_laws
+from lib.engine.live import apply_live_facts
+from lib.engine.paths import (
+    CODEOWNERS_PATH,
+    FACTS_PATH,
+    LIVE_FACTS_REL,
+    PRODUCTION_PATH,
+    REPO_ROOT,
+    load_facts,
+)
+from lib.engine.priors import load_priors
+from lib.engine.registry import (
+    EDGE_KINDS,
+    SPECS,
+    RepoIR,
+    build_axioms,
+    collect_symbol_names,
+    detect_untracked_ir_literals,
+    ensure_formal_registered,
+)
+from lib.formal.ir import build_repo_ir
+from lib.formal.plan_verify import extract_stack_plan_ir
+from lib.formal.world import World, build_world
 
 VerifyStatus = Literal["PASS", "ASSUMED", "PENDING", "FAIL"]
+PlanVerifyStatus = Literal["PASS", "FAIL", "NOT_COVERED"]
+
+COVERED_PLAN_STACKS: dict[str, tuple[tuple[str, str], ...]] = {
+    "stacks/00-foundation": (
+        ("R-005", "V-M2-02"),
+        ("R-019", "V-M2-10"),
+        ("R-021", "V-M2-02"),
+        ("R-026", "V-M2-02"),
+    ),
+    "stacks/15-secrets/prod": (
+        ("R-011", "V-M2-01"),
+        ("R-021", "V-M2-02"),
+    ),
+}
+
+
+@dataclass
+class StackPlanVerifyResult:
+    stack: str
+    status: PlanVerifyStatus
+    applicable_gates: tuple[tuple[str, str], ...] = ()
+    passed_gates: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+
+def normalize_stack_rel(stack: str) -> str:
+    cleaned = stack.strip().strip("/").replace("\\", "/")
+    if cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    if not cleaned.startswith("stacks/"):
+        cleaned = f"stacks/{cleaned}"
+    return cleaned
 
 
 @dataclass(frozen=True)
@@ -129,7 +176,11 @@ def bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
             tracked.append((f"ir({sym}={val})", expr == z3.BoolVal(val)))
         elif isinstance(val, int) and isinstance(expr, z3.ArithRef):
             tracked.append((f"ir({sym}={val})", expr == z3.IntVal(val)))
-    net_gws = set(machines_by_tier(ir.facts, "net_gateway"))
+    net_gws = {
+        name
+        for name, spec in (ir.facts.get("machines") or {}).items()
+        if isinstance(spec, dict) and spec.get("tier") == "net_gateway"
+    }
     lan = w.nodes["home_lan"]
     for kind in EDGE_KINDS:
         edge_fn = getattr(w, kind)
@@ -165,6 +216,7 @@ def _canonical(expr: z3.ExprRef) -> str:
 
 def clause_pins() -> dict[str, dict[str, str]]:
     """Return a digest of the gate and expression of every registered clause."""
+    ensure_formal_registered()
     w = build_world("pin_")
     pins: dict[str, dict[str, str]] = {}
     for lid in sorted(SPECS):
@@ -234,6 +286,7 @@ def verify_repo(
     as_of: date | None = None,
 ) -> VerifyResult:
     """Bind Stage 1 RepoIR onto the single Stage 2b Z3 specs and solve every law gate."""
+    ensure_formal_registered()
     ref_priors = priors if priors is not None else load_priors()
     ratcheted = set(ratchet.get("ratcheted_gates") or ())
     max_assumed = int(ratchet.get("max_assumed_facts", 0))
@@ -281,10 +334,7 @@ def verify_repo(
         default_gate = str(law.get("ratchet_at") or "")
         spec = SPECS.get(lid)
         if spec is None:
-            if default_gate in ratcheted:
-                result.hard_errors.append(
-                    f"{lid} [{default_gate}]: ratcheted Confirmed law missing Z3 spec"
-                )
+            result.hard_errors.append(f"{lid} [{default_gate}]: active law missing Z3 spec")
             continue
 
         by_gate: dict[str, list[tuple[str, z3.BoolRef]]] = {}
@@ -407,3 +457,74 @@ def verify_repo(
             record_finding(result, ratcheted, default_gate, lid, Finding("FAIL", detail, gate=gate))
 
     return result
+
+
+def verify_stack_plan(
+    stack: str,
+    plan_json: dict[str, Any],
+    *,
+    facts: dict[str, Any] | None = None,
+    laws: list[dict[str, Any]] | None = None,
+    priors: dict[str, Any] | None = None,
+) -> StackPlanVerifyResult:
+    """Verify a single stack's `tofu show -json` plan against its applicable Z3 law specs."""
+    ensure_formal_registered()
+    norm_stack = normalize_stack_rel(stack)
+    gates = COVERED_PLAN_STACKS.get(norm_stack)
+    if gates is None:
+        return StackPlanVerifyResult(
+            stack=norm_stack,
+            status="NOT_COVERED",
+            errors=[f"{norm_stack}: not covered by a formal plan extractor"],
+        )
+    if not isinstance(plan_json, dict):
+        return StackPlanVerifyResult(
+            stack=norm_stack,
+            status="FAIL",
+            applicable_gates=gates,
+            errors=[f"{norm_stack}: plan JSON root must be a JSON object"],
+        )
+
+    ref_facts = facts if facts is not None else load_facts(FACTS_PATH)
+    ref_laws = laws if laws is not None else load_laws()
+    ref_priors = priors if priors is not None else load_priors()
+    ir = RepoIR(facts=ref_facts, priors=ref_priors)
+    extract_stack_plan_ir(ir, norm_stack, plan_json, ref_facts)
+
+    w = build_world("plan_", facts=ref_facts)
+    axioms = [
+        (f"ax_{i}", a) for i, a in enumerate(build_axioms(w, ref_facts, ref_priors, ref_laws))
+    ]
+    ir_tracked = bind_ir_assertions(w, ir)
+    premises = premise_solver(axioms + ir_tracked)
+
+    res = StackPlanVerifyResult(stack=norm_stack, status="PASS", applicable_gates=gates)
+    for lid, gate in gates:
+        spec = SPECS.get(lid)
+        if spec is None:
+            res.errors.append(f"{lid} [{gate}]: missing Z3 spec")
+            continue
+        clauses = [(tag, expr) for g, tag, expr in spec.clauses_fn(w) if g == gate]
+        solver = z3.Solver()
+        solver.set("random_seed", 0)
+        for lbl, expr in axioms:
+            solver.assert_and_track(expr, lbl)
+        for lbl, expr in ir_tracked:
+            solver.assert_and_track(expr, lbl)
+        for tag, expr in clauses:
+            solver.assert_and_track(expr, f"clause:{tag}")
+        if solver.check() == z3.sat:
+            undecided = undecided_clauses(premises, clauses)
+            if undecided:
+                res.errors.append(f"{lid} [{gate}]: the plan does not decide {undecided}")
+            else:
+                res.passed_gates.append(
+                    f"{lid} [{gate}]: {len(clauses)} clause(s) proved from the plan and inventory"
+                )
+        else:
+            ctx_msg = ir.fail_context.get((lid, gate), "Z3 UNSAT on stack plan")
+            res.errors.append(f"{lid} [{gate}]: {ctx_msg}")
+
+    if res.errors:
+        res.status = "FAIL"
+    return res

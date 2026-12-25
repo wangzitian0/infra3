@@ -7,9 +7,18 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
 
-from lib.formal.ir_inventory import RepoIR
+from lib.engine.paths import LIVE_FACTS_REL
+from lib.engine.registry import RepoIR
 
-LIVE_FACTS_REL = Path("laws") / "live_facts.json"
+__all__ = [
+    "LIVE_FACTS_REL",
+    "MAX_VALID_DAYS",
+    "LiveFact",
+    "LiveFactsFile",
+    "apply_live_facts",
+    "load_live_facts",
+]
+
 MAX_VALID_DAYS = 30
 
 
