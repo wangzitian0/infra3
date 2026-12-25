@@ -19,11 +19,19 @@ resource "vault_mount" "kv" {
   options = {
     version = "2"
   }
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "vault_auth_backend" "approle" {
   type = "approle"
   path = "approle"
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "vault_policy" "prod_apps" {

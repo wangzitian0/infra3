@@ -196,3 +196,65 @@ def test_dokploy_server_omits_description_due_to_null_return() -> None:
     m = re.search(r'resource\s+"dokploy_server"\s+"remote"\s*\{(.*?)\n\}', main_tf, re.DOTALL)
     assert m is not None
     assert "description" not in m.group(1), "dokploy_server must omit description (returns null)"
+
+
+def test_15_secrets_stateful_mounts_prevent_destroy_and_exhaustive_check(tmp_path: Path) -> None:
+    from lib.formal import load_laws, load_ratchet, verify_repo
+    from lib.ssot import FACTS_PATH, load_facts
+
+    prod_ast = hcl2.loads((ROOT / "stacks/15-secrets/prod/main.tf").read_text(encoding="utf-8"))
+    prod_res = _extract_resource_map(prod_ast)
+
+    for stateful in (("vault_mount", "kv"), ("vault_auth_backend", "approle")):
+        lc = prod_res[stateful].get("lifecycle") or ()
+        assert any(isinstance(b, dict) and b.get("prevent_destroy") is True for b in lc), (
+            f"{stateful} must set lifecycle.prevent_destroy = true"
+        )
+
+    # Per-app roles must remain replaceable/removable without locking OpenTofu.
+    for role_key in (
+        ("vault_approle_auth_backend_role", "prod_apps"),
+        ("vault_approle_auth_backend_role", "staging_apps"),
+    ):
+        lc = prod_res[role_key].get("lifecycle") or ()
+        assert not any(isinstance(b, dict) and b.get("prevent_destroy") is True for b in lc), (
+            f"{role_key} must not lock lifecycle.prevent_destroy = true"
+        )
+
+    # Negative check (a): removing prevent_destroy from vault_mount.kv fails R-021 [V-M2-02].
+    def _clone_stacks(dst: Path) -> None:
+        shutil.copytree(ROOT / "stacks", dst / "stacks")
+        (dst / "scripts").mkdir(parents=True)
+        shutil.copy2(
+            ROOT / "scripts" / "ansible_pull_run.sh", dst / "scripts" / "ansible_pull_run.sh"
+        )
+
+    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
+    co_path = ROOT / ".github" / "CODEOWNERS"
+
+    case_a = tmp_path / "missing_pd"
+    _clone_stacks(case_a)
+    tf_a = case_a / "stacks/15-secrets/prod/main.tf"
+    tf_a.write_text(
+        tf_a.read_text(encoding="utf-8").replace(
+            "prevent_destroy = true", "prevent_destroy = false", 1
+        ),
+        encoding="utf-8",
+    )
+    vr_a = verify_repo(facts, laws, ratchet, codeowners_path=co_path, root=case_a)
+    assert any(
+        e.startswith("R-021 [V-M2-02]:") and "vault_mount.kv:missing_prevent_destroy" in e
+        for e in vr_a.hard_errors
+    ), f"expected R-021 [V-M2-02] failure for missing prevent_destroy, got {vr_a.hard_errors}"
+
+    # Negative check (b): unclassified resource type fails R-021 [V-M2-02].
+    case_b = tmp_path / "unclassified"
+    _clone_stacks(case_b)
+    (case_b / "stacks/15-secrets/prod/extra.tf").write_text(
+        'resource "aws_s3_bucket" "x" {}\n', encoding="utf-8"
+    )
+    vr_b = verify_repo(facts, laws, ratchet, codeowners_path=co_path, root=case_b)
+    assert any(
+        e.startswith("R-021 [V-M2-02]:") and "aws_s3_bucket.x:unclassified_resource_type" in e
+        for e in vr_b.hard_errors
+    ), f"expected R-021 [V-M2-02] failure for unclassified resource, got {vr_b.hard_errors}"

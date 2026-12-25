@@ -128,6 +128,69 @@ def _scan_bad_discard(obj: Any) -> bool:
     return isinstance(obj, list) and any(_scan_bad_discard(x) for x in obj)
 
 
+STATEFUL_PROTECTED_RESOURCE_TYPES = frozenset(
+    {
+        "vault_mount",
+        "vault_auth_backend",
+    }
+)
+STATELESS_RESOURCE_TYPES = frozenset(
+    {
+        "cloudflare_dns_record",
+        "cloudflare_zero_trust_access_application",
+        "cloudflare_zero_trust_access_service_token",
+        "cloudflare_zero_trust_tunnel_cloudflared",
+        "cloudflare_zero_trust_tunnel_cloudflared_config",
+        "proxmox_virtual_environment_firewall_ipset",
+        "proxmox_virtual_environment_firewall_options",
+        "proxmox_virtual_environment_firewall_rules",
+        "vault_approle_auth_backend_role",
+        "vault_policy",
+    }
+)
+
+
+def _has_prevent_destroy(body: dict[str, Any]) -> bool:
+    lc = body.get("lifecycle") or ()
+    pd_vals = [b.get("prevent_destroy") for b in lc if isinstance(b, dict)]
+    return bool(pd_vals) and all(v is True for v in pd_vals)
+
+
+def extract_stack_deletion_protection_errors(root: Path) -> list[str]:
+    """Verify every stack resource is classified and stateful mounts enforce prevent_destroy."""
+    stacks_dir = root / "stacks"
+    if not stacks_dir.is_dir():
+        return []
+    errs: list[str] = []
+    for tf in sorted(stacks_dir.rglob("*.tf")):
+        rel = tf.relative_to(root).as_posix()
+        try:
+            ast = load_hcl_file(tf)
+        except ValueError as exc:
+            errs.append(f"{rel}:{exc}")
+            continue
+        for block in ast.get("resource") or ():
+            if not isinstance(block, dict):
+                continue
+            for raw_rt, entries in block.items():
+                if raw_rt.startswith("__") or not isinstance(entries, dict):
+                    continue
+                rt = str(hcl_unquote(raw_rt))
+                for raw_lbl, body in entries.items():
+                    if raw_lbl.startswith("__") or not isinstance(body, dict):
+                        continue
+                    lbl = str(hcl_unquote(raw_lbl))
+                    if rt == "proxmox_virtual_environment_vm":
+                        # Checked in extract_foundation_facts (disposable VMs stay rebuildable).
+                        continue
+                    if rt in STATEFUL_PROTECTED_RESOURCE_TYPES:
+                        if not _has_prevent_destroy(body):
+                            errs.append(f"{rel}:{rt}.{lbl}:missing_prevent_destroy")
+                    elif rt not in STATELESS_RESOURCE_TYPES:
+                        errs.append(f"{rel}:{rt}.{lbl}:unclassified_resource_type")
+    return errs
+
+
 def extract_foundation_facts(
     root: Path, *, tofu_plan_json: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -215,6 +278,7 @@ def extract_foundation_facts(
         bad_onboot.append("no proxmox_virtual_environment_vm resource found")
     if not found_persistent:
         bad_locks.append("missing persistent proxmox_virtual_environment_vm resource")
+    bad_locks.extend(extract_stack_deletion_protection_errors(root))
     return {
         "present": True,
         "bad_refs": bad_refs,
