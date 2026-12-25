@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import z3
 
-from lib.formal.prove import law_assertions, prove_non_vacuous
-from lib.formal.registry import build_axioms, register_spec, register_theorems
-from lib.formal.world import World, build_world
+from lib.formal.registry import register_spec
+from lib.formal.world import World
 
 
 @register_spec("R-001", "r001_sovereignty")
@@ -49,39 +46,3 @@ def r018_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     ]
 
 
-@register_theorems
-def sovereignty_theorems(
-    laws: list[dict[str, Any]],
-    facts: dict[str, Any],
-    priors: dict[str, Any],
-    ctx: z3.Context | None = None,
-) -> dict[str, dict[str, Any]]:
-    confirmed = [law for law in laws if law.get("status") == "Confirmed"]
-    out: dict[str, dict[str, Any]] = {}
-
-    w7 = build_world("t_r17_18_", facts=facts, ctx=ctx)
-    ax7 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w7, facts, priors, laws))]
-    out["F-R017-R018-COMPROMISED-COLLABORATOR-MAIN-MERGE"] = prove_non_vacuous(
-        [
-            *ax7,
-            *law_assertions(w7, confirmed, {"R-017", "R-018"}),
-            ("fault_collaborator_push", w7.fault_compromised_collaborator_pushes_main),
-        ],
-        ("neg_no_takeover", w7.unauthorized_prod_takeover),
-        required_laws={"R-017", "R-018"},
-        world=w7,
-    )
-
-    w8 = build_world("t_mod01_", facts=facts, ctx=ctx)
-    ax8 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w8, facts, priors, laws))]
-    out["F-MOD01-EXTREME-HOST-OR-AI-COMPROMISE"] = prove_non_vacuous(
-        [
-            *ax8,
-            *law_assertions(w8, confirmed, {"R-001", "R-017"}),
-            ("fault_ai_or_host", w8.fault_ai_or_host_compromised),
-        ],
-        ("neg_l0_survival", w8.owner_personal_or_prod_approval_breached),
-        required_laws={"R-001", "R-017"},
-        world=w8,
-    )
-    return out

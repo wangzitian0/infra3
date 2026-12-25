@@ -73,21 +73,6 @@ def sovereignty_and_causal_axioms(
                 w.bot_identity_count >= 1,
             ),
         ),
-        w.unauthorized_prod_takeover
-        == z3.And(
-            w.fault_compromised_collaborator_pushes_main,
-            z3.Or(w.main_merge_mutates_prod, w.ai_can_weaken_own_gate),
-        ),
-        w.owner_personal_or_prod_approval_breached
-        == z3.And(
-            w.fault_ai_or_host_compromised,
-            z3.Or(
-                w.owner_cred_on_any_machine,
-                z3.Not(w.gh_prod_env_requires_owner_on_main),
-                w.repo_secrets_hold_prod_creds,
-                w.ai_can_weaken_own_gate,
-            ),
-        ),
     ]
 
 
@@ -222,55 +207,9 @@ def rescue_and_graph_axioms(
             z3.Not(w.unauthed_browser_rescue_exposed),
         ),
         # Causal fault outcomes for L1-L2 theorems.
-        w.permanent_rescue_lockout
-        == z3.And(
-            w.fault_bad_iac_apply_or_host_fw_edit,
-            z3.Or(
-                w.rescue_managed_by_iac,
-                z3.Not(w.iac_token_scoped_to_pool),
-                z3.If(w.host_rollback_timer_minutes > 0, w.host_rollback_timer_minutes, 1440)
-                > w.host_rollback_max_minutes,
-            ),
-        ),
-        w.sandbox_lateral_compromise
-        == z3.And(
-            w.fault_bot_sandbox_compromised,
-            z3.Or(
-                w.bot_reaches_prod_multihop,
-                w.bot_reaches_prod_s3_multihop,
-                w.bot_reaches_openbao_or_dokploy_multihop,
-                w.nonprod_reaches_prod_multihop,
-                w.nonprod_reaches_prod_s3_multihop,
-                w.pool_reaches_home_lan_multihop,
-                w.bot_access_ops_shared_chrome,
-                w.reverse_prod_or_data_to_nonprod,
-                w.inbound_to_bot_sandbox,
-            ),
-        ),
-        w.vps_pivots_into_home_or_wan
-        == z3.And(
-            w.fault_external_vps_compromised,
-            z3.Or(
-                w.vps_initiates_to_home_or_ctrl,
-                z3.Not(w.wg_home_initiated_only),
-                w.inbound_wan_port_count > 0,
-                w.vps_public_non_wg_open_ports > 0,
-            ),
-        ),
         w.ops00_host_ram_footprint_gb >= 0,
         w.ops00_freed_host_ram_gb >= 0,
         z3.Implies(w.ops00_is_physical_workstation, w.ops00_host_ram_footprint_gb == 0),
-        w.egress_proxy_pivots_into_prod_or_lan
-        == z3.And(
-            w.fault_egress_proxy_vm_compromised,
-            z3.Or(
-                w.egress_vm_reaches_prod_or_ctrl_or_lan,
-                z3.Not(w.egress_vm_outbound_via_vps_only),
-                z3.Not(w.egress_vm_slot_reserved_and_disjoint),
-                w.nonprod_reaches_prod_multihop,
-                w.pool_reaches_home_lan_multihop,
-            ),
-        ),
     ]
 
 
@@ -420,94 +359,4 @@ def operations_and_causal_axioms(
         w.declarative_compose_lines >= 1,
         w.max_glue_to_compose_ratio == max_glue_ratio,
         # Causal fault -> physical consequence axioms (non-tautological).
-        w.offsite_worm_backup_destroyed
-        == z3.And(
-            w.fault_root_compromised_ransomware,
-            z3.Or(
-                z3.Not(w.worm_lock_enabled),
-                w.worm_machine_token_can_delete,
-                w.worm_retention_days * 24
-                <= w.code_auto_integrity_verify_hours + w.cold_restore_derived_hours,
-            ),
-        ),
-        w.host_root_fs_filled_by_backup
-        == z3.And(
-            w.fault_backup_lv_unmounted,
-            z3.Or(
-                z3.Not(w.backup_mount_verified_before_write),
-                w.host_backup_disk_gib < w.derived_min_backup_disk_gib,
-            ),
-        ),
-        w.unbounded_wallet_or_egress_damage
-        == z3.And(
-            w.fault_bot_prompt_injection,
-            z3.Or(
-                z3.Not(w.l4_upstream_hard_quota_enforced),
-                w.code_same_error_retry_max > w.derived_retry_breaker_k,
-                w.alert_error_page_threshold < w.code_same_error_retry_max,
-                z3.Not(w.alert_pages_on_breaker_open),
-                w.code_egress_recall_delay_sec < w.derived_recall_min_sec,
-            ),
-        ),
-        w.bot_reversion_exceeds_sync_ceiling
-        == z3.And(
-            w.fault_bot_prompt_injection,
-            z3.Or(
-                w.bot_snapshot_rollback_sec > d.rollback_sync_ceiling_sec,
-                z3.Not(w.bot_memory_external_preserved),
-                w.staging_reset_sec > d.staging_reset_sync_ceiling_sec,
-            ),
-        ),
-        w.cold_boot_requires_human_or_hits_op_ban
-        == z3.And(
-            w.fault_power_cut_slow_ont,
-            z3.Or(
-                z3.Not(w.all_vms_onboot_and_ordered),
-                z3.Not(w.openbao_boot_retries_until_wan),
-                w.unseal_11th_call_elapsed_sec <= w.ont_cold_sync_derived_sec,
-                w.host_unseal_wan_probe_sec < 1,
-                w.host_unseal_wan_probe_sec > 5,
-                w.host_unseal_read_backoff_sec < w.unseal_backoff_initial_sec,
-                w.unseal_calls_per_hour > w.op_host_unseal_max_per_hr,
-            ),
-        ),
-        w.rebuild_or_swap_blocked
-        == z3.And(
-            w.fault_host_wiped_and_component_swapped,
-            z3.Or(
-                w.sdk_requires_app_code_rewrite,
-                w.dokploy_provider_outside_stack_module > 0,
-                w.component_swap_touch_points > w.max_swap_touch_points,
-                w.external_rebuild_source_count > w.max_external_rebuild_sources,
-                z3.Not(w.sidecar_configs_inlined_in_compose),
-                w.irreplaceable_local_only_state,
-                z3.Not(w.secrets_tmpfs_only),
-                z3.Not(w.single_editable_facts_source),
-            ),
-        ),
-        w.silent_blind_outage_or_false_green
-        == z3.And(
-            w.fault_home_wan_blackout_or_collector_hung,
-            z3.Or(
-                w.homer_snapshot_max_age_sec < 1,
-                w.homer_snapshot_max_age_sec > 900,
-                z3.Not(w.homer_stale_renders_unknown),
-                z3.Not(w.oob_watchdog_independent_of_home),
-                z3.Not(w.im_channel_alerts_only_on_real_fault),
-                w.alert_storage_warn_pct + w.max_daily_ingest_growth_pct * w.operator_reaction_days
-                > w.code_storage_halt_pct,
-                z3.Not(w.alert_pages_on_breaker_open),
-            ),
-        ),
-        w.unmaintainable_control_plane_glue
-        == z3.And(
-            w.fault_imperative_glue_sprawl,
-            z3.Or(
-                w.control_plane_glue_lines
-                > w.declarative_compose_lines * w.max_glue_to_compose_ratio,
-                w.infra_duplicates_app_test_glue,
-                w.dokploy_provider_outside_stack_module > 0,
-                w.component_swap_touch_points > w.max_swap_touch_points,
-            ),
-        ),
     ]

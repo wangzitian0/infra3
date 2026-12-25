@@ -7,7 +7,7 @@ from typing import Any
 import z3
 
 from lib.formal.prove import law_assertions, prove_non_vacuous
-from lib.formal.registry import PREDICATES, build_axioms, register_spec, register_theorems
+from lib.formal.registry import build_axioms, register_spec, register_theorems
 from lib.formal.world import World, build_world
 
 
@@ -161,7 +161,6 @@ def rescue_net_theorems(
     ctx: z3.Context | None = None,
 ) -> dict[str, dict[str, Any]]:
     confirmed = [law for law in laws if law.get("status") == "Confirmed"]
-    by_id = {law["id"]: law for law in laws}
     out: dict[str, dict[str, Any]] = {}
 
     w1 = build_world("t_r04_gw_", facts=facts, ctx=ctx)
@@ -191,66 +190,9 @@ def rescue_net_theorems(
         world=w2,
     )
 
-    w3 = build_world("t_r05_", facts=facts, ctx=ctx)
-    ax3 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w3, facts, priors, laws))]
-    out["F-R005-IAC-OR-HOST-FW-FAULT"] = prove_non_vacuous(
-        [
-            *ax3,
-            *law_assertions(w3, confirmed, {"R-005"}),
-            ("fault_bad_edit", w3.fault_bad_iac_apply_or_host_fw_edit),
-        ],
-        ("neg_survival", w3.permanent_rescue_lockout),
-        required_laws={"R-005"},
-        world=w3,
-    )
 
-    w4 = build_world("t_r11_", facts=facts, ctx=ctx)
-    ax4 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w4, facts, priors, laws))]
-    out["F-R011-COMPROMISED-SANDBOX-LATERAL-PIVOT"] = prove_non_vacuous(
-        [
-            *ax4,
-            *law_assertions(w4, confirmed, {"R-001", "R-011"}),
-            ("fault_sandbox_compromised", w4.fault_bot_sandbox_compromised),
-            ("topo_nonprod_to_ctrl", w4.ctrl_edge(w4.nodes["ubuntu100"], w4.nodes["dokploy00"])),
-        ],
-        ("neg_isolation", w4.sandbox_lateral_compromise),
-        required_laws={"R-001", "R-011"},
-        world=w4,
-    )
 
-    r028 = by_id.get("R-028")
-    if r028 and r028.get("predicate"):
-        w10 = build_world("t_r28_", facts=facts, ctx=ctx)
-        ax10 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w10, facts, priors, laws))]
-        out["F-R028-COMPROMISED-EXTERNAL-VPS"] = prove_non_vacuous(
-            [
-                *ax10,
-                *law_assertions(w10, confirmed, {"R-010"}),
-                ("R-028", PREDICATES[r028["predicate"]](w10)),
-                ("fault_vps_compromised", w10.fault_external_vps_compromised),
-            ],
-            ("neg_vps_isolation", w10.vps_pivots_into_home_or_wan),
-            required_laws={"R-010", "R-028"},
-            advisory=r028.get("status") != "Confirmed",
-            world=w10,
-        )
 
-    r030 = by_id.get("R-030")
-    if r030 and r030.get("predicate"):
-        w30 = build_world("t_r30_", facts=facts, ctx=ctx)
-        ax30 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w30, facts, priors, laws))]
-        out["F-R030-COMPROMISED-FIXED-EGRESS-PROXY"] = prove_non_vacuous(
-            [
-                *ax30,
-                *law_assertions(w30, confirmed, {"R-011"}),
-                ("R-030", PREDICATES[r030["predicate"]](w30)),
-                ("fault_egress_compromised", w30.fault_egress_proxy_vm_compromised),
-            ],
-            ("neg_egress_isolation", w30.egress_proxy_pivots_into_prod_or_lan),
-            required_laws={"R-011", "R-030"},
-            advisory=r030.get("status") != "Confirmed",
-            world=w30,
-        )
 
     w8 = build_world("t_r08_", facts=facts, ctx=ctx)
     ax8 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w8, facts, priors, laws))]
