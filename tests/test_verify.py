@@ -541,3 +541,26 @@ def test_ci_nonprod_policy_escalation_fails_formal_check_cli(tmp_path: Path) -> 
     )
     assert proc.returncode != 0
     assert "R-011 [V-M2-01]" in proc.stdout + proc.stderr
+
+    # Verify shortened prefix globs, app-level wildcards, duplicate paths, and nested braces fail.
+    anchor = '    path "sys/auth" {\n      capabilities = ["read"]\n    }'
+    assert anchor in old_text
+    bypass_cases = [
+        'path "kv/data/canary/*" { capabilities = ["read", "list"] }',
+        'path "kv/data/+/prod*" { capabilities = ["read"] }',
+        'path "sys/polic*" { capabilities = ["create", "update"] }',
+        'path "auth/approle/*" { capabilities = ["create", "update"] }',
+        'path "sys/policies/*" { capabilities = ["create"] }',
+        (
+            'path "auth/approle/role/*" {\n'
+            '      capabilities = ["create"]\n'
+            '      allowed_parameters = { "token_policies" = [] }\n'
+            "    }"
+        ),
+    ]
+    for snippet in bypass_cases:
+        prod_tf.write_text(
+            old_text.replace(anchor, f"{anchor}\n    {snippet}", 1), encoding="utf-8"
+        )
+        vr_case = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=mutated)
+        assert any(e.startswith("R-011 [V-M2-01]:") for e in vr_case.hard_errors), snippet
