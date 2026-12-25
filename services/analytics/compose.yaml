@@ -1,0 +1,192 @@
+services:
+  op-postgres:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    container_name: analytics-postgres
+    restart: unless-stopped
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1.0
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-openpanel}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
+      POSTGRES_DB: "${POSTGRES_DB:-openpanel}"
+    volumes:
+      - /srv/infra3-data/analytics/postgres:/var/lib/postgresql/data
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-openpanel} -d $${POSTGRES_DB:-openpanel}"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  op-redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    container_name: analytics-redis
+    restart: unless-stopped
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    command: ["sh", "-c", "exec redis-server --requirepass \"$${REDIS_PASSWORD}\""]
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"
+    volumes:
+      - /srv/infra3-data/analytics/redis:/data
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" --no-auth-warning ping | grep -q PONG"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  op-ch:
+    # Pinned to OpenPanel v2 ClickHouse release by digest (4-part tag omitted for IPv4 hygiene scanner)
+    image: clickhouse/clickhouse-server@sha256:e019438e1e0539b0d1ce8380b628f1c06c5a0e641f368fc746acf4a8cf48d2f2
+    container_name: analytics-ch
+    restart: unless-stopped
+    mem_limit: 3584m
+    memswap_limit: 3584m
+    cpus: 2.0
+    cpu_shares: 512
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+      CLICKHOUSE_DB: openpanel
+    configs:
+      - source: op_ch_config
+        target: /etc/clickhouse-server/config.d/op-config.xml
+      - source: op_ch_users
+        target: /etc/clickhouse-server/users.d/op-user-config.xml
+    volumes:
+      - /srv/infra3-data/analytics/clickhouse:/var/lib/clickhouse
+    networks:
+      - dokploy-network
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "clickhouse-client -n -q 'CREATE TABLE IF NOT EXISTS default.__hc (t DateTime) ENGINE=MergeTree ORDER BY t TTL t + INTERVAL 10 MINUTE; INSERT INTO default.__hc VALUES (now()); SELECT 1 FROM default.__hc LIMIT 1'"
+      interval: 60s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    labels:
+      - "traefik.enable=false"
+
+  op-api:
+    init: true
+    image: lindesvard/openpanel-api:2@sha256:9353647f96dcfcceecd0ba2efd4c05e77ace3ea3f5d56b2cef55c1c3b550be7c
+    container_name: analytics-api
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1.0
+    depends_on:
+      op-postgres:
+        condition: service_healthy
+      op-redis:
+        condition: service_healthy
+      op-ch:
+        condition: service_healthy
+    command:
+      - sh
+      - -c
+      - |
+        echo 'Running OpenPanel migrations...'
+        CI=true pnpm -r run migrate:deploy
+        exec pnpm start
+    environment: &op-env
+      CONFIGURATION_SHA256: "${CONFIGURATION_SHA256:-}"
+      NODE_ENV: production
+      SELF_HOSTED: "true"
+      NEXT_PUBLIC_SELF_HOSTED: "true"
+      BATCH_SIZE: "5000"
+      BATCH_INTERVAL: "10000"
+      ALLOW_REGISTRATION: "false"
+      ALLOW_INVITATION: "true"
+      CLICKHOUSE_URL: "http://analytics-ch:8123/openpanel"
+      DATABASE_URL: "${DATABASE_URL:?DATABASE_URL is required}"
+      DATABASE_URL_DIRECT: "${DATABASE_URL:?DATABASE_URL is required}"
+      REDIS_URL: "${REDIS_URL:?REDIS_URL is required}"
+      COOKIE_SECRET: "${COOKIE_SECRET:?COOKIE_SECRET is required}"
+      DASHBOARD_URL: "https://${PUBLIC_DOMAIN}"
+      API_URL: "https://${PUBLIC_DOMAIN}/api"
+      NEXT_PUBLIC_DASHBOARD_URL: "https://${PUBLIC_DOMAIN}"
+      NEXT_PUBLIC_API_URL: "https://${PUBLIC_DOMAIN}/api"
+      EMAIL_SENDER: ""
+    ports:
+      - "3000:3000"
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:3000/healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.analytics-api.rule=Host(`${PUBLIC_DOMAIN}`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.analytics-api.entrypoints=websecure"
+      - "traefik.http.routers.analytics-api.tls=true"
+      - "traefik.http.routers.analytics-api.priority=20"
+      - "traefik.http.routers.analytics-api.service=analytics-api"
+      - "traefik.http.services.analytics-api.loadbalancer.server.port=3000"
+      - "traefik.http.middlewares.analytics-api-strip.stripprefix.prefixes=/api"
+      - "traefik.http.routers.analytics-api.middlewares=analytics-api-strip@docker"
+
+  op-dashboard:
+    init: true
+    image: lindesvard/openpanel-dashboard:2@sha256:f6934fb35dabba990ca9e73253179494d2e0247fc4b96c8202adbbaa0f06833c
+    container_name: analytics-dashboard
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1.0
+    depends_on:
+      op-api:
+        condition: service_healthy
+    command: [node, .output/server/index.mjs]
+    environment: *op-env
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:3000/api/healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.analytics-dashboard.rule=Host(`${PUBLIC_DOMAIN}`)"
+      - "traefik.http.routers.analytics-dashboard.entrypoints=websecure"
+      - "traefik.http.routers.analytics-dashboard.tls=true"
+      - "traefik.http.routers.analytics-dashboard.priority=10"
+      - "traefik.http.routers.analytics-dashboard.service=analytics-dashboard"
+      - "traefik.http.services.analytics-dashboard.loadbalancer.server.port=3000"
+
+  op-worker:
+    init: true
+    image: lindesvard/openpanel-worker:2@sha256:3f996a4f819a84a6ea90272a992fc025c4ad52d70b7612d65d666fafb2f83668
+    container_name: analytics-worker
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1.0
+    depends_on:
+      op-api:
+        condition: service_healthy
+    command: [node, dist/index.js]
+    environment: *op-env
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:3000/healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+networks:
+  dokploy-network:
+    external: true

@@ -1,0 +1,187 @@
+services:
+  init-clickhouse:
+    image: clickhouse/clickhouse-server:25.5.6@sha256:4536143e22dc9bddb217c7e610f6b7ed5e6efd8fefdbc61acdeadb5d8022213a
+    container_name: otlp-clickhouse-init
+    restart: on-failure
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    cpu_shares: 256
+    command:
+      - bash
+      - -c
+      - |
+        version="v0.0.1"
+        node_os=$$(uname -s | tr '[:upper:]' '[:lower:]')
+        node_arch=$$(uname -m | sed s/aarch64/arm64/ | sed s/x86_64/amd64/)
+        wget -q -O /tmp/histogram-quantile.tar.gz "https://github.com/SigNoz/signoz/releases/download/histogram-quantile%2F$${version}/histogram-quantile_$${node_os}_$${node_arch}.tar.gz"
+        tar -xzf /tmp/histogram-quantile.tar.gz -C /tmp
+        mkdir -p /var/lib/clickhouse/user_scripts
+        mv /tmp/histogram-quantile /var/lib/clickhouse/user_scripts/histogramQuantile
+        chmod +x /var/lib/clickhouse/user_scripts/histogramQuantile
+    volumes:
+      - /srv/infra3-data/otlp/user_scripts:/var/lib/clickhouse/user_scripts
+    networks:
+      - dokploy-network
+
+  zookeeper:
+    image: zookeeper:3.9@sha256:0601c90128c8031369f926c6c8e65700434ab2b1bb25718f86636202ca23c5d6
+    container_name: otlp-zookeeper
+    restart: unless-stopped
+    mem_limit: 1024m
+    memswap_limit: 1024m
+    cpus: 1.0
+    cpu_shares: 512
+    environment:
+      ZOO_MY_ID: "1"
+      ZOO_SERVERS: "server.1=otlp-zookeeper:2888:3888;2181"
+    volumes:
+      - /srv/infra3-data/otlp/zookeeper:/data
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD-SHELL", "echo stat | nc localhost 2181 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.5.6@sha256:4536143e22dc9bddb217c7e610f6b7ed5e6efd8fefdbc61acdeadb5d8022213a
+    container_name: otlp-clickhouse
+    restart: unless-stopped
+    init: true
+    pids_limit: 2048
+    mem_limit: 3584m
+    memswap_limit: 3584m
+    cpus: 2.0
+    cpu_shares: 512
+    depends_on:
+      init-clickhouse:
+        condition: service_completed_successfully
+      zookeeper:
+        condition: service_healthy
+    environment:
+      CLICKHOUSE_DB: signoz
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+      MALLOC_CONF: "dirty_decay_ms:5000,muzzy_decay_ms:5000,background_thread:true"
+    configs:
+      - source: clickhouse_config
+        target: /etc/clickhouse-server/config.xml
+      - source: clickhouse_users
+        target: /etc/clickhouse-server/users.xml
+    volumes:
+      - /srv/infra3-data/otlp/clickhouse:/var/lib/clickhouse
+      - /srv/infra3-data/otlp/user_scripts:/var/lib/clickhouse/user_scripts:ro
+    networks:
+      - dokploy-network
+    ulimits:
+      nproc: 65535
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "clickhouse-client -n -q 'CREATE TABLE IF NOT EXISTS default.__hc (t DateTime) ENGINE=MergeTree ORDER BY t TTL t + INTERVAL 10 MINUTE; INSERT INTO default.__hc VALUES (now()); SELECT 1 FROM default.__hc LIMIT 1'"
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    labels:
+      - "traefik.enable=false"
+
+  schema-migrator:
+    image: signoz/signoz-schema-migrator:v0.129.12@sha256:43044b0666c60ad9c0e8c1240d478f846d0c2b7fccfea142fa043f327c8be279
+    container_name: otlp-schema-migrator
+    restart: "no"
+    mem_limit: 512m
+    cpus: 0.5
+    cpu_shares: 256
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    command: ["sync", "--dsn", "tcp://default@otlp-clickhouse:9000"]
+    networks:
+      - dokploy-network
+
+  signoz:
+    image: signoz/signoz:v0.105.1@sha256:fb35c8735205432881541610237a5f5adc33fdf7b330026936ad20edf29690b9
+    container_name: otlp-signoz
+    hostname: otlp-signoz
+    restart: unless-stopped
+    mem_limit: 1536m
+    cpus: 1.5
+    cpu_shares: 512
+    depends_on:
+      schema-migrator:
+        condition: service_completed_successfully
+    command: ["--config=/root/config/prometheus.yml"]
+    environment:
+      SIGNOZ_ALERTMANAGER_PROVIDER: signoz
+      SIGNOZ_TELEMETRYSTORE_CLICKHOUSE_DSN: "tcp://default@otlp-clickhouse:9000"
+      SIGNOZ_SQLSTORE_SQLITE_PATH: /var/lib/signoz/signoz.db
+      SIGNOZ_TOKENIZER_JWT_SECRET: "${SIGNOZ_JWT_SECRET:?SIGNOZ_JWT_SECRET is required}"
+      SIGNOZ_WEB_SELFREGISTRATION_ENABLED: "false"
+      STORAGE: clickhouse
+      GODEBUG: netdns=go
+      TELEMETRY_ENABLED: "false"
+      DEPLOYMENT_TYPE: docker-standalone
+      DOT_METRICS_ENABLED: "true"
+    configs:
+      - source: signoz_prometheus
+        target: /root/config/prometheus.yml
+    volumes:
+      - /srv/infra3-data/otlp/signoz:/var/lib/signoz
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:8080/api/v1/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.otlp-signoz.rule=Host(`${PUBLIC_DOMAIN}`)"
+      - "traefik.http.routers.otlp-signoz.entrypoints=websecure"
+      - "traefik.http.routers.otlp-signoz.tls=true"
+      - "traefik.http.services.otlp-signoz.loadbalancer.server.port=8080"
+
+  otel-collector:
+    image: signoz/signoz-otel-collector:v0.129.12@sha256:84df7d9786ce12ee5983fc8460225371a204bca6320c85717801bf110b84ed65
+    container_name: otlp-collector
+    restart: unless-stopped
+    mem_limit: 1024m
+    cpus: 1.0
+    cpu_shares: 512
+    depends_on:
+      signoz:
+        condition: service_healthy
+    command:
+      - --config=/etc/otel-collector-config.yaml
+      - --feature-gates=-pkg.translator.prometheus.NormalizeName
+    environment:
+      OTEL_RESOURCE_ATTRIBUTES: "host.name=data00-otlp-collector,os.type=linux"
+      LOW_CARDINAL_EXCEPTION_GROUPING: "false"
+      SIGNOZ_COMPONENT: otel-collector
+    configs:
+      - source: otel_collector_config
+        target: /etc/otel-collector-config.yaml
+    volumes:
+      - /srv/infra3-data/otlp/otel-queue:/var/lib/otelcol/file_storage
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+    networks:
+      - dokploy-network
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/13133' || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+networks:
+  dokploy-network:
+    external: true
