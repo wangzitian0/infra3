@@ -36,17 +36,19 @@ services:
           perms = 0444
         }
         HCL
-        printf '{{- with secret "kv/data/%s" -}}\n{{- range $$k, $$v := .Data.data }}\nexport {{ $$k }}='\''{{ $$v }}'\''\n{{- end }}\n{{- end }}\n' "$$SECRET_PATH" > /tmp/secrets.ctmpl
+        printf '{{- with secret "kv/data/%s" -}}\n{{- range $$k, $$v := .Data.data }}\nexport {{ $$k }}='\''{{ printf "%%v" $$v | replaceAll "'\''" "'\''\"'\''\"'\''" }}'\''\n{{- end }}\n{{- end }}\n' "$$SECRET_PATH" > /tmp/secrets.ctmpl
         exec bao agent -config=/tmp/vault-agent.hcl
     environment:
       VAULT_ADDR: "${VAULT_ADDR:?VAULT_ADDR is required}"
       VAULT_ROLE_ID: "${VAULT_ROLE_ID:-}"
       VAULT_SECRET_ID: "${VAULT_SECRET_ID:-}"
       SECRET_PATH: "${SECRET_PATH:?SECRET_PATH is required}"
+    tmpfs:
+      - /tmp:size=4m,mode=1700
     volumes:
       - secrets:/secrets
     networks:
-      - dokploy-network
+      - egress
     healthcheck:
       test: ["CMD-SHELL", "test -s /secrets/app.env && test -s /tmp/.token || exit 1"]
       interval: 30s
@@ -76,7 +78,7 @@ services:
       - "${DATA_ROOT:?DATA_ROOT is required}/postgres:/var/lib/postgresql/data"
       - secrets:/secrets:ro
     networks:
-      - dokploy-network
+      - backend
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-todo} -d $${POSTGRES_DB:-todo}"]
       interval: 10s
@@ -103,7 +105,7 @@ services:
       - "${DATA_ROOT:?DATA_ROOT is required}/redis:/data"
       - secrets:/secrets:ro
     networks:
-      - dokploy-network
+      - backend
     healthcheck:
       test: ["CMD-SHELL", ". /secrets/app.env && redis-cli -a \"$${REDIS_PASSWORD}\" --no-auth-warning ping | grep -q PONG"]
       interval: 10s
@@ -132,7 +134,7 @@ services:
     volumes:
       - secrets:/secrets:ro
     networks:
-      - dokploy-network
+      - egress
 
   app:
     image: ghcr.io/wangzitian0/infra2-canary-todo:v4.18.4@sha256:10ad105ca374b6c6fa9e9022cc7c30c1c2842480c13796ea0fdfd172d5dc1b7a
@@ -181,6 +183,8 @@ services:
     volumes:
       - secrets:/secrets:ro
     networks:
+      - backend
+      - egress
       - dokploy-network
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).read()\""]
@@ -210,17 +214,24 @@ services:
     cpus: 0.25
     cpu_shares: 256
     depends_on:
+      vault-agent:
+        condition: service_healthy
       app:
         condition: service_healthy
-    command: ["python", "/app/worker.py", "--interval", "30", "--health-url", "http://app:8000/health"]
+    command:
+      - sh
+      - -c
+      - ". /secrets/app.env && exec python /app/worker.py --interval 30 --health-url http://app:8000/health"
     environment:
       ENVIRONMENT: "${ENVIRONMENT:?ENVIRONMENT is required}"
       SERVICE_VERSION: "${SERVICE_VERSION:?SERVICE_VERSION is required}"
       INFRA_SERVICE_ID: "${INFRA_SERVICE_ID:?INFRA_SERVICE_ID is required}"
       OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:?OTEL_EXPORTER_OTLP_ENDPOINT is required}"
       OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-infra3-canary-todo}-worker"
+    volumes:
+      - secrets:/secrets:ro
     networks:
-      - dokploy-network
+      - egress
 
 volumes:
   secrets:
@@ -230,5 +241,8 @@ volumes:
       o: "size=10m,mode=1777"
 
 networks:
+  backend:
+    internal: true
+  egress: {}
   dokploy-network:
     external: true

@@ -30,7 +30,7 @@
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
 
-    - name: Install openssl and rclone for encrypted backups
+    - name: Install restic, openssl, and rclone for encrypted backups
       ansible.builtin.apt:
         lock_timeout: 300
         update_cache: true
@@ -38,6 +38,7 @@
         name:
           - openssl
           - rclone
+          - restic
         state: present
 
     - name: Install Docker Engine with overlay2 and bounded logs
@@ -94,12 +95,13 @@
         mode: "0644"
         content: |
           [Unit]
-          Description=Infra3 storage halt, container auto-start, and ARP guard
+          Description=Infra3 storage halt, OOM telemetry, and ARP guard
           After=docker.service
 
           [Service]
           Type=oneshot
-          ExecStart=/usr/local/sbin/infra3-runtime-guards --check-storage --path / --autostart-containers --check-arp
+          ExecStart=/usr/local/sbin/infra3-runtime-guards --check-storage --path / --check-arp --snapshot-out /run/infra3/snapshot.json
+      notify: Reload systemd daemon
 
     - name: Install infra3-runtime-guards systemd timer
       ansible.builtin.copy:

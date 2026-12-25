@@ -18,7 +18,7 @@
 
     <users>
         <default>
-            <password></password>
+            <password from_env="CLICKHOUSE_PASSWORD"/>
             <networks>
                 <ip>::/0</ip>
             </networks>

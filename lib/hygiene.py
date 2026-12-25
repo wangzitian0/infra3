@@ -92,7 +92,7 @@ paths = [
   '''(^|/)__pycache__/''',
 ]
 """
-_IPV4_ANY_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_IPV4_ANY_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b(?!@sha256:[0-9a-f]{64})")
 _TS_ULA_RE = re.compile(rf"\b{re.escape(_TAILSCALE_ULA_PREFIX)}[0-9a-f:]*", re.IGNORECASE)
 
 
