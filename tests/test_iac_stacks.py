@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -196,6 +198,215 @@ def test_dokploy_server_omits_description_due_to_null_return() -> None:
     m = re.search(r'resource\s+"dokploy_server"\s+"remote"\s*\{(.*?)\n\}', main_tf, re.DOTALL)
     assert m is not None
     assert "description" not in m.group(1), "dokploy_server must omit description (returns null)"
+
+
+def _make_stub_tofu(tmp_path: Path, state_file: Path, log_file: Path) -> Path:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    stub = bin_dir / "tofu"
+    stub.write_text(
+        f"""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+log_path = Path({str(log_file)!r})
+state_path = Path({str(state_file)!r})
+with log_path.open("a", encoding="utf-8") as lf:
+    lf.write(" ".join(args) + "\\n")
+
+state = json.loads(state_path.read_text(encoding="utf-8"))
+rest = [a for a in args if not a.startswith("-chdir=")]
+if not rest:
+    sys.exit(0)
+cmd = rest[0]
+if cmd == "init":
+    sys.exit(0)
+if cmd == "plan":
+    out_path = None
+    detailed = "-detailed-exitcode" in rest
+    for a in rest:
+        if a.startswith("-out="):
+            out_path = Path(a.split("=", 1)[1])
+    if out_path is not None:
+        out_path.write_text(json.dumps(state["plan"]), encoding="utf-8")
+    if detailed:
+        sys.exit(int(state.get("post_plan_rc", 0)))
+    sys.exit(0)
+if cmd == "show":
+    plan_arg = Path(rest[-1])
+    print(plan_arg.read_text(encoding="utf-8"))
+    sys.exit(0)
+if cmd == "apply":
+    if "-auto-approve" in rest:
+        sys.exit(99)
+    sys.exit(int(state.get("apply_rc", 0)))
+sys.exit(0)
+""",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    return bin_dir
+
+
+def _run_wrapper(
+    bin_dir: Path, action: str, stack: str, extra_env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ)
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    env["PLAN_DIGEST_KEY"] = "unit-test-hmac-key"
+    env.pop("EXPECTED_PLAN_DIGEST", None)
+    env.pop("CONFIRM_DESTROY_TARGETS", None)
+    env.update(extra_env)
+    return subprocess.run(
+        ["bash", str(ROOT / "scripts" / "run_iac_stack.sh"), action, stack],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _extract_digest(output: str) -> str:
+    m = re.search(r"^PLAN_DIGEST: ([0-9a-f]{64})$", output, re.MULTILINE)
+    assert m is not None, f"missing PLAN_DIGEST in:\n{output}"
+    return m.group(1)
+
+
+def test_run_iac_stack_binds_apply_to_digest_and_destroy_targets(tmp_path: Path) -> None:
+    state_file = tmp_path / "state.json"
+    log_file = tmp_path / "tofu.log"
+    base_plan = {
+        "resource_changes": [
+            {
+                "address": "vault_policy.example",
+                "mode": "managed",
+                "type": "vault_policy",
+                "name": "example",
+                "provider_name": "registry.opentofu.org/hashicorp/vault",
+                "change": {
+                    "actions": ["create"],
+                    "before": None,
+                    "after": {"policy": "secret-attribute-never-print"},
+                },
+            },
+            {
+                "address": "vault_mount.kv",
+                "mode": "managed",
+                "type": "vault_mount",
+                "name": "kv",
+                "provider_name": "registry.opentofu.org/hashicorp/vault",
+                "change": {"actions": ["no-op"], "before": {}, "after": {}},
+            },
+        ]
+    }
+    state_file.write_text(json.dumps({"plan": base_plan}), encoding="utf-8")
+    bin_dir = _make_stub_tofu(tmp_path, state_file, log_file)
+
+    # 1. plan-summary prints counts, names, digest, and omits secret attribute values.
+    p = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {})
+    assert p.returncode == 0, p.stderr
+    assert "SUMMARY: create=1 update=0 replace=0 delete=0 noop=1" in p.stdout
+    assert "  create vault_policy.example" in p.stdout
+    assert "DESTROY_OR_REPLACE_TARGETS: none" in p.stdout
+    assert "secret-attribute-never-print" not in p.stdout + p.stderr
+    digest = _extract_digest(p.stdout)
+
+    # 2. Live state changes between plan-summary and apply -> apply refuses.
+    drifted_plan = json.loads(json.dumps(base_plan))
+    drifted_plan["resource_changes"][0]["change"]["after"]["policy"] = "changed"
+    state_file.write_text(json.dumps({"plan": drifted_plan}), encoding="utf-8")
+    log_file.write_text("", encoding="utf-8")
+    bad = _run_wrapper(
+        bin_dir, "apply", "stacks/15-secrets/prod", {"EXPECTED_PLAN_DIGEST": digest}
+    )
+    assert bad.returncode != 0
+    assert "plan digest mismatch" in bad.stderr
+    assert "apply " not in log_file.read_text(encoding="utf-8")
+
+    # 3. Delete/replace requires exact CONFIRM_DESTROY_TARGETS.
+    del_plan = {
+        "resource_changes": [
+            {
+                "address": "vault_mount.kv",
+                "mode": "managed",
+                "type": "vault_mount",
+                "name": "kv",
+                "provider_name": "registry.opentofu.org/hashicorp/vault",
+                "change": {"actions": ["delete"], "before": {}, "after": None},
+            }
+        ]
+    }
+    state_file.write_text(json.dumps({"plan": del_plan}), encoding="utf-8")
+    dp = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {})
+    assert dp.returncode == 0, dp.stderr
+    assert "DESTROY_OR_REPLACE_TARGETS: vault_mount.kv" in dp.stdout
+    del_digest = _extract_digest(dp.stdout)
+
+    log_file.write_text("", encoding="utf-8")
+    refused = _run_wrapper(
+        bin_dir, "apply", "stacks/15-secrets/prod", {"EXPECTED_PLAN_DIGEST": del_digest}
+    )
+    assert refused.returncode != 0
+    assert "confirm_destroy_targets" in refused.stderr
+    assert "apply " not in log_file.read_text(encoding="utf-8")
+
+    # Exact match proceeds with saved plan (no -auto-approve) and post-apply detailed-exitcode.
+    ok = _run_wrapper(
+        bin_dir,
+        "apply",
+        "stacks/15-secrets/prod",
+        {
+            "EXPECTED_PLAN_DIGEST": del_digest,
+            "CONFIRM_DESTROY_TARGETS": "vault_mount.kv",
+        },
+    )
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "PASS: post-apply zero-change plan verified" in ok.stdout
+    calls = log_file.read_text(encoding="utf-8")
+    assert "apply -input=false -no-color" in calls
+    assert "-auto-approve" not in calls
+    assert "-detailed-exitcode" in calls
+
+    # 4. Incomplete apply and post-apply drift both exit non-zero loudly.
+    state_file.write_text(json.dumps({"plan": del_plan, "apply_rc": 1}), encoding="utf-8")
+    inc = _run_wrapper(
+        bin_dir,
+        "apply",
+        "stacks/15-secrets/prod",
+        {
+            "EXPECTED_PLAN_DIGEST": del_digest,
+            "CONFIRM_DESTROY_TARGETS": "vault_mount.kv",
+        },
+    )
+    assert inc.returncode != 0
+    assert "INCOMPLETE APPLY" in inc.stderr
+
+    state_file.write_text(
+        json.dumps({"plan": del_plan, "apply_rc": 0, "post_plan_rc": 2}), encoding="utf-8"
+    )
+    drift = _run_wrapper(
+        bin_dir,
+        "apply",
+        "stacks/15-secrets/prod",
+        {
+            "EXPECTED_PLAN_DIGEST": del_digest,
+            "CONFIRM_DESTROY_TARGETS": "vault_mount.kv",
+        },
+    )
+    assert drift.returncode != 0
+    assert "post-apply drift detected" in drift.stderr
+
+
+def test_iac_workflow_enforces_plan_binding_and_single_stack_apply() -> None:
+    wf = (ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8")
+    assert "run-name:" in wf
+    assert "target_sha:" in wf
+    assert "expected_plan_digest:" in wf
+    assert "confirm_destroy_targets:" in wf
+    assert "wave3-prod-bundle may only run plan-summary" in wf
+    assert "for check_sha in \"$SHA\" \"$IAC_SHA\"" in wf
+    assert 'cp scripts/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"' in wf
+    assert 'bash scripts/run_iac_stack.sh "$TARGET_ACTION"' not in wf
 
 
 def test_15_secrets_stateful_mounts_prevent_destroy_and_exhaustive_check(tmp_path: Path) -> None:

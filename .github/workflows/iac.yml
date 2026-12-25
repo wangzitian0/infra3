@@ -1,5 +1,8 @@
 name: IaC
 
+run-name: >-
+  IaC ${{ github.event_name == 'workflow_dispatch' && format('{0} {1} {2} @{3}', inputs.environment, inputs.stack, inputs.action, github.sha) || format('{0} @{1}', github.event_name, github.sha) }}
+
 on:
   pull_request:
     paths:
@@ -52,6 +55,21 @@ on:
         options:
           - plan-summary
           - apply
+      target_sha:
+        description: "Exact commit SHA approved during plan-summary (required for apply)"
+        required: false
+        type: string
+        default: ""
+      expected_plan_digest:
+        description: "Keyed HMAC-SHA256 PLAN_DIGEST from plan-summary (required for apply)"
+        required: false
+        type: string
+        default: ""
+      confirm_destroy_targets:
+        description: "Exact comma-separated resource addresses when plan deletes/replaces"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -135,6 +153,9 @@ jobs:
         env:
           TARGET_STACK: ${{ inputs.stack }}
           TARGET_ACTION: ${{ inputs.action }}
+          TARGET_SHA: ${{ inputs.target_sha }}
+          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          CURRENT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           case "$TARGET_ACTION" in
@@ -145,6 +166,16 @@ jobs:
             stacks/15-secrets/nonprod|stacks/30-apps/staging) ;;
             *) echo "ERROR: staging job only permits stacks/15-secrets/nonprod or stacks/30-apps/staging" >&2; exit 2 ;;
           esac
+          if [ "$TARGET_ACTION" = "apply" ]; then
+            if [ "$TARGET_SHA" != "$CURRENT_SHA" ]; then
+              echo "ERROR: apply target_sha (${TARGET_SHA}) must equal current commit (${CURRENT_SHA})" >&2
+              exit 2
+            fi
+            if [[ ! "$EXPECTED_PLAN_DIGEST" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "ERROR: apply requires a 64-char lowercase hex expected_plan_digest" >&2
+              exit 2
+            fi
+          fi
 
       - name: Verify Cloudflare Access rejects staging token on prod Dokploy
         env:
@@ -195,6 +226,9 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          PLAN_DIGEST_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           TF_VAR_vault_role_id: ${{ secrets.VAULT_ROLE_ID }}
           TF_VAR_vault_secret_id: ${{ secrets.VAULT_SECRET_ID }}
           TF_VAR_cf_access_client_id: ${{ secrets.CF_ACCESS_CLIENT_ID }}
@@ -225,6 +259,9 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          PLAN_DIGEST_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
@@ -289,6 +326,7 @@ jobs:
         env:
           TARGET_STACK: ${{ inputs.stack }}
           TARGET_ACTION: ${{ inputs.action }}
+          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
         run: |
           set -euo pipefail
           case "$TARGET_ACTION" in
@@ -299,31 +337,22 @@ jobs:
             stacks/10-base|stacks/10-base/nodes|stacks/15-secrets/prod|stacks/20-platform|stacks/30-apps/production|wave3-prod-bundle) ;;
             *) echo "ERROR: unsupported production stack: ${TARGET_STACK}" >&2; exit 2 ;;
           esac
+          if [ "$TARGET_STACK" = "wave3-prod-bundle" ] && [ "$TARGET_ACTION" = "apply" ]; then
+            echo "ERROR: wave3-prod-bundle may only run plan-summary; approve and apply one stack at a time" >&2
+            exit 2
+          fi
+          if [ "$TARGET_ACTION" = "apply" ] && [[ ! "$EXPECTED_PLAN_DIGEST" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "ERROR: apply requires a 64-char lowercase hex expected_plan_digest" >&2
+            exit 2
+          fi
 
-      - name: Verify CI green on commit before production apply
-        if: inputs.action == 'apply'
+      # All 5 remote production stacks pin to production.json .iac (R-018).
+      # stacks/00-foundation runs locally/out-of-band per R-005/R-017.
+      - name: Resolve pinned production.json .iac commit (R-018)
+        id: pin
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          checks_json="$(curl -fsSL \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-            "https://api.github.com/repos/${REPO}/commits/${SHA}/check-runs?check_name=ci&per_page=100")"
-          echo "$checks_json" | jq -e '
-            [.check_runs[] | select(.app.slug == "github-actions" and .name == "ci")]
-            | sort_by(.id)
-            | (length > 0) and (last | .status == "completed" and .conclusion == "success")
-          ' >/dev/null || {
-            echo "FAIL: refusing production apply because latest github-actions 'ci' check-run is not green on ${SHA}" >&2
-            exit 1
-          }
-          echo "PASS: latest github-actions 'ci' check-run succeeded on ${SHA}"
-
-      - name: Check out pinned production.json .iac commit (R-018)
-        if: inputs.stack == 'stacks/15-secrets/prod' || inputs.stack == 'stacks/10-base/nodes' || inputs.stack == 'stacks/20-platform' || inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
+          TARGET_ACTION: ${{ inputs.action }}
+          TARGET_SHA: ${{ inputs.target_sha }}
         run: |
           set -euo pipefail
           iac_sha="$(jq -r '.iac // empty' production.json)"
@@ -335,10 +364,48 @@ jobs:
             echo "FAIL: production.json .iac (${iac_sha}) is not an ancestor of HEAD (R-018)" >&2
             exit 1
           }
+          if [ "$TARGET_ACTION" = "apply" ] && [ "$TARGET_SHA" != "$iac_sha" ]; then
+            echo "ERROR: apply target_sha (${TARGET_SHA}) must equal pinned production.json .iac (${iac_sha})" >&2
+            exit 2
+          fi
+          echo "iac_sha=${iac_sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify CI green on dispatch and pinned commits before production apply
+        if: inputs.action == 'apply'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          IAC_SHA: ${{ steps.pin.outputs.iac_sha }}
+        run: |
+          set -euo pipefail
+          for check_sha in "$SHA" "$IAC_SHA"; do
+            checks_json="$(curl -fsSL \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+              "https://api.github.com/repos/${REPO}/commits/${check_sha}/check-runs?check_name=ci&per_page=100")"
+            echo "$checks_json" | jq -e '
+              [.check_runs[] | select(.app.slug == "github-actions" and .name == "ci")]
+              | sort_by(.id)
+              | (length > 0) and (last | .status == "completed" and .conclusion == "success")
+            ' >/dev/null || {
+              echo "FAIL: refusing production apply because latest github-actions 'ci' check-run is not green on ${check_sha}" >&2
+              exit 1
+            }
+            echo "PASS: latest github-actions 'ci' check-run succeeded on ${check_sha}"
+          done
+
+      - name: Check out pinned production.json .iac commit while keeping main wrapper
+        env:
+          IAC_SHA: ${{ steps.pin.outputs.iac_sha }}
+        run: |
+          set -euo pipefail
           cp production.json "$RUNNER_TEMP/production.json"
-          git checkout --detach "$iac_sha"
+          cp scripts/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"
+          chmod 755 "$RUNNER_TEMP/run_iac_stack.sh"
+          git checkout --detach "$IAC_SHA"
           cp "$RUNNER_TEMP/production.json" production.json
-          echo "PASS: checked out pinned .iac commit ${iac_sha}"
+          echo "PASS: checked out pinned .iac commit ${IAC_SHA} (using main run_iac_stack.sh wrapper)"
 
       - name: Install verified cloudflared CLI for Dokploy TCP access
         if: inputs.stack == 'stacks/10-base/nodes' || inputs.stack == 'stacks/20-platform' || inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
@@ -360,6 +427,9 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          PLAN_DIGEST_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TF_VAR_cloudflare_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           TF_VAR_cloudflare_zone_id: ${{ secrets.CLOUDFLARE_ZONE_ID }}
@@ -368,7 +438,7 @@ jobs:
           TF_VAR_ci_production_service_token_id: ${{ secrets.CI_PRODUCTION_SERVICE_TOKEN_ID }}
         run: |
           set -euo pipefail
-          bash scripts/run_iac_stack.sh "$TARGET_ACTION" stacks/10-base
+          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/10-base
 
       - name: Run stacks/15-secrets/prod (OpenBao KV, policies, and AppRoles)
         if: inputs.stack == 'stacks/15-secrets/prod' || inputs.stack == 'wave3-prod-bundle'
@@ -377,6 +447,9 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          PLAN_DIGEST_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           TF_VAR_openbao_token: ${{ secrets.OPENBAO_TOKEN }}
           TF_VAR_cf_access_client_id: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           TF_VAR_cf_access_client_secret: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
@@ -391,7 +464,7 @@ jobs:
           done
           domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
           export TF_VAR_openbao_addr="https://bao.${domain}"
-          bash scripts/run_iac_stack.sh "$TARGET_ACTION" stacks/15-secrets/prod
+          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/15-secrets/prod
 
       - name: Run stacks/10-base/nodes (Dokploy remote Swarm worker registration)
         if: inputs.stack == 'stacks/10-base/nodes' || inputs.stack == 'wave3-prod-bundle'
@@ -400,6 +473,9 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          PLAN_DIGEST_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
@@ -414,7 +490,7 @@ jobs:
           done
           domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
           export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
-          bash scripts/run_iac_stack.sh "$TARGET_ACTION" stacks/10-base/nodes
+          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/10-base/nodes
 
       - name: Resolve Dokploy remote server IDs for Wave 3 stacks
         id: nodes
@@ -450,6 +526,9 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          PLAN_DIGEST_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
@@ -471,15 +550,7 @@ jobs:
           done
           domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
           export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
-          bash scripts/run_iac_stack.sh "$TARGET_ACTION" stacks/20-platform
-          if [ "$TARGET_ACTION" = "apply" ]; then
-            post_plan="$(bash scripts/run_iac_stack.sh plan-summary stacks/20-platform)"
-            printf '%s\n' "$post_plan"
-            if ! printf '%s\n' "$post_plan" | grep -q '^SUMMARY: create=0 update=0 replace=0 delete=0 '; then
-              echo "FAIL: post-apply drift detected on stacks/20-platform" >&2
-              exit 1
-            fi
-          fi
+          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/20-platform
 
       - name: Run stacks/30-apps/production (RustFS and Canary pinned by production.json)
         if: inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
@@ -488,6 +559,9 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          PLAN_DIGEST_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          EXPECTED_PLAN_DIGEST: ${{ inputs.expected_plan_digest }}
+          CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
@@ -512,12 +586,4 @@ jobs:
           domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
           export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
           export TF_VAR_openbao_addr="http://bao.in.${domain}:8200"
-          bash scripts/run_iac_stack.sh "$TARGET_ACTION" stacks/30-apps/production
-          if [ "$TARGET_ACTION" = "apply" ]; then
-            post_plan="$(bash scripts/run_iac_stack.sh plan-summary stacks/30-apps/production)"
-            printf '%s\n' "$post_plan"
-            if ! printf '%s\n' "$post_plan" | grep -q '^SUMMARY: create=0 update=0 replace=0 delete=0 '; then
-              echo "FAIL: post-apply drift detected on stacks/30-apps/production" >&2
-              exit 1
-            fi
-          fi
+          bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/30-apps/production
