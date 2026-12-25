@@ -445,7 +445,6 @@ def build_repo_ir(
             + f"public_internal_dns={public_internal_dns_hits}"
         )
 
-    op_q = priors["vendor_and_platform_priors"]["onepassword_individual_quota"]
     connect_hits = find_substring_hits(
         root,
         ("hosts", "services", "scripts", "stacks", "modules"),
@@ -463,9 +462,6 @@ def build_repo_ir(
         0,
         "steady-state runtime 1Password CLI absence pending runtime probe (R-013)",
     )
-    b["unseal_backoff_initial_sec"] = int(op_q["unseal_backoff_initial_sec"])
-    b["unseal_backoff_multiplier"] = int(op_q["unseal_backoff_multiplier"])
-    b["unseal_backoff_cap_sec"] = int(op_q["unseal_backoff_cap_sec"])
     ir.assume(
         "daily_op_cli_calls",
         200,
@@ -478,16 +474,30 @@ def build_repo_ir(
     )
     if connect_hits:
         ir.fail_context[("R-013", "V-M2-01")] = f"1password/connect reference(s): {connect_hits}"
-    ir.fail_context.setdefault(("R-013", "V-M2-01"), "R-013 backoff quota breach")
-    dk_status, dk_detail = extract_dokploy_unseal_fact(root, op_q)
-    dk_timers = extract_dokploy_unseal_timers(root)
+    ir.fail_context.setdefault(("R-013", "V-M2-03"), "R-013 backoff quota breach")
+    dk_status, dk_detail = extract_dokploy_unseal_fact(root)
+    dk_timers = extract_dokploy_unseal_timers(root) if dk_status == "PASS" else None
     if dk_timers is not None:
-        b["host_unseal_wan_probe_sec"] = dk_timers.get("UNSEAL_WAN_PROBE_INTERVAL_SEC", 0)
-        b["host_unseal_read_backoff_sec"] = dk_timers.get("UNSEAL_BACKOFF_INITIAL_SEC", 0)
+        probe_sec = dk_timers.get("UNSEAL_WAN_PROBE_INTERVAL_SEC", 0)
+        init_sec = dk_timers.get("UNSEAL_BACKOFF_INITIAL_SEC", 0)
+        mult_val = dk_timers.get("UNSEAL_BACKOFF_MULTIPLIER", 0)
+        cap_sec = dk_timers.get("UNSEAL_BACKOFF_CAP_SEC", 0)
+        b["host_unseal_wan_probe_sec"] = probe_sec
+        b["unseal_backoff_initial_sec"] = init_sec
+        b["unseal_backoff_multiplier"] = mult_val
+        b["unseal_backoff_cap_sec"] = cap_sec
+        ir.fail_context[("R-013", "V-M2-03")] = (
+            f"R-013 backoff quota breach (initial={init_sec}, mult={mult_val}, cap={cap_sec})"
+        )
+        ir.fail_context[("R-019", "V-M2-03")] = (
+            f"R-019 post-WAN recovery breach (UNSEAL_WAN_PROBE_INTERVAL_SEC={probe_sec})"
+        )
     if dk_status == "PENDING":
         ir.pending_gates[("R-013", "V-M2-03")] = dk_detail
+        ir.pending_gates[("R-019", "V-M2-03")] = dk_detail
     elif dk_status == "FAIL":
         record_ir_error(ir, "R-013", "V-M2-03", dk_detail)
+        record_ir_error(ir, "R-019", "V-M2-03", dk_detail)
 
     extract_capacity(ir)
     has_compose, bad_swap = extract_compose_db_swap_errors(root)

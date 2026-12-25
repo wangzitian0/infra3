@@ -32,12 +32,33 @@ require_int_min() {
 }
 
 require_int_min "UNSEAL_WAN_PROBE_INTERVAL_SEC" "$UNSEAL_WAN_PROBE_INTERVAL_SEC" 1
-require_int_min "UNSEAL_BACKOFF_INITIAL_SEC" "$UNSEAL_BACKOFF_INITIAL_SEC" 5
-require_int_min "UNSEAL_BACKOFF_MULTIPLIER" "$UNSEAL_BACKOFF_MULTIPLIER" 2
-require_int_min "UNSEAL_BACKOFF_CAP_SEC" "$UNSEAL_BACKOFF_CAP_SEC" 1200
+require_int_min "UNSEAL_BACKOFF_INITIAL_SEC" "$UNSEAL_BACKOFF_INITIAL_SEC" 1
+require_int_min "UNSEAL_BACKOFF_MULTIPLIER" "$UNSEAL_BACKOFF_MULTIPLIER" 1
+require_int_min "UNSEAL_BACKOFF_CAP_SEC" "$UNSEAL_BACKOFF_CAP_SEC" 1
 require_int_min "UNSEAL_LOCAL_WAIT_ATTEMPTS" "$UNSEAL_LOCAL_WAIT_ATTEMPTS" 1
 require_int_min "UNSEAL_LOCAL_WAIT_SEC" "$UNSEAL_LOCAL_WAIT_SEC" 0
 require_int_min "UNSEAL_MAX_ATTEMPTS" "$UNSEAL_MAX_ATTEMPTS" 0
+
+if [ "$UNSEAL_WAN_PROBE_INTERVAL_SEC" -gt 15 ]; then
+  echo "ERROR: UNSEAL_WAN_PROBE_INTERVAL_SEC=${UNSEAL_WAN_PROBE_INTERVAL_SEC} exceeds 15s post-WAN recovery ceiling (R-019)" >&2
+  exit 2
+fi
+unseal_10_elapsed=0
+unseal_step_delay="$UNSEAL_BACKOFF_INITIAL_SEC"
+for _ in $(seq 1 10); do
+  if [ "$unseal_step_delay" -gt "$UNSEAL_BACKOFF_CAP_SEC" ]; then
+    unseal_step_delay="$UNSEAL_BACKOFF_CAP_SEC"
+  fi
+  unseal_10_elapsed=$((unseal_10_elapsed + unseal_step_delay))
+  unseal_step_delay=$((unseal_step_delay * UNSEAL_BACKOFF_MULTIPLIER))
+  if [ "$unseal_step_delay" -gt "$UNSEAL_BACKOFF_CAP_SEC" ]; then
+    unseal_step_delay="$UNSEAL_BACKOFF_CAP_SEC"
+  fi
+done
+if [ "$unseal_10_elapsed" -le 3600 ]; then
+  echo "ERROR: backoff schedule (UNSEAL_BACKOFF_INITIAL_SEC=${UNSEAL_BACKOFF_INITIAL_SEC}, UNSEAL_BACKOFF_MULTIPLIER=${UNSEAL_BACKOFF_MULTIPLIER}, UNSEAL_BACKOFF_CAP_SEC=${UNSEAL_BACKOFF_CAP_SEC}) reaches 11th call in ${unseal_10_elapsed}s (must exceed 3600s for <=10 calls/hr)" >&2
+  exit 2
+fi
 
 read_seal_status() {
   local raw

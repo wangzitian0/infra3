@@ -1,0 +1,115 @@
+name: Law Source Link Check
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-links:
+    name: check-links
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+
+      - name: Install PyYAML
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python pyyaml
+
+      - name: Probe all external source URLs in laws/
+        id: probe
+        run: |
+          set -euo pipefail
+          .venv/bin/python - <<'PY'
+          from pathlib import Path
+          import sys
+          import urllib.error
+          import urllib.request
+          import yaml
+
+          urls: set[str] = set()
+
+          def collect(obj):
+              if isinstance(obj, dict):
+                  for k, v in obj.items():
+                      if k in {"source_url", "url"} and isinstance(v, str) and v.startswith("https://"):
+                          urls.add(v)
+                      elif k == "sources" and isinstance(v, list):
+                          for item in v:
+                              if isinstance(item, str) and item.startswith("https://"):
+                                  urls.add(item)
+                      else:
+                          collect(v)
+              elif isinstance(obj, list):
+                  for item in obj:
+                      collect(item)
+
+          for yf in sorted(Path("laws").glob("*.yaml")):
+              collect(yaml.safe_load(yf.read_text(encoding="utf-8")))
+
+          broken: list[str] = []
+          headers = {"User-Agent": "infra3-law-link-check/1.0"}
+          for url in sorted(urls):
+              req = urllib.request.Request(url, headers=headers, method="GET")
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      code = resp.getcode()
+                      if code >= 400:
+                          broken.append(f"HTTP {code}: {url}")
+                      else:
+                          print(f"OK ({code}): {url}")
+              except urllib.error.HTTPError as exc:
+                  broken.append(f"HTTP {exc.code}: {url}")
+              except Exception as exc:
+                  broken.append(f"{type(exc).__name__}: {url}")
+
+          print(f"Checked {len(urls)} unique law source URL(s); broken={len(broken)}")
+          if broken:
+              Path("broken_links.txt").write_text("\n".join(broken) + "\n", encoding="utf-8")
+              for item in broken:
+                  print(f"BROKEN: {item}", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Open or update issue on scheduled link failure
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          [ -s broken_links.txt ] || exit 0
+          title="laws: scheduled source link check detected unreachable URL(s)"
+          existing="$(gh issue list --repo "$REPO" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          body_file="$(mktemp)"
+          {
+            echo "Scheduled weekly check detected unreachable URL(s) in \`laws/*.yaml\`:"
+            echo ""
+            echo '```text'
+            cat broken_links.txt
+            echo '```'
+            echo ""
+            echo "Workflow run: ${RUN_URL}"
+          } > "$body_file"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$REPO" --body-file "$body_file"
+          else
+            gh issue create --repo "$REPO" --title "$title" --body-file "$body_file"
+          fi
