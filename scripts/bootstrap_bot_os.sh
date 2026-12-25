@@ -93,14 +93,19 @@ else
       unset OP_CONNECT_HOST OP_CONNECT_TOKEN
       OP_SERVICE_ACCOUNT_TOKEN="$op_token" HOME="$OP_HOME" op vault list --format json
     )"; then
-      echo "SECURITY_ERROR: failed to verify 1Password token scope; deleting token file" >&2
-      rm -f "$TOKEN_FILE"
+      unset op_token
+      echo "ERROR: failed to verify 1Password token scope (op CLI failed); keeping token file" >&2
       exit 1
     fi
     unset op_token
 
-    vault_count="$(printf '%s' "$vault_json" | jq -r 'if type == "array" then length else -1 end')"
-    sole_vault="$(printf '%s' "$vault_json" | jq -r 'if type == "array" and length == 1 then (.[0].name // "") else "" end')"
+    if ! vault_count="$(
+      printf '%s' "$vault_json" | jq -er 'if type == "array" then length else error("not_array") end' 2>/dev/null
+    )"; then
+      echo "ERROR: unparseable 1Password vault list output; keeping token file" >&2
+      exit 1
+    fi
+    sole_vault="$(printf '%s' "$vault_json" | jq -r 'if length == 1 then (.[0].name // "") else "" end')"
     if [ "$vault_count" != "1" ] || [ "$sole_vault" != "$EXPECTED_VAULT" ]; then
       echo "SECURITY_ERROR: token scope violation (expected exactly 1 vault matching OP_VAULT_BOT_NAME); deleting token file" >&2
       rm -f "$TOKEN_FILE"
