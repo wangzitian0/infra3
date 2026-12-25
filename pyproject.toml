@@ -11,6 +11,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+  "ansible-core>=2.16",
   "networkx>=3.3",
   "packaging>=24.0",
   "pydantic>=2.8",
