@@ -1,5 +1,21 @@
 schema_version: 1
 proposals:
+  - id: R-027
+    title: Dedicated Physical Mac mini Replacing Virtual ops00 In-Place
+    status: Proposal
+    priority: P2
+    depends_on: [R-004, R-005]
+    enforced_by: [MOD-02]
+    ratchet_at: V-M4-02
+    predicate: r027_physical_ops_workstation
+    sources:
+      - "https://tailscale.com/pricing"
+      - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
+    clauses:
+      - "Ratification trigger: any VM sustains `> 85%` peak memory utilization for `7` consecutive days, `$HOST_NODE_NAME` memory stays chronically constrained, or native macOS automation is required."
+      - "Replaces virtual `ops00` in-place at `$OPS_LAN_IP` with dedicated physical Mac mini hardware (`ops00_host_ram_footprint_gb == 0`), freeing `>= 8 GB` on `$HOST_NODE_NAME` while keeping `$HOME_LAN_CIDR` addressing unchanged."
+      - "Preserves both `R-004` out-of-band rescue channels (`<= 3` Tailscale nodes) and `R-005` strict exclusion of `$OPS_LAN_IP` from OpenTofu and Ansible pool credentials."
+
   - id: R-028
     title: Cross-Site One-Way WireGuard Federation and Dual-Site HA
     status: Proposal
@@ -14,3 +30,34 @@ proposals:
       - "Ratification trigger: monthly availability drops below `99.50%` for `2` consecutive months due to network faults, or external paying users onboard."
       - "Uses `2` heterogeneous-vendor VPS nodes, primary/standby databases, `3`-node OpenBao, and outbound-only `$WG_SITE_CIDR` WireGuard initiated from `gateway00` (`PersistentKeepalive = 25`, `MTU = 1420`) to `$VPS_PUBLIC_IP:51820` as the sole open public port on wiped VPS hosts."
       - "Even if compromised, an external VPS node must be blocked from initiating reverse connections into `$HOME_LAN_CIDR`, `prod00`, `ubuntu100`, `ubuntu102`, or `dokploy00:3000`."
+
+  - id: R-029
+    title: Direct Cloudflare R2 Presigned Access for High-Bandwidth Online Objects
+    status: Proposal
+    priority: P2
+    depends_on: [R-026]
+    enforced_by: [MOD-05, MOD-06]
+    ratchet_at: V-M4-03
+    predicate: r029_direct_r2_large_objects
+    sources:
+      - "https://developers.cloudflare.com/r2/api/s3/presigned-urls/"
+    clauses:
+      - "Ratification trigger: workloads regularly transfer `> 100 MB` online objects or saturate residential WAN upload bandwidth."
+      - "Large online objects read and write directly against Cloudflare R2 via short-lived presigned URLs instead of hair-pinning payload bytes through home `$BASE_DOMAIN` upload paths."
+      - "Per-`(app, env)` R2 object credentials remain isolated in OpenBao `tmpfs` mounts without granting non-production or sandbox nodes access to production or `$R2_BACKUPS_BUCKET` WORM buckets."
+
+  - id: R-030
+    title: Fixed Outbound Egress Proxy Slot and Second Physical Host Expansion
+    status: Proposal
+    priority: P2
+    depends_on: [R-011, R-012]
+    enforced_by: [MOD-03, MOD-04]
+    ratchet_at: V-M4-04
+    predicate: r030_fixed_egress_and_node2_slot
+    sources:
+      - "https://www.wireguard.com/quickstart/"
+      - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
+    clauses:
+      - "Ratification trigger: restricted crawlers require a fixed public egress IP, LVM-thin pool utilization exceeds `75%`, NVMe wear exceeds `80%`, or any VM exceeds `85%` peak RAM for `7` consecutive days."
+      - "Activates `ubuntu101` at `$RESERVED_EGRESS_VM_IP` (`networks.reserved_egress_vm`) routing outbound-only proxy egress via `$VPS_PUBLIC_IP`, and reserves `$RESERVED_NODE2_CIDR` (`networks.reserved_node2`) for a second physical host."
+      - "Even if `ubuntu101` or its egress proxy is compromised, zero inbound flows into `$HOME_LAN_CIDR`, `prod00`, `data00:9000`, or `dokploy00` are permitted, preserving `R-011` non-production isolation."

@@ -119,12 +119,37 @@ def r011_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     ]
 
 
+@register_spec("R-027", "r027_physical_ops_workstation")
+def r027_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
+    return [
+        ("V-M4-02", "ops00_physical_workstation", w.ops00_is_physical_workstation),
+        ("V-M4-02", "ops00_zero_host_ram_footprint", w.ops00_host_ram_footprint_gb == 0),
+        ("V-M4-02", "ops00_frees_at_least_8gb", w.ops00_freed_host_ram_gb >= 8),
+        ("V-M4-02", "ops00_outside_iac_preserved", z3.Not(w.rescue_managed_by_iac)),
+        ("V-M4-02", "ops00_ts_budget_preserved", w.ts_node_count <= w.ts_max_nodes),
+    ]
+
+
 @register_spec("R-028", "r028_vps_one_way_wg")
 def r028_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     return [
         ("V-M4-01", "wg_home_initiated_only", w.wg_home_initiated_only),
         ("V-M4-01", "vps_non_wg_ports_zero", w.vps_public_non_wg_open_ports == 0),
         ("V-M4-01", "vps_no_home_or_ctrl_init", z3.Not(w.vps_initiates_to_home_or_ctrl)),
+    ]
+
+
+@register_spec("R-030", "r030_fixed_egress_and_node2_slot")
+def r030_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
+    return [
+        ("V-M4-04", "egress_vm_slot_reserved_disjoint", w.egress_vm_slot_reserved_and_disjoint),
+        ("V-M4-04", "node2_subnet_reserved_disjoint", w.node2_subnet_reserved_and_disjoint),
+        ("V-M4-04", "egress_vm_outbound_via_vps_only", w.egress_vm_outbound_via_vps_only),
+        (
+            "V-M4-04",
+            "egress_vm_no_prod_ctrl_or_lan",
+            z3.Not(w.egress_vm_reaches_prod_or_ctrl_or_lan),
+        ),
     ]
 
 
@@ -208,6 +233,23 @@ def rescue_net_theorems(
             required_laws={"R-010", "R-028"},
             advisory=r028.get("status") != "Confirmed",
             world=w10,
+        )
+
+    r030 = by_id.get("R-030")
+    if r030 and r030.get("predicate"):
+        w30 = build_world("t_r30_", facts=facts, ctx=ctx)
+        ax30 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w30, facts, priors, laws))]
+        out["F-R030-COMPROMISED-FIXED-EGRESS-PROXY"] = prove_non_vacuous(
+            [
+                *ax30,
+                *law_assertions(w30, confirmed, {"R-011"}),
+                ("R-030", PREDICATES[r030["predicate"]](w30)),
+                ("fault_egress_compromised", w30.fault_egress_proxy_vm_compromised),
+            ],
+            ("neg_egress_isolation", w30.egress_proxy_pivots_into_prod_or_lan),
+            required_laws={"R-011", "R-030"},
+            advisory=r030.get("status") != "Confirmed",
+            world=w30,
         )
 
     w8 = build_world("t_r08_", facts=facts, ctx=ctx)

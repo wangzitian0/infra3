@@ -14,6 +14,11 @@ from lib.formal.derivation import (
     BREAKER_L3_KEYS,
     derive_l1_thresholds,
 )
+from lib.formal.domains.release_train import (
+    RELEASE_TASKS,
+    extract_release_train_facts,
+    extract_staging_reset_sla_sec,
+)
 from lib.formal.ir_artifacts import (
     extract_access_facts,
     extract_ansible_pull_script_errors,
@@ -21,6 +26,8 @@ from lib.formal.ir_artifacts import (
     extract_dokploy_unseal_fact,
     extract_dokploy_unseal_timers,
     extract_foundation_facts,
+    extract_glue_to_compose_ratio_facts,
+    extract_homer_and_watchdog_facts,
     extract_host_backup_timer_errors,
     extract_module_stack_facts,
     extract_non_gw_tailscale_hits,
@@ -397,8 +404,14 @@ def build_repo_ir(
         if bad_swap:
             ir.fail_context[("R-026", "V-M2-06")] = f"compose DB swap violations: {bad_swap}"
 
-    if not (root / "scripts" / "staging_reset.sh").is_file():
+    reset_sla_sec, reset_err = extract_staging_reset_sla_sec(root)
+    if reset_err:
+        record_ir_error(ir, "R-002", "V-M2-07", reset_err)
+        record_ir_error(ir, "R-020", "V-M2-07", reset_err)
+    elif reset_sla_sec is None:
         ir.pending_gates[("R-002", "V-M2-07")] = "scripts/staging_reset.sh not yet present"
+    else:
+        b["staging_reset_sec"] = reset_sla_sec
     b["bot_memory_external_preserved"] = True
     b["bot_memory_and_r2_versioned"] = True
     auth_hits = find_authentik_hits(root)
@@ -559,4 +572,72 @@ def build_repo_ir(
     b["internal_vm_single_control_via_gateway"] = True
     if ts_hits:
         ir.fail_context[("R-024", "V-M2-02")] = f"R-024 violations: hits={ts_hits}"
+
+    rt = extract_release_train_facts(root, production_path)
+    if not rt["present"]:
+        ir.pending_gates[("R-020", "V-M2-07")] = (
+            ".github/workflows/iac.yml release-train workflow not yet present"
+        )
+    else:
+        b["release_train_max_active_runs"] = rt["max_active_runs"]
+        b["release_train_cancel_in_progress"] = rt["cancel_in_progress"]
+        b["dual_mode_triggers_all_envs"] = rt["dual_mode_triggers_all_envs"]
+        b["preview_ephemeral_destroyed_after_run"] = rt["preview_ephemeral_destroyed_after_run"]
+        b["red_or_empty_preview_mints_train"] = rt["red_or_empty_preview_mints_train"]
+        b["red_candidate_rollback_ge_prod"] = rt["red_candidate_rollback_ge_prod"]
+        b["train_manifest_digest_identical_across_envs"] = rt[
+            "train_manifest_digest_identical_across_envs"
+        ]
+        b["staging_holds_full_prod_dump"] = rt["staging_holds_full_prod_dump"]
+        b["prod_hook_mutating_task_count"] = rt["prod_hook_mutating_task_count"]
+        if rt["max_reset_task_timeout"] > b.get("staging_reset_sec", 0):
+            b["staging_reset_sec"] = rt["max_reset_task_timeout"]
+        if rt["errors"]:
+            ir.fail_context[("R-020", "V-M2-07")] = f"R-020 violations: {rt['errors']}"
+        elif reset_sla_sec is None and not reset_err:
+            ir.pending_gates[("R-020", "V-M2-07")] = "scripts/staging_reset.sh not yet present"
+
+    hw = extract_homer_and_watchdog_facts(root)
+    if not hw["present"]:
+        ir.pending_gates[("R-022", "V-M2-09")] = (
+            "Homer dashboard and Cloudflare watchdog artifacts not yet present"
+        )
+    else:
+        b["homer_dashboard_sections_count"] = hw["sections_count"]
+        b["homer_evaluator_alert_code_count"] = hw["alert_code_count"]
+        b["homer_snapshot_max_age_sec"] = hw["max_age_sec"]
+        b["homer_stale_renders_unknown"] = hw["stale_renders_unknown"]
+        b["oob_watchdog_independent_of_home"] = hw["oob_watchdog_ok"]
+        b["im_channel_alerts_only_on_real_fault"] = hw["im_fault_only_ok"]
+        if hw["errors"]:
+            ir.fail_context[("R-022", "V-M2-09")] = f"R-022 violations: {hw['errors']}"
+
+    app_owners_ok = all(
+        RELEASE_TASKS[k].owner == "MOD-06" for k in ("app_verify", "app_benchmark")
+    )
+    gr = extract_glue_to_compose_ratio_facts(root, app_task_owners_ok=app_owners_ok)
+    if not gr["present"]:
+        ir.pending_gates[("R-025", "V-M3-07")] = (
+            "services/*/compose.yaml manifests not yet populated for glue-ratio check"
+        )
+    elif gr["raw_compose_lines"] <= 0:
+        record_ir_error(ir, "R-025", "V-M3-07", "declarative services/ line count is 0")
+    else:
+        b["control_plane_glue_lines"] = gr["glue_lines"]
+        b["declarative_compose_lines"] = gr["compose_lines"]
+        b["infra_duplicates_app_test_glue"] = gr["duplicates_app_glue"]
+        max_ratio = int(
+            ((by_id.get("R-025") or {}).get("params") or {}).get(
+                "max_glue_to_compose_ratio", 3
+            )
+        )
+        ratio_str = f"{gr['glue_lines']}/{gr['compose_lines']}"
+        ir.pass_summaries[("R-025", "V-M3-07")] = (
+            f"control-plane glue ratio {ratio_str} "
+            + f"({gr['glue_lines'] / gr['compose_lines']:.2f}:1 <= {max_ratio}:1)"
+        )
+        ir.fail_context[("R-025", "V-M3-07")] = (
+            f"R-025 violations: glue/compose={ratio_str} (max {max_ratio}:1), "
+            + f"dup_app_glue={gr['dup_files']}"
+        )
     return ir

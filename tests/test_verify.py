@@ -14,6 +14,10 @@ from lib.formal import (
     load_ratchet,
     verify_repo,
 )
+from lib.formal.domains.release_train import (
+    RELEASE_TRAIN_HOOKS,
+    extract_release_train_facts,
+)
 from lib.formal.ir_artifacts import (
     extract_ansible_pull_script_errors,
     extract_compose_db_swap_errors,
@@ -48,18 +52,21 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
     assert vr.hard_errors == []
     for lid in (
         "R-001", "R-002", "R-003", "R-004", "R-005", "R-010", "R-011",
-        "R-012", "R-013", "R-017", "R-018", "R-019", "R-021",
-        "R-024", "R-026",
+        "R-012", "R-013", "R-017", "R-018", "R-019", "R-020", "R-021",
+        "R-022", "R-024", "R-025", "R-026",
     ):
         assert any(msg.startswith(f"{lid} ") for msg in vr.passed_checks), f"{lid} not passing"
     assert any(msg.startswith("R-005 [V-M2-02]:") for msg in vr.passed_checks)
     assert any(msg.startswith("R-019 [V-M2-10]:") for msg in vr.passed_checks)
+    assert any(msg.startswith("R-020 [V-M2-07]:") for msg in vr.passed_checks)
     assert any(msg.startswith("R-021 [V-M2-02]:") for msg in vr.passed_checks)
     assert any(msg.startswith("R-026 [V-M2-02]:") for msg in vr.passed_checks)
     assert any(msg.startswith("R-002 [V-M2-07]:") for msg in vr.passed_checks)
     assert any(msg.startswith("R-013 [V-M2-03]:") for msg in vr.passed_checks)
     assert any(msg.startswith("R-021 [V-M3-03]:") for msg in vr.passed_checks)
+    assert any(msg.startswith("R-022 [V-M2-09]:") for msg in vr.passed_checks)
     assert any(msg.startswith("R-023 [V-M2-09]:") for msg in vr.passed_checks)
+    assert any(msg.startswith("R-025 [V-M3-07]:") for msg in vr.passed_checks)
     assert vr.pending_findings == []
     assert any(msg.startswith("R-026 [V-M2-06]:") for msg in vr.passed_checks)
 
@@ -606,3 +613,252 @@ def test_disabled_or_optional_env_host_backup_timer_fails_r021(tmp_path: Path) -
         e.startswith("R-021 [V-M3-03]:") and "infra3-backup-verify.timer" in e
         for e in vr_dis.hard_errors
     )
+
+
+def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None:
+    """Deliberate mutations to R-020, R-022, and R-025 artifacts fail verify_repo."""
+    repo_root = Path(__file__).resolve().parents[1]
+    mutated = tmp_path / "repo"
+    shutil.copytree(
+        repo_root,
+        mutated,
+        ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc", ".pytest_cache"),
+    )
+    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
+    prod_path = mutated / "production.json"
+    orig_prod = prod_path.read_text(encoding="utf-8")
+
+    # Baseline copy passes cleanly.
+    vr_base = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert vr_base.hard_errors == []
+
+    # 1. R-020: cancel-in-progress: true tears OpenTofu lock / serial lane.
+    iac_wf = mutated / ".github" / "workflows" / "iac.yml"
+    orig_iac = iac_wf.read_text(encoding="utf-8")
+    iac_wf.write_text(
+        orig_iac.replace("cancel-in-progress: false", "cancel-in-progress: true", 1),
+        encoding="utf-8",
+    )
+    vr_cancel = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-020 [V-M2-07]:") and "no_cancel_in_progress" in e
+        for e in vr_cancel.hard_errors
+    )
+    iac_wf.write_text(orig_iac, encoding="utf-8")
+
+    # 2. R-020: mounting a mutating/unknown task or comment-spoofed digest drift fails closed.
+    bad_hooks = dict(RELEASE_TRAIN_HOOKS)
+    bad_hooks[("production", "deploy", "post")] = ("health_probe", "app_verify")
+    rt_bad = extract_release_train_facts(mutated, prod_path, hooks=bad_hooks)
+    assert rt_bad["prod_hook_mutating_task_count"] >= 1
+    assert any("mounts mutating task 'app_verify'" in e for e in rt_bad["errors"])
+
+    unknown_hooks = dict(RELEASE_TRAIN_HOOKS)
+    unknown_hooks[("staging", "deploy", "post")] = ("nonexistent_task",)
+    rt_unknown = extract_release_train_facts(mutated, prod_path, hooks=unknown_hooks)
+    assert rt_unknown["dual_mode_triggers_all_envs"] is False
+    assert rt_unknown["preview_ephemeral_destroyed_after_run"] is False
+
+    canary_compose = mutated / "services" / "canary" / "compose.yaml"
+    orig_canary = canary_compose.read_text(encoding="utf-8")
+    pinned_digest = "sha256:10ad105ca374b6c6fa9e9022cc7c30c1c2842480c13796ea0fdfd172d5dc1b7a"
+    canary_compose.write_text(
+        f"# spoofed :v4.18.4@{pinned_digest}\n"
+        + orig_canary.replace(f":v4.18.4@{pinned_digest}", ":v9.9.9@sha256:" + ("b" * 64)),
+        encoding="utf-8",
+    )
+    vr_comment_spoof = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-020 [V-M2-07]:") and "same_manifest_and_digest_across_envs" in e
+        for e in vr_comment_spoof.hard_errors
+    )
+    canary_compose.write_text(orig_canary, encoding="utf-8")
+
+    prod_path.write_text(
+        orig_prod.replace(pinned_digest, "sha256:" + ("f" * 64), 1),
+        encoding="utf-8",
+    )
+    vr_digest = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-020 [V-M2-07]:") and "same_manifest_and_digest_across_envs" in e
+        for e in vr_digest.hard_errors
+    )
+    prod_path.write_text(orig_prod, encoding="utf-8")
+
+    # 3. R-002 + R-020: raising or dynamically overriding RESET_SLA_SECONDS fails both laws.
+    reset_sh = mutated / "scripts" / "staging_reset.sh"
+    orig_reset = reset_sh.read_text(encoding="utf-8")
+    reset_sh.write_text(
+        orig_reset.replace("RESET_SLA_SECONDS=180", "RESET_SLA_SECONDS=300", 1),
+        encoding="utf-8",
+    )
+    vr_reset = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(e.startswith("R-002 [V-M2-07]:") for e in vr_reset.hard_errors)
+    assert any(e.startswith("R-020 [V-M2-07]:") for e in vr_reset.hard_errors)
+    reset_sh.write_text(orig_reset + "\nexport RESET_SLA_SECONDS=999\n", encoding="utf-8")
+    vr_reset_dup = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(e.startswith("R-002 [V-M2-07]:") for e in vr_reset_dup.hard_errors)
+    assert any(e.startswith("R-020 [V-M2-07]:") for e in vr_reset_dup.hard_errors)
+    reset_sh.write_text(orig_reset, encoding="utf-8")
+
+    # 3b. R-020: non-prod staging upgrade (>= prod_pin) passes without deadlocking production.json,
+    # whereas downgrading staging below production.json fails red_rollback_ge_prod_pin.
+    stg_vars = mutated / "stacks" / "30-apps" / "staging" / "variables.tf"
+    orig_stg_vars = stg_vars.read_text(encoding="utf-8")
+    next_dig = "sha256:" + ("a" * 64)
+    canary_compose.write_text(
+        orig_canary.replace(f":v4.18.4@{pinned_digest}", f":v4.19.0@{next_dig}"),
+        encoding="utf-8",
+    )
+    stg_vars.write_text(
+        orig_stg_vars.replace('"v4.18.4"', '"v4.19.0"').replace(pinned_digest, next_dig),
+        encoding="utf-8",
+    )
+    # Give mutated a minimal git repo with production.json's .iac snapshot so .iac lookup succeeds.
+    iac_sha = "9637c46d4e592cc3564eafbb5d3897468ca9ffaf"
+    git_dir = tmp_path / "git_probe"
+    shutil.copytree(mutated, git_dir)
+    (git_dir / "services" / "canary" / "compose.yaml").write_text(orig_canary, encoding="utf-8")
+    subprocess.run(["git", "-C", str(git_dir), "init", "-b", "main"], check=True)
+    subprocess.run(
+        ["git", "-C", str(git_dir), "config", "user.email", "t@users.noreply.github.com"],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(git_dir), "config", "user.name", "T"], check=True)
+    subprocess.run(["git", "-C", str(git_dir), "add", "services/canary/compose.yaml"], check=True)
+    subprocess.run(["git", "-C", str(git_dir), "commit", "-m", "iac-pin"], check=True)
+    pinned_sha = subprocess.run(
+        ["git", "-C", str(git_dir), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    git_prod = git_dir / "production.json"
+    git_prod.write_text(orig_prod.replace(iac_sha, pinned_sha), encoding="utf-8")
+    (git_dir / "services" / "canary" / "compose.yaml").write_text(
+        orig_canary.replace(f":v4.18.4@{pinned_digest}", f":v4.19.0@{next_dig}"),
+        encoding="utf-8",
+    )
+    vr_stg_bump = verify_repo(facts, laws, ratchet, production_path=git_prod, root=git_dir)
+    assert vr_stg_bump.hard_errors == []
+
+    # Downgrading candidate to v4.17.0 (< v4.18.4 prod pin) fails red_rollback_ge_prod_pin.
+    (git_dir / "services" / "canary" / "compose.yaml").write_text(
+        orig_canary.replace(f":v4.18.4@{pinned_digest}", f":v4.17.0@{next_dig}"),
+        encoding="utf-8",
+    )
+    (git_dir / "stacks" / "30-apps" / "staging" / "variables.tf").write_text(
+        orig_stg_vars.replace('"v4.18.4"', '"v4.17.0"').replace(pinned_digest, next_dig),
+        encoding="utf-8",
+    )
+    vr_downgrade = verify_repo(facts, laws, ratchet, production_path=git_prod, root=git_dir)
+    assert any(
+        e.startswith("R-020 [V-M2-07]:") and "red_rollback_ge_prod_pin" in e
+        for e in vr_downgrade.hard_errors
+    )
+
+    # Onboarding a new app in production.json without advancing .iac fails closed.
+    new_app_dir = git_dir / "services" / "newapp"
+    new_app_dir.mkdir(parents=True)
+    (new_app_dir / "compose.yaml").write_text(orig_canary, encoding="utf-8")
+    git_prod.write_text(
+        orig_prod.replace(iac_sha, pinned_sha).replace(
+            '"apps": {',
+            '"apps": {"newapp": {"version": "v4.18.4", "images": {"app": "'
+            + pinned_digest
+            + '"}}, ',
+            1,
+        ),
+        encoding="utf-8",
+    )
+    vr_uncommitted_app = verify_repo(facts, laws, ratchet, production_path=git_prod, root=git_dir)
+    assert any(
+        e.startswith("R-020 [V-M2-07]:") and "same_manifest_and_digest_across_envs" in e
+        for e in vr_uncommitted_app.hard_errors
+    )
+    canary_compose.write_text(orig_canary, encoding="utf-8")
+    stg_vars.write_text(orig_stg_vars, encoding="utf-8")
+
+    # 4. R-022: stale snapshot returning GREEN or DEFAULT_MAX_AGE_SEC > 900s or unguarded webhook.
+    eval_py = mutated / "scripts" / "homer_alert_evaluator.py"
+    orig_eval = eval_py.read_text(encoding="utf-8")
+    eval_py.write_text(
+        orig_eval.replace("DEFAULT_MAX_AGE_SEC = 300", "DEFAULT_MAX_AGE_SEC = 1800", 1),
+        encoding="utf-8",
+    )
+    vr_age = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-022 [V-M2-09]:") and "homer_max_age_le_900s" in e
+        for e in vr_age.hard_errors
+    )
+    eval_py.write_text(
+        orig_eval.replace('"status": "UNKNOWN"', '"status": "GREEN"', 1),
+        encoding="utf-8",
+    )
+    vr_stale = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-022 [V-M2-09]:") and "homer_stale_renders_unknown" in e
+        for e in vr_stale.hard_errors
+    )
+    eval_py.write_text(
+        orig_eval + "\nDEFAULT_MAX_AGE_SEC = 300 * 100\n",
+        encoding="utf-8",
+    )
+    vr_overwrite = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-022 [V-M2-09]:") and "homer_max_age_positive" in e
+        for e in vr_overwrite.hard_errors
+    )
+    eval_py.write_text(orig_eval, encoding="utf-8")
+
+    wd_js = mutated / "services" / "watchdog" / "worker.js"
+    orig_wd = wd_js.read_text(encoding="utf-8")
+    wd_js.write_text(
+        'const FAKE = "if (failures.length > 0 && env.ALERT_WEBHOOK_URL) { '
+        'await fetch(env.ALERT_WEBHOOK_URL); }";\n'
+        + orig_wd.replace(
+            "if (failures.length > 0 && env.ALERT_WEBHOOK_URL) {\n"
+            "    await fetch(env.ALERT_WEBHOOK_URL,",
+            "const u = env.ALERT_WEBHOOK_URL;\n  if (u) {\n    await fetch(u,",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    vr_js_spoof = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-022 [V-M2-09]:") and "im_alerts_only_on_real_fault" in e
+        for e in vr_js_spoof.hard_errors
+    )
+    wd_js.write_text(
+        orig_wd.replace(
+            "if (failures.length > 0 && env.ALERT_WEBHOOK_URL)",
+            "if (env.ALERT_WEBHOOK_URL)",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    vr_storm = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-022 [V-M2-09]:") and "im_alerts_only_on_real_fault" in e
+        for e in vr_storm.hard_errors
+    )
+    wd_js.write_text(orig_wd, encoding="utf-8")
+
+    # 5. R-025: bloating glue in stacks/ or scripts/ above 3:1 or adding app test glue fails.
+    bloat_sh = mutated / "stacks" / "bloat_glue.sh"
+    bloat_sh.write_text("#!/usr/bin/env bash\n" + ("echo glue\n" * 2000), encoding="utf-8")
+    vr_bloat = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-025 [V-M3-07]:") and "glue_to_compose_ratio_le_bound" in e
+        for e in vr_bloat.hard_errors
+    )
+    bloat_sh.unlink()
+
+    dup_sh = mutated / "scripts" / "app_verify_custom.sh"
+    dup_sh.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    vr_dup = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-025 [V-M3-07]:") and "no_duplicate_app_test_glue" in e
+        for e in vr_dup.hard_errors
+    )
+    dup_sh.unlink()
