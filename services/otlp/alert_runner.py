@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import shlex
@@ -179,8 +180,12 @@ def deliver_card(
         return
 
     api_base = (cfg.get("FEISHU_API_BASE") or "https://open.feishu.cn").rstrip("/")
-    chat_key = "FEISHU_STAGING_CHAT_ID" if env_name == "staging" else "FEISHU_PUSH_CHAT_ID"
-    chat_id = (cfg.get(chat_key) or cfg.get("FEISHU_CHAT_ID") or "").strip()
+    if env_name == "staging":
+        chat_id = (cfg.get("FEISHU_STAGING_CHAT_ID") or "").strip()
+        chat_key = "FEISHU_STAGING_CHAT_ID"
+    else:
+        chat_id = (cfg.get("FEISHU_PUSH_CHAT_ID") or cfg.get("FEISHU_CHAT_ID") or "").strip()
+        chat_key = "FEISHU_PUSH_CHAT_ID"
     if not (cfg.get("FEISHU_APP_ID") and cfg.get("FEISHU_APP_SECRET") and chat_id):
         raise RuntimeError(f"delivery_unconfigured:feishu_app:{chat_key}")
     token = _get_tenant_token(cfg)
@@ -337,35 +342,39 @@ def run_probe(spec: dict[str, Any]) -> tuple[bool, str]:
         return False, f"{type(exc).__name__}"
 
 
-def fetch_host_snapshots(cfg: dict[str, str]) -> dict[str, dict[str, Any]]:
+def fetch_host_snapshots(
+    cfg: dict[str, str], expected_hosts: tuple[str, ...] = DEFAULT_EXPECTED_HOSTS
+) -> dict[str, dict[str, Any]]:
     ch_pw = cfg.get("OTLP_CLICKHOUSE_PASSWORD") or cfg.get("CLICKHOUSE_PASSWORD") or ""
     if not ch_pw:
         return {}
+    now_ts = int(time.time())
     hdr = {"X-ClickHouse-User": "default", "X-ClickHouse-Key": ch_pw}
-    query = (
-        "SELECT body FROM signoz_logs.logs_v2 "
-        "WHERE resources_string['service.name'] = 'infra3-host-guard' "
-        "AND timestamp >= toUnixTimestamp64Nano(now64() - INTERVAL 15 MINUTE) "
-        "ORDER BY timestamp DESC LIMIT 40 FORMAT JSONEachRow"
-    )
-    url = f"http://otlp-clickhouse:8123/?{urllib.parse.urlencode({'query': query})}"
-    try:
-        st, text = _http_req(url, headers=hdr, timeout=6.0)
-    except Exception:
-        return {}
-    if st != 200:
-        return {}
     latest: dict[str, dict[str, Any]] = {}
-    for line in text.splitlines():
-        if not line.strip():
+    for host in expected_hosts:
+        safe_host = host.replace("'", "")
+        query = (
+            "SELECT body FROM signoz_logs.logs_v2 "
+            "WHERE resources_string['service.name'] = 'infra3-host-guard' "
+            f"AND resources_string['host.name'] = '{safe_host}' "
+            "AND timestamp >= toUnixTimestamp64Nano(now64() - INTERVAL 15 MINUTE) "
+            "ORDER BY timestamp DESC LIMIT 1 FORMAT JSONEachRow"
+        )
+        url = f"http://otlp-clickhouse:8123/?{urllib.parse.urlencode({'query': query})}"
+        try:
+            st, text = _http_req(url, headers=hdr, timeout=6.0)
+        except Exception:
+            continue
+        if st != 200 or not text.strip():
             continue
         try:
-            row = json.loads(line)
+            row = json.loads(text.splitlines()[0])
             snap = json.loads(row.get("body") or "{}")
-            host = str(snap.get("host") or "").strip()
             ts = int(snap.get("generated_at_unix") or 0)
-            if host and (host not in latest or ts > int(latest[host].get("generated_at_unix", 0))):
-                latest[host] = snap
+            # Reject spoofed body host mismatch or future timestamps.
+            if str(snap.get("host") or "").strip() != host or ts > now_ts + 60:
+                continue
+            latest[host] = snap
         except (TypeError, ValueError):
             continue
     return latest
@@ -573,16 +582,13 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
 
     specs = build_probe_specs(cfg)
     probe_results, _ = evaluate_probes_with_deps(specs)
-    snapshots = fetch_host_snapshots(cfg)
     raw_expected = (cfg.get("EXPECTED_GUARD_HOSTS") or "").strip()
-    base_expected = (
-        tuple(h.strip() for h in raw_expected.split(",") if h.strip())
+    expected_hosts = (
+        tuple(sorted({h.strip() for h in raw_expected.split(",") if h.strip()}))
         if raw_expected
         else DEFAULT_EXPECTED_HOSTS
     )
-    seen_hosts = sorted(set(state.get("seen_hosts") or ()) | set(snapshots.keys()))
-    state["seen_hosts"] = seen_hosts
-    expected_hosts = tuple(sorted(set(base_expected) | set(seen_hosts)))
+    snapshots = fetch_host_snapshots(cfg, expected_hosts=expected_hosts)
     host_faults = evaluate_host_faults(
         snapshots, thresholds, now_ts=now_ts, expected_hosts=expected_hosts
     )
@@ -650,7 +656,8 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
                     )
                     try:
                         deliver_card(cfg, card, env_name=sig["env"])
-                        state["last_delivery_ok_at"] = now_ts
+                        if sig["env"] == "production":
+                            state["last_delivery_ok_at"] = now_ts
                     except Exception as exc:
                         delivery_ok = False
                         delivery_err = str(exc)
@@ -678,7 +685,8 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
                 try:
                     deliver_card(cfg, card, env_name=sig["env"])
                     rec["paged"] = True
-                    state["last_delivery_ok_at"] = now_ts
+                    if sig["env"] == "production":
+                        state["last_delivery_ok_at"] = now_ts
                 except Exception as exc:
                     delivery_ok = False
                     delivery_err = str(exc)
@@ -688,8 +696,11 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
     day_key = datetime.now(UTC).date().isoformat()
     day_entry = ledger.setdefault("days", {}).setdefault(day_key, {"total": 0, "healthy": 0})
     day_entry["total"] = int(day_entry["total"]) + 1
-    prod_ok = all(r["ok"] or r["suppressed"] for r in probe_results if r["env"] == "production")
-    if prod_ok:
+    prod_probes_ok = all(
+        r["ok"] or r["suppressed"] for r in probe_results if r["env"] == "production"
+    )
+    prod_hosts_ok = not any(f["env"] == "production" for f in host_faults)
+    if prod_probes_ok and prod_hosts_ok:
         day_entry["healthy"] = int(day_entry["healthy"]) + 1
     cutoff = (datetime.now(UTC).date() - timedelta(days=RETENTION_DAYS)).isoformat()
     ledger["days"] = {k: v for k, v in ledger["days"].items() if k >= cutoff}
@@ -755,7 +766,17 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/signoz/webhook":
             self._reply(404, {"error": "not_found"})
             return
-        length = int(self.headers.get("Content-Length") or "0")
+        cfg = load_env_file(DEFAULT_ENV_FILE)
+        expected_tok = (cfg.get("SIGNOZ_WEBHOOK_TOKEN") or cfg.get("HEARTBEAT_TOKEN") or "").strip()
+        auth_hdr = self.headers.get("Authorization") or ""
+        if not expected_tok or not hmac.compare_digest(auth_hdr, f"Bearer {expected_tok}"):
+            self._reply(401, {"error": "unauthorized"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            self._reply(400, {"error": "invalid_content_length"})
+            return
         if length <= 0 or length > 512 * 1024:
             self._reply(400, {"error": "invalid_body_length"})
             return
@@ -764,8 +785,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self._reply(400, {"error": "invalid_json"})
             return
-        cfg = load_env_file(DEFAULT_ENV_FILE)
-        alerts = payload.get("alerts") or [payload]
+        alerts = list(payload.get("alerts") or [payload])[:20]
         sent = 0
         for item in alerts:
             labels = item.get("labels") or payload.get("commonLabels") or {}
@@ -774,7 +794,7 @@ class Handler(BaseHTTPRequestHandler):
             env_name = str(
                 labels.get("env") or labels.get("deployment.environment.name") or "production"
             )
-            env_route = "staging" if "stag" in env_name else "production"
+            env_route = "staging" if "stag" in env_name.lower() else "production"
             sev = str(labels.get("severity") or ("RESOLVED" if status == "resolved" else "P1"))
             target = str(labels.get("alertname") or labels.get("service_name") or "signoz")
             symptom = str(ann.get("summary") or ann.get("description") or status)

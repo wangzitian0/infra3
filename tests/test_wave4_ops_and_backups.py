@@ -468,6 +468,7 @@ const kvStore = new Map();
 const env = {{
   WATCHDOG_TARGETS: "https://a.example/health, https://b.example/access",
   ALERT_WEBHOOK_URL: "https://hooks.example/alert",
+  WATCHDOG_AUTH_TOKEN: "auth-tok",
   CF_ACCESS_CLIENT_ID: "cid-watchdog",
   WATCHDOG_RETRY_MS: "0",
   CF_ACCESS_CLIENT_SECRET: "csec-watchdog",
@@ -478,9 +479,15 @@ const env = {{
   }},
 }};
 
+// 0. Unauthenticated "/" and unknown paths fail closed (401 / 404).
+const unauthRoot = await worker.fetch(new Request("https://watchdog.example/"), env);
+const badPath = await worker.fetch(new Request("https://watchdog.example/nope"), env);
+
 // 1. Healthy 200 on all targets returns 200 and sends ZERO webhooks.
 statusMap = {{ "https://a.example/health": 200, "https://b.example/access": 200 }};
-const okResp = await worker.fetch(new Request("https://watchdog.example/"), env);
+const okResp = await worker.fetch(new Request("https://watchdog.example/", {{
+  headers: {{ Authorization: "Bearer auth-tok" }},
+}}), env);
 const okBody = await okResp.json();
 
 // 2. Access 302/403 or network throw via scheduled() Cron is now treated as RED failure!
@@ -495,7 +502,9 @@ await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
 await Promise.all(waited);
 
 // 4. Direct HTTP fetch() still reports 503 with both failing endpoints.
-const failResp = await worker.fetch(new Request("https://watchdog.example/"), env);
+const failResp = await worker.fetch(new Request("https://watchdog.example/", {{
+  headers: {{ Authorization: "Bearer auth-tok" }},
+}}), env);
 const failBody = await failResp.json();
 
 // 5. Recovery writes one finished outage for the availability ledger.
@@ -530,6 +539,8 @@ await Promise.allSettled(waited);
 const sentWithBrokenKv = webhookCalls.length - sentBeforeKvFault;
 
 console.log(JSON.stringify({{
+  unauthRootStatus: unauthRoot.status,
+  badPathStatus: badPath.status,
   okStatus: okResp.status,
   okFailures: okBody.failures.length,
   probeRedirect: seenProbeOpts[0]?.redirect,
@@ -553,6 +564,8 @@ console.log(JSON.stringify({{
     )
     out = json.loads(proc.stdout.strip())
     assert out == {
+        "unauthRootStatus": 401,
+        "badPathStatus": 404,
         "okStatus": 200,
         "okFailures": 0,
         "probeRedirect": "manual",

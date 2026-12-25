@@ -27,7 +27,10 @@ export default {
     if (url.pathname === "/outages" && request.method === "GET") {
       return handleOutages(request, env);
     }
-    if (!checkBearer(request, env.WATCHDOG_AUTH_TOKEN)) {
+    if (url.pathname !== "/" && url.pathname !== "/probe") {
+      return jsonResp(404, { error: "not_found" });
+    }
+    if (!requireBearer(request, env.WATCHDOG_AUTH_TOKEN || env.WATCHDOG_STATUS_TOKEN)) {
       return jsonResp(401, { error: "unauthorized" });
     }
     const result = await runWatchdog(env, false);
@@ -42,14 +45,20 @@ function jsonResp(status, body) {
   });
 }
 
-function checkBearer(request, expected) {
-  if (!expected) return true;
-  return (request.headers.get("Authorization") || "") === `Bearer ${expected}`;
+function timingSafeEq(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const maxLen = Math.max(a.length, b.length);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+  return diff === 0;
 }
 
 function requireBearer(request, expected) {
-  if (!expected) return false;
-  return (request.headers.get("Authorization") || "") === `Bearer ${expected}`;
+  if (!expected || typeof expected !== "string") return false;
+  const actual = request.headers.get("Authorization") || "";
+  return timingSafeEq(actual, `Bearer ${expected}`);
 }
 
 function parseJson(raw, fallback) {
@@ -95,12 +104,17 @@ function hbKvKey(environment, name) {
 
 function clampHbBudget(env, hbDef) {
   const isSched = hbDef.name === "ops-checks-scheduler";
-  const rawInt = Number(hbDef.minWriteIntervalSeconds ?? env.WATCHDOG_HEARTBEAT_MIN_WRITE_INTERVAL_SECONDS ?? 1800);
-  const rawChg = Number(hbDef.statusChangeWritesPerDay ?? env.WATCHDOG_HEARTBEAT_STATUS_CHANGE_WRITES_PER_DAY ?? 24);
+  const rawInt = Number(
+    hbDef.minWriteIntervalSeconds ?? env.WATCHDOG_HEARTBEAT_MIN_WRITE_INTERVAL_SECONDS ?? 1800,
+  );
+  const rawChg = Number(
+    hbDef.statusChangeWritesPerDay ?? env.WATCHDOG_HEARTBEAT_STATUS_CHANGE_WRITES_PER_DAY ?? 24,
+  );
   const minInt = isSched ? SCHED_MIN_HB_INTERVAL_SEC : MIN_HB_INTERVAL_SEC;
   const maxChg = isSched ? SCHED_MAX_HB_CHANGES_PER_DAY : MAX_HB_CHANGES_PER_DAY;
   const intervalSec = Number.isFinite(rawInt) && rawInt >= minInt ? rawInt : minInt;
-  const changesPerDay = Number.isFinite(rawChg) && rawChg >= 0 ? Math.min(rawChg, maxChg) : maxChg;
+  const changesPerDay =
+    Number.isFinite(rawChg) && rawChg >= 0 ? Math.min(rawChg, maxChg) : maxChg;
   return { intervalSec, changesPerDay };
 }
 
@@ -149,17 +163,23 @@ async function handleHeartbeat(request, env) {
   const incomingOk = isV2 ? (typeof body.ok === "boolean" ? body.ok : null) : null;
   const incomingRoutes = isV2 ? normalizeRoutes(body.failing_public_routes) : null;
   const detail = String(body?.detail || "").slice(0, 300);
-  const lastDelivery = Number.isFinite(Number(body?.last_delivery_ok_at))
-    ? Number(body.last_delivery_ok_at)
-    : prev?.last_delivery_ok_at ?? null;
-  const summary = body?.summary && typeof body.summary === "object" ? body.summary : prev?.summary ?? null;
+  const rawDelivery = body?.last_delivery_ok_at;
+  const lastDelivery =
+    rawDelivery !== null && rawDelivery !== undefined && Number.isFinite(Number(rawDelivery))
+      ? Number(rawDelivery)
+      : prev?.last_delivery_ok_at ?? null;
+  const summary =
+    body?.summary && typeof body.summary === "object" ? body.summary : prev?.summary ?? null;
   const { intervalSec, changesPerDay } = clampHbBudget(env, hbDef);
 
   const prevVerdictOk = prev ? prev.ok ?? null : null;
-  const prevRoutes = prev && Array.isArray(prev.failing_public_routes) ? prev.failing_public_routes : null;
-  const verdictChanged = !isLiveness && prev !== null && (
-    incomingOk !== prevVerdictOk || JSON.stringify(incomingRoutes) !== JSON.stringify(prevRoutes)
-  );
+  const prevRoutes =
+    prev && Array.isArray(prev.failing_public_routes) ? prev.failing_public_routes : null;
+  const verdictChanged =
+    !isLiveness &&
+    prev !== null &&
+    (incomingOk !== prevVerdictOk ||
+      JSON.stringify(incomingRoutes) !== JSON.stringify(prevRoutes));
   const ageSec = prev?.ts_ms ? (nowMs - Number(prev.ts_ms)) / 1000 : Infinity;
   const dayCount = prev?.write_day === dayKey ? Number(prev.change_writes || 0) : 0;
 
@@ -197,7 +217,9 @@ async function handleHeartbeat(request, env) {
     await env.WATCHDOG_STATE.put(key, JSON.stringify(record));
     return jsonResp(200, { ok: true, stored: true });
   } catch (err) {
-    console.error(JSON.stringify({ event: "watchdog.heartbeat.error", key, err: String(err).slice(0, 120) }));
+    console.error(
+      JSON.stringify({ event: "watchdog.heartbeat.error", key, err: String(err).slice(0, 120) }),
+    );
     return jsonResp(200, { ok: false, stored: false, reason: "kv_write_failed" });
   }
 }
@@ -208,8 +230,12 @@ async function handleStatus(request, env) {
   }
   const nowMs = Date.now();
   const maxAgeSec = Number(env.WATCHDOG_STATUS_MAX_AGE_SECONDS || 7200);
-  const state = env.WATCHDOG_STATE ? parseJson(await env.WATCHDOG_STATE.get("watchdog:state"), {}) : {};
-  const lastRun = env.WATCHDOG_STATE ? parseJson(await env.WATCHDOG_STATE.get("watchdog:last-run"), null) : null;
+  const state = env.WATCHDOG_STATE
+    ? parseJson(await env.WATCHDOG_STATE.get("watchdog:state"), {})
+    : {};
+  const lastRun = env.WATCHDOG_STATE
+    ? parseJson(await env.WATCHDOG_STATE.get("watchdog:last-run"), null)
+    : null;
   const runTs = Number(lastRun?.ts_ms || state.last_run_ms || 0);
   const ageSec = runTs ? Math.round((nowMs - runTs) / 1000) : null;
   const heartbeats = {};
@@ -235,7 +261,7 @@ async function handleStatus(request, env) {
     last_run_ms: runTs || null,
     age_sec: ageSec,
     active_alerts: state.active_alerts || {},
-    suppressed: state.suppressed || [],
+    suppressed: Array.isArray(lastRun?.suppressed) ? lastRun.suppressed : state.suppressed || [],
     open_outages: (state.outages || []).filter((o) => o.end === null).slice(-10),
     heartbeats,
   });
@@ -245,7 +271,9 @@ async function handleOutages(request, env) {
   if (!requireBearer(request, env.WATCHDOG_STATUS_TOKEN)) {
     return jsonResp(401, { error: "unauthorized" });
   }
-  const state = env.WATCHDOG_STATE ? parseJson(await env.WATCHDOG_STATE.get("watchdog:state"), {}) : {};
+  const state = env.WATCHDOG_STATE
+    ? parseJson(await env.WATCHDOG_STATE.get("watchdog:state"), {})
+    : {};
   return jsonResp(200, { outages: Array.isArray(state.outages) ? state.outages : [] });
 }
 
@@ -255,9 +283,15 @@ function isSuppressedByHeartbeat(target, prodHb, nowMs, lastHealthyMs) {
   if (!prodHb.ts_ms || nowMs - Number(prodHb.ts_ms) > maxAgeMs) return false;
   const routes = Array.isArray(prodHb.failing_public_routes) ? prodHb.failing_public_routes : [];
   if (!routes.includes(target.name) && !routes.includes(target.url)) return false;
-  const deliveredAtMs = Number(prodHb.last_delivery_ok_at || 0) * 1000;
-  const floorMs = lastHealthyMs ? lastHealthyMs - CRON_INTERVAL_SEC * 1000 : nowMs - maxAgeMs;
-  return deliveredAtMs >= floorMs;
+  if (prodHb.last_delivery_ok_at === null || prodHb.last_delivery_ok_at === undefined) {
+    return false;
+  }
+  const deliveredAtMs = Number(prodHb.last_delivery_ok_at) * 1000;
+  if (!Number.isFinite(deliveredAtMs) || deliveredAtMs <= 0) return false;
+  // Require recent delivery proof (<= 2 cron intervals) even if last_healthy has not refreshed.
+  const recencyFloorMs = nowMs - CRON_INTERVAL_SEC * 2 * 1000;
+  const healthyFloorMs = lastHealthyMs ? lastHealthyMs - CRON_INTERVAL_SEC * 1000 : recencyFloorMs;
+  return deliveredAtMs >= Math.max(recencyFloorMs, healthyFloorMs);
 }
 
 async function runWatchdog(env, sendCronAlerts) {
@@ -315,7 +349,11 @@ async function runWatchdog(env, sendCronAlerts) {
         suppressed.push(t.name);
         continue;
       }
-      currentFailures.push({ ...failure, id: `${t.environment}:${t.name}:entrypoint`, severity: t.severity });
+      currentFailures.push({
+        ...failure,
+        id: `${t.environment}:${t.name}:entrypoint`,
+        severity: t.severity,
+      });
     } else {
       lastHealthy[t.url] = nowMs;
     }
@@ -331,10 +369,22 @@ async function runWatchdog(env, sendCronAlerts) {
       const staleId = `${key}:heartbeat-stale`;
       const badId = `${key}:heartbeat-unhealthy`;
       if (!rec || !rec.ts_ms || (nowMs - Number(rec.ts_ms)) / 1000 > maxAgeSec) {
-        const ageTxt = rec?.ts_ms ? `${Math.round((nowMs - Number(rec.ts_ms)) / 60000)}m` : "missing";
-        hbFailures.push({ id: staleId, url: key, error: `heartbeat_stale(${ageTxt})`, severity: h.severity || "P0" });
+        const ageTxt = rec?.ts_ms
+          ? `${Math.round((nowMs - Number(rec.ts_ms)) / 60000)}m`
+          : "missing";
+        hbFailures.push({
+          id: staleId,
+          url: key,
+          error: `heartbeat_stale(${ageTxt})`,
+          severity: h.severity || "P0",
+        });
       }
-      if (rec && rec.schema === 2 && rec.ok === false && (nowMs - Number(rec.ts_ms)) / 1000 <= maxAgeSec) {
+      if (
+        rec &&
+        rec.schema === 2 &&
+        rec.ok === false &&
+        (nowMs - Number(rec.ts_ms)) / 1000 <= maxAgeSec
+      ) {
         streaks[badId] = Number(streaks[badId] || 0) + 1;
         if (streaks[badId] >= 2) {
           hbFailures.push({
@@ -351,6 +401,11 @@ async function runWatchdog(env, sendCronAlerts) {
   }
 
   const allCurrent = [...currentFailures, ...hbFailures];
+  const isOutage = allCurrent.some(
+    (f) =>
+      f.id === "production:platform-alerting-probes:heartbeat-stale" ||
+      !f.id.includes("heartbeat"),
+  );
   const prevSet = new Set(Array.isArray(prevUrls) ? prevUrls : []);
   const renotifyMs = Number(env.WATCHDOG_RENOTIFY_SECONDS || 21600) * 1000;
   const activeAlerts = { ...(kvState.active_alerts || {}) };
@@ -368,7 +423,7 @@ async function runWatchdog(env, sendCronAlerts) {
   let deliveryErr = null;
   let nextActive = activeAlerts;
   try {
-    await sendAlert(env, failures, allCurrent, sendCronAlerts);
+    await sendAlert(env, failures, allCurrent, prevUrls, sendCronAlerts);
     nextActive = {};
     for (const item of allCurrent) {
       const old = activeAlerts[item.id];
@@ -386,9 +441,6 @@ async function runWatchdog(env, sendCronAlerts) {
     console.error(JSON.stringify({ event: "watchdog.delivery.error", err: deliveryErr }));
   } finally {
     if (sendCronAlerts && env.WATCHDOG_STATE) {
-      const isOutage = allCurrent.some(
-        (f) => f.id === "production:platform-alerting-probes:heartbeat-stale" || !f.id.includes("heartbeat"),
-      );
       const nextOutages = updateOutages(kvState.outages || [], isOutage, nowMs, prodHb);
       const nextState = {
         ...kvState,
@@ -409,15 +461,20 @@ async function runWatchdog(env, sendCronAlerts) {
         if (transitioned || !kvState.last_run_ms) {
           await env.WATCHDOG_STATE.put("watchdog:state", JSON.stringify(nextState));
         } else {
-          await env.WATCHDOG_STATE.put("watchdog:last-run", JSON.stringify({ ts_ms: nowMs, suppressed }));
+          await env.WATCHDOG_STATE.put(
+            "watchdog:last-run",
+            JSON.stringify({ ts_ms: nowMs, suppressed }),
+          );
         }
-        await recordOutage(env.WATCHDOG_STATE, allCurrent.length > 0, nowMs);
+        await recordOutage(env.WATCHDOG_STATE, isOutage, nowMs);
       } catch {
         // KV write failure must not mask the alert outcome.
       }
     }
     if (sendCronAlerts && env.WATCHDOG_DEADMAN_PING_URL) {
-      const pingUrl = deliveryOk ? env.WATCHDOG_DEADMAN_PING_URL : `${env.WATCHDOG_DEADMAN_PING_URL.replace(/\/$/, "")}/fail`;
+      const pingUrl = deliveryOk
+        ? env.WATCHDOG_DEADMAN_PING_URL
+        : `${env.WATCHDOG_DEADMAN_PING_URL.replace(/\/$/, "")}/fail`;
       try {
         await fetch(pingUrl, { method: "GET" });
       } catch {
@@ -452,7 +509,9 @@ function updateOutages(existing, down, nowMs, prodHb) {
   return list.slice(-MAX_OUTAGES);
 }
 
-async function sendAlert(env, failures, currentFailures, sendCronAlerts) {
+async function sendAlert(env, failures, currentFailures, prevUrls, sendCronAlerts) {
+  const mode = String(env.ALERT_DELIVERY_MODE || "").trim();
+  let deliveredAny = false;
   if (failures.length > 0 && env.ALERT_WEBHOOK_URL) {
     await fetch(env.ALERT_WEBHOOK_URL, {
       method: "POST",
@@ -468,22 +527,29 @@ async function sendAlert(env, failures, currentFailures, sendCronAlerts) {
       }),
     }).then(async (r) => {
       const reply = r.ok ? await r.json() : { code: `http_${r.status}` };
-      if (reply.code) throw new Error(`webhook_rejected_${reply.code}`);
+      if (reply.code !== 0) throw new Error(`webhook_rejected_${reply.code}`);
     });
+    deliveredAny = true;
   }
   if (failures.length > 0 && env.FEISHU_APP_ID && env.FEISHU_APP_SECRET && env.FEISHU_CHAT_ID) {
     try {
       await sendFeishuAppCard(env, failures);
+      deliveredAny = true;
     } catch (feishuErr) {
       await sendResendFallback(env, failures, feishuErr);
       throw feishuErr;
     }
   }
-  if (sendCronAlerts && env.WATCHDOG_STATE) {
-    await env.WATCHDOG_STATE.put(
-      "failing_urls",
-      JSON.stringify(currentFailures.map((item) => item.url)),
-    );
+  if (failures.length > 0 && !deliveredAny) {
+    throw new Error(`alert_channel_unconfigured(${mode || "none"})`);
+  }
+  const nextUrls = currentFailures.map((item) => item.url);
+  if (
+    sendCronAlerts &&
+    env.WATCHDOG_STATE &&
+    JSON.stringify(nextUrls) !== JSON.stringify(prevUrls || [])
+  ) {
+    await env.WATCHDOG_STATE.put("failing_urls", JSON.stringify(nextUrls));
   }
 }
 
@@ -495,10 +561,12 @@ async function sendFeishuAppCard(env, failures) {
     body: JSON.stringify({ app_id: env.FEISHU_APP_ID, app_secret: env.FEISHU_APP_SECRET }),
   });
   const tokJson = tokResp.ok ? await tokResp.json() : { code: `http_${tokResp.status}` };
-  if (tokJson.code || !tokJson.tenant_access_token) {
+  if (tokJson.code !== 0 || !tokJson.tenant_access_token) {
     throw new Error(`feishu_token_${tokJson.code}`);
   }
-  const lines = failures.map((f) => `- \`${f.url}\` (${f.severity || "P0"}): ${f.status ?? f.error}`);
+  const lines = failures.map(
+    (f) => `- \`${f.url}\` (${f.severity || "P0"}): ${f.status ?? f.error}`,
+  );
   const card = {
     config: { wide_screen_mode: true },
     header: {
@@ -533,7 +601,7 @@ async function sendFeishuAppCard(env, failures) {
     }),
   });
   const msgJson = msgResp.ok ? await msgResp.json() : { code: `http_${msgResp.status}` };
-  if (msgJson.code) throw new Error(`feishu_send_${msgJson.code}`);
+  if (msgJson.code !== 0) throw new Error(`feishu_send_${msgJson.code}`);
 }
 
 async function sendResendFallback(env, failures, feishuErr) {
@@ -561,7 +629,9 @@ async function sendResendFallback(env, failures, feishuErr) {
       }),
     });
   } catch (err) {
-    console.error(JSON.stringify({ event: "watchdog.delivery.email_error", err: String(err).slice(0, 120) }));
+    console.error(
+      JSON.stringify({ event: "watchdog.delivery.email_error", err: String(err).slice(0, 120) }),
+    );
   }
 }
 
@@ -573,9 +643,10 @@ async function probe(url, headers, expectedStatuses) {
       redirect: "manual",
       cf: { cacheTtl: 0 },
     });
-    const ok = Array.isArray(expectedStatuses) && expectedStatuses.length > 0
-      ? expectedStatuses.includes(resp.status)
-      : resp.status >= 200 && resp.status < 300;
+    const ok =
+      Array.isArray(expectedStatuses) && expectedStatuses.length > 0
+        ? expectedStatuses.includes(resp.status)
+        : resp.status >= 200 && resp.status < 300;
     return ok ? null : { url, status: resp.status };
   } catch (err) {
     return { url, error: String(err) };

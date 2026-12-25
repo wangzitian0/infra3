@@ -51,6 +51,8 @@ def _http_json(
         except ValueError:
             parsed = {"error": f"http_{exc.code}"}
         return exc.code, parsed
+    except (OSError, urllib.error.URLError, TimeoutError, ValueError) as exc:
+        return 0, {"error": type(exc).__name__}
 
 
 def load_config() -> dict[str, Any]:
@@ -299,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
     base_url = str(cfg.get("worker_base_url") or "").rstrip("/")
     hb_tok = str(cfg.get("heartbeat_token") or "").strip()
     if base_url and hb_tok:
-        _http_json(
+        hb_st, hb_body = _http_json(
             f"{base_url}/heartbeat",
             method="POST",
             headers={"Authorization": f"Bearer {hb_tok}"},
@@ -311,6 +313,10 @@ def main(argv: list[str] | None = None) -> int:
                 "detail": delivery_err or f"{args.mode}_report_sent",
             },
         )
+        if hb_st < 200 or hb_st >= 300:
+            problems.append(
+                f"scheduler_heartbeat_failed(status={hb_st}, err={hb_body.get('error')})"
+            )
 
     sync_fallback_issue(
         problems,
