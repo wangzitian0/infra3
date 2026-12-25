@@ -24,17 +24,22 @@ deadline=$((start_ts + RESET_SLA_SECONDS))
 
 rustfs_dirs=()
 app_dirs=()
-for code_dir in /etc/dokploy/compose/*/code; do
-  [ -d "$code_dir" ] || continue
-  if [ ! -f "$code_dir/docker-compose.yml" ] && [ ! -f "$code_dir/compose.yaml" ]; then
+while IFS= read -r code_dir; do
+  [ -n "$code_dir" ] || continue
+  if ! sudo test -f "$code_dir/docker-compose.yml" && ! sudo test -f "$code_dir/compose.yaml"; then
     continue
   fi
-  if grep -q 'rustfs/rustfs' "$code_dir"/*compose*.y*ml 2>/dev/null; then
+  if sudo grep -q 'rustfs/rustfs' "$code_dir"/docker-compose.yml "$code_dir"/compose.yaml 2>/dev/null; then
     rustfs_dirs+=("$code_dir")
   else
     app_dirs+=("$code_dir")
   fi
-done
+done < <(sudo find /etc/dokploy/compose -mindepth 2 -maxdepth 2 -type d -name code 2>/dev/null | sort)
+
+if [ "$(( ${#rustfs_dirs[@]} + ${#app_dirs[@]} ))" -eq 0 ]; then
+  echo "ERROR: zero Dokploy staging Compose projects discovered under /etc/dokploy/compose" >&2
+  exit 1
+fi
 
 echo "==> Tearing down staging app and object-store Compose projects"
 for code_dir in "${app_dirs[@]}" "${rustfs_dirs[@]}"; do

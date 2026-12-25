@@ -255,7 +255,7 @@ jobs:
           for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 DOKPLOY_API_KEY; do
             [ -n "${!name:-}" ] || missing="${missing} ${name}"
           done
-          if [ -z "${STAGING_APPROLE_CREDENTIALS_JSON:-}" ] && { [ -z "${STAGING_RUSTFS_ROLE_ID:-}" ] || [ -z "${STAGING_CANARY_ROLE_ID:-}" ]; }; then
+          if [ -z "${STAGING_APPROLE_CREDENTIALS_JSON:-}" ] && [ -z "${STAGING_RUSTFS_ROLE_ID:-}" ] && [ -z "${STAGING_CANARY_ROLE_ID:-}" ]; then
             missing="${missing} STAGING_APPROLE_CREDENTIALS_JSON"
           fi
           if [ -n "$missing" ]; then
@@ -264,12 +264,32 @@ jobs:
             exit 0
           fi
           TF_VAR_approle_credentials="$(python3 - <<'PY'
-          import json, os
-          creds = json.loads(os.environ.get("STAGING_APPROLE_CREDENTIALS_JSON") or "{}")
+          import json, os, re, sys
+          raw = os.environ.get("STAGING_APPROLE_CREDENTIALS_JSON") or "{}"
+          creds = json.loads(raw)
+          if not isinstance(creds, dict):
+              sys.stderr.write("FAIL: STAGING_APPROLE_CREDENTIALS_JSON must decode to a JSON object\n")
+              sys.exit(1)
           for app, env_p in (("rustfs", "STAGING_RUSTFS"), ("canary", "STAGING_CANARY")):
-              rid, sid = os.environ.get(f"{env_p}_ROLE_ID", ""), os.environ.get(f"{env_p}_SECRET_ID", "")
+              rid = (os.environ.get(f"{env_p}_ROLE_ID") or "").strip()
+              sid = (os.environ.get(f"{env_p}_SECRET_ID") or "").strip()
               if rid and sid and app not in creds:
                   creds[app] = {"role_id": rid, "secret_id": sid}
+          names = json.load(open("names.json", encoding="utf-8"))
+          stg_tf = open("stacks/30-apps/staging/main.tf", encoding="utf-8").read()
+          required_apps = sorted({
+              app for app in re.findall(r'"services/([a-z0-9_]+)/compose\.yaml"', stg_tf)
+              if f"{app}:staging" in names.get("instances", {})
+          })
+          bad = [
+              app for app in required_apps
+              if not isinstance(creds.get(app), dict)
+              or not str(creds[app].get("role_id") or "").strip()
+              or not str(creds[app].get("secret_id") or "").strip()
+          ]
+          if bad:
+              sys.stderr.write(f"FAIL: missing non-empty staging AppRole credentials for active apps: {bad}\n")
+              sys.exit(1)
           print(json.dumps(creds))
           PY
           )"
@@ -590,13 +610,30 @@ jobs:
           done
           TF_VAR_approle_credentials="$(python3 - <<'PY'
           import json, os, sys
-          creds = json.loads(os.environ.get("PROD_APPROLE_CREDENTIALS_JSON") or "{}")
+          raw = os.environ.get("PROD_APPROLE_CREDENTIALS_JSON") or "{}"
+          creds = json.loads(raw)
+          if not isinstance(creds, dict):
+              sys.stderr.write("FAIL: PROD_APPROLE_CREDENTIALS_JSON must decode to a JSON object\n")
+              sys.exit(1)
           for app, env_p in (("rustfs", "PROD_RUSTFS"), ("canary", "PROD_CANARY")):
-              rid, sid = os.environ.get(f"{env_p}_ROLE_ID", ""), os.environ.get(f"{env_p}_SECRET_ID", "")
+              rid = (os.environ.get(f"{env_p}_ROLE_ID") or "").strip()
+              sid = (os.environ.get(f"{env_p}_SECRET_ID") or "").strip()
               if rid and sid and app not in creds:
                   creds[app] = {"role_id": rid, "secret_id": sid}
-          if "rustfs" not in creds:
-              sys.stderr.write("FAIL: missing rustfs credentials in PROD_APPROLE_CREDENTIALS_JSON / PROD_RUSTFS_*\n")
+          names = json.load(open("names.json", encoding="utf-8"))
+          prod_pin = json.load(open("production.json", encoding="utf-8"))
+          required_apps = sorted({
+              app for app in ("rustfs", *(prod_pin.get("apps") or {}).keys())
+              if f"{app}:production" in names.get("instances", {})
+          })
+          bad = [
+              app for app in required_apps
+              if not isinstance(creds.get(app), dict)
+              or not str(creds[app].get("role_id") or "").strip()
+              or not str(creds[app].get("secret_id") or "").strip()
+          ]
+          if bad:
+              sys.stderr.write(f"FAIL: missing non-empty production AppRole credentials for active apps: {bad}\n")
               sys.exit(1)
           print(json.dumps(creds))
           PY

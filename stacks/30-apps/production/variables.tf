@@ -22,4 +22,12 @@ variable "approle_credentials" {
   }))
   sensitive = true
   default   = {}
+
+  validation {
+    condition = alltrue([
+      for k, v in var.approle_credentials :
+      trimspace(v.role_id) != "" && trimspace(v.secret_id) != ""
+    ])
+    error_message = "Every entry in approle_credentials must provide non-empty role_id and secret_id."
+  }
 }

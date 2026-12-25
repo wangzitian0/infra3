@@ -31,12 +31,30 @@ locals {
   }
 
   app_versions = {
-    for app, img in local.app_primary_images : app => split(":", split("@", img)[0])[1]
+    for app, img in local.app_primary_images : app => (
+      app == "canary" && trimspace(var.canary_version) != ""
+      ? trimspace(var.canary_version)
+      : split(":", split("@", img)[0])[1]
+    )
   }
 
   app_digests = {
     for app, img in local.app_primary_images : app => (
-      length(split("@", img)) > 1 ? split("@", img)[1] : null
+      app == "canary" && trimspace(var.canary_image_digest) != ""
+      ? trimspace(var.canary_image_digest)
+      : (length(split("@", img)) > 1 ? split("@", img)[1] : null)
+    )
+  }
+
+  app_image_overrides = {
+    for app, cfg in local.active_apps : app => (
+      app != "canary" || local.app_digests[app] == null ? {} : {
+        for svc_name, svc in try(cfg.parsed.services, {}) : svc_name => (
+          "${split(":", split("@", tostring(svc.image))[0])[0]}:${local.app_versions[app]}@${local.app_digests[app]}"
+        )
+        if can(svc.image) && can(cfg.parsed.services.app.image)
+        && split(":", split("@", tostring(svc.image))[0])[0] == split(":", split("@", tostring(cfg.parsed.services.app.image))[0])[0]
+      }
     )
   }
 
@@ -49,15 +67,16 @@ locals {
       version             = local.app_versions[app]
       server_id           = null
       compose_file        = cfg.raw_compose
-      sdk_env = cfg.inst.s3_target == null ? null : {
+      image_overrides     = local.app_image_overrides[app]
+      sdk_env = app == "rustfs" ? null : {
         ENVIRONMENT                 = "staging"
         SERVICE_VERSION             = local.app_versions[app]
         IMAGE_DIGEST                = local.app_digests[app]
         INFRA_SERVICE_ID            = "${app}/app"
         PORT                        = "8000"
-        S3_ENDPOINT                 = "http://${split("/", cfg.inst.s3_target)[0]}:9000"
-        S3_BUCKET                   = split("/", cfg.inst.s3_target)[1]
-        S3_REGION                   = "us-east-1"
+        S3_ENDPOINT                 = cfg.inst.s3_target != null ? "http://${split("/", cfg.inst.s3_target)[0]}:9000" : null
+        S3_BUCKET                   = cfg.inst.s3_target != null ? split("/", cfg.inst.s3_target)[1] : null
+        S3_REGION                   = cfg.inst.s3_target != null ? "us-east-1" : null
         OTEL_EXPORTER_OTLP_ENDPOINT = "http://${local.otlp_shared.internal_host}:${local.otlp_shared.port}"
         OTEL_SERVICE_NAME           = "infra3-${app}-staging"
         OPENPANEL_API_URL           = "http://${local.an_shared.internal_host}:${local.an_shared.port}"
@@ -76,15 +95,13 @@ locals {
         app == "rustfs"
         ? { DATA_PATH = "/srv/rustfs-staging" }
         : { DATA_ROOT = "/srv/infra3-staging/${app}" },
-        contains(keys(cfg.inst.store_containers), "postgres")
-        ? { POSTGRES_CONTAINER = cfg.inst.store_containers.postgres }
-        : {},
-        contains(keys(cfg.inst.store_containers), "redis")
-        ? { REDIS_CONTAINER = cfg.inst.store_containers.redis }
-        : {},
+        {
+          for k, cname in merge(cfg.inst.store_containers, cfg.inst.part_containers) :
+          "${upper(replace(k, "-", "_"))}_CONTAINER" => cname
+        },
       )
       domains = {
-        primary = {
+        (app == "rustfs" ? "s3" : "app") = {
           host         = cfg.inst.domain
           service_name = app == "rustfs" ? "s3" : "app"
           port         = app == "rustfs" ? 9000 : 8000

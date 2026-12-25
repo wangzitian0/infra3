@@ -90,7 +90,8 @@ def test_staging_reset_script_guards_ubuntu100_and_180s_sla() -> None:
     assert '"$(hostname -s)" != "ubuntu100"' in txt
     assert "docker compose down -v --remove-orphans" in txt
     assert "docker compose up -d --wait" in txt
-    assert "/etc/dokploy/compose/*/code" in txt
+    assert "sudo find /etc/dokploy/compose -mindepth 2 -maxdepth 2 -type d -name code" in txt
+    assert "zero Dokploy staging Compose projects discovered" in txt
 
 
 def test_ubuntu102_playbook_configures_otlp_heartbeat() -> None:

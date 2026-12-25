@@ -41,16 +41,19 @@
         path: /swapfile
       register: swapfile_stat
 
-    - name: Allocate 2 GiB swapfile for staging memory spikes
+    - name: Allocate or resize {{ swap_size_mb }} MiB swapfile for staging memory spikes
       ansible.builtin.shell: |
         set -euo pipefail
+        if swapon --show=NAME --noheadings | grep -qx '/swapfile'; then
+          swapoff /swapfile
+        fi
+        rm -f /swapfile
         fallocate -l {{ swap_size_mb }}M /swapfile || dd if=/dev/zero of=/swapfile bs=1M count={{ swap_size_mb }}
         chmod 0600 /swapfile
         mkswap /swapfile
       args:
         executable: /bin/bash
-        creates: /swapfile
-      when: not swapfile_stat.stat.exists
+      when: not swapfile_stat.stat.exists or (swapfile_stat.stat.size | int) != (swap_size_mb | int) * 1048576
 
     - name: Ensure /swapfile is listed in /etc/fstab
       ansible.builtin.lineinfile:

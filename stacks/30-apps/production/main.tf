@@ -62,7 +62,7 @@ locals {
       server_id           = local.server_ids[cfg.inst.machine]
       compose_file        = cfg.raw_compose
       image_overrides     = local.app_image_overrides[app]
-      sdk_env = cfg.inst.s3_target == null || cfg.pin == null ? null : {
+      sdk_env = app == "rustfs" || cfg.pin == null ? null : {
         ENVIRONMENT                 = "production"
         SERVICE_VERSION             = cfg.pin.version
         GIT_COMMIT_SHA              = local.prod_pin.iac
@@ -70,9 +70,9 @@ locals {
         RELEASE_ID                  = local.prod_pin.train
         INFRA_SERVICE_ID            = "${app}/app"
         PORT                        = "8000"
-        S3_ENDPOINT                 = "http://${split("/", cfg.inst.s3_target)[0]}:9000"
-        S3_BUCKET                   = split("/", cfg.inst.s3_target)[1]
-        S3_REGION                   = "us-east-1"
+        S3_ENDPOINT                 = cfg.inst.s3_target != null ? "http://${split("/", cfg.inst.s3_target)[0]}:9000" : null
+        S3_BUCKET                   = cfg.inst.s3_target != null ? split("/", cfg.inst.s3_target)[1] : null
+        S3_REGION                   = cfg.inst.s3_target != null ? "us-east-1" : null
         OTEL_EXPORTER_OTLP_ENDPOINT = "http://${local.otlp_shared.internal_host}:${local.otlp_shared.port}"
         OTEL_SERVICE_NAME           = "infra3-${app}-production"
         OPENPANEL_API_URL           = "http://${local.an_shared.internal_host}:${local.an_shared.port}"
@@ -91,15 +91,13 @@ locals {
         app == "rustfs"
         ? { DATA_PATH = "/srv/rustfs/data" }
         : { DATA_ROOT = "/srv/infra3-prod/${app}" },
-        contains(keys(cfg.inst.store_containers), "postgres")
-        ? { POSTGRES_CONTAINER = cfg.inst.store_containers.postgres }
-        : {},
-        contains(keys(cfg.inst.store_containers), "redis")
-        ? { REDIS_CONTAINER = cfg.inst.store_containers.redis }
-        : {},
+        {
+          for k, cname in merge(cfg.inst.store_containers, cfg.inst.part_containers) :
+          "${upper(replace(k, "-", "_"))}_CONTAINER" => cname
+        },
       )
       domains = {
-        primary = {
+        (app == "rustfs" ? "s3" : "app") = {
           host         = cfg.inst.domain
           service_name = app == "rustfs" ? "s3" : "app"
           port         = app == "rustfs" ? 9000 : 8000
