@@ -104,6 +104,11 @@ resource "proxmox_virtual_environment_firewall_options" "persistent" {
   radv          = false
   input_policy  = "DROP"
   output_policy = "DROP"
+
+  depends_on = [
+    proxmox_virtual_environment_firewall_ipset.persistent_net0,
+    proxmox_virtual_environment_firewall_rules.persistent,
+  ]
 }
 
 resource "proxmox_virtual_environment_firewall_options" "disposable" {
@@ -123,6 +128,13 @@ resource "proxmox_virtual_environment_firewall_options" "disposable" {
   lifecycle {
     replace_triggered_by = [proxmox_virtual_environment_vm.disposable[each.key]]
   }
+
+  depends_on = [
+    proxmox_virtual_environment_firewall_ipset.disposable_net0,
+    proxmox_virtual_environment_firewall_ipset.gateway_net1,
+    proxmox_virtual_environment_firewall_rules.disposable,
+    proxmox_virtual_environment_firewall_rules.gateway,
+  ]
 }
 
 resource "proxmox_virtual_environment_firewall_ipset" "persistent_net0" {

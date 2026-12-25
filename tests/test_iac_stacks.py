@@ -565,6 +565,23 @@ def test_codeowners_locked_wrappers_and_foundation_firewall_triggers() -> None:
     assert "domain  = local.domain" not in vms_text
 
 
+def test_validate_workflows_rejects_duplicate_yaml_keys(tmp_path: Path) -> None:
+    from lib.hygiene import validate_workflows
+
+    wf_dir = tmp_path / ".github" / "workflows"
+    wf_dir.mkdir(parents=True)
+    (wf_dir / "dup.yml").write_text(
+        "name: dup\non: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n"
+        "    steps:\n      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262\n"
+        "        with:\n"
+        "          persist-credentials: false\n"
+        "          persist-credentials: false\n",
+        encoding="utf-8",
+    )
+    errs = validate_workflows(tmp_path)
+    assert any("duplicate key" in e for e in errs), errs
+
+
 def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) -> None:
     fake_runner_temp = tmp_path / "runner_temp"
     fake_runner_temp.mkdir()

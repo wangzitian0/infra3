@@ -42,8 +42,8 @@ jobs:
           .venv/bin/python -m lib.names --check
           .venv/bin/python -m lib.formal --check-wiki
           .venv/bin/python -m lib.formal check
-          bash -n scripts/*.sh
-          shellcheck scripts/*.sh
+          bash -n scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
+          shellcheck scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
           bash .github/actions/iac/run_iac_stack.sh fmt-check
           bash .github/actions/iac/run_iac_stack.sh validate-all
           for pb in hosts/*/playbook.yml; do

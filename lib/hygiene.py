@@ -255,6 +255,32 @@ def _walk_yaml_uses(obj: Any) -> list[str]:
     return out
 
 
+class _UniqueKeySafeLoader(yaml.SafeLoader):
+    """SafeLoader that rejects duplicate YAML mapping keys (matching GitHub Actions)."""
+
+
+def _construct_unique_mapping(
+    loader: _UniqueKeySafeLoader, node: yaml.nodes.MappingNode, deep: bool = False
+) -> dict[object, object]:
+    mapping: dict[object, object] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in mapping:
+            raise yaml.constructor.ConstructorError(
+                "while constructing a mapping",
+                node.start_mark,
+                f"found duplicate key {key!r}",
+                key_node.start_mark,
+            )
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+_UniqueKeySafeLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping
+)
+
+
 def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
     """Audit .github/workflows and .github/actions via strict YAML checks + zizmor --no-config."""
     cfg_names = frozenset({"zizmor.yml", "zizmor.yaml", ".zizmor.yml", ".zizmor.yaml"})
@@ -287,7 +313,7 @@ def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
         if re.search(r"#\s*zizmor:\s*ignore", raw, re.IGNORECASE):
             errors.append(f"inline zizmor ignore comment disallowed: {rel}")
         try:
-            data = yaml.safe_load(raw)
+            data = yaml.load(raw, Loader=_UniqueKeySafeLoader)  # noqa: S506
         except yaml.YAMLError as exc:
             errors.append(f"invalid workflow/action YAML at {rel}: {exc}")
             continue

@@ -40,19 +40,31 @@ declare -a REPLACE_ARGS=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --confirm-approved-sha)
-      APPROVED_SHA="${2:-}"
+      if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+        echo "ERROR: --confirm-approved-sha requires a 40-char SHA" >&2
+        exit 2
+      fi
+      APPROVED_SHA="$2"
       shift
       ;;
     --expected-plan-digest)
-      EXPECTED_PLAN_DIGEST="${2:-}"
+      if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+        echo "ERROR: --expected-plan-digest requires a 64-char hex digest" >&2
+        exit 2
+      fi
+      EXPECTED_PLAN_DIGEST="$2"
       shift
       ;;
     --confirm-destroy-targets)
-      CONFIRM_DESTROY_TARGETS="${2:-}"
+      if [ "$#" -lt 2 ]; then
+        echo "ERROR: --confirm-destroy-targets requires a comma-separated value" >&2
+        exit 2
+      fi
+      CONFIRM_DESTROY_TARGETS="$2"
       shift
       ;;
     --replace)
-      if [ -z "${2:-}" ]; then
+      if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
         echo "ERROR: --replace requires a resource address" >&2
         exit 2
       fi
@@ -221,6 +233,7 @@ counts = {
     "delete": 0,
     "forget": 0,
     "import": 0,
+    "move": 0,
     "noop": 0,
 }
 known_actions = {
@@ -239,6 +252,8 @@ destroy_or_replace = set()
 
 for rc in sorted(raw_rc, key=lambda item: item.get("address", "")):
     addr = rc.get("address", "")
+    prev_addr = rc.get("previous_address")
+    has_move = bool(prev_addr and str(prev_addr) != addr)
     change = rc.get("change") or {}
     actions = tuple(change.get("actions") or [])
     importing = change.get("importing") is not None
@@ -247,8 +262,10 @@ for rc in sorted(raw_rc, key=lambda item: item.get("address", "")):
         sys.exit(1)
     if importing:
         counts["import"] += 1
+    if has_move:
+        counts["move"] += 1
     if actions in (("no-op",), ("read",)):
-        if not importing:
+        if not importing and not has_move:
             counts["noop"] += 1
             continue
     elif actions == ("create",):
@@ -265,11 +282,16 @@ for rc in sorted(raw_rc, key=lambda item: item.get("address", "")):
         counts["forget"] += 1
         destroy_or_replace.add(addr)
 
-    label = ",".join(actions) + ("+import" if importing else "")
-    lines.append(f"  {label} {addr}")
+    if actions in (("no-op",), ("read",)) and has_move and not importing:
+        lines.append(f"  move {addr} (from {prev_addr})")
+    else:
+        label = ",".join(actions) + ("+import" if importing else "")
+        move_suffix = f" (from {prev_addr})" if has_move else ""
+        lines.append(f"  {label} {addr}{move_suffix}")
     canon_rc.append(
         {
             "address": addr,
+            "previous_address": prev_addr if has_move else None,
             "actions": list(actions),
             "importing": importing,
             "before": change.get("before"),
@@ -279,8 +301,22 @@ for rc in sorted(raw_rc, key=lambda item: item.get("address", "")):
         }
     )
 
+raw_oc = plan.get("output_changes") or {}
+canon_oc = {}
+for out_name in sorted(raw_oc):
+    oc = raw_oc[out_name] or {}
+    out_actions = tuple(oc.get("actions") or [])
+    if out_actions in (("no-op",), ("read",), ()):
+        continue
+    canon_oc[out_name] = {
+        "actions": list(out_actions),
+        "before": oc.get("before"),
+        "after": oc.get("after"),
+        "after_unknown": oc.get("after_unknown"),
+    }
+
 payload = json.dumps(
-    {"stack": "stacks/00-foundation", "changes": canon_rc},
+    {"stack": "stacks/00-foundation", "changes": canon_rc, "outputs": canon_oc},
     sort_keys=True,
     separators=(",", ":"),
 ).encode("utf-8")
@@ -294,6 +330,7 @@ summary = (
     f" delete={counts['delete']}"
     f" forget={counts['forget']}"
     f" import={counts['import']}"
+    f" move={counts['move']}"
     f" noop={counts['noop']}"
 )
 print(summary)
@@ -313,9 +350,9 @@ if mode == "apply":
             f"ERROR: plan drifted from approved digest (expected {expected}, got {digest}); refusing apply\n"
         )
         sys.exit(1)
+    raw_confirm = os.environ.get("CONFIRM_DESTROY_TARGETS", "").strip()
+    confirmed = {t.strip() for t in raw_confirm.split(",") if t.strip()}
     if destroy_or_replace:
-        raw_confirm = os.environ.get("CONFIRM_DESTROY_TARGETS", "").strip()
-        confirmed = {t.strip() for t in raw_confirm.split(",") if t.strip()}
         if confirmed != destroy_or_replace:
             need_csv = ",".join(sorted(destroy_or_replace))
             got_csv = ",".join(sorted(confirmed)) or "<empty>"
@@ -324,6 +361,12 @@ if mode == "apply":
                 f"({need_csv}), got ({got_csv})\n"
             )
             sys.exit(1)
+    elif confirmed:
+        got_csv = ",".join(sorted(confirmed))
+        sys.stderr.write(
+            f"ERROR: plan has zero delete/replace actions, but --confirm-destroy-targets was non-empty ({got_csv})\n"
+        )
+        sys.exit(1)
 PY
 }
 
@@ -364,15 +407,39 @@ for name, spec in sorted((facts.get("machines") or {}).items()):
     en = int(opts.get("enable") or 0)
     macf = int(opts.get("macfilter") or 0)
     pin = opts.get("policy_in")
+    pout = opts.get("policy_out")
+    expected_pout = "ACCEPT" if spec.get("tier") == "net_gateway" else "DROP"
     expected_ipf = 1 if spec.get("ipfilter", True) else 0
     ipf = int(opts.get("ipfilter") or 0)
-    if en != 1 or macf != 1 or pin != "DROP" or ipf != expected_ipf:
+
+    def pve_list(subpath: str) -> list:
+        r = urllib.request.Request(
+            f"{api_base}/nodes/{node}/qemu/{vmid}/firewall/{subpath}",
+            headers={"Authorization": f"PVEAPIToken={token}"},
+        )
+        with urllib.request.urlopen(r, context=ctx, timeout=10) as res_obj:
+            return json.loads(res_obj.read().decode("utf-8")).get("data") or []
+
+    rules = pve_list("rules")
+    ipset_name = "ipfilter-net1" if spec.get("tier") == "net_gateway" else "ipfilter-net0"
+    ipset_entries = pve_list(f"ipset/{ipset_name}")
+    if (
+        en != 1
+        or macf != 1
+        or pin != "DROP"
+        or pout != expected_pout
+        or ipf != expected_ipf
+        or len(rules) == 0
+        or len(ipset_entries) == 0
+    ):
         failures.append(
-            f"{name} (vmid={vmid}): enable={en} macfilter={macf} ipfilter={ipf} policy_in={pin!r}"
+            f"{name} (vmid={vmid}): enable={en} macfilter={macf} ipfilter={ipf} "
+            f"policy_in={pin!r} policy_out={pout!r} rules={len(rules)} {ipset_name}={len(ipset_entries)}"
         )
     else:
         print(
-            f"PASS: PVE firewall active on {name} (vmid={vmid}, enable=1, macfilter=1, ipfilter={ipf}, policy_in=DROP)"
+            f"PASS: PVE firewall active on {name} (vmid={vmid}, enable=1, macfilter=1, "
+            f"ipfilter={ipf}, policy_in=DROP, policy_out={pout}, rules={len(rules)}, {ipset_name}={len(ipset_entries)})"
         )
 
 if checked == 0:
