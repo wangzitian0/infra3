@@ -64,10 +64,26 @@ def test_10_base_access_and_hygiene_invariants() -> None:
     assert "dokploy-staging-tcp." in base_text
     assert "tcp://" in base_text
     assert 'decision   = "non_identity"' in base_text
+    assert 'decision   = "allow"' in base_text
     assert 'decision   = "bypass"' not in base_text
+    assert 'resource "cloudflare_zero_trust_access_application" "browser_endpoints"' in base_text
+    assert 'resource "cloudflare_zero_trust_access_service_token" "watchdog"' in base_text
+    assert "cloudflare_zone_ids" in base_text
+    assert 'r.hostname == z_dom || endswith(r.hostname, ".${z_dom}")' in base_text
+    assert "local.facts.public_routes" in base_text
     for forbidden in ("xiaozai00", "cat00", "cat01", "cat02", "ops00"):
         assert forbidden not in base_text
     assert "default     = []" in base_text
+
+    plat_text = _all_tf_text("stacks/20-platform")
+    assert 'local.names.instances["portal:production"].domain' in plat_text
+    assert 'status.${local.facts.domain}' not in plat_text
+    names_data = json.loads((ROOT / "names.json").read_text(encoding="utf-8"))
+    assert names_data["instances"]["portal:production"]["machine"] == "data00"
+    assert "setsubtract(local.active_public_route_keys" in base_text
+    assert "alltrue([for k, m in local.route_zone_matches : length(m) == 1])" in base_text
+    iac_wf = (ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8")
+    assert "print-tf-encryption stacks/10-base/nodes" in iac_wf
 
 
 def test_15_secrets_state_split_and_cross_env_deny_policies() -> None:
@@ -579,9 +595,9 @@ def test_codeowners_locked_wrappers_and_foundation_firewall_triggers() -> None:
     assert "TF_ENCRYPTION" in fnd_text
     assert "verify_pve_vm_firewalls" in fnd_text
 
-    fw_ast = hcl2.loads(
-        (ROOT / "stacks" / "00-foundation" / "firewall.tf").read_text(encoding="utf-8")
-    )
+    fw_raw = (ROOT / "stacks" / "00-foundation" / "firewall.tf").read_text(encoding="utf-8")
+    fw_ast = hcl2.loads(fw_raw)
+    assert not fw_ast.get("moved"), "completed one-time moved {} blocks must be retired"
     fw_res = _extract_resource_map(fw_ast)
     for rtype, rname in (
         ("proxmox_virtual_environment_firewall_options", "disposable"),
@@ -760,3 +776,79 @@ def test_15_secrets_stateful_mounts_prevent_destroy_and_exhaustive_check(tmp_pat
         e.startswith("R-021 [V-M2-02]:") and "aws_s3_bucket.x:unclassified_resource_type" in e
         for e in vr_b.hard_errors
     ), f"expected R-021 [V-M2-02] failure for unclassified resource, got {vr_b.hard_errors}"
+
+
+def test_tf_encryption_migrates_and_encrypts_state_across_commits(tmp_path: Path) -> None:
+    tofu_bin = shutil.which("tofu")
+    if tofu_bin is None:
+        pytest.skip("tofu binary not installed")
+
+    stack_dir = tmp_path / "stacks" / "demo"
+    stack_dir.mkdir(parents=True)
+    secret_marker = "sensitive_deploy_private_key_marker_98765"
+    (stack_dir / "main.tf").write_text(
+        f'output "deploy_key" {{\n  value     = "{secret_marker}"\n  sensitive = true\n}}\n',
+        encoding="utf-8",
+    )
+    subprocess.run([tofu_bin, f"-chdir={stack_dir}", "init", "-input=false"], check=True)
+    # 1. Start from legacy unencrypted .tfstate (simulating pre-migration R2 state).
+    subprocess.run(
+        [tofu_bin, f"-chdir={stack_dir}", "apply", "-auto-approve", "-input=false"], check=True
+    )
+    state_path = stack_dir / "terraform.tfstate"
+    assert secret_marker in state_path.read_text(encoding="utf-8")
+
+    # 2. Load real TF_ENCRYPTION from run_iac_stack.sh at commit A and apply.
+    wrapper = ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"
+
+    def _env_for(commit_sha: str, key: str) -> dict[str, str]:
+        tf_enc = subprocess.check_output(
+            ["bash", str(wrapper), "print-tf-encryption", "stacks/demo"],
+            env={
+                **os.environ,
+                "REPO_ROOT": str(ROOT),
+                "PLAN_ENCRYPTION_KEY": key,
+                "PLAN_BIND_SHA": commit_sha,
+            },
+            text=True,
+        )
+        return {**os.environ, "TF_ENCRYPTION": tf_enc}
+
+    env_commit1 = _env_for("1" * 40, "k" * 32)
+    plan1 = tmp_path / "p1.tfplan"
+    subprocess.run(
+        [tofu_bin, f"-chdir={stack_dir}", "plan", "-input=false", f"-out={plan1}"],
+        env=env_commit1,
+        check=True,
+    )
+    subprocess.run(
+        [tofu_bin, f"-chdir={stack_dir}", "apply", "-input=false", str(plan1)],
+        env=env_commit1,
+        check=True,
+    )
+    migrated_raw = state_path.read_text(encoding="utf-8")
+    assert secret_marker not in migrated_raw
+    assert '"encrypted_data"' in migrated_raw
+
+    # 3. Advancing commit SHA decrypts state via stable state_key while blocking old plan replay.
+    env_commit2 = _env_for("2" * 40, "k" * 32)
+    replay = subprocess.run(
+        [tofu_bin, f"-chdir={stack_dir}", "show", "-json", str(plan1)],
+        env=env_commit2,
+        capture_output=True,
+    )
+    assert replay.returncode != 0
+    subprocess.run(
+        [tofu_bin, f"-chdir={stack_dir}", "plan", "-input=false", "-detailed-exitcode"],
+        env=env_commit2,
+        check=True,
+    )
+
+    # 4. Wrong state key fails closed even with unencrypted fallback block present.
+    env_wrong = _env_for("2" * 40, "w" * 32)
+    wrong_res = subprocess.run(
+        [tofu_bin, f"-chdir={stack_dir}", "plan", "-input=false"],
+        env=env_wrong,
+        capture_output=True,
+    )
+    assert wrong_res.returncode != 0

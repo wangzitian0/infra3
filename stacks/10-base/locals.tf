@@ -5,6 +5,11 @@ locals {
   internal_domain = "in.${local.domain}"
   dokploy_port    = local.facts.machines.dokploy00.control_port
 
+  zone_id_by_domain = merge(
+    { (local.domain) = var.cloudflare_zone_id },
+    var.cloudflare_zone_ids,
+  )
+
   # Net-new control-plane routes (excludes L1 rescue hostnames and active infra2 subdomains).
   control_plane_routes = {
     dokploy_ui = {
@@ -49,32 +54,57 @@ locals {
     }
   }
 
-  # Candidate public routes derived strictly from names.json; enabled only via var.enabled_public_route_keys.
+  # Candidate public routes derived strictly from names.json; enabled via facts.yaml public_routes (+ var.enabled_public_route_keys).
   candidate_shared_routes = {
     for k, s in local.names.shared : k => {
-      hostname = "${s.public_label}.${local.domain}"
-      service  = "https://${s.at}.${local.internal_domain}:443"
+      name             = "Infra3 Shared ${k}"
+      hostname         = "${s.public_label}.${local.domain}"
+      service          = "https://${s.at}.${local.internal_domain}:443"
+      access           = lookup(local.facts.shared[k], "access", "human")
+      allow_ci_staging = false
     } if s.public_label != null
   }
 
   candidate_app_routes = {
     for k, inst in local.names.instances : k => {
-      hostname = inst.domain
-      service  = "https://${inst.machine}.${local.internal_domain}:443"
+      name             = "Infra3 App ${inst.app} (${inst.env})"
+      hostname         = inst.domain
+      service          = "https://${inst.machine}.${local.internal_domain}:443"
+      access           = inst.env == "staging" ? "human" : lookup(local.facts.apps[inst.app], "access", "human")
+      allow_ci_staging = inst.env == "staging"
     } if inst.domain != null && !try(local.facts.machines[inst.machine].external, false)
   }
 
   all_candidate_routes = merge(local.candidate_shared_routes, local.candidate_app_routes)
 
+  active_public_route_keys = toset(concat(
+    [for k in try(local.facts.public_routes, []) : tostring(k)],
+    tolist(var.enabled_public_route_keys),
+  ))
+
   enabled_opt_in_routes = {
-    for k, r in local.all_candidate_routes : k => r if contains(var.enabled_public_route_keys, k)
+    for k, r in local.all_candidate_routes : k => r if contains(local.active_public_route_keys, k)
+  }
+
+  # Every non-public L4/L5 route enabled on the Tunnel automatically receives a Cloudflare Access gate (R-008).
+  browser_access_apps = {
+    for k, r in local.enabled_opt_in_routes : k => r if r.access != "public"
   }
 
   managed_routes = merge(local.control_plane_routes, local.enabled_opt_in_routes)
 
-  # Only create DNS CNAMEs in the primary zone; external zones stay separate.
+  # Match each managed route against configured Cloudflare zones (supports both subdomains and bare root domains like truealpha.club).
+  route_zone_matches = {
+    for k, r in local.managed_routes : k => [
+      for z_dom, z_id in local.zone_id_by_domain : z_id
+      if z_id != "" && (r.hostname == z_dom || endswith(r.hostname, ".${z_dom}"))
+    ]
+  }
+
   zone_cnames = {
-    for k, r in local.managed_routes : k => r
-    if endswith(r.hostname, ".${local.domain}")
+    for k, r in local.managed_routes : k => merge(r, {
+      zone_id = local.route_zone_matches[k][0]
+    })
+    if length(local.route_zone_matches[k]) > 0
   }
 }
