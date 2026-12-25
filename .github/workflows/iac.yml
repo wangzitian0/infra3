@@ -1,0 +1,287 @@
+name: IaC
+
+on:
+  pull_request:
+    paths:
+      - "facts.yaml"
+      - "names.json"
+      - "modules/**"
+      - "stacks/**"
+      - "scripts/run_iac_stack.sh"
+      - ".github/workflows/iac.yml"
+  push:
+    branches: [main]
+    paths:
+      - "facts.yaml"
+      - "names.json"
+      - "modules/**"
+      - "stacks/**"
+      - "scripts/run_iac_stack.sh"
+      - ".github/workflows/iac.yml"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      stack:
+        description: "Stack directory relative to repo root"
+        required: true
+        type: choice
+        options:
+          - stacks/10-base
+          - stacks/10-base/nodes
+          - stacks/15-secrets/prod
+          - stacks/15-secrets/nonprod
+      action:
+        description: "OpenTofu operation"
+        required: true
+        type: choice
+        default: plan-summary
+        options:
+          - plan-summary
+          - apply
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iac-${{ inputs.environment || 'nonprod' }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      nonprod_changed: ${{ steps.changes.outputs.nonprod_changed }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect staging stack changes
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          nonprod_changed="false"
+          if [ "$EVENT_NAME" = "push" ]; then
+            base="$BEFORE_SHA"
+            if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+              base="HEAD~1"
+            fi
+            if git rev-parse --verify "$base" >/dev/null 2>&1; then
+              if git diff --name-only "$base" HEAD | grep -qE '^(stacks/15-secrets/nonprod/|facts\.yaml$|names\.json$)'; then
+                nonprod_changed="true"
+              fi
+            fi
+          fi
+          echo "nonprod_changed=${nonprod_changed}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up OpenTofu
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: "1.13.13"
+          tofu_wrapper: false
+
+      - name: Check formatting and validate stacks
+        run: |
+          set -euo pipefail
+          bash scripts/run_iac_stack.sh fmt-check
+          bash scripts/run_iac_stack.sh validate-all
+
+  staging:
+    name: staging
+    needs: [validate]
+    if: >-
+      github.ref == 'refs/heads/main' && (
+        (github.event_name == 'workflow_dispatch' && inputs.environment == 'staging') ||
+        (github.event_name == 'push' && needs.validate.outputs.nonprod_changed == 'true')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up OpenTofu
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: "1.13.13"
+          tofu_wrapper: false
+
+      - name: Verify Cloudflare Access rejects staging token on prod Dokploy
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CF_ACCESS_CLIENT_ID:-}" ] || [ -z "${CF_ACCESS_CLIENT_SECRET:-}" ]; then
+            echo "FAIL: CF_ACCESS_CLIENT_ID/CF_ACCESS_CLIENT_SECRET must be set in staging environment" >&2
+            exit 1
+          fi
+          domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
+          for host in "dokploy.${domain}" "dokploy-tcp.${domain}"; do
+            target="https://${host}/"
+            status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 \
+              -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}" \
+              -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}" \
+              "$target" || true)"
+            case "$status" in
+              302|403)
+                echo "PASS: staging token rejected by ${target} (HTTP ${status})"
+                ;;
+              *)
+                echo "FAIL: unexpected HTTP ${status:-empty} from ${target} using staging token" >&2
+                exit 1
+                ;;
+            esac
+          done
+
+      - name: Run nonprod OpenBao secrets stack when AppRole is configured
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET_ACTION: ${{ inputs.action }}
+          TARGET_STACK: ${{ inputs.stack }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          TF_VAR_vault_role_id: ${{ secrets.VAULT_ROLE_ID }}
+          TF_VAR_vault_secret_id: ${{ secrets.VAULT_SECRET_ID }}
+          TF_VAR_cf_access_client_id: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          TF_VAR_cf_access_client_secret: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TF_VAR_vault_role_id:-}" ] || [ -z "${TF_VAR_vault_secret_id:-}" ]; then
+            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+              echo "FAIL: VAULT_ROLE_ID/VAULT_SECRET_ID missing for explicit staging dispatch" >&2
+              exit 1
+            fi
+            echo "SKIP: VAULT_ROLE_ID/VAULT_SECRET_ID not yet populated in staging environment"
+            exit 0
+          fi
+          action="plan-summary"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$TARGET_STACK" != "stacks/15-secrets/nonprod" ]; then
+              echo "ERROR: staging job only permits stacks/15-secrets/nonprod" >&2
+              exit 2
+            fi
+            case "$TARGET_ACTION" in
+              plan-summary|apply) action="$TARGET_ACTION" ;;
+              *) echo "ERROR: unsupported action: ${TARGET_ACTION}" >&2; exit 2 ;;
+            esac
+          fi
+          domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
+          export TF_VAR_openbao_addr="https://bao.${domain}"
+          bash scripts/run_iac_stack.sh "$action" stacks/15-secrets/nonprod
+
+  production:
+    name: production
+    needs: [validate]
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      inputs.environment == 'production' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up OpenTofu
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: "1.13.13"
+          tofu_wrapper: false
+
+      - name: Validate production target inputs
+        env:
+          TARGET_STACK: ${{ inputs.stack }}
+          TARGET_ACTION: ${{ inputs.action }}
+        run: |
+          set -euo pipefail
+          case "$TARGET_ACTION" in
+            plan-summary|apply) ;;
+            *) echo "ERROR: unsupported action: ${TARGET_ACTION}" >&2; exit 2 ;;
+          esac
+          case "$TARGET_STACK" in
+            stacks/10-base|stacks/10-base/nodes|stacks/15-secrets/prod) ;;
+            *) echo "ERROR: production job only permits stacks/10-base, stacks/10-base/nodes, or stacks/15-secrets/prod" >&2; exit 2 ;;
+          esac
+
+      - name: Install verified cloudflared CLI for Dokploy TCP access
+        if: inputs.stack == 'stacks/10-base/nodes'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL \
+            "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64" \
+            -o "$RUNNER_TEMP/bin/cloudflared"
+          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  $RUNNER_TEMP/bin/cloudflared" \
+            | sha256sum -c -
+          chmod 755 "$RUNNER_TEMP/bin/cloudflared"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Run stacks/10-base (Cloudflare Tunnel, DNS, and Access)
+        if: inputs.stack == 'stacks/10-base'
+        env:
+          TARGET_ACTION: ${{ inputs.action }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          TF_VAR_cloudflare_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TF_VAR_cloudflare_zone_id: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+          TF_VAR_gateway00_tunnel_id: ${{ secrets.GATEWAY00_TUNNEL_ID }}
+          TF_VAR_ci_staging_service_token_id: ${{ secrets.CI_STAGING_SERVICE_TOKEN_ID }}
+          TF_VAR_ci_production_service_token_id: ${{ secrets.CI_PRODUCTION_SERVICE_TOKEN_ID }}
+        run: |
+          set -euo pipefail
+          bash scripts/run_iac_stack.sh "$TARGET_ACTION" stacks/10-base
+
+      - name: Run stacks/10-base/nodes (Dokploy remote Swarm worker registration)
+        if: inputs.stack == 'stacks/10-base/nodes'
+        env:
+          TARGET_ACTION: ${{ inputs.action }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+        run: |
+          set -euo pipefail
+          domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
+          export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
+          bash scripts/run_iac_stack.sh "$TARGET_ACTION" stacks/10-base/nodes
+
+      - name: Run stacks/15-secrets/prod (OpenBao KV, policies, and AppRoles)
+        if: inputs.stack == 'stacks/15-secrets/prod'
+        env:
+          TARGET_ACTION: ${{ inputs.action }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          TF_VAR_openbao_token: ${{ secrets.OPENBAO_TOKEN }}
+          TF_VAR_cf_access_client_id: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          TF_VAR_cf_access_client_secret: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          domain="$(python3 -c 'import json; d=json.load(open("names.json")); print(d["shared"]["bao"]["internal_host"].split(".in.", 1)[1])')"
+          export TF_VAR_openbao_addr="https://bao.${domain}"
+          bash scripts/run_iac_stack.sh "$TARGET_ACTION" stacks/15-secrets/prod
