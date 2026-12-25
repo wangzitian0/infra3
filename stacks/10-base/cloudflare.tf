@@ -151,12 +151,19 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "gateway00" {
 }
 
 resource "cloudflare_dns_record" "tunnel_cnames" {
-  for_each = local.zone_cnames
+  for_each = local.managed_routes
 
-  zone_id = each.value.zone_id
+  zone_id = try(local.route_zone_matches[each.key][0], "")
   name    = each.value.hostname
   type    = "CNAME"
   content = "${var.gateway00_tunnel_id}.cfargotunnel.com"
   proxied = true
   ttl     = 1
+
+  lifecycle {
+    precondition {
+      condition     = length(local.route_zone_matches[each.key]) == 1
+      error_message = "Managed route '${each.key}' (${each.value.hostname}) must match exactly one configured Cloudflare zone ID."
+    }
+  }
 }
