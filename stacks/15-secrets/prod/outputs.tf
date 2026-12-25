@@ -11,6 +11,7 @@ output "approle_path" {
 output "ci_nonprod_role_id" {
   description = "Role ID for the scoped infra3-ci-nonprod AppRole."
   value       = vault_approle_auth_backend_role.ci_nonprod.role_id
+  sensitive   = true
 }
 
 output "prod_app_role_names" {
