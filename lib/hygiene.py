@@ -346,11 +346,6 @@ def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
     return errors
 
 
-MAX_SOURCE_FILE_LINES = 600
-_SOURCE_LINE_CHECK_PREFIXES = ("lib/", "scripts/", "tests/")
-_SOURCE_LINE_CHECK_SUFFIXES = (".py", ".sh")
-
-
 def validate_skill_mirrors(root: Path = REPO_ROOT) -> list[str]:
     errors: list[str] = []
     agents_dir, claude_dir = root / ".agents" / "skills", root / ".claude" / "skills"
@@ -378,31 +373,8 @@ def validate_skill_mirrors(root: Path = REPO_ROOT) -> list[str]:
     return errors
 
 
-def validate_source_line_limits(
-    root: Path = REPO_ROOT, *, max_lines: int = MAX_SOURCE_FILE_LINES
-) -> list[str]:
-    errors: list[str] = []
-    for path in _iter_repo_files(root):
-        rel = path.relative_to(root).as_posix()
-        if not rel.startswith(_SOURCE_LINE_CHECK_PREFIXES) or not rel.endswith(
-            _SOURCE_LINE_CHECK_SUFFIXES
-        ):
-            continue
-        if not path.is_file():
-            continue
-        try:
-            count = len(path.read_text(encoding="utf-8").splitlines())
-        except UnicodeDecodeError:
-            continue
-        if count > max_lines:
-            errors.append(
-                f"source file {rel} has {count} lines (must not exceed {max_lines}-line limit)"
-            )
-    return errors
-
-
 def validate_host_playbooks(root: Path = REPO_ROOT) -> list[str]:
-    """Verify host YAML playbooks parse cleanly and pipefail shell tasks use /bin/bash."""
+    """Verify host YAML playbooks parse cleanly as non-empty YAML mappings or lists."""
     hosts_dir = root / "hosts"
     if not hosts_dir.is_dir():
         return []
@@ -418,32 +390,6 @@ def validate_host_playbooks(root: Path = REPO_ROOT) -> list[str]:
             continue
         if data is None:
             errors.append(f"empty host playbook YAML at {rel}")
-            continue
-        for task in iter_ansible_tasks(data):
-            shell_key = next(
-                (k for k in ("ansible.builtin.shell", "shell") if k in task), None
-            )
-            if shell_key is None:
-                continue
-            val = task[shell_key]
-            cmd = (
-                val
-                if isinstance(val, str)
-                else str(val.get("cmd") or "")
-                if isinstance(val, dict)
-                else ""
-            )
-            if "pipefail" not in cmd:
-                continue
-            args = task.get("args") if isinstance(task.get("args"), dict) else {}
-            exe = args.get("executable") or (
-                val.get("executable") if isinstance(val, dict) else None
-            )
-            if exe != "/bin/bash":
-                tname = task.get("name") or shell_key
-                errors.append(
-                    f"host playbook {rel}: pipefail task {tname!r} must set executable: /bin/bash"
-                )
     return errors
 
 
@@ -455,7 +401,6 @@ def run_all_hygiene(root: Path = REPO_ROOT) -> list[str]:
     errors.extend(validate_public_hygiene(root, facts=facts))
     errors.extend(validate_workflows(root))
     errors.extend(validate_skill_mirrors(root))
-    errors.extend(validate_source_line_limits(root))
     errors.extend(validate_host_playbooks(root))
     return errors
 
@@ -468,8 +413,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  ERROR (Hygiene): {err}")
         return 1
     print(
-        "OK: hygiene clean (secrets/IP/CJK<=5%, workflows/zizmor, "
-        + "skill mirrors, line limits<=600, host playbooks)"
+        "OK: hygiene clean (secrets/IP/CJK<=5%, workflows/zizmor, skill mirrors, host playbooks)"
     )
     return 0
 

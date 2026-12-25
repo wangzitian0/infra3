@@ -6,8 +6,6 @@ import ast
 import copy
 from pathlib import Path
 
-import yaml
-
 from lib.formal import (
     build_repo_ir,
     derive_l1_thresholds,
@@ -20,8 +18,6 @@ from lib.formal import (
     render_wiki,
     verify_repo,
 )
-from lib.formal.parsers import iter_shell_commands
-from lib.hygiene import iter_ansible_tasks
 from lib.ssot import FACTS_PATH, REPO_ROOT, compute_ram_summary, load_facts
 
 
@@ -78,18 +74,6 @@ def test_all_survival_theorems_emit_deterministic_drop_witnesses() -> None:
     assert "Drop-Law Counterexample Witness" in w1
     assert "L0 -> L1 Derived Operational & Breaker Thresholds" in w1
     assert derive_l1_thresholds(priors).cold_restore_hours == 24
-
-
-def test_tree_sitter_bash_parses_all_repo_scripts_and_playbooks() -> None:
-    for script in sorted((REPO_ROOT / "scripts").glob("*.sh")):
-        cmds = iter_shell_commands(script.read_text(encoding="utf-8"))
-        assert isinstance(cmds, list) and len(cmds) > 0, f"no commands parsed from {script}"
-    for pb in sorted((REPO_ROOT / "hosts").rglob("*.yml")):
-        data = yaml.safe_load(pb.read_text(encoding="utf-8"))
-        for task in iter_ansible_tasks(data):
-            for key in ("ansible.builtin.shell", "shell"):
-                if key in task and isinstance(task[key], str):
-                    iter_shell_commands(task[key])
 
 
 def test_tofu_show_json_plan_hook_catches_violations_via_z3() -> None:

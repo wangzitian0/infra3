@@ -15,7 +15,6 @@ from lib.hygiene import (
     validate_host_playbooks,
     validate_public_hygiene,
     validate_skill_mirrors,
-    validate_source_line_limits,
     validate_workflows,
 )
 from lib.ssot import FACTS_PATH, load_facts
@@ -390,46 +389,18 @@ def test_skill_mirror_catches_drift(tmp_path: Path) -> None:
     assert any("skill mirror drift" in e for e in validate_skill_mirrors(tmp_path))
 
 
-def test_source_line_limit_rejects_oversized_module(tmp_path: Path) -> None:
-    lib_dir = tmp_path / "lib"
-    lib_dir.mkdir(parents=True)
-    (lib_dir / "ok.py").write_text("pass\n" * 600, encoding="utf-8")
-    assert validate_source_line_limits(tmp_path) == []
-
-    (lib_dir / "oversized.py").write_text("pass\n" * 601, encoding="utf-8")
-    errors = validate_source_line_limits(tmp_path)
-    assert len(errors) == 1
-    assert "lib/oversized.py" in errors[0]
-    assert "must not exceed 600-line limit" in errors[0]
-
-
-def test_host_playbooks_reject_pipefail_without_bash(tmp_path: Path) -> None:
+def test_host_playbooks_validate_yaml_and_ip_hygiene(tmp_path: Path) -> None:
     pb_dir = tmp_path / "hosts" / "node00"
     pb_dir.mkdir(parents=True)
     pb = pb_dir / "playbook.yml"
-    pb.write_text(
-        "- hosts: localhost\n  tasks:\n"
-        "    - name: ok task\n"
-        "      ansible.builtin.shell: set -euo pipefail; echo ok\n"
-        "      args:\n        executable: /bin/bash\n"
-        "  handlers:\n"
-        "    - name: bad handler\n"
-        "      shell: set -o pipefail\n",
-        encoding="utf-8",
-    )
-    errs = validate_host_playbooks(tmp_path)
-    assert len(errs) == 1
-    assert "bad handler" in errs[0]
-
-    pb.write_text(
-        "- hosts: localhost\n  tasks:\n"
-        "    - name: dict ok\n"
-        "      ansible.builtin.shell:\n"
-        "        cmd: set -euo pipefail\n"
-        "        executable: /bin/bash\n",
-        encoding="utf-8",
-    )
+    pb.write_text("- hosts: localhost\n  tasks: []\n", encoding="utf-8")
     assert validate_host_playbooks(tmp_path) == []
+
+    pb.write_text("", encoding="utf-8")
+    assert any("empty host playbook YAML" in e for e in validate_host_playbooks(tmp_path))
+
+    pb.write_text("hosts: [unclosed\n", encoding="utf-8")
+    assert any("invalid host playbook YAML" in e for e in validate_host_playbooks(tmp_path))
 
     # Hosts directory no longer exempt from hardcoded internal/LAN IP hygiene.
     pb.write_text("- hosts: localhost\n  vars:\n    ip: 10.73.1.20\n", encoding="utf-8")

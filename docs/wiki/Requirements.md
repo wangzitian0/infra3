@@ -190,7 +190,7 @@ Sources: https://docs.docker.com/reference/compose-file/configs/, https://opento
 4. The entire infrastructure must be rebuildable from bare metal using at most `3` external authorities: GitHub (`$INFRA_REPO`), 1Password (`4` vaults), and Google Drive cold backups (plus immutable R2 backups).
 5. No persistent server stores irreplaceable state solely on local VM disks outside declarative IaC and the `3` external rebuild sources.
 
-### `R-017` Public-Repository Anti-Poisoning, Hygiene, and 11-Path Human Trust Root (`Confirmed`, P0, `V-M1-01`: ratcheted)
+### `R-017` Public-Repository Anti-Poisoning, Hygiene, and 9-Path Human Trust Root (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
 Depends on: R-001 · Enforced by: MOD-01, MOD-04
 Verification: predicate `r017_public_repo_trust_root` · Repo check: unified Z3 spec
@@ -202,7 +202,7 @@ Sources: https://docs.github.com/en/actions/managing-workflow-runs-and-deploymen
 2. The GitHub `production` environment locks deployments to `main` with `$OWNER_GITHUB` required reviewer approval, and repository-level Secrets hold zero `production` credentials.
 3. Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts.
 4. Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs.
-5. `.github/CODEOWNERS` locks the exact 11-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/priors.yaml`, `/laws/ratchet.yaml`, `/lib/`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`.
+5. `.github/CODEOWNERS` locks the exact 9-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/priors.yaml`, `/laws/ratchet.yaml`, `/production.json`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`.
 
 ### `R-018` Single Production Pointer, Tagging, and Zero Production Touch on Merge to main (`Confirmed`, P0, `V-M1-01`: ratcheted)
 

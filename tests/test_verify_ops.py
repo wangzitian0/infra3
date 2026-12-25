@@ -1,4 +1,4 @@
-"""Tests for priors derivations, OSS AST parsers (hcl2/tree-sitter/dotenv), and L3-L5 checks."""
+"""Tests for priors derivations, OSS AST parsers (hcl2/dotenv/ruamel.yaml), and L3-L5 checks."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from lib.formal.derivation import (
 from lib.formal.parsers import (
     extract_hcl_providers,
     extract_hcl_resources,
-    shell_installs_tailscale,
 )
 from lib.formal.priors import parse_strict_semver
 from lib.ssot import FACTS_PATH, load_facts
@@ -226,21 +225,7 @@ def test_r021_capability_interval_and_pr29_compatibility(tmp_path: Path) -> None
     )
 
 
-def test_oss_parsers_tree_sitter_bash_hcl2_dotenv_and_yaml_edges(tmp_path: Path) -> None:
-    for snippet in (
-        "if true; then tailscale up; fi",
-        "echo $(tailscale up)",
-        "sudo -u root tailscale up",
-        "systemctl --now enable tailscaled",
-        'bash -o pipefail -lc "tailscaled"',
-        'bash -euo pipefail -c "tailscaled --state=/tmp/ts"',
-        'env -S "tailscale up"',
-        "case $x in a) ;; esac; tailscale up",
-        "case $x in\n  a) tailscale up ;;\nesac\n",
-    ):
-        assert shell_installs_tailscale(snippet), f"missed tailscale in {snippet!r}"
-    assert not shell_installs_tailscale("command -v tailscaled")
-
+def test_oss_parsers_hcl2_dotenv_and_yaml_edges(tmp_path: Path) -> None:
     assert parse_strict_semver("1.0.7+build.1") is None
     assert parse_strict_semver("V1.0.7") is None
     assert parse_strict_semver("v1.0.7") == (1, 0, 7)

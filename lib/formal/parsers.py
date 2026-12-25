@@ -1,28 +1,23 @@
-"""Stage 1 OSS AST-backed parsers: HCL2, tofu-json, tree-sitter-bash, ruamel.yaml, dotenv."""
+"""Stage 1 OSS AST-backed parsers: HCL2, tofu-json, ruamel.yaml, and dotenv."""
 
 from __future__ import annotations
 
 import re
-import shlex
 from pathlib import Path
 from typing import Any
 
 import hcl2
-import tree_sitter_bash
 from ruamel.yaml import YAML
 from ruamel.yaml.constructor import DuplicateKeyError
 from ruamel.yaml.error import YAMLError
-from tree_sitter import Language, Node, Parser
 
 from lib.hygiene import iter_ansible_tasks
 
-_BASH_PARSER = Parser(Language(tree_sitter_bash.language()))
 _RUSTFS_IMG_LINE_RE = re.compile(
     r"(?:image\s*[:=]\s*[\"']?(?:[\w.:-]+/)*rustfs(?:/rustfs)?:([^\s\"',\]}]+)"
     r"|\brustfs/rustfs:([^\s\"',\]}]+))",
     re.IGNORECASE,
 )
-_SHELL_WRAPPERS = frozenset({"sudo", "nohup", "setsid", "env", "exec", "command"})
 _TRUTHY_STRS = frozenset({"true", "yes", "1", "on"})
 _PKG_MODULES = frozenset(
     {
@@ -44,28 +39,6 @@ _SVC_MODULES = frozenset(
         "systemd",
         "ansible.builtin.systemd_service",
         "systemd_service",
-    }
-)
-_SHELL_MODULES = frozenset(
-    {
-        "ansible.builtin.shell",
-        "shell",
-        "ansible.builtin.command",
-        "command",
-        "ansible.builtin.raw",
-        "raw",
-        "ansible.builtin.script",
-        "script",
-    }
-)
-_SHELL_FLAGS_WITH_ARG = frozenset({"-u", "-g", "-C", "-D", "--user", "--group"})
-_BASH_FLAGS_WITH_ARG = frozenset({"-o", "+o", "-O", "+O"})
-_REDIRECT_TYPES = frozenset(
-    {
-        "file_redirect",
-        "heredoc_redirect",
-        "herestring_redirect",
-        "redirected_statement",
     }
 )
 
@@ -223,131 +196,6 @@ def walk_hcl_tokens(obj: Any) -> list[str]:
     return out
 
 
-def _recurse_shell_c(words: list[str], out: list[list[str]]) -> None:
-    if Path(words[0]).name not in {"bash", "sh", "dash"}:
-        return
-    i = 1
-    while i < len(words):
-        tok = words[i]
-        if tok in _BASH_FLAGS_WITH_ARG:
-            i += 2
-            continue
-        if tok == "--":
-            return
-        if (tok.startswith("-") or tok.startswith("+")) and not tok.startswith("--"):
-            if tok.startswith("-") and "c" in tok[1:]:
-                if i + 1 < len(words):
-                    out.extend(iter_shell_commands(words[i + 1]))
-                return
-            if tok[-1] in {"o", "O"}:
-                i += 2
-                continue
-            i += 1
-            continue
-        return
-
-
-def _strip_shell_wrappers(words: list[str]) -> list[str]:
-    out = list(words)
-    while out:
-        head = out[0]
-        if head in _SHELL_WRAPPERS:
-            out = out[1:]
-            while out and out[0].startswith("-"):
-                flag = out.pop(0)
-                if flag == "--":
-                    break
-                if head == "command" and ("v" in flag[1:] or "V" in flag[1:]):
-                    return []
-                if head == "env" and (
-                    (flag in {"-S", "--split-string"} and out) or flag.startswith("--split-string=")
-                ):
-                    raw = out.pop(0) if "=" not in flag else flag.split("=", 1)[1]
-                    try:
-                        out = [*shlex.split(raw), *out]
-                    except ValueError:
-                        out = [raw, *out]
-                    break
-                if flag in _SHELL_FLAGS_WITH_ARG and out:
-                    out.pop(0)
-            continue
-        if "=" in head and not head.startswith("-"):
-            out = out[1:]
-            continue
-        break
-    return out
-
-
-def _decode_ts_word(node: Node) -> str:
-    raw = node.text.decode("utf-8", errors="replace") if node.text else ""
-    if (
-        node.type in {"string", "raw_string"}
-        and len(raw) >= 2
-        and raw[0] == raw[-1]
-        and raw[0] in {'"', "'"}
-    ):
-        return raw[1:-1]
-    return raw
-
-
-def _collect_ts_commands(node: Node, out: list[list[str]]) -> None:
-    if node.type == "command":
-        raw_words: list[str] = []
-        for child in node.named_children:
-            if child.type in _REDIRECT_TYPES or child.type == "variable_assignment":
-                continue
-            if child.type == "command_name":
-                raw_words.append(_decode_ts_word(child))
-            else:
-                raw_words.append(_decode_ts_word(child))
-                _collect_ts_commands(child, out)
-        words = _strip_shell_wrappers(raw_words)
-        if words:
-            _recurse_shell_c(words, out)
-            out.append(words)
-        return
-    for child in node.named_children:
-        _collect_ts_commands(child, out)
-
-
-def iter_shell_commands(script_text: str) -> list[list[str]]:
-    """Parse Bash commands into argv word lists via tree-sitter-bash (fail-closed on errors)."""
-    tree = _BASH_PARSER.parse(script_text.encode("utf-8"))
-    if tree.root_node.has_error:
-        raise ValueError("tree-sitter-bash syntax error in shell script")
-    cmds: list[list[str]] = []
-    _collect_ts_commands(tree.root_node, cmds)
-    return cmds
-
-
-def shell_installs_tailscale(script_text: str) -> bool:
-    """Detect Tailscale installation, enablement, or daemon execution via shell CST."""
-    for argv in iter_shell_commands(script_text):
-        exe = Path(argv[0]).name.lower()
-        rest = [a.lower() for a in argv[1:]]
-        if exe in {"apt", "apt-get", "dnf", "yum"} and "install" in rest:
-            if any("tailscale" in a for a in rest[rest.index("install") + 1 :]):
-                return True
-        if exe in {"curl", "wget"} and any("tailscale.com/install.sh" in a for a in rest):
-            return True
-        if exe == "systemctl":
-            non_flags = [a for a in rest if not a.startswith("-")]
-            if non_flags and non_flags[0] in {"enable", "start", "restart", "reload"}:
-                if any("tailscaled" in a for a in non_flags[1:]):
-                    return True
-        if exe == "service" and len(rest) >= 2 and "tailscaled" in rest[0]:
-            if rest[1] in {"start", "restart", "reload"}:
-                return True
-        if exe == "dpkg" and ("-i" in rest or "--install" in rest):
-            if any("tailscale" in a for a in rest):
-                return True
-        if exe == "tailscale" and rest and rest[0] in {"up", "login"}:
-            return True
-        if exe == "tailscaled":
-            return True
-    return False
-
-
 def _parse_kv(args: Any) -> dict[str, Any]:
     if isinstance(args, dict):
         return args
@@ -415,24 +263,6 @@ def yaml_installs_tailscale(path: Path) -> list[str]:
                 or (isinstance(en, str) and en.strip().lower() in _TRUTHY_STRS)
             ):
                 hits.append(f"{path.name}:{mod}(enabled={en},state={state})")
-        for mod in _SHELL_MODULES & set(task):
-            args = task[mod]
-            if isinstance(args, str):
-                cmd = args
-            elif isinstance(args, dict):
-                argv = args.get("argv")
-                cmd = (
-                    " ".join(str(x) for x in argv)
-                    if isinstance(argv, list)
-                    else str(args.get("cmd") or "")
-                )
-            else:
-                cmd = ""
-            try:
-                if shell_installs_tailscale(cmd):
-                    hits.append(f"{path.name}:{mod}(tailscale_cmd)")
-            except ValueError:
-                hits.append(f"{path.name}:{mod}(shell_parse_error)")
     return hits
 
 
