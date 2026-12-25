@@ -76,11 +76,13 @@ fi
 
 if sudo docker ps -a --format '{{.Names}}' | grep -qx 'canary-postgres-staging'; then
   echo "==> Waiting for staging Postgres readiness"
+  # shellcheck disable=SC2016 # variables expand inside container after sourcing /secrets/app.env
   wait_until "canary-postgres-staging" sudo docker exec canary-postgres-staging sh -c '. /secrets/app.env && pg_isready -U "${POSTGRES_USER:-todo}" -d "${POSTGRES_DB:-todo}"'
 fi
 
 if sudo docker ps -a --format '{{.Names}}' | grep -qx 'canary-redis-staging'; then
   echo "==> Waiting for staging Redis readiness"
+  # shellcheck disable=SC2016 # variables expand inside container after sourcing /secrets/app.env
   wait_until "canary-redis-staging" sudo docker exec canary-redis-staging sh -c '. /secrets/app.env && redis-cli -a "${REDIS_PASSWORD}" --no-auth-warning ping | grep -q PONG'
 fi
 
