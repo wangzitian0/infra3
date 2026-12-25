@@ -34,9 +34,10 @@ def load_live_facts(path: Path) -> dict[str, LiveFact]:
 
 
 def apply_live_facts(ir: RepoIR, path: Path, today: date) -> list[str]:
-    """Bind readings over assumed literals; one that agrees with its literal lapses with age.
+    """Bind each reading over its assumed literal. Only a fresh one counts as evidence.
 
-    A reading that contradicts the literal stays in force until a new reading replaces it.
+    An expired reading keeps its value, so a known violation still fails, but the symbol
+    is an assumption again.
     """
     try:
         readings = load_live_facts(path)
@@ -52,10 +53,8 @@ def apply_live_facts(ir: RepoIR, path: Path, today: date) -> list[str]:
             errs.append(f"{sym}: reading and assumed literal have different types")
         elif fact.observed_on > today:
             errs.append(f"{sym}: observed_on {fact.observed_on} is in the future")
-        elif (
-            fact.value != ir.scalar_bindings[sym]
-            or today <= fact.observed_on + timedelta(days=MAX_VALID_DAYS)
-        ):
+        else:
             ir.scalar_bindings[sym] = fact.value
-            ir.live_facts[sym] = fact.observed_on.isoformat()
+            if today <= fact.observed_on + timedelta(days=MAX_VALID_DAYS):
+                ir.live_facts[sym] = fact.observed_on.isoformat()
     return errs

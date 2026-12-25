@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -152,6 +153,36 @@ def bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
     return tracked
 
 
+def _canonical(expr: z3.ExprRef) -> str:
+    if z3.is_int_value(expr):
+        return str(expr.as_long())
+    args = " ".join(_canonical(c) for c in expr.children())
+    return f"({expr.decl().name()} {args})" if args else expr.decl().name()
+
+
+def clause_pins() -> dict[str, dict[str, str]]:
+    """Return a digest of the gate and expression of every registered clause."""
+    w = build_world("pin_")
+    return {
+        lid: {
+            tag: hashlib.sha256(f"{gate} {_canonical(expr)}".encode()).hexdigest()[:16]
+            for gate, tag, expr in SPECS[lid].clauses_fn(w)
+        }
+        for lid in sorted(SPECS)
+    }
+
+
+def clause_pin_errors(pinned: dict[str, dict[str, str]], undecided: list[str]) -> list[str]:
+    """Compare the clauses in code with the owner-locked pins in laws/ratchet.yaml."""
+    have = {f"{lid}:{t}": d for lid, tags in clause_pins().items() for t, d in tags.items()}
+    want = {f"{lid}:{t}": d for lid, tags in pinned.items() for t, d in tags.items()}
+    return [
+        f"CLAUSE_PIN: {c} differs from laws/ratchet.yaml (code {have.get(c)}, pin {want.get(c)})"
+        for c in sorted(have.keys() | want.keys())
+        if have.get(c) != want.get(c)
+    ] + [f"CLAUSE_PIN: undecided {c} is not a clause" for c in undecided if c not in have]
+
+
 def premise_solver(premises: list[tuple[str, z3.BoolRef]]) -> z3.Solver:
     solver = z3.Solver()
     solver.set("random_seed", 0)
@@ -227,11 +258,9 @@ def verify_repo(
         live_facts=dict(sorted(ir.live_facts.items())),
     )
     result.hard_errors.extend(f"LIVE_FACTS: {err}" for err in live_errs)
-    present = {f"{lid}:{tag}" for lid, spec in SPECS.items() for _g, tag, _e in spec.clauses_fn(w)}
-    pins = ratchet.get("pinned_clauses") or {}
-    pinned = {f"{lid}:{tag}" for lid, tags in pins.items() for tag in tags}
-    for gone in sorted((pinned | allowed_undecided) - present):
-        result.hard_errors.append(f"CLAUSE_PIN: {gone} is in laws/ratchet.yaml but has no clause")
+    result.hard_errors.extend(
+        clause_pin_errors(ratchet.get("pinned_clauses") or {}, sorted(allowed_undecided))
+    )
     for raw_lit_err in detect_untracked_ir_literals():
         result.hard_errors.append(f"ASSUMED_BYPASS: {raw_lit_err}")
     if len(ir.assumed_facts) > max_assumed:

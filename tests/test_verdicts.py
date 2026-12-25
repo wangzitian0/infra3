@@ -70,14 +70,17 @@ def _apply(tmp_path: Path, today: date, **over: Any) -> tuple[Any, list[str]]:
     return ir, apply_live_facts(ir, path, today)
 
 
-def test_agreeing_reading_lapses_and_contradicting_reading_stays(tmp_path: Path) -> None:
+def test_expired_reading_is_no_evidence_but_keeps_its_value(tmp_path: Path) -> None:
     last_day = DAY + timedelta(days=MAX_VALID_DAYS)
     ir, errs = _apply(tmp_path, last_day, value=True)
     assert errs == [] and "worm_lock_enabled" in ir.live_facts
     ir, errs = _apply(tmp_path, last_day + timedelta(days=1), value=True)
     assert errs == [] and not ir.live_facts
     ir, errs = _apply(tmp_path, last_day + timedelta(days=1), value=False)
-    assert errs == [] and ir.scalar_bindings["worm_lock_enabled"] is False
+    assert errs == [] and not ir.live_facts
+    assert ir.scalar_bindings["worm_lock_enabled"] is False
+    ir, errs = _apply(tmp_path, date(2030, 1, 1), name="access_browser_app_count", value=6)
+    assert errs == [] and not ir.live_facts
 
 
 def test_false_live_reading_breaks_its_gate(
@@ -140,17 +143,34 @@ def test_recorded_live_facts_apply_today() -> None:
     assert apply_live_facts(ir, path, datetime.now(UTC).date()) == []
 
 
-def test_removed_clause_and_unknown_undecided_entry_fail(monkeypatch: pytest.MonkeyPatch) -> None:
-    spec = verify_mod.SPECS["R-017"]
-    kept = replace(
-        spec, clauses_fn=lambda w: [c for c in spec.clauses_fn(w) if c[1] != "no_repo_prod_secrets"]
-    )
-    monkeypatch.setitem(verify_mod.SPECS, "R-017", kept)
-    errors = verify_repo(FACTS, LAWS, RATCHET, priors=PRIORS).hard_errors
-    assert len(errors) == 1 and "CLAUSE_PIN: R-017:no_repo_prod_secrets" in errors[0]
-    monkeypatch.undo()
-    odd = {**RATCHET, "undecided_clauses": [*RATCHET["undecided_clauses"], "R-999:nope"]}
-    assert any("R-999:nope" in e for e in verify_repo(FACTS, LAWS, odd, priors=PRIORS).hard_errors)
+def _clause_edits() -> dict[str, Any]:
+    tag = "no_repo_prod_secrets"
+    return {
+        "removed": lambda cs, w: [c for c in cs if c[1] != tag],
+        "weakened": lambda cs, w: [
+            (g, t, z3.Or(e, w.gh_prod_env_requires_owner_on_main) if t == tag else e)
+            for g, t, e in cs
+        ],
+        "moved": lambda cs, w: [("V-M9-99" if t == tag else g, t, e) for g, t, e in cs],
+        "added": lambda cs, w: [*cs, ("V-M1-01", tag + "_2", z3.BoolVal(True))],
+    }
+
+
+@pytest.mark.parametrize("edit", ["removed", "weakened", "moved", "added"])
+def test_any_clause_edit_breaks_its_pin(monkeypatch: pytest.MonkeyPatch, edit: str) -> None:
+    pins = RATCHET["pinned_clauses"]
+    assert verify_mod.clause_pin_errors(pins, RATCHET["undecided_clauses"]) == []
+    spec, change = verify_mod.SPECS["R-017"], _clause_edits()[edit]
+    edited = replace(spec, clauses_fn=lambda w: change(spec.clauses_fn(w), w))
+    monkeypatch.setitem(verify_mod.SPECS, "R-017", edited)
+    errors = verify_mod.clause_pin_errors(pins, [])
+    assert len(errors) == 1 and "R-017:no_repo_prod_secrets" in errors[0]
+
+
+def test_verify_repo_enforces_the_pins() -> None:
+    bare = {**RATCHET, "pinned_clauses": {}, "undecided_clauses": ["R-999:nope"]}
+    errors = "\n".join(verify_repo(FACTS, LAWS, bare, priors=PRIORS).hard_errors)
+    assert "CLAUSE_PIN: R-001:" in errors and "undecided R-999:nope" in errors
 
 
 @pytest.mark.parametrize(

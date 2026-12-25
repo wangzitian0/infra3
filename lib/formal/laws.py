@@ -119,7 +119,7 @@ class RatchetModel(BaseModel):
     schema_version: Literal[1]
     ratcheted_gates: list[GateId] = Field(default_factory=list)
     max_assumed_facts: Annotated[int, Field(strict=True, ge=0)] = 0
-    pinned_clauses: dict[LawId, list[NonEmptyStr]] = Field(default_factory=dict)
+    pinned_clauses: dict[LawId, dict[NonEmptyStr, NonEmptyStr]] = Field(default_factory=dict)
     undecided_clauses: list[Annotated[str, Field(pattern=r"^R-\d{3}:[a-z0-9_]+$")]] = Field(
         default_factory=list
     )

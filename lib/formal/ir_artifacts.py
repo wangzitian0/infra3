@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -1381,9 +1382,10 @@ def _strip_js_comments_and_strings(src: str) -> str:
 
 # The script runs in its own process, so that it cannot change the engine that judges it.
 _EVALUATOR_RUNNER = """
-import json, runpy, sys
+import json, sys
 job = json.load(sys.stdin)
-ns = runpy.run_path(job["script"])
+ns = {"__name__": "evaluator", "__file__": "/nonexistent/scripts/evaluator.py"}
+exec(compile(job["source"], "evaluator.py", "exec"), ns)
 out = [ns["evaluate_snapshot"](s, job["alerts"], now_ts=job["now"]) for s in job["snapshots"]]
 print(json.dumps({"max_age": ns["DEFAULT_MAX_AGE_SEC"], "results": out}))
 """
@@ -1399,19 +1401,21 @@ def _run_alert_evaluator(eval_py: Path, alerts_yaml: Path) -> tuple[int, set[str
     ]
     try:
         job = {
-            "script": str(eval_py),
+            "source": eval_py.read_text(encoding="utf-8"),
             "alerts": yaml.safe_load(alerts_yaml.read_text(encoding="utf-8")),
             "now": now,
             "snapshots": [good, *faults, *no_data],
         }
-        done = subprocess.run(
-            [sys.executable, "-c", _EVALUATOR_RUNNER],
-            input=json.dumps(job),
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=20,
-        )
+        with tempfile.TemporaryDirectory() as empty:
+            done = subprocess.run(
+                [sys.executable, "-I", "-c", _EVALUATOR_RUNNER],
+                input=json.dumps(job),
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=20,
+                cwd=empty,
+            )
         reply = json.loads(done.stdout)
         max_age, results = reply["max_age"], reply["results"]
         if len(results) != len(job["snapshots"]) or type(max_age) is not int:
