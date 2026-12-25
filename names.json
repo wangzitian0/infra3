@@ -266,7 +266,7 @@
     "portal:production": {
       "app": "portal",
       "env": "production",
-      "machine": "prod00",
+      "machine": "data00",
       "domain": "portal.zitian.party",
       "internal_host": null,
       "container": "portal-app",

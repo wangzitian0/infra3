@@ -475,6 +475,7 @@ jobs:
           TF_VAR_ci_production_service_token_id: ${{ secrets.CI_PRODUCTION_SERVICE_TOKEN_ID }}
           TF_VAR_owner_email: ${{ secrets.OWNER_EMAIL }}
           TF_VAR_ai_email: ${{ secrets.AI_EMAIL }}
+          TF_VAR_cloudflare_zone_ids: ${{ secrets.CLOUDFLARE_ZONE_IDS_JSON || '{}' }}
         run: |
           set -euo pipefail
           bash "$RUNNER_TEMP/run_iac_stack.sh" "$TARGET_ACTION" stacks/10-base "$RUNNER_TEMP/tfplan/plan.tfplan"
@@ -536,11 +537,14 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          PLAN_ENCRYPTION_KEY: ${{ secrets.PLAN_ENCRYPTION_KEY }}
         run: |
           set -euo pipefail
-          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3; do
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 PLAN_ENCRYPTION_KEY; do
             [ -n "${!name:-}" ] || { echo "FAIL: missing required secret ${name}" >&2; exit 1; }
           done
+          export TF_ENCRYPTION
+          TF_ENCRYPTION="$(bash "$RUNNER_TEMP/run_iac_stack.sh" print-tf-encryption stacks/10-base/nodes)"
           tofu -chdir=stacks/10-base/nodes init -input=false -no-color >/dev/null
           nodes_json="$(tofu -chdir=stacks/10-base/nodes output -json remote_server_ids)"
           data00_id="$(printf '%s' "$nodes_json" | jq -r '.data00 // empty')"

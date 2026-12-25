@@ -78,6 +78,12 @@ def test_10_base_access_and_hygiene_invariants() -> None:
     plat_text = _all_tf_text("stacks/20-platform")
     assert 'local.names.instances["portal:production"].domain' in plat_text
     assert 'status.${local.facts.domain}' not in plat_text
+    names_data = json.loads((ROOT / "names.json").read_text(encoding="utf-8"))
+    assert names_data["instances"]["portal:production"]["machine"] == "data00"
+    assert "setsubtract(local.active_public_route_keys" in base_text
+    assert "alltrue([for k, m in local.route_zone_matches : length(m) == 1])" in base_text
+    iac_wf = (ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8")
+    assert "print-tf-encryption stacks/10-base/nodes" in iac_wf
 
 
 def test_15_secrets_state_split_and_cross_env_deny_policies() -> None:

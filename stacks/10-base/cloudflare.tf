@@ -135,6 +135,19 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "gateway00" {
       ],
     )
   }
+
+  lifecycle {
+    precondition {
+      condition = (
+        length(setsubtract(local.active_public_route_keys, toset(keys(local.all_candidate_routes)))) == 0
+      )
+      error_message = "Every key in facts.yaml public_routes / enabled_public_route_keys must match a candidate route key in names.json."
+    }
+    precondition {
+      condition     = alltrue([for k, m in local.route_zone_matches : length(m) == 1])
+      error_message = "Every managed Tunnel route hostname must match exactly one configured Cloudflare zone ID (set cloudflare_zone_ids for extra zones such as truealpha.club)."
+    }
+  }
 }
 
 resource "cloudflare_dns_record" "tunnel_cnames" {

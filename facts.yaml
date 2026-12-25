@@ -202,6 +202,9 @@ apps:
     label: portal
     envs: [staging, production]
     access: human
+    at:
+      staging: ubuntu100
+      production: data00
   free:
     label: free
     envs: [production]
