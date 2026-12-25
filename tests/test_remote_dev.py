@@ -129,3 +129,65 @@ def test_bootstrap_bot_os_accepts_single_matching_vault_via_bot_env(tmp_path: Pa
     assert "vault_scope=ok" in res.stdout
     assert "bootstrap_bot_os=complete" in res.stdout
     assert token.exists()
+
+
+def test_bootstrap_bot_os_keeps_token_and_aborts_on_op_failure(tmp_path: Path) -> None:
+    cfg = tmp_path / ".config" / "bot_os"
+    cfg.mkdir(parents=True)
+    token = cfg / "op-service-account.token"
+    token.write_text("dummy-token-value\n", encoding="utf-8")
+
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir(parents=True)
+    fake_op = bin_dir / "op"
+    fake_op.write_text(
+        '#!/bin/bash\necho "simulated network timeout" >&2\nexit 1\n',
+        encoding="utf-8",
+    )
+    fake_op.chmod(0o755)
+
+    bare_repo = tmp_path / "dummy.git"
+    subprocess.run(["git", "init", "--bare", str(bare_repo)], check=True, capture_output=True)
+
+    env = dict(os.environ)
+    env["HOME"] = str(tmp_path)
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    env["INFRA3_REPO_URL"] = str(bare_repo)
+    env.pop("OP_VAULT_BOT_NAME", None)
+
+    res = subprocess.run(
+        ["bash", str(BOOTSTRAP_SCRIPT), "--expected-vault", "bot-vault"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 1
+    assert "keeping token file" in res.stderr
+    assert token.exists()
+    assert "bootstrap_bot_os=complete" not in res.stdout
+    assert not (tmp_path / "bot_workspace" / "infra3").exists()
+
+
+def test_bootstrap_bot_os_keeps_token_on_unparseable_op_output(tmp_path: Path) -> None:
+    cfg = tmp_path / ".config" / "bot_os"
+    cfg.mkdir(parents=True)
+    token = cfg / "op-service-account.token"
+    token.write_text("dummy-token-value\n", encoding="utf-8")
+
+    bin_dir = tmp_path / "fakebin"
+    _write_fake_op(bin_dir, "not-json")
+
+    env = dict(os.environ)
+    env["HOME"] = str(tmp_path)
+    env["PATH"] = f"{bin_dir}:{env['PATH']}"
+    env.pop("OP_VAULT_BOT_NAME", None)
+
+    res = subprocess.run(
+        ["bash", str(BOOTSTRAP_SCRIPT), "--expected-vault", "bot-vault", "--skip-clone"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 1
+    assert "unparseable 1Password vault list output" in res.stderr
+    assert token.exists()
