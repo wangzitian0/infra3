@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its older run. Runs on main always finish.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   ci:
     name: ci
@@ -58,4 +63,4 @@ jobs:
           for pb in hosts/*/playbook.yml; do
             .venv/bin/ansible-playbook -i localhost, --syntax-check "$pb"
           done
-          .venv/bin/pytest -q
+          .venv/bin/pytest -q -n auto --dist worksteal
