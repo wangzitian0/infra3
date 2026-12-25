@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -36,13 +37,33 @@ def test_validate_all_discovers_all_stacks_and_fails_on_bad_hcl(tmp_path: Path) 
     ignored_tf.mkdir(parents=True)
     (ignored_tf / "broken.tf").write_text("invalid {{{ hcl\n", encoding="utf-8")
 
+    runner_env = {
+        k: v for k, v in os.environ.items() if k != "REPO_ROOT"
+    }
+    runner_env["GITHUB_WORKSPACE"] = str(tmp_path / "ambient-runner-workspace")
+
     ok_res = subprocess.run(
         ["bash", str(copied_script), "validate-all"],
         capture_output=True,
         text=True,
+        env=runner_env,
     )
     assert ok_res.returncode == 0, ok_res.stdout + ok_res.stderr
     assert "==> validating stacks/00-foundation" in ok_res.stdout
+
+    # Out-of-tree copy (such as $RUNNER_TEMP/run_iac_stack.sh) falls back to GITHUB_WORKSPACE.
+    out_of_tree = tmp_path / "runner_temp" / "run_iac_stack.sh"
+    out_of_tree.parent.mkdir(parents=True)
+    shutil.copy2(script_src, out_of_tree)
+    out_of_tree.chmod(0o755)
+    oot_res = subprocess.run(
+        ["bash", str(out_of_tree), "validate-all"],
+        capture_output=True,
+        text=True,
+        env={**runner_env, "GITHUB_WORKSPACE": str(fake_repo)},
+    )
+    assert oot_res.returncode == 0, oot_res.stdout + oot_res.stderr
+    assert "==> validating stacks/00-foundation" in oot_res.stdout
 
     bad_stack = fake_repo / "stacks" / "99-broken"
     bad_stack.mkdir(parents=True)
@@ -54,6 +75,7 @@ def test_validate_all_discovers_all_stacks_and_fails_on_bad_hcl(tmp_path: Path) 
         ["bash", str(copied_script), "validate-all"],
         capture_output=True,
         text=True,
+        env=runner_env,
     )
     assert bad_res.returncode != 0
     assert "==> validating stacks/99-broken" in bad_res.stdout
