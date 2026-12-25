@@ -154,7 +154,8 @@ def test_remote_worker_playbooks_configure_dokploy_and_traefik() -> None:
     assert "groups: docker" in worker_txt
     assert "name: zitian" in worker_txt
     assert "/etc/dokploy" in worker_txt
-    assert "traefik:v3.8.3" in worker_txt
+    assert 'mode: "0750"' in worker_txt
+    assert "traefik:v3.8.3@sha256:" in worker_txt
     assert "dokploy-network" in worker_txt
     assert "swarm:" not in worker_txt.lower()
     assert "certresolver" not in worker_txt.lower()
@@ -163,4 +164,37 @@ def test_remote_worker_playbooks_configure_dokploy_and_traefik() -> None:
         pb_txt = (ROOT / "hosts" / host / "playbook.yml").read_text(encoding="utf-8")
         assert "import_tasks: ../common/dokploy_worker.yml" in pb_txt
         assert "name: Restart dokploy-traefik" in pb_txt
+
+
+def test_platform_vault_agent_network_isolation_and_clickhouse_auth() -> None:
+    p20_vars = (ROOT / "stacks/20-platform/variables.tf").read_text(encoding="utf-8")
+    p20_main = (ROOT / "stacks/20-platform/main.tf").read_text(encoding="utf-8")
+    for forbidden_var in (
+        "signoz_jwt_secret",
+        "analytics_pg_password",
+        "analytics_redis_password",
+        "analytics_cookie_secret",
+    ):
+        assert forbidden_var not in p20_vars
+        assert forbidden_var not in p20_main
+
+    for stack, isolated_services in (
+        ("otlp", ("zookeeper", "clickhouse")),
+        ("analytics", ("op-postgres", "op-redis", "op-ch")),
+        ("canary", ("postgres", "redis")),
+    ):
+        cf = ROOT / "services" / stack / "compose.yaml"
+        comp = yaml.safe_load(cf.read_text(encoding="utf-8"))
+        assert comp["networks"]["backend"]["internal"] is True
+        va = comp["services"]["vault-agent"]
+        assert "/tmp:size=4m,mode=1700" in va["tmpfs"]
+        assert "dokploy-network" not in va["networks"]
+        for svc in isolated_services:
+            nets = comp["services"][svc]["networks"]
+            assert nets == ["backend"], f"{stack}:{svc} must use internal backend network"
+
+    ch_users = (ROOT / "services/otlp/clickhouse-users.xml").read_text(encoding="utf-8")
+    op_users = (ROOT / "services/analytics/op-users.xml").read_text(encoding="utf-8")
+    assert 'from_env="CLICKHOUSE_PASSWORD"' in ch_users
+    assert 'from_env="CLICKHOUSE_PASSWORD"' in op_users
 

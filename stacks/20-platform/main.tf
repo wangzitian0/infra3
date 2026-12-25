@@ -2,9 +2,11 @@ locals {
   facts = yamldecode(file("${path.module}/../../facts.yaml"))
   names = jsondecode(file("${path.module}/../../names.json"))
 
-  otlp_domain      = "${local.names.shared.otlp.public_label}.${local.facts.domain}"
-  analytics_domain = "${local.names.shared.analytics.public_label}.${local.facts.domain}"
-  portal_domain    = local.names.instances["portal:production"].domain
+  otlp_domain          = "${local.names.shared.otlp.public_label}.${local.facts.domain}"
+  analytics_domain     = "${local.names.shared.analytics.public_label}.${local.facts.domain}"
+  portal_domain        = local.names.instances["portal:production"].domain
+  openbao_addr         = trimspace(var.openbao_addr) != "" ? trimspace(var.openbao_addr) : "http://${local.names.shared.bao.internal_host}:${local.names.shared.bao.port}"
+  platform_secret_path = local.names.instances["portal:production"].secret_paths.app
 }
 
 module "platform" {
@@ -26,8 +28,11 @@ module "platform" {
         otel_collector_config = file("${path.module}/../../services/otlp/otel-collector-config.yaml")
       }
       extra_env = {
-        PUBLIC_DOMAIN     = local.otlp_domain
-        SIGNOZ_JWT_SECRET = var.signoz_jwt_secret
+        PUBLIC_DOMAIN   = local.otlp_domain
+        VAULT_ADDR      = local.openbao_addr
+        VAULT_ROLE_ID   = var.portal_role_id
+        VAULT_SECRET_ID = var.portal_secret_id
+        SECRET_PATH     = local.platform_secret_path
       }
       domains = {
         signoz = {
@@ -51,12 +56,11 @@ module "platform" {
         op_ch_users  = file("${path.module}/../../services/analytics/op-users.xml")
       }
       extra_env = {
-        PUBLIC_DOMAIN     = local.analytics_domain
-        POSTGRES_PASSWORD = var.analytics_pg_password
-        REDIS_PASSWORD    = var.analytics_redis_password
-        DATABASE_URL      = "postgresql://openpanel:${var.analytics_pg_password}@analytics-postgres:5432/openpanel"
-        REDIS_URL         = "redis://:${var.analytics_redis_password}@analytics-redis:6379/0"
-        COOKIE_SECRET     = var.analytics_cookie_secret
+        PUBLIC_DOMAIN   = local.analytics_domain
+        VAULT_ADDR      = local.openbao_addr
+        VAULT_ROLE_ID   = var.portal_role_id
+        VAULT_SECRET_ID = var.portal_secret_id
+        SECRET_PATH     = local.platform_secret_path
       }
       domains = {
         openpanel = {

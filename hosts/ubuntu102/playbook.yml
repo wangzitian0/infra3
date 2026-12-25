@@ -281,25 +281,29 @@
         state: present
       when: ansible_facts['architecture'] == 'x86_64'
 
-    - name: Check whether uv is installed for sandbox user
-      ansible.builtin.stat:
-        path: "/home/{{ dev_user }}/.local/bin/uv"
-      register: uv_bin
-
-    - name: Install uv for sandbox user
-      become_user: "{{ dev_user }}"
-      ansible.builtin.shell: set -euo pipefail && curl -LsSf https://astral.sh/uv/install.sh | sh
+    - name: Install checksum-verified uv binary as root:root in /usr/local/bin/uv
+      ansible.builtin.shell: |
+        set -euo pipefail
+        uv_ver="0.6.6"
+        uv_sha="4c3426c4919d9f44633ab9884827fa1ad64ad8d993516d636eb955a3835c4a8c"
+        if [ ! -L /usr/local/bin/uv ] && [ -x /usr/local/bin/uv ] && /usr/local/bin/uv --version 2>/dev/null | grep -q "uv ${uv_ver}"; then
+          chown root:root /usr/local/bin/uv
+          chmod 0755 /usr/local/bin/uv
+          exit 0
+        fi
+        tmp_dir="$(mktemp -d)"
+        trap 'rm -rf "$tmp_dir"' EXIT
+        curl -fsSL "https://github.com/astral-sh/uv/releases/download/${uv_ver}/uv-x86_64-unknown-linux-gnu.tar.gz" -o "$tmp_dir/uv.tar.gz"
+        echo "${uv_sha}  $tmp_dir/uv.tar.gz" | sha256sum -c -
+        tar -xzf "$tmp_dir/uv.tar.gz" -C "$tmp_dir"
+        rm -f /usr/local/bin/uv
+        install -o root -g root -m 0755 "$tmp_dir/uv-x86_64-unknown-linux-gnu/uv" /usr/local/bin/uv
+        echo "changed"
       args:
         executable: /bin/bash
-        creates: "/home/{{ dev_user }}/.local/bin/uv"
-      when: not uv_bin.stat.exists
-
-    - name: Expose uv on global PATH for non-login SSH probes
-      ansible.builtin.file:
-        src: "/home/{{ dev_user }}/.local/bin/uv"
-        dest: /usr/local/bin/uv
-        state: link
-        force: true
+      register: uv_root_install
+      changed_when: "'changed' in uv_root_install.stdout"
+      when: ansible_facts['architecture'] == 'x86_64'
 
     - name: Enable systemd user lingering for rootless Podman and bot_os services
       ansible.builtin.command: "loginctl enable-linger {{ dev_user }}"

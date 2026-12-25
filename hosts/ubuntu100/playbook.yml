@@ -25,7 +25,7 @@
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
 
-    - name: Install openssl and rclone for encrypted backups
+    - name: Install restic, openssl, and rclone for encrypted backups
       ansible.builtin.apt:
         lock_timeout: 300
         update_cache: true
@@ -33,6 +33,7 @@
         name:
           - openssl
           - rclone
+          - restic
         state: present
 
     - name: Check whether /swapfile already exists
@@ -137,6 +138,22 @@
       retries: 40
       delay: 3
       until: dokploy_http.status in [200, 302, 307]
+
+    - name: Disable insecure Traefik API dashboard on ubuntu100
+      ansible.builtin.shell: |
+        set -euo pipefail
+        cfg="/etc/dokploy/traefik/traefik.yml"
+        if [ -f "$cfg" ] && grep -qE '^\s*insecure:\s*true\b' "$cfg"; then
+          sed -i -E 's/^(\s*insecure:\s*)true\b/\1false/' "$cfg"
+          if docker ps -a --format '{{ '{{' }}.Names{{ '}}' }}' | grep -qx 'dokploy-traefik'; then
+            docker restart dokploy-traefik >/dev/null
+          fi
+          echo "changed"
+        fi
+      args:
+        executable: /bin/bash
+      register: traefik_insecure_fix
+      changed_when: "'changed' in traefik_insecure_fix.stdout"
 
     - name: Ensure backup config, staging, and status directories exist
       ansible.builtin.file:
