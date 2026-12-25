@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 import z3
 
 from lib.formal.ir import EDGE_KINDS, RepoIR, build_repo_ir
-from lib.formal.ir_inventory import DEFAULT_MAX_ASSUMED_FACTS, detect_untracked_ir_literals
+from lib.formal.ir_inventory import detect_untracked_ir_literals
 from lib.formal.laws import collect_symbol_names
+from lib.formal.live import LIVE_FACTS_REL, apply_live_facts
 from lib.formal.priors import load_priors
 from lib.formal.registry import SPECS, build_axioms
 from lib.formal.world import CODEOWNERS_PATH, World, build_world
-from lib.ssot import PRODUCTION_PATH, REPO_ROOT
+from lib.ssot import PRODUCTION_PATH, REPO_ROOT, machines_by_tier
 
 VerifyStatus = Literal["PASS", "ASSUMED", "PENDING", "FAIL"]
 
@@ -26,6 +28,7 @@ class Finding:
     status: VerifyStatus
     detail: str
     gate: str | None = None
+    rests_on: tuple[str, ...] = ()
 
 
 @dataclass
@@ -35,7 +38,9 @@ class VerifyResult:
     assumed_checks: list[str] = field(default_factory=list)
     passed_checks: list[str] = field(default_factory=list)
     assumed_facts: dict[str, str] = field(default_factory=dict)
-    max_assumed_facts: int = DEFAULT_MAX_ASSUMED_FACTS
+    max_assumed_facts: int = 0
+    live_facts: dict[str, str] = field(default_factory=dict)
+    board: list[tuple[str, str, str, tuple[str, ...]]] = field(default_factory=list)
 
 
 def record_finding(
@@ -47,6 +52,7 @@ def record_finding(
 ) -> None:
     gate = finding.gate or default_gate
     label = f"{law_id} [{gate}]: {finding.detail}"
+    result.board.append((law_id, gate, finding.status, finding.rests_on))
     if finding.status == "PASS":
         result.passed_checks.append(label)
     elif finding.status == "ASSUMED":
@@ -111,7 +117,7 @@ def _gate_assumed_symbols(
     return sorted(s for s in seen if s in assumed_facts)
 
 
-def _bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
+def bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
     """Bind scalar RepoIR values and finite graph edges onto the shared Z3 World."""
     tracked: list[tuple[str, z3.BoolRef]] = []
     for sym, val in sorted(ir.scalar_bindings.items()):
@@ -122,6 +128,8 @@ def _bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
             tracked.append((f"ir({sym}={val})", expr == z3.BoolVal(val)))
         elif isinstance(val, int) and isinstance(expr, z3.ArithRef):
             tracked.append((f"ir({sym}={val})", expr == z3.IntVal(val)))
+    net_gws = set(machines_by_tier(ir.facts, "net_gateway"))
+    lan = w.nodes["home_lan"]
     for kind in EDGE_KINDS:
         edge_fn = getattr(w, kind)
         true_edges = ir.flow_edges_by_kind.get(kind) or {}
@@ -135,7 +143,32 @@ def _bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
                     tracked.append((lbl, edge_fn(u, v)))
                 else:
                     tracked.append((f"no_{kind}({u_name}->{v_name})", z3.Not(edge_fn(u, v))))
+        # Only the gateway has a leg on the home LAN; the axioms state that SSH edge.
+        for name in w.machine_names:
+            node = w.nodes[name]
+            tracked.append((f"no_{kind}(home_lan->{name})", z3.Not(edge_fn(lan, node))))
+            if kind != "ssh_edge" or name not in net_gws:
+                tracked.append((f"no_{kind}({name}->home_lan)", z3.Not(edge_fn(node, lan))))
     return tracked
+
+
+def premise_solver(premises: list[tuple[str, z3.BoolRef]]) -> z3.Solver:
+    solver = z3.Solver()
+    solver.set("random_seed", 0)
+    solver.add(*[expr for _lbl, expr in premises])
+    return solver
+
+
+def undecided_clauses(solver: z3.Solver, clauses: list[tuple[str, z3.BoolRef]]) -> list[str]:
+    """Return the clauses that the solver's premises allow but do not prove."""
+    out: list[str] = []
+    for tag, expr in clauses:
+        solver.push()
+        solver.add(z3.Not(expr))
+        if solver.check() != z3.unsat:
+            out.append(tag)
+        solver.pop()
+    return out
 
 
 def _build_gate_summary(
@@ -162,11 +195,12 @@ def verify_repo(
     priors: dict[str, Any] | None = None,
     *,
     tofu_plan_json: dict[str, Any] | None = None,
+    as_of: date | None = None,
 ) -> VerifyResult:
     """Bind Stage 1 RepoIR onto the single Stage 2b Z3 specs and solve every law gate."""
     ref_priors = priors if priors is not None else load_priors()
     ratcheted = set(ratchet.get("ratcheted_gates") or ())
-    max_assumed = int(ratchet.get("max_assumed_facts", DEFAULT_MAX_ASSUMED_FACTS))
+    max_assumed = int(ratchet.get("max_assumed_facts", 0))
     ir = build_repo_ir(
         facts,
         ref_priors,
@@ -176,16 +210,23 @@ def verify_repo(
         root=root,
         tofu_plan_json=tofu_plan_json,
     )
+    live_errs = apply_live_facts(ir, root / LIVE_FACTS_REL, as_of or datetime.now(UTC).date())
+    open_assumptions = {k: v for k, v in ir.assumed_facts.items() if k not in ir.live_facts}
+    allowed_undecided = set(ratchet.get("undecided_clauses") or ())
     w = build_world("ir_", facts=facts)
     axioms = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w, facts, ref_priors, laws))]
-    ir_tracked = _bind_ir_assertions(w, ir)
+    ir_tracked = bind_ir_assertions(w, ir)
     bound_scalars = set(ir.scalar_bindings)
     inter_deps = _build_intermediate_axiom_deps(w, axioms, bound_scalars)
+
+    premises = premise_solver(axioms + ir_tracked)
 
     result = VerifyResult(
         assumed_facts=dict(sorted(ir.assumed_facts.items())),
         max_assumed_facts=max_assumed,
+        live_facts=dict(sorted(ir.live_facts.items())),
     )
+    result.hard_errors.extend(f"LIVE_FACTS: {err}" for err in live_errs)
     for raw_lit_err in detect_untracked_ir_literals():
         result.hard_errors.append(f"ASSUMED_BYPASS: {raw_lit_err}")
     if len(ir.assumed_facts) > max_assumed:
@@ -244,12 +285,33 @@ def verify_repo(
                         Finding("PENDING", ir.pending_gates[(lid, gate)], gate=gate),
                     )
                 else:
+                    undecided = [
+                        f"{lid}:{tag}" for tag in undecided_clauses(premises, clauses)
+                    ]
+                    known = {
+                        c for c in allowed_undecided if c in {f"{lid}:{t}" for t, _ in clauses}
+                    }
+                    if set(undecided) != known:
+                        record_finding(
+                            result,
+                            ratcheted,
+                            default_gate,
+                            lid,
+                            Finding(
+                                "FAIL",
+                                f"facts do not decide {sorted(set(undecided) - known)}; "
+                                + f"remove from undecided_clauses {sorted(known - set(undecided))}",
+                                gate=gate,
+                            ),
+                        )
+                        continue
                     assumed_syms = _gate_assumed_symbols(
-                        w, clauses, ir.assumed_facts, bound_scalars, inter_deps
+                        w, clauses, open_assumptions, bound_scalars, inter_deps
                     )
-                    if assumed_syms:
+                    if assumed_syms or undecided:
                         reasons = ", ".join(
-                            f"{sym}: {ir.assumed_facts[sym]}" for sym in assumed_syms
+                            [f"{sym}: {open_assumptions[sym]}" for sym in assumed_syms]
+                            + [f"{c}: undecided" for c in undecided]
                         )
                         record_finding(
                             result,
@@ -258,14 +320,16 @@ def verify_repo(
                             lid,
                             Finding(
                                 "ASSUMED",
-                                f"{len(assumed_syms)} assumed literal(s) [{reasons}]",
+                                f"{len(assumed_syms)} assumed literal(s), "
+                                + f"{len(undecided)} undecided clause(s) [{reasons}]",
                                 gate=gate,
+                                rests_on=(*assumed_syms, *undecided),
                             ),
                         )
                     else:
                         msg = ir.pass_summaries.get(
                             (lid, gate),
-                            f"Z3 SAT ({len(clauses)} clause(s) verified against RepoIR)",
+                            f"{len(clauses)} clause(s) proved from the facts",
                         )
                         record_finding(
                             result, ratcheted, default_gate, lid, Finding("PASS", msg, gate=gate)

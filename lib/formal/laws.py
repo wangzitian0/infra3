@@ -10,7 +10,6 @@ import yaml
 import z3
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from lib.formal.ir_inventory import DEFAULT_MAX_ASSUMED_FACTS
 from lib.formal.priors import known_prior_refs, load_priors, validate_priors
 from lib.formal.registry import PREDICATES, SPECS, PredicateFn, build_axioms
 from lib.formal.world import (
@@ -119,7 +118,10 @@ class RatchetModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal[1]
     ratcheted_gates: list[GateId] = Field(default_factory=list)
-    max_assumed_facts: Annotated[int, Field(strict=True, ge=0)] = DEFAULT_MAX_ASSUMED_FACTS
+    max_assumed_facts: Annotated[int, Field(strict=True, ge=0)] = 0
+    undecided_clauses: list[Annotated[str, Field(pattern=r"^R-\d{3}:[a-z0-9_]+$")]] = Field(
+        default_factory=list
+    )
 
 
 def law_param(laws: list[dict[str, Any]], law_id: str, key: str, default: int) -> int:
@@ -161,7 +163,10 @@ def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{path} must be a YAML mapping")
-    out: dict[str, Any] = {"ratcheted_gates": list(data.get("ratcheted_gates") or ())}
+    out: dict[str, Any] = {
+        "ratcheted_gates": list(data.get("ratcheted_gates") or ()),
+        "undecided_clauses": list(data.get("undecided_clauses") or ()),
+    }
     if "max_assumed_facts" in data:
         val = data["max_assumed_facts"]
         if not is_strict_int(val) or val < 0:

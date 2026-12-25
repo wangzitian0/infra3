@@ -14,7 +14,7 @@ from lib.formal.derivation import (
     effective_outage_c_hr,
 )
 from lib.formal.ir import RepoIR, build_repo_ir
-from lib.formal.ir_inventory import DEFAULT_MAX_ASSUMED_FACTS, detect_untracked_ir_literals
+from lib.formal.ir_inventory import detect_untracked_ir_literals
 from lib.formal.laws import (
     compute_impact,
     load_confirmed_laws,
@@ -35,7 +35,6 @@ from lib.formal.world import WIKI_PATH, build_world
 
 __all__ = [
     "COVERED_PLAN_STACKS",
-    "DEFAULT_MAX_ASSUMED_FACTS",
     "DerivedThresholds",
     "Finding",
     "PREDICATES",

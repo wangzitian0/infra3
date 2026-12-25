@@ -291,6 +291,7 @@ laws:
       - /laws/confirmed.yaml
       - /laws/priors.yaml
       - /laws/ratchet.yaml
+      - /lib/formal/verify.py
       - /production.json
       - /scripts/ansible_pull_run.sh
       - /stacks/00-foundation/
@@ -299,7 +300,7 @@ laws:
       - "The GitHub `production` environment locks deployments to `main` with `$OWNER_GITHUB` required reviewer approval, and repository-level Secrets hold zero `production` credentials."
       - "Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts."
       - "Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs."
-      - "`.github/CODEOWNERS` locks the exact 9-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/priors.yaml`, `/laws/ratchet.yaml`, `/production.json`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`."
+      - "`.github/CODEOWNERS` locks the exact 10-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/priors.yaml`, `/laws/ratchet.yaml`, `/lib/formal/verify.py`, `/production.json`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`."
 
   - id: R-018
     title: Single Production Pointer, Tagging, and Zero Production Touch on Merge to main

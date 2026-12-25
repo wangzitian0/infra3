@@ -8,7 +8,6 @@ from typing import Any, Literal
 
 import z3
 
-from lib.formal.ir import EDGE_KINDS
 from lib.formal.ir_artifacts import (
     STATEFUL_PROTECTED_RESOURCE_TYPES,
     STATELESS_RESOURCE_TYPES,
@@ -19,7 +18,8 @@ from lib.formal.ir_inventory import RepoIR, extract_flows
 from lib.formal.laws import load_laws
 from lib.formal.priors import load_priors
 from lib.formal.registry import SPECS, build_axioms
-from lib.formal.world import World, build_world
+from lib.formal.verify import bind_ir_assertions, premise_solver, undecided_clauses
+from lib.formal.world import build_world
 from lib.ssot import FACTS_PATH, OUT_OF_POOL_HOSTS, load_facts
 
 PlanVerifyStatus = Literal["PASS", "FAIL", "NOT_COVERED"]
@@ -284,31 +284,6 @@ def _extract_secrets_plan_ir(
         ir.fail_context[("R-011", "V-M2-01")] = f"15-secrets policy escalation: {pol_errs}"
 
 
-def _bind_plan_ir(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
-    tracked: list[tuple[str, z3.BoolRef]] = []
-    for sym, val in sorted(ir.scalar_bindings.items()):
-        if not hasattr(w, sym):
-            continue
-        expr = getattr(w, sym)
-        if isinstance(val, bool) and isinstance(expr, z3.BoolRef):
-            tracked.append((f"plan_ir({sym}={val})", expr == z3.BoolVal(val)))
-        elif isinstance(val, int) and isinstance(expr, z3.ArithRef):
-            tracked.append((f"plan_ir({sym}={val})", expr == z3.IntVal(val)))
-    for kind in EDGE_KINDS:
-        edge_fn = getattr(w, kind)
-        true_edges = ir.flow_edges_by_kind.get(kind) or {}
-        for u_name in w.machine_names:
-            for v_name in w.machine_names:
-                if u_name == v_name:
-                    continue
-                u, v = w.nodes[u_name], w.nodes[v_name]
-                if (u_name, v_name) in true_edges:
-                    tracked.append((f"{kind}[{u_name}->{v_name}]", edge_fn(u, v)))
-                else:
-                    tracked.append((f"no_{kind}({u_name}->{v_name})", z3.Not(edge_fn(u, v))))
-    return tracked
-
-
 def verify_stack_plan(
     stack: str,
     plan_json: dict[str, Any],
@@ -347,7 +322,8 @@ def verify_stack_plan(
     axioms = [
         (f"ax_{i}", a) for i, a in enumerate(build_axioms(w, ref_facts, ref_priors, ref_laws))
     ]
-    ir_tracked = _bind_plan_ir(w, ir)
+    ir_tracked = bind_ir_assertions(w, ir)
+    premises = premise_solver(axioms + ir_tracked)
 
     res = StackPlanVerifyResult(stack=norm_stack, status="PASS", applicable_gates=gates)
     for lid, gate in gates:
@@ -365,7 +341,13 @@ def verify_stack_plan(
         for tag, expr in clauses:
             solver.assert_and_track(expr, f"clause:{tag}")
         if solver.check() == z3.sat:
-            res.passed_gates.append(f"{lid} [{gate}]: Z3 SAT ({len(clauses)} plan clause(s))")
+            undecided = undecided_clauses(premises, clauses)
+            if undecided:
+                res.errors.append(f"{lid} [{gate}]: the plan does not decide {undecided}")
+            else:
+                res.passed_gates.append(
+                    f"{lid} [{gate}]: {len(clauses)} clause(s) proved from the plan"
+                )
         else:
             ctx_msg = ir.fail_context.get((lid, gate), "Z3 UNSAT on stack plan")
             res.errors.append(f"{lid} [{gate}]: {ctx_msg}")

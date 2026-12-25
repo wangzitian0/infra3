@@ -46,7 +46,6 @@ EDGE_KINDS = (
     "ctrl_edge",
     "non_telemetry_data_edge",
 )
-DEFAULT_MAX_ASSUMED_FACTS = 51
 _UNSET = object()
 
 
@@ -101,6 +100,7 @@ class RepoIR:
     priors: dict[str, Any]
     scalar_bindings: dict[str, bool | int] = field(default_factory=dict)
     assumed_facts: dict[str, str] = field(default_factory=dict)
+    live_facts: dict[str, str] = field(default_factory=dict)
     flow_edges_by_kind: dict[str, dict[tuple[str, str], str]] = field(
         default_factory=lambda: {k: {} for k in EDGE_KINDS}
     )
