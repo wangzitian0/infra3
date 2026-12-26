@@ -5,10 +5,25 @@ on:
     - cron: "17 2 * * *" # daily stability report + scheduler heartbeat
     - cron: "0 1 * * 1" # weekly operational digest
     - cron: "0 2 1 * *" # monthly SLA ledger (R-003)
+  repository_dispatch:
+    types: [watchdog-trigger]
   workflow_dispatch:
     inputs:
+      request_type:
+        description: "Watchdog request type"
+        required: true
+        type: choice
+        default: report
+        options:
+          - report
+          - governance
+          - health
+          - worker_evaluate
+          - worker_probe
+          - worker_run
+          - notify_test
       mode:
-        description: "Report cadence"
+        description: "Report cadence (used when request_type is report)"
         required: true
         type: choice
         default: daily
@@ -16,8 +31,18 @@ on:
           - daily
           - weekly
           - monthly
+      target:
+        description: "Optional Worker target name or URL (for worker_probe/worker_evaluate)"
+        required: false
+        type: string
+        default: ""
+      force_notify:
+        description: "Bypass dedup/renotify on worker_run"
+        required: false
+        type: boolean
+        default: false
       dry_run:
-        description: "Render report JSON without sending Feishu message or opening issues"
+        description: "Render JSON without sending Feishu messages, KV writes, or fallback issues"
         required: false
         type: boolean
         default: false
@@ -27,7 +52,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: watchdog-report-${{ github.event.schedule || inputs.mode || 'daily' }}
+  group: watchdog-report-${{ github.event.schedule || inputs.request_type || github.event.client_payload.request_type || inputs.mode || 'daily' }}
   cancel-in-progress: false
 
 jobs:
@@ -56,22 +81,36 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           WATCHDOG_REPORT_CONFIG_JSON: ${{ secrets.WATCHDOG_REPORT_CONFIG_JSON }}
+          WATCHDOG_TRIGGER_JSON: ${{ github.event_name == 'repository_dispatch' && toJson(github.event.client_payload) || '' }}
+          REPORT_EVENT_NAME: ${{ github.event_name }}
           REPORT_SCHED: ${{ github.event.schedule }}
+          REPORT_REQUEST_TYPE: ${{ inputs.request_type }}
           REPORT_INPUT_MODE: ${{ inputs.mode }}
-          REPORT_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
+          REPORT_TARGET: ${{ inputs.target }}
+          REPORT_FORCE_NOTIFY: ${{ github.event_name == 'workflow_dispatch' && inputs.force_notify && '1' || '0' }}
+          REPORT_DRY_RUN: ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run || github.event_name == 'repository_dispatch' && github.event.client_payload.dry_run) && '1' || '0' }}
         run: |
           set -euo pipefail
-          mode="${REPORT_INPUT_MODE:-daily}"
-          if [ -z "${REPORT_INPUT_MODE:-}" ]; then
+          args=()
+          if [ "${REPORT_EVENT_NAME:-}" = "workflow_dispatch" ]; then
+            args+=(--request-type "${REPORT_REQUEST_TYPE:-report}")
+            args+=(--mode "${REPORT_INPUT_MODE:-daily}")
+            if [ -n "${REPORT_TARGET:-}" ]; then
+              args+=(--target "$REPORT_TARGET")
+            fi
+            if [ "${REPORT_FORCE_NOTIFY:-0}" = "1" ]; then
+              args+=(--force-notify)
+            fi
+          elif [ "${REPORT_EVENT_NAME:-}" != "repository_dispatch" ]; then
+            mode="daily"
             case "${REPORT_SCHED:-}" in
               "0 1 * * 1") mode="weekly" ;;
               "0 2 1 * *") mode="monthly" ;;
               *) mode="daily" ;;
             esac
+            args+=(--request-type report --mode "$mode")
           fi
-          extra=""
-          if [ "$REPORT_DRY_RUN" = "1" ]; then
-            extra="--dry-run --bootstrap-skip-if-unconfigured"
+          if [ "${REPORT_DRY_RUN:-0}" = "1" ]; then
+            args+=(--dry-run --bootstrap-skip-if-unconfigured)
           fi
-          # shellcheck disable=SC2086
-          .venv/bin/python scripts/watchdog_report.py --mode "$mode" $extra
+          .venv/bin/python scripts/watchdog_report.py "${args[@]}"
