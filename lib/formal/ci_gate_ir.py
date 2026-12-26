@@ -65,7 +65,7 @@ def _iter_tracked_files(root: Path) -> list[str]:
         if not p.is_file():
             continue
         parts = p.relative_to(root).parts
-        if any(part in _CACHE_DIRS for part in parts):
+        if any(part in _CACHE_DIRS or part.endswith(".egg-info") for part in parts):
             continue
         out.append(p.relative_to(root).as_posix())
     return out
