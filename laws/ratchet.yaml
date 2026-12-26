@@ -6,6 +6,8 @@ max_assumed_facts: 57
 undecided_clauses:
   - R-002:bot_rollback_le_derived  # no measured rollback time yet
   - R-003:costly_mitigation_saves_floor  # general rule; the repository holds no value for it
+  - R-013:ci_secrets_o1_bounded  # baseline 23 non-allowlist secrets in workflows (#135 Slice 2/3)
+  - R-017:pre_merge_zero_write_creds  # baseline write creds in production-plan (#135 Slice 2/3)
 # Digest of each clause's gate and expression. Adding, changing or removing a clause is an owner decision.
 pinned_clauses:
   R-001:
@@ -87,6 +89,8 @@ pinned_clauses:
     daily_op_http_fanout_bound: "b8bf5b3de15eb03f"
     secrets_tmpfs_only: "b6d9fff456c97284"
     unseal_calls_per_hr_bound: "37910189e6c123f3"
+    ci_secrets_ratchet_held: "87940bb6944ff0f8"
+    ci_secrets_o1_bounded: "3e1a8ab0d9e891cc"
   R-015:
     no_authentik_deployed: "bac605a69cc3e5d4"
     no_cross_repo_ledger: "1d603b220e6b14f5"
@@ -100,6 +104,7 @@ pinned_clauses:
     no_irreplaceable_local_state: "ebc19636834372d2"
     sidecar_configs_inlined: "47b7b7d9c18bffb1"
     module_partition_clean: "5b7a2bfa0b8cb858"
+    module_encapsulation_clean: "94a96329de287e81"
     stratified_downward_fault_immunity: "6c5d4c4d479a1cf6"
   R-017:
     collaborators_only_pr: "d985b2009c21d550"
@@ -110,6 +115,9 @@ pinned_clauses:
     actions_sha_pinned: "87ecd513ac14ac06"
     no_retired_runner: "06697d1a671e2c90"
     ai_cannot_weaken_own_gate: "27d37df00988e717"
+    verifier_clean_env_isolated: "7a7fed152436ed7b"
+    pre_merge_write_debt_bounded: "b13de3df269c3ec9"
+    pre_merge_zero_write_creds: "3231cafd0ec58d2f"
   R-018:
     main_merge_no_prod_mutation: "c27bd01c4da77e63"
     single_iac_pointer: "fd40d9aa2e2cdc5f"

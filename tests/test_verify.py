@@ -1227,7 +1227,7 @@ def test_per_stack_plan_verifier_15_secrets_foundation_and_uncovered(
         }
     ]
     assert verify_stack_plan("stacks/15-secrets/prod", after_none).status == "FAIL"
-    assert verify_stack_plan("stacks/15-secrets/nonprod", after_none).status == "NOT_COVERED"
+    assert verify_stack_plan("stacks/99-uncovered", after_none).status == "NOT_COVERED"
 
     # Case 3 (#79): stack without an extractor reports NOT_COVERED (exit 2), never PASS.
     pfile = tmp_path / "plan.json"
@@ -1242,7 +1242,7 @@ def test_per_stack_plan_verifier_15_secrets_foundation_and_uncovered(
     assert "PASS:" in capsys.readouterr().out
     assert (
         formal_cli_main(
-            ["verify-plan", "--stack", "stacks/20-platform", "--plan-json", str(pfile)]
+            ["verify-plan", "--stack", "stacks/99-uncovered", "--plan-json", str(pfile)]
         )
         == 2
     )

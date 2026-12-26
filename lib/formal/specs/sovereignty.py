@@ -33,6 +33,9 @@ def r017_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ("V-M1-01", "actions_sha_pinned", w.actions_sha_pinned),
         ("V-M1-01", "no_retired_runner", z3.Not(w.retired_runner_present)),
         ("V-M1-01", "ai_cannot_weaken_own_gate", z3.Not(w.ai_can_weaken_own_gate)),
+        ("V-M1-01", "verifier_clean_env_isolated", w.verifier_clean_env_isolated),
+        ("V-M2-05", "pre_merge_write_debt_bounded", w.pre_merge_write_debt_bounded),
+        ("V-M2-05", "pre_merge_zero_write_creds", w.pre_merge_zero_write_creds),
     ]
 
 

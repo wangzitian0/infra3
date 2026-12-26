@@ -113,6 +113,7 @@ def r016_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ("V-M2-04", "no_irreplaceable_local_state", z3.Not(w.irreplaceable_local_only_state)),
         ("V-M2-07", "sidecar_configs_inlined", w.sidecar_configs_inlined_in_compose),
         ("V-M2-07", "module_partition_clean", w.module_partition_clean),
+        ("V-M2-07", "module_encapsulation_clean", w.module_encapsulation_clean),
         ("V-M2-07", "stratified_downward_fault_immunity", z3.And(*immunity_terms)),
     ]
 

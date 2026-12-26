@@ -8,7 +8,7 @@ Active ratcheted gates: V-M1-01.
 
 ## Status Board
 
-proved: 14 · assumed: 22 · not built: 0 · broken: 0
+proved: 14 · assumed: 24 · not built: 0 · broken: 0
 
 Assumed literals: 57 (limit 57), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
 
@@ -30,11 +30,13 @@ Assumed literals: 57 (limit 57), of which 3 have a live reading. Judged as of 20
 | `R-012` | `V-M1-01` | proved | - |
 | `R-013` | `V-M2-01` | assumed | `daily_op_cli_calls`, `reusable_ts_auth_key_in_op`, `runtime_op_qps`, `secrets_tmpfs_only` |
 | `R-013` | `V-M2-03` | proved | - |
+| `R-013` | `V-M2-05` | assumed | `R-013:ci_secrets_o1_bounded` |
 | `R-015` | `V-M2-01` | assumed | `app_releases_require_infra_ledger`, `telemetry_outage_breaks_health` |
 | `R-015` | `V-M2-07` | proved | - |
 | `R-016` | `V-M2-04` | assumed | `component_swap_touch_points`, `external_rebuild_source_count`, `irreplaceable_local_only_state`, `platform_swap_exceptions` |
 | `R-016` | `V-M2-07` | proved | - |
 | `R-017` | `V-M1-01` | assumed | `actions_sha_pinned`, `collaborators_only_pr`, `external_wf_approval_required`, `public_hygiene_clean` |
+| `R-017` | `V-M2-05` | assumed | `R-017:pre_merge_zero_write_creds` |
 | `R-018` | `V-M1-01` | assumed | `prod_uses_train_tag_and_dual_approval` |
 | `R-019` | `V-M2-01` | assumed | `openbao_boot_retries_until_wan` |
 | `R-019` | `V-M2-03` | proved | - |
@@ -113,7 +115,7 @@ Sources: https://tailscale.com/pricing, https://developers.cloudflare.com/cloudf
 
 Depends on: R-004 · Enforced by: MOD-02, MOD-03
 Verification: predicate `r005_rescue_outside_iac` · Repo check: unified Z3 spec
-Omission witness (without `R-005`): `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=11`, `iac_token_scoped_to_pool=False`, `rescue_managed_by_iac=False` (+1 more)
+Omission witness (without `R-005`): `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=0`, `iac_token_scoped_to_pool=False`, `rescue_managed_by_iac=False` (+1 more)
 Sources: https://pve.proxmox.com/wiki/User_Management, https://pve.proxmox.com/wiki/Firewall, https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html
 
 1. `$HOST_NODE_NAME` networking (`host.fw`), dual rescue channels, and out-of-pool `ops00` at `$OPS_LAN_IP` (`<ops00-vmid>.fw` allowing inbound `$HOST_LAN_IP` `TCP 22/8443` and `ICMP` only) stay excluded from automated IaC management.
@@ -199,7 +201,7 @@ Omission witness (without `R-012`): `derived_files_parity_checked=False`, `inter
 
 Depends on: R-001 · Enforced by: MOD-01, MOD-04
 Verification: predicate `r013_secrets_and_op_quota` · Repo check: unified Z3 spec
-Omission witness (without `R-013`): `connect_server_deployed=False`, `daily_op_cli_calls=0`, `op_account_daily_http_limit=1000`, `op_cli_http_fanout=3`, `op_host_unseal_max_per_hr=10` (+5 more)
+Omission witness (without `R-013`): `ci_secrets_o1_bounded=False`, `ci_secrets_ratchet_held=False`, `connect_server_deployed=False`, `daily_op_cli_calls=0`, `op_account_daily_http_limit=1000` (+7 more)
 Priors: onepassword_individual_quota
 Sources: https://developer.1password.com/docs/service-accounts/rate-limits/, https://openbao.org/docs/agent-and-proxy/agent/
 
@@ -207,6 +209,7 @@ Sources: https://developer.1password.com/docs/service-accounts/rate-limits/, htt
 2. Steady-state workloads and health checks execute `0` 1Password API calls (`runtime_op_qps == 0`); API calls occur only during cold-boot unseal, secret-rotation deploys, and initial sandbox bootstrap.
 3. OpenBao uses an encrypted persistent volume on `dokploy00` and bounds automated unseal 1Password API retries under any outage or reboot sequence to `<= 10` CLI calls/hr/host and `<= 200` CLI calls/day (`<= 600` HTTP requests/day against 1Password Individual's `1,000` requests/24h account-wide limit).
 4. Application containers receive runtime secrets exclusively via `vault-agent` `tmpfs` mounts (retrying continuously until OpenBao unseals), with zero plaintext secrets on persistent server disks or in Git.
+5. GitHub Actions workflows reference only the fixed `O(1)` bootstrap secret allowlist declared in `laws/modules.yaml`, never per-app credentials, cross-stack IDs, or notification webhooks (ratcheted down from baseline debt during #135).
 
 ### `R-014` Prohibit Connect Server and Fifth Bootstrap Vault on Deploy Controller (`Deprecated`, P1, `V-M2-03`: pending)
 
@@ -232,7 +235,7 @@ Sources: https://12factor.net/config, https://developers.cloudflare.com/cloudfla
 
 Depends on: R-012, R-013 · Enforced by: MOD-04
 Verification: predicate `r016_replaceability_and_rebuild` · Repo check: unified Z3 spec
-Omission witness (without `R-016`): `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1`, `irreplaceable_local_only_state=False`, `max_external_rebuild_sources=3` (+5 more)
+Omission witness (without `R-016`): `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1`, `irreplaceable_local_only_state=False`, `max_external_rebuild_sources=3` (+6 more)
 Sources: https://docs.docker.com/reference/compose-file/configs/, https://opentofu.org/docs/language/modules/develop/
 
 1. Outside at most `3` declared platform exceptions (OpenBao, Traefik, OpenPanel), replacing any service component edits at most `2` locations (`services/<component>/` and one `facts.yaml` entry).
@@ -240,13 +243,13 @@ Sources: https://docs.docker.com/reference/compose-file/configs/, https://opento
 3. Sidecar configuration files are inlined into Compose `configs:` blocks by `modules/stack` (escaping literal `$` as `$$`) so services stay single-file declarative artifacts.
 4. The entire infrastructure must be rebuildable from bare metal using at most `3` external authorities: GitHub (`$INFRA_REPO`), 1Password (`4` vaults), and Google Drive cold backups (plus immutable R2 backups).
 5. No persistent server stores irreplaceable state solely on local VM disks outside declarative IaC and the `3` external rebuild sources.
-6. Every operational repository file belongs to exactly one single-stratum unit in `laws/modules.yaml` and satisfies stratified downward fault immunity (`upper/parallel crash + fault => lower Healthy and Convergeable`) across `unit_run_dep`, `unit_converge_dep`, and `unit_can_damage`.
+6. Every operational repository file belongs to exactly one single-stratum unit in `laws/modules.yaml`, respects declared module encapsulation boundaries, and satisfies stratified downward fault immunity (`upper/parallel crash + fault => lower Healthy and Convergeable`) across `unit_run_dep`, `unit_converge_dep`, and `unit_can_damage`.
 
 ### `R-017` Public-Repository Anti-Poisoning, Hygiene, and 10-Path Engine Trust Root (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
 Depends on: R-001 · Enforced by: MOD-01
 Verification: predicate `r017_public_repo_trust_root` · Repo check: unified Z3 spec
-Omission witness (without `R-017`): `actions_sha_pinned=False`, `ai_can_weaken_own_gate=True`, `collaborators_only_pr=False`, `external_wf_approval_required=False`, `gh_prod_env_requires_owner_on_main=True` (+3 more)
+Omission witness (without `R-017`): `actions_sha_pinned=False`, `ai_can_weaken_own_gate=True`, `collaborators_only_pr=False`, `external_wf_approval_required=False`, `gh_prod_env_requires_owner_on_main=True` (+6 more)
 Priors: github_public_repo_governance
 Sources: https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment, https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners, https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository
 
@@ -255,6 +258,7 @@ Sources: https://docs.github.com/en/actions/managing-workflow-runs-and-deploymen
 3. Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts.
 4. Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs.
 5. `.github/CODEOWNERS` locks the exact 10-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/`, `/lib/__init__.py`, `/lib/engine/`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`.
+6. The formal plan verifier executes under `env -i` with zero inherited CI/cloud secret environment variables, and pre-merge workflow jobs hold zero write-capable credentials (ratcheted down from baseline debt during #135).
 
 ### `R-018` Single Production Pointer, Tagging, and Zero Production Touch on Merge to main (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
@@ -271,7 +275,7 @@ Sources: https://docs.ansible.com/ansible/latest/cli/ansible-pull.html, https://
 
 Depends on: R-013 · Enforced by: MOD-02, MOD-04
 Verification: predicate `r019_cold_boot_self_healing` · Repo check: unified Z3 spec
-Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=1353` (+1 more)
+Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=618` (+1 more)
 Priors: measured_baselines, component_capabilities
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
@@ -295,7 +299,7 @@ Sources: https://docs.github.com/en/actions/using-jobs/using-concurrency, https:
 
 Depends on: R-003, R-013 · Enforced by: MOD-05, MOD-08
 Verification: predicate `r021_worm_backup_protection` · Repo check: unified Z3 spec
-Omission witness (without `R-021`): `alert_daily_backup_stale_hours=3`, `alert_weekly_backup_stale_hours=341`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
+Omission witness (without `R-021`): `alert_daily_backup_stale_hours=1`, `alert_weekly_backup_stale_hours=3`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
 Priors: replication_topologies, component_capabilities, measured_baselines
 Sources: https://developers.cloudflare.com/r2/buckets/object-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
 
@@ -444,15 +448,17 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `r2_compliance_worm_lock` | `cloudflare_r2` | yes | https://developers.cloudflare.com/r2/buckets/object-locks/ |
 | `pve_vm_onboot_and_protection` | `proxmox_ve` | yes | https://pve.proxmox.com/pve-docs/qm.1.html |
 | `opentofu_lifecycle_prevent_destroy` | `opentofu` | yes | https://opentofu.org/docs/language/meta-arguments/lifecycle/ |
+| `cloudflare_account_scoped_tunnel_rbac` | `cloudflare_iam` | no (needs compensation) | https://developers.cloudflare.com/fundamentals/api/reference/permissions/ |
+| `dokploy_readonly_api_key` | `dokploy` | no (needs compensation), `[0.31.9, 1.0.0)` | https://github.com/Dokploy/dokploy/releases |
 
 ## Universal Survival Theorems (`Fault & Laws & Not(Survival) == UNSAT`)
 
 | Theorem | Scope | Premise | Proof | Active Laws in Core | Drop-Law Counterexample Witness |
 | --- | --- | --- | --- | --- | --- |
-| `F-R013-COLD-BOOT-OUTAGE-QUOTA` | enforced | SAT | PROVEN (UNSAT) | `R-013` | drop `R-013`: `connect_server_deployed=False`, `daily_op_cli_calls=334`, `op_account_daily_http_limit=1000` (+8 more) |
+| `F-R013-COLD-BOOT-OUTAGE-QUOTA` | enforced | SAT | PROVEN (UNSAT) | `R-013` | drop `R-013`: `ci_secrets_o1_bounded=False`, `ci_secrets_ratchet_held=False`, `connect_server_deployed=False` (+10 more) |
 | `F-R003-PRIORS-SHOCK-AND-PRUNING` | enforced | SAT | PROVEN (UNSAT) | `R-003` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=1655`, `black_swan_fiber_c_hr=2000` (+5 more) |
 | `F-R026-CONCURRENT-BURST-NO-DOUBLE-PAGING` | enforced | SAT | PROVEN (UNSAT) | `R-026` | drop `R-026`: `all_disks_discard_enabled=False`, `burst_balloon=True`, `burst_container_dynamic_overcommit=False` (+20 more) |
-| `F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED` | enforced | SAT | PROVEN (UNSAT) | `R-016` | drop `R-016`: `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1` (+7 more) |
+| `F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED` | enforced | SAT | PROVEN (UNSAT) | `R-016` | drop `R-016`: `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1` (+8 more) |
 | `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_up=True`, `gw_up=False` (+7 more) |
 | `F-R004-EDGE-ACCESS-DELETED` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_rescue_unauthed_exposed=True`, `cf_up=False` (+7 more) |
 | `F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN` | enforced | SAT | PROVEN (UNSAT) | `R-004`, `R-008` | drop `R-004`: `access_browser_app_count=5`, `browser_rescue_locally_verified=False`, `cf_local_audtag_enforced=False` (+12 more); drop `R-008`: `access_browser_app_count=0`, `access_bypass_outside_vnc_ws=False`, `browser_rescue_locally_verified=True` (+5 more) |

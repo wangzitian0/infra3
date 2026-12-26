@@ -44,6 +44,31 @@ class _StratumDef(BaseModel):
     description: NonEmptyStr
 
 
+class _CiSecretContract(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    bootstrap_allowlist: list[NonEmptyStr] = Field(min_length=1)
+    write_capable_secrets: list[NonEmptyStr] = Field(min_length=1)
+    account_rescue_blast_secrets: list[NonEmptyStr] = Field(default_factory=list)
+    non_allowlist_ratchet_ceiling: Annotated[int, Field(strict=True, ge=0)]
+
+    @model_validator(mode="after")
+    def _check_subsets(self) -> _CiSecretContract:
+        if len(self.bootstrap_allowlist) != len(set(self.bootstrap_allowlist)):
+            raise ValueError("duplicate entry in ci_secret_contract.bootstrap_allowlist")
+        if len(self.write_capable_secrets) != len(set(self.write_capable_secrets)):
+            raise ValueError("duplicate entry in ci_secret_contract.write_capable_secrets")
+        allow = set(self.bootstrap_allowlist)
+        bad_w = sorted(set(self.write_capable_secrets) - allow)
+        if bad_w:
+            raise ValueError(f"write_capable_secrets not in bootstrap_allowlist: {bad_w}")
+        bad_r = sorted(set(self.account_rescue_blast_secrets) - set(self.write_capable_secrets))
+        if bad_r:
+            raise ValueError(
+                f"account_rescue_blast_secrets not in write_capable_secrets: {bad_r}"
+            )
+        return self
+
+
 class _UnitFacets(BaseModel):
     model_config = ConfigDict(extra="forbid")
     network: NonEmptyStr
@@ -78,6 +103,7 @@ class _ModulesDoc(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal[1]
     strata: dict[NonEmptyStr, _StratumDef] = Field(min_length=1)
+    ci_secret_contract: _CiSecretContract
     units: list[_UnitDef] = Field(min_length=1)
 
     @model_validator(mode="after")

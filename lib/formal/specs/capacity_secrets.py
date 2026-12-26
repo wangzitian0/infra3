@@ -72,6 +72,8 @@ def r013_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
             "unseal_calls_per_hr_bound",
             w.unseal_calls_per_hour <= w.op_host_unseal_max_per_hr,
         ),
+        ("V-M2-05", "ci_secrets_ratchet_held", w.ci_secrets_ratchet_held),
+        ("V-M2-05", "ci_secrets_o1_bounded", w.ci_secrets_o1_bounded),
     ]
 
 
