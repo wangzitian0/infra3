@@ -8,9 +8,9 @@ Active ratcheted gates: V-M1-01.
 
 ## Status Board
 
-proved: 25 · assumed: 21 · not built: 0 · broken: 0
+proved: 26 · assumed: 20 · not built: 0 · broken: 0
 
-Assumed literals: 46 (limit 46), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
+Assumed literals: 45 (limit 45), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
 
 | Law | Gate | Status | Rests on |
 | --- | --- | --- | --- |
@@ -54,7 +54,7 @@ Assumed literals: 46 (limit 46), of which 3 have a live reading. Judged as of 20
 | `R-022` | `V-M1-01` | assumed | `host_outbound_cf`, `host_outbound_ts` |
 | `R-022` | `V-M2-09` | proved | - |
 | `R-023` | `V-M2-09` | assumed | `l4_upstream_hard_quota_enforced` |
-| `R-024` | `V-M2-02` | assumed | `new_internal_vm_modifies_public_dns` |
+| `R-024` | `V-M2-02` | proved | - |
 | `R-025` | `V-M3-07` | proved | - |
 | `R-026` | `V-M2-01` | assumed | `burst_container_dynamic_overcommit`, `vps_restore_drills_before_wipe` |
 | `R-026` | `V-M2-02` | proved | - |

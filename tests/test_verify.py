@@ -28,6 +28,7 @@ from lib.formal.ir_artifacts import (
     extract_dokploy_unseal_fact,
     extract_non_tmpfs_secret_mount_errors,
     extract_openbao_retry_loop_errors,
+    extract_vm_public_dns_coupling_errors,
 )
 from lib.formal.ir_inventory import (
     RepoIR,
@@ -79,6 +80,7 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         "R-020 [V-M3-04]:",
         "R-021 [V-M2-02]:",
         "R-022 [V-M2-09]:",
+        "R-024 [V-M2-02]:",
         "R-025 [V-M3-07]:",
         "R-026 [V-M2-02]:",
         "R-026 [V-M2-06]:",
@@ -98,7 +100,6 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         "R-021 [V-M3-03]:",
         "R-022 [V-M1-01]:",
         "R-023 [V-M2-09]:",
-        "R-024 [V-M2-02]:",
         "R-026 [V-M2-01]:",
     ):
         assert any(
@@ -1418,3 +1419,43 @@ def test_r019_openbao_retry_loop_guard(tmp_path: Path) -> None:
     unseal.write_text(no_probe, encoding="utf-8")
     probe_errs = extract_openbao_retry_loop_errors(tmp_path)
     assert any("retry_aborted_during_wan_outage" in e for e in probe_errs), probe_errs
+
+
+def test_r024_vm_public_dns_coupling_rejected(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    assert extract_vm_public_dns_coupling_errors(repo_root) == []
+
+    shutil.copytree(repo_root / "stacks", tmp_path / "stacks")
+    cf_tf = tmp_path / "stacks" / "10-base" / "cloudflare.tf"
+    orig_cf = cf_tf.read_text(encoding="utf-8")
+    cf_tf.write_text(
+        orig_cf.replace("for_each = local.managed_routes", "for_each = local.facts.machines"),
+        encoding="utf-8",
+    )
+    errs = extract_vm_public_dns_coupling_errors(tmp_path)
+    assert any("unsafe_dns_for_each" in e for e in errs), errs
+
+    cf_tf.write_text(orig_cf, encoding="utf-8")
+    locals_tf = tmp_path / "stacks" / "10-base" / "locals.tf"
+    orig_loc = locals_tf.read_text(encoding="utf-8")
+    locals_tf.write_text(
+        orig_loc.replace(
+            "for k, inst in local.names.instances :",
+            "for k, inst in local.facts.machines :",
+        ),
+        encoding="utf-8",
+    )
+    loc_errs = extract_vm_public_dns_coupling_errors(tmp_path)
+    assert any("managed_routes_tainted_by_machines" in e for e in loc_errs), loc_errs
+
+    extra_tf = tmp_path / "stacks" / "10-base" / "extra_locals.tf"
+    extra_tf.write_text("locals {\n  m_alias = local.facts.machines\n}\n", encoding="utf-8")
+    locals_tf.write_text(
+        orig_loc.replace(
+            "managed_routes = merge(local.control_plane_routes, local.enabled_opt_in_routes)",
+            "managed_routes = merge(local.control_plane_routes, local.m_alias)",
+        ),
+        encoding="utf-8",
+    )
+    alias_errs = extract_vm_public_dns_coupling_errors(tmp_path)
+    assert any("managed_routes_tainted_by_machines" in e for e in alias_errs), alias_errs

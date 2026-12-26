@@ -45,6 +45,7 @@ from lib.formal.ir_artifacts import (
     extract_public_internal_dns_records,
     extract_rustfs_and_driver_errors,
     extract_staging_secret_escalation_errors,
+    extract_vm_public_dns_coupling_errors,
     find_authentik_hits,
     find_substring_hits,
     parse_codeowners,
@@ -761,18 +762,23 @@ def build_repo_ir(
     ts_hits = extract_non_gw_tailscale_hits(root, net_gws)
     b["new_internal_vm_installs_tailscale"] = bool(ts_hits)
     b["bot_sandbox_installs_tailscale"] = bool(ts_hits)
-    ir.assume(
-        "new_internal_vm_modifies_public_dns",
-        False,
-        "internal VM onboarding zero-public-DNS property verified by V-M2-02 (R-024)",
-    )
+    if not (root / "stacks" / "10-base").is_dir() and root != REPO_ROOT:
+        ir.pending_gates[("R-024", "V-M2-02")] = (
+            "stacks/10-base/*.tf DNS resources not yet present"
+        )
+        vm_dns_errs: list[str] = []
+    else:
+        vm_dns_errs = extract_vm_public_dns_coupling_errors(root)
+        b["new_internal_vm_modifies_public_dns"] = bool(vm_dns_errs)
     b["internal_vm_single_control_via_gateway"] = len(net_gws) == 1 and all(
         m.get("lan_ip") is None
         for n, m in machines.items()
         if isinstance(m, dict) and not m.get("external") and n not in net_gws
     )
-    if ts_hits:
-        ir.fail_context[("R-024", "V-M2-02")] = f"R-024 violations: hits={ts_hits}"
+    if ts_hits or vm_dns_errs:
+        ir.fail_context[("R-024", "V-M2-02")] = (
+            f"R-024 violations: tailscale_hits={ts_hits} vm_dns={vm_dns_errs}"
+        )
 
     rt = extract_release_train_facts(root, production_path)
     if not rt["present"]:
