@@ -155,7 +155,7 @@ def test_gate_audit_regression_guards(tmp_path: Path) -> None:
     (tmp_path / "scripts").mkdir()
     src_sh = Path(REPO_ROOT) / "scripts" / "ansible_pull_run.sh"
     (tmp_path / "scripts" / "ansible_pull_run.sh").write_bytes(src_sh.read_bytes())
-    (tmp_path / "scripts" / "halt.sh").write_text("STORAGE_HALT_PCT=95\n", encoding="utf-8")
+    (tmp_path / "scripts" / "halt.env").write_text("STORAGE_HALT_PCT=95\n", encoding="utf-8")
     vr_t = verify_repo(high_ratio, laws, ratchet, root=tmp_path)
     assert any(
         e.startswith("R-023 ") and "storage_halt_le_thin_max" in e for e in vr_t.hard_errors
