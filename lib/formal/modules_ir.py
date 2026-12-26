@@ -17,7 +17,12 @@ from lib.formal.parsers import (
     strict_yaml_load,
     walk_hcl_tokens,
 )
-from lib.ssot import REPO_ROOT, get_internal_domain
+from lib.ssot import (
+    REPO_ROOT,
+    get_internal_domain,
+    prod_s3_endpoint,
+    shared_endpoint,
+)
 
 __all__ = ["extract_module_contracts"]
 
@@ -27,12 +32,29 @@ _PARTITION_ROOTS = (
     "services",
     "hosts",
     "scripts",
-    ".github/workflows",
-    ".github/actions",
+    ".github",
+    ".agents",
+    ".claude",
     "laws",
     "lib",
 )
-_PARTITION_FILES = ("facts.yaml", "names.json", "production.json", "RUNBOOK.md")
+_PARTITION_FILES = (
+    "AGENTS.md",
+    "RUNBOOK.md",
+    "facts.yaml",
+    "names.json",
+    "production.json",
+    "pyproject.toml",
+)
+_TIER_TO_UNIT = {
+    "prod_app": "MOD-06.prod",
+    "shared_data": "MOD-05.store",
+    "nonprod_app": "MOD-06.nonprod",
+    "bot_sandbox": "MOD-07",
+    "net_gateway": "MOD-03",
+    "deploy_ctrl": "MOD-04.ctrl",
+    "external_vps": "MOD-06.vps",
+}
 _BASELINE_APP_SECRET_NAMES = frozenset({"canary", "rustfs", "portal"})
 _OBSERVER_CONTAINERS = frozenset(
     {"signoz", "otel-collector", "op-dashboard", "op-api", "op-worker", "homer"}
@@ -460,6 +482,42 @@ def _extract_storage_and_compute_damage_edges(ir: RepoIR) -> None:
         )
 
 
+def _extract_declared_and_flow_unit_edges(
+    ir: RepoIR, facts: dict[str, Any], mods: dict[str, Any]
+) -> None:
+    provider_of: dict[str, str] = {}
+    for u in mods.get("units") or ():
+        uid = str(u["id"])
+        for cap in u.get("provides") or ():
+            provider_of[str(cap)] = uid
+    for u in mods.get("units") or ():
+        uid = str(u["id"])
+        for cap in u.get("consumes") or ():
+            prov = provider_of.get(str(cap))
+            if prov and prov != uid:
+                _add_edge(ir, "unit_converge_dep", uid, prov, f"consumes:{cap}")
+
+    machines = facts.get("machines") or {}
+    s3_host, s3_port = prod_s3_endpoint(facts)
+    bao_host, bao_port = shared_endpoint(facts, "bao")
+    for flow in facts.get("flows") or ():
+        if not flow.get("enabled", True):
+            continue
+        src = str(flow.get("from") or "")
+        dst = str(flow.get("to") or "")
+        ports = set(flow.get("ports") or ())
+        src_spec = machines.get(src)
+        if not isinstance(src_spec, dict):
+            continue
+        src_unit = _TIER_TO_UNIT.get(str(src_spec.get("tier") or ""))
+        if not src_unit or src == dst:
+            continue
+        if dst == s3_host and s3_port in ports:
+            _add_edge(ir, "unit_run_dep", src_unit, "MOD-05.store", f"flow:{src}->{dst}:{s3_port}")
+        if dst == bao_host and bao_port in ports:
+            _add_edge(ir, "unit_run_dep", src_unit, "MOD-04.ctrl", f"flow:{src}->{dst}:{bao_port}")
+
+
 def extract_module_contracts(
     ir: RepoIR,
     root: Path = REPO_ROOT,
@@ -475,6 +533,7 @@ def extract_module_contracts(
         if (root == REPO_ROOT or (root / "facts.yaml").is_file())
         else []
     )
+    _extract_declared_and_flow_unit_edges(ir, ir.facts, mods)
     encap_errs = _extract_stack_edges_and_encap(
         ir, root, ir.facts, r028_confirmed=r028_confirmed
     )

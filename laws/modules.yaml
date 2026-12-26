@@ -77,15 +77,20 @@ units:
     title: "Sovereign identities, trust root, and CI/CD governance"
     owned_paths:
       - .github/
+      - .agents/skills/infra3-promote/
+      - .claude/skills/infra3-promote/
+      - AGENTS.md
       - laws/
       - lib/__init__.py
       - lib/engine/
       - lib/hygiene.py
       - production.json
+      - pyproject.toml
     provides:
       - codeowners_trust_root
       - production_pin_manifest
       - formal_verification_engine
+    consumes: []
     facets:
       network: "GitHub-hosted runners only; zero in-pool persistent runner (R-007)"
       storage: "Immutable git history and owner-locked laws/ trust root"
@@ -99,11 +104,14 @@ units:
     stratum: L1_Rescue
     title: "Bare-metal host, dual rescue channels, and out-of-pool ops00"
     owned_paths:
+      - .agents/skills/remote-dev/
+      - .claude/skills/remote-dev/
       - RUNBOOK.md
       - lib/remote_dev.py
     provides:
       - pve_pool_api
       - dual_out_of_band_rescue
+    consumes: []
     facets:
       network: "Direct host Rescue Tunnel + Tailscale (<=3 nodes) bypassing gateway00"
       storage: "Host root + 200 GiB /srv/backup + ops00 40 GiB outside IaC pool"
@@ -125,6 +133,9 @@ units:
       - pool_vms
       - internal_dns_in_domain
       - zero_trust_firewall_flows
+    consumes:
+      - pve_pool_api
+      - dual_out_of_band_rescue
     facets:
       network: "vmbr1 isolation, ipfilter, outbound TCP 25 blocked, zero WAN port forwards"
       storage: "Persistent VM prevent_destroy + protection + discard=on"
@@ -142,6 +153,9 @@ units:
     provides:
       - cloudflare_edge_routing
       - access_service_auth_apps
+    consumes:
+      - codeowners_trust_root
+      - production_pin_manifest
     facets:
       network: "Cloudflare API only; zero home OpenBao or Dokploy dependency"
       storage: "Cloudflare R2 infra3-state-prod encrypted state + watchdog KV prevent_destroy"
@@ -179,6 +193,15 @@ units:
       - openbao_kv_and_approles
       - bijective_name_codec
       - pinned_ansible_pull
+    consumes:
+      - codeowners_trust_root
+      - production_pin_manifest
+      - formal_verification_engine
+      - pool_vms
+      - internal_dns_in_domain
+      - zero_trust_firewall_flows
+      - cloudflare_edge_routing
+      - access_service_auth_apps
     facets:
       network: "dokploy00:3000/8200 behind Access TCP; internal Swarm worker deploy SSH"
       storage: "Encrypted persistent OpenBao volume; mount prevent_destroy"
@@ -196,6 +219,14 @@ units:
       - hosts/data00/
     provides:
       - prod_s3_endpoint
+    consumes:
+      - pool_vms
+      - internal_dns_in_domain
+      - zero_trust_firewall_flows
+      - modules_stack_interface
+      - openbao_kv_and_approles
+      - bijective_name_codec
+      - pinned_ansible_pull
     facets:
       network: "data00:9000 restricted to prod00 and data00 local access"
       storage: "Dedicated 300 GiB XFS mount with mount guard and create_host_path=false"
@@ -214,6 +245,13 @@ units:
     provides:
       - soft_otlp_ingest
       - soft_analytics_ingest
+    consumes:
+      - pool_vms
+      - internal_dns_in_domain
+      - zero_trust_firewall_flows
+      - modules_stack_interface
+      - openbao_kv_and_approles
+      - bijective_name_codec
     facets:
       network: "One-way ingest on data00:4318/3000; internal backend network isolation"
       storage: "15-day ClickHouse TTL with system logs disabled"
@@ -232,6 +270,16 @@ units:
       - hosts/prod00/
     provides:
       - prod_app_endpoints
+    consumes:
+      - production_pin_manifest
+      - cloudflare_edge_routing
+      - internal_dns_in_domain
+      - zero_trust_firewall_flows
+      - modules_stack_interface
+      - openbao_kv_and_approles
+      - bijective_name_codec
+      - pinned_ansible_pull
+      - prod_s3_endpoint
     facets:
       network: "Public routes via Cloudflare Tunnel + Access; private S3/OpenBao via *.in"
       storage: "Persistent /srv/infra3-prod volumes with nightly encrypted backup dumps"
@@ -248,6 +296,14 @@ units:
       - hosts/ubuntu100/
     provides:
       - staging_and_preview_runtime
+    consumes:
+      - cloudflare_edge_routing
+      - internal_dns_in_domain
+      - zero_trust_firewall_flows
+      - modules_stack_interface
+      - openbao_kv_and_approles
+      - bijective_name_codec
+      - pinned_ansible_pull
     facets:
       network: "Blocked from prod00 and data00:9000; staging S3 local on ubuntu100:9000"
       storage: "Disposable representative small seeds; staging-reset <= 180s"
@@ -264,6 +320,9 @@ units:
       - hosts/vps00/
     provides:
       - external_vps_edge_runtime
+    consumes:
+      - production_pin_manifest
+      - cloudflare_edge_routing
     facets:
       network: "Zero enabled home runtime flows before R-028 ratification"
       storage: "External VPS local storage and direct cloud object storage"
@@ -282,6 +341,11 @@ units:
       - scripts/bot_os_guardian.py
     provides:
       - bot_os_sandbox
+    consumes:
+      - codeowners_trust_root
+      - pool_vms
+      - internal_dns_in_domain
+      - zero_trust_firewall_flows
     facets:
       network: "No Tailscale; blocked from prod00, data00:9000, dokploy00:3000/8200, LAN"
       storage: "LVM-thin clean-base snapshot rollback + external versioned bot memory"
@@ -300,6 +364,8 @@ units:
     provides:
       - worm_backup_assurance
       - live_governance_readings
+    consumes:
+      - codeowners_trust_root
     facets:
       network: "Outbound encrypted restic backup upload and read-only GitHub API probe"
       storage: "Verified /srv/backup mount, restic check/restore, R2 compliance lock target"
@@ -317,6 +383,9 @@ units:
       - scripts/watchdog_report.py
     provides:
       - oob_blackout_alerting
+    consumes:
+      - codeowners_trust_root
+      - cloudflare_edge_routing
     facets:
       network: "Executes on Cloudflare edge independently of home WAN and power"
       storage: "Workers KV outage-transition state with prevent_destroy"
@@ -338,6 +407,11 @@ units:
     provides:
       - single_page_status_board
       - local_alert_evaluation
+    consumes:
+      - cloudflare_edge_routing
+      - internal_dns_in_domain
+      - modules_stack_interface
+      - pinned_ansible_pull
     facets:
       network: "Homer UI behind Cloudflare Access; local read-only host guards"
       storage: "Read-only /run/infra3 snapshot export and alert state files"

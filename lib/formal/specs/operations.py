@@ -42,6 +42,11 @@ def r015_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ("V-M2-01", "no_cross_repo_ledger", z3.Not(w.app_releases_require_infra_ledger)),
         ("V-M2-01", "telemetry_no_health_break", z3.Not(w.telemetry_outage_breaks_health)),
         ("V-M2-07", "sdk_no_code_rewrite", z3.Not(w.sdk_requires_app_code_rewrite)),
+        (
+            "V-M3-02",
+            "portal_access_replaces_authentik",
+            z3.And(w.portal_uses_cloudflare_access, z3.Not(w.authentik_deployed)),
+        ),
     ]
 
 

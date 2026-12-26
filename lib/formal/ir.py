@@ -49,6 +49,7 @@ from lib.formal.ir_inventory import (
     record_ir_error,
     validate_production_json,
 )
+from lib.formal.m3_ir import extract_m3_gate_facts
 from lib.formal.modules_ir import extract_module_contracts
 from lib.names import VALID_ENVS, validate_names_parity
 from lib.ssot import (
@@ -519,6 +520,7 @@ def build_repo_ir(
         record_ir_error(ir, "R-020", "V-M2-07", reset_err)
     elif reset_sla_sec is None:
         ir.pending_gates[("R-002", "V-M2-07")] = "scripts/staging_reset.sh not yet present"
+        ir.pending_gates[("R-020", "V-M3-04")] = "scripts/staging_reset.sh not yet present"
     else:
         b["staging_reset_sec"] = reset_sla_sec
     ir.assume(
@@ -776,6 +778,9 @@ def build_repo_ir(
         ir.pending_gates[("R-020", "V-M2-07")] = (
             ".github/workflows/iac.yml release-train workflow not yet present"
         )
+        ir.pending_gates[("R-020", "V-M3-04")] = (
+            ".github/workflows/iac.yml release-train workflow not yet present"
+        )
     else:
         b["release_train_max_active_runs"] = rt["max_active_runs"]
         b["release_train_cancel_in_progress"] = rt["cancel_in_progress"]
@@ -805,6 +810,7 @@ def build_repo_ir(
             ir.fail_context[("R-020", "V-M2-07")] = f"R-020 violations: {rt['errors']}"
         elif reset_sla_sec is None and not reset_err:
             ir.pending_gates[("R-020", "V-M2-07")] = "scripts/staging_reset.sh not yet present"
+            ir.pending_gates[("R-020", "V-M3-04")] = "scripts/staging_reset.sh not yet present"
 
     hw = extract_homer_and_watchdog_facts(root)
     if not hw["present"]:
@@ -854,4 +860,5 @@ def build_repo_ir(
             + f"dup_app_glue={gr['dup_files']}"
         )
     extract_module_contracts(ir, root=root, laws=laws)
+    extract_m3_gate_facts(ir, root=root, production_path=production_path)
     return ir

@@ -10,9 +10,18 @@ import yaml
 import z3
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from lib.engine.modules import validate_modules_file
+from lib.engine.milestones import (
+    load_milestones,
+    validate_milestone_orthogonality,
+    validate_milestones_file,
+)
+from lib.engine.modules import (
+    validate_module_law_orthogonality,
+    validate_modules_file,
+)
 from lib.engine.paths import (
     CONFIRMED_PATH,
+    MILESTONES_PATH,
     MODULES_PATH,
     PROPOSALS_PATH,
     RATCHET_PATH,
@@ -109,6 +118,11 @@ class ConfirmedFileModel(BaseModel):
         for law in self.laws:
             if law.status == "Proposal":
                 raise ValueError(f"{law.id}: Proposal status is disallowed in confirmed.yaml")
+            if law.status in {"Confirmed", "Deprecated-Pending"}:
+                if not law.enforced_by:
+                    raise ValueError(f"{law.id}: active law must declare enforced_by")
+                if law.ratchet_at is None:
+                    raise ValueError(f"{law.id}: active law must declare ratchet_at")
         return self
 
 
@@ -193,6 +207,7 @@ def validate_law_files(
     proposals_path: Path = PROPOSALS_PATH,
     ratchet_path: Path = RATCHET_PATH,
     modules_path: Path = MODULES_PATH,
+    milestones_path: Path = MILESTONES_PATH,
 ) -> list[str]:
     """Validate raw YAML law files strictly via Pydantic schemas."""
     errors: list[str] = []
@@ -210,6 +225,8 @@ def validate_law_files(
             errors.append(f"{path.name}: {exc}")
     if modules_path.is_file() or modules_path == MODULES_PATH:
         errors.extend(validate_modules_file(modules_path))
+    if milestones_path.is_file() or milestones_path == MILESTONES_PATH:
+        errors.extend(validate_milestones_file(milestones_path))
     return errors
 
 
@@ -240,6 +257,16 @@ def validate_world_coupling(
     if graph_orphans:
         errs.append(f"unreferenced graph relations: {graph_orphans}")
     return errs
+
+
+def spec_gates_by_law(facts: dict[str, Any] | None = None) -> dict[str, set[str]]:
+    """Return {law_id: {gate_id, ...}} derived strictly from single-source SPECS."""
+    ensure_formal_registered()
+    w = build_world("orth_", facts=facts)
+    return {
+        lid: {gate for gate, _tag, _expr in entry.clauses_fn(w)}
+        for lid, entry in SPECS.items()
+    }
 
 
 def _build_dependency_graph(laws: list[dict[str, Any]]) -> nx.DiGraph:
@@ -285,6 +312,11 @@ def validate_laws(
             continue
         if model.predicate is not None and model.predicate not in known_preds:
             errors.append(f"{lid}: unknown predicate {model.predicate!r}")
+        if model.status in {"Confirmed", "Deprecated-Pending"}:
+            if not model.enforced_by:
+                errors.append(f"{lid}: active law must declare enforced_by")
+            if model.ratchet_at is None:
+                errors.append(f"{lid}: active law must declare ratchet_at")
         for pref in model.prior_refs:
             if pref not in valid_prior_refs:
                 errors.append(f"{lid}: unknown prior_ref {pref!r}")
@@ -308,7 +340,24 @@ def validate_laws(
             errors.append(f"dependency cycle involving {u} -> {v}")
 
     if MODULES_PATH.is_file():
-        errors.extend(validate_modules_file(MODULES_PATH))
+        mod_errs = validate_modules_file(MODULES_PATH)
+        errors.extend(mod_errs)
+        if not mod_errs:
+            errors.extend(
+                validate_module_law_orthogonality(list(by_id.values()), set(SPECS))
+            )
+    if MILESTONES_PATH.is_file():
+        ms_errs = validate_milestones_file(MILESTONES_PATH)
+        errors.extend(ms_errs)
+        if not ms_errs:
+            errors.extend(
+                validate_milestone_orthogonality(
+                    load_milestones(MILESTONES_PATH),
+                    list(by_id.values()),
+                    spec_gates_by_law(facts),
+                    ratchet=load_ratchet() if RATCHET_PATH.is_file() else None,
+                )
+            )
 
     errors.extend(
         validate_world_coupling(
@@ -322,7 +371,9 @@ def validate_laws(
 
 
 def compute_impact(
-    laws: list[dict[str, Any]], target_id: str
+    laws: list[dict[str, Any]],
+    target_id: str,
+    milestones_doc: dict[str, Any] | None = None,
 ) -> tuple[list[str], list[str], list[str]]:
     """Compute 3-hop impact closure (R_delta, MOD_delta, V_delta) via NetworkX DiGraph."""
     by_id = {law["id"]: law for law in laws}
@@ -330,8 +381,27 @@ def compute_impact(
         raise KeyError(f"unknown law id {target_id!r}")
     graph = _build_dependency_graph(laws)
     r_delta = sorted({target_id} | nx.descendants(graph, target_id))
+    r_set = set(r_delta)
     mods = sorted({m for lid in r_delta for m in (by_id[lid].get("enforced_by") or ())})
-    gates = sorted(
-        {str(by_id[lid]["ratchet_at"]) for lid in r_delta if by_id[lid].get("ratchet_at")}
+    m_set = set(mods)
+    v_gates_from_specs = spec_gates_by_law()
+    gate_ids = {
+        str(by_id[lid]["ratchet_at"]) for lid in r_delta if by_id[lid].get("ratchet_at")
+    } | {g for lid in r_delta for g in v_gates_from_specs.get(lid, ())}
+    ref_ms = (
+        milestones_doc
+        if milestones_doc is not None
+        else (load_milestones(MILESTONES_PATH) if MILESTONES_PATH.is_file() else None)
     )
-    return r_delta, mods, gates
+    if ref_ms is not None:
+        for g in ref_ms.get("gates") or ():
+            gid = str(g["id"])
+            d_mods = set(g.get("delivers_modules") or ())
+            prop_lid = g.get("proposal_law")
+            if prop_lid is not None:
+                prop_confirmed = (by_id.get(prop_lid) or {}).get("status") == "Confirmed"
+                if prop_lid in r_set or (prop_confirmed and bool(d_mods & m_set)):
+                    gate_ids.add(gid)
+            elif bool(d_mods & m_set):
+                gate_ids.add(gid)
+    return r_delta, mods, sorted(gate_ids)

@@ -79,6 +79,14 @@ def r009_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
             w.vps_offline_days >= w.vps_min_offline_autonomy_days,
         ),
         ("V-M2-01", "vps_federation_disabled", z3.Not(w.vps_federation_enabled_in_facts)),
+        (
+            "V-M3-06",
+            "vps_cutover_offline_autonomy",
+            z3.And(
+                z3.Not(w.home_runtime_depends_on_vps),
+                w.vps_offline_days >= w.vps_min_offline_autonomy_days,
+            ),
+        ),
     ]
 
 
@@ -116,6 +124,7 @@ def r011_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ("V-M2-01", "staging_no_prod_vault_or_dk", z3.Not(w.staging_access_prod_vault_or_dokploy)),
         ("V-M2-01", "staging_no_prod_or_backup_r2", z3.Not(w.staging_access_prod_or_backup_r2)),
         ("V-M2-01", "bot_no_prod_or_backup_r2", z3.Not(w.bot_access_prod_or_backup_r2)),
+        ("V-M3-00", "m3_migration_ssh_one_way", w.m3_migration_one_way_ssh_only),
     ]
 
 

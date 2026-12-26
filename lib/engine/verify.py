@@ -10,8 +10,18 @@ from typing import Any, Literal
 
 import z3
 
-from lib.engine.laws import load_laws
+from lib.engine.laws import load_laws, spec_gates_by_law
 from lib.engine.live import apply_live_facts
+from lib.engine.milestones import (
+    load_milestones,
+    validate_milestone_orthogonality,
+    validate_milestones_doc,
+)
+from lib.engine.modules import (
+    load_modules,
+    validate_module_law_orthogonality,
+    validate_modules_doc,
+)
 from lib.engine.paths import (
     CODEOWNERS_PATH,
     FACTS_PATH,
@@ -223,6 +233,7 @@ def bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
             if kind != "ssh_edge" or name not in net_gws:
                 tracked.append((f"no_{kind}({name}->home_lan)", z3.Not(edge_fn(node, lan))))
     if "module_partition_clean" in ir.scalar_bindings:
+        neg_unit_terms: list[z3.BoolRef] = []
         for ukind in UNIT_EDGE_KINDS:
             u_edge_fn = getattr(w, ukind)
             u_true = ir.unit_edges_by_kind.get(ukind) or {}
@@ -233,7 +244,9 @@ def bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
                         ulbl = f"{ukind}[{src}->{dst}]:{u_true[(src, dst)]}"
                         tracked.append((ulbl, u_edge_fn(su, dv)))
                     else:
-                        tracked.append((f"no_{ukind}({src}->{dst})", z3.Not(u_edge_fn(su, dv))))
+                        neg_unit_terms.append(z3.Not(u_edge_fn(su, dv)))
+        if neg_unit_terms:
+            tracked.append(("no_unit_edges", z3.And(*neg_unit_terms)))
     return tracked
 
 
@@ -359,6 +372,21 @@ def verify_repo(
         live_facts=dict(sorted(ir.live_facts.items())),
     )
     result.hard_errors.extend(f"LIVE_FACTS: {err}" for err in live_errs)
+    mods_doc = load_modules()
+    mod_errs = validate_modules_doc(mods_doc)
+    result.hard_errors.extend(f"MODULES: {err}" for err in mod_errs)
+    if not mod_errs:
+        result.hard_errors.extend(
+            f"MODULES: {err}" for err in validate_module_law_orthogonality(laws, set(SPECS))
+        )
+    milestones_doc = load_milestones()
+    ms_errs = validate_milestones_doc(milestones_doc)
+    result.hard_errors.extend(f"MILESTONES: {err}" for err in ms_errs)
+    if not ms_errs:
+        orth_ms_errs = validate_milestone_orthogonality(
+            milestones_doc, laws, spec_gates_by_law(facts), ratchet=ratchet
+        )
+        result.hard_errors.extend(f"MILESTONES: {err}" for err in orth_ms_errs)
     result.hard_errors.extend(
         clause_pin_errors(ratchet.get("pinned_clauses") or {}, sorted(allowed_undecided))
     )
@@ -396,17 +424,11 @@ def verify_repo(
                 )
                 continue
 
-            solver = z3.Solver()
-            solver.set("random_seed", 0)
-            for lbl, expr in axioms:
-                solver.assert_and_track(expr, lbl)
-            for lbl, expr in ir_tracked:
-                solver.assert_and_track(expr, lbl)
-            for tag, expr in clauses:
-                solver.assert_and_track(expr, f"clause:{tag}")
-
             is_pending = (lid, gate) in ir.pending_gates
-            chk = solver.check()
+            premises.push()
+            premises.add(*[expr for _tag, expr in clauses])
+            chk = premises.check()
+            premises.pop()
             if chk == z3.sat:
                 if is_pending:
                     record_finding(
@@ -493,6 +515,15 @@ def verify_repo(
                         ):
                             flow_hits.add(core_lbl)
             if not violated:
+                solver = z3.Solver()
+                solver.set("random_seed", 0)
+                for lbl, expr in axioms:
+                    solver.assert_and_track(expr, lbl)
+                for lbl, expr in ir_tracked:
+                    solver.assert_and_track(expr, lbl)
+                for tag, expr in clauses:
+                    solver.assert_and_track(expr, f"clause:{tag}")
+                solver.check()
                 violated = [
                     str(c).removeprefix("clause:")
                     for c in solver.unsat_core()

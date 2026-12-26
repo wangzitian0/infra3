@@ -1,0 +1,162 @@
+schema_version: 1
+
+phases:
+  M1:
+    kind: active
+    title: "L1 Rescue Foundation"
+    goal: "Lock down the bare-metal PVE host, out-of-pool ops00 workstation, and two independent rescue channels without touching any application workloads."
+  M2:
+    kind: active
+    title: "Home Scaffolding & Digital-Worker Loop"
+    goal: "Stand up the six pool VMs, zero-trust firewall, secrets/deploy control plane, serial release train, bot_os sandbox, backups, and alerting, then pass the cold-boot disaster drill without touching the live VPS."
+  M3:
+    kind: active
+    title: "Production Migration & Old-VPS Retirement"
+    goal: "Migrate live VPS workloads and production data one by one to the home host with checksum parity, soak observation, and dual restore drills before retiring the old VPS."
+  M4:
+    kind: proposal
+    title: "Threshold-Triggered Expansion Proposals"
+    goal: "Hold optional horizontal-scale and federation designs dormant until monitored thresholds justify ratifying their proposal laws."
+
+gates:
+  - id: V-M1-01
+    phase: M1
+    title: "Bare-metal host, dual rescue doors, and out-of-pool ops00 baseline"
+    exec_after: []
+    delivers_modules: [MOD-01, MOD-02, MOD-03]
+
+  - id: V-M2-01
+    phase: M2
+    title: "Pool bridge, template, state buckets, and inventory governance"
+    exec_after: [V-M1-01]
+    delivers_modules: [MOD-01, MOD-02, MOD-04]
+
+  - id: V-M2-02
+    phase: M2
+    title: "Foundation pool VMs, gateway00 firewall, and bot_os golden snapshot"
+    exec_after: [V-M2-01]
+    delivers_modules: [MOD-03, MOD-07]
+
+  - id: V-M2-03
+    phase: M2
+    title: "dokploy00 OpenBao auto-unseal retries and Swarm address"
+    exec_after: [V-M2-02]
+    delivers_modules: [MOD-04]
+
+  - id: V-M2-04
+    phase: M2
+    title: "Hosted runner Access TCP, provider encapsulation, and rebuild sources"
+    exec_after: [V-M2-02, V-M2-03]
+    delivers_modules: [MOD-01, MOD-04]
+
+  - id: V-M2-05
+    phase: M2
+    title: "10-base edge routing, 15-secrets isolation, and CI secret convergence"
+    exec_after: [V-M2-01, V-M2-02, V-M2-03, V-M2-04]
+    delivers_modules: [MOD-01, MOD-03, MOD-04]
+
+  - id: V-M2-06
+    phase: M2
+    title: "Shared telemetry, per-env RustFS, and memory swap bounds"
+    exec_after: [V-M2-05]
+    delivers_modules: [MOD-05, MOD-06, MOD-07]
+
+  - id: V-M2-07
+    phase: M2
+    title: "Three-environment serial release train and module contract closure"
+    exec_after: [V-M2-04, V-M2-05, V-M2-06]
+    delivers_modules: [MOD-04, MOD-06]
+
+  - id: V-M2-08
+    phase: M2
+    title: "Immutable backup lock target and bot externalized reversion drill"
+    exec_after: [V-M2-07]
+    delivers_modules: [MOD-07, MOD-08]
+
+  - id: V-M2-09
+    phase: M2
+    title: "Homer status board, out-of-band watchdog, and runtime breakers"
+    exec_after: [V-M2-06, V-M2-07, V-M2-08]
+    delivers_modules: [MOD-07, MOD-08]
+
+  - id: V-M2-10
+    phase: M2
+    title: "Triple cold-boot outage drill and full rebuild barrier for M3"
+    exec_after: [V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-08, V-M2-09]
+    delivers_modules: [MOD-02, MOD-03, MOD-07, MOD-08]
+
+  - id: V-M3-00
+    phase: M3
+    title: "One-way home-to-VPS SSH migration transport"
+    exec_after: [V-M2-10]
+    delivers_modules: [MOD-03]
+
+  - id: V-M3-01
+    phase: M3
+    title: "Service compose migration free of hardcoded internal IPs"
+    exec_after: [V-M3-00]
+    delivers_modules: [MOD-06]
+
+  - id: V-M3-02
+    phase: M3
+    title: "Portal migrated to Cloudflare Access with zero authentik"
+    exec_after: [V-M3-01]
+    delivers_modules: [MOD-06]
+
+  - id: V-M3-03
+    phase: M3
+    title: "Dedicated production RustFS storage and T-1 offsite backups"
+    exec_after: [V-M3-01]
+    delivers_modules: [MOD-05]
+
+  - id: V-M3-04
+    phase: M3
+    title: "Staging small-seed benchmark and reset SLA readiness"
+    exec_after: [V-M3-02, V-M3-03]
+    delivers_modules: [MOD-06]
+
+  - id: V-M3-05
+    phase: M3
+    title: "Production cutover routes pinned with immutable digests"
+    exec_after: [V-M3-04]
+    delivers_modules: [MOD-06]
+
+  - id: V-M3-06
+    phase: M3
+    title: "Old VPS stopped and 7-day home autonomy soak"
+    exec_after: [V-M3-05]
+    delivers_modules: [MOD-06, MOD-08]
+
+  - id: V-M3-07
+    phase: M3
+    title: "Dual restore drills and glue-to-compose ceiling before VPS wipe"
+    exec_after: [V-M3-06]
+    delivers_modules: [MOD-08]
+
+  - id: V-M4-01
+    phase: M4
+    title: "Untrusted VPS federation via one-way WireGuard"
+    exec_after: [V-M2-10]
+    delivers_modules: [MOD-03, MOD-04, MOD-06]
+    proposal_law: R-028
+
+  - id: V-M4-02
+    phase: M4
+    title: "Physical Mac mini replacing ops00 VM"
+    exec_after: [V-M2-10]
+    delivers_modules: [MOD-02]
+    proposal_law: R-027
+
+  - id: V-M4-03
+    phase: M4
+    title: "Large online objects direct to Cloudflare R2"
+    exec_after: [V-M2-10]
+    delivers_modules: [MOD-05, MOD-06]
+    proposal_law: R-029
+
+  - id: V-M4-04
+    phase: M4
+    title: "Fixed egress VM and second host subnet expansion slot"
+    exec_after: [V-M2-10]
+    delivers_modules: [MOD-03, MOD-04]
+    proposal_law: R-030

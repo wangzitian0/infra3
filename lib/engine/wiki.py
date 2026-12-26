@@ -6,8 +6,9 @@ from collections import Counter
 from typing import Any
 
 from lib.engine.derivation import derive_l1_thresholds, effective_outage_c_hr
-from lib.engine.laws import compute_impact
+from lib.engine.laws import compute_impact, spec_gates_by_law
 from lib.engine.live import load_live_facts
+from lib.engine.milestones import load_milestones
 from lib.engine.modules import load_modules
 from lib.engine.paths import LIVE_FACTS_REL, REPO_ROOT, load_facts
 from lib.engine.priors import load_priors
@@ -240,18 +241,55 @@ def render_wiki(
     lines.append("")
 
     mods_doc = load_modules()
+    active_statuses = {"Confirmed", "Proposal", "Deprecated-Pending"}
     lines.append("## Architectural Modules & Stratified Poset (`laws/modules.yaml`)")
     lines.append("")
-    lines.append("| Unit | Module | Stratum | Plane | Provides | Owned Paths |")
-    lines.append("| --- | --- | --- | --- | --- | --- |")
+    lines.append(
+        "| Unit | Module | Stratum | Plane | Provides | Consumes | Enforces | Owned Paths |"
+    )
+    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
     strata = mods_doc.get("strata") or {}
     for u in mods_doc.get("units") or ():
         st = str(u["stratum"])
         plane = str((strata.get(st) or {}).get("plane") or "")
         provs = ", ".join(f"`{p}`" for p in (u.get("provides") or ()))
+        cons = ", ".join(f"`{c}`" for c in (u.get("consumes") or ())) or "-"
+        enfs = ", ".join(
+            f"`{law['id']}`"
+            for law in all_laws
+            if law.get("status") in active_statuses
+            and u["module"] in (law.get("enforced_by") or ())
+        ) or "-"
         paths = ", ".join(f"`{p}`" for p in (u.get("owned_paths") or ()))
         lines.append(
-            f"| `{u['id']}` | `{u['module']}` | `{st}` | `{plane}` | {provs} | {paths} |"
+            f"| `{u['id']}` | `{u['module']}` | `{st}` | `{plane}` "
+            + f"| {provs} | {cons} | {enfs} | {paths} |"
+        )
+    lines.append("")
+
+    ms_doc = load_milestones()
+    spec_gates = spec_gates_by_law(ref_facts)
+    lines.append("## Execution Milestones & Verification DAG (`laws/milestones.yaml`)")
+    lines.append("")
+    lines.append("| Phase | Kind | Title | Goal |")
+    lines.append("| --- | --- | --- | --- |")
+    for pid, pdef in (ms_doc.get("phases") or {}).items():
+        lines.append(f"| `{pid}` | `{pdef['kind']}` | {pdef['title']} | {pdef['goal']} |")
+    lines.append("")
+    lines.append("| Gate | Phase | Exec After | Delivers Modules | Verifies Laws | Status |")
+    lines.append("| --- | --- | --- | --- | --- | --- |")
+    for g in ms_doc.get("gates") or ():
+        gid = str(g["id"])
+        pre = ", ".join(f"`{p}`" for p in (g.get("exec_after") or ())) or "-"
+        dmods = ", ".join(f"`{m}`" for m in (g.get("delivers_modules") or ()))
+        vlaws = ", ".join(f"`{lid}`" for lid in sorted(spec_gates) if gid in spec_gates[lid]) or "-"
+        g_status = (
+            "ratcheted"
+            if gid in ratcheted
+            else ("proposal" if g.get("proposal_law") else "pending")
+        )
+        lines.append(
+            f"| `{gid}` | `{g['phase']}` | {pre} | {dmods} | {vlaws} | {g_status} |"
         )
     lines.append("")
     return "\n".join(lines)
