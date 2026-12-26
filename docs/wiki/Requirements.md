@@ -10,7 +10,7 @@ Active ratcheted gates: V-M1-01.
 
 proved: 24 · assumed: 22 · not built: 0 · broken: 0
 
-Assumed literals: 48 (limit 48), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
+Assumed literals: 47 (limit 47), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
 
 | Law | Gate | Status | Rests on |
 | --- | --- | --- | --- |
@@ -31,7 +31,7 @@ Assumed literals: 48 (limit 48), of which 3 have a live reading. Judged as of 20
 | `R-011` | `V-M3-00` | proved | - |
 | `R-012` | `V-M1-01` | proved | - |
 | `R-012` | `V-M3-01` | proved | - |
-| `R-013` | `V-M2-01` | assumed | `daily_op_cli_calls`, `reusable_ts_auth_key_in_op`, `runtime_op_qps`, `secrets_tmpfs_only` |
+| `R-013` | `V-M2-01` | assumed | `daily_op_cli_calls`, `reusable_ts_auth_key_in_op`, `runtime_op_qps` |
 | `R-013` | `V-M2-03` | proved | - |
 | `R-013` | `V-M2-05` | assumed | `R-013:ci_secrets_o1_bounded` |
 | `R-015` | `V-M2-01` | assumed | `app_releases_require_infra_ledger`, `telemetry_outage_breaks_health` |

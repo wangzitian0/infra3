@@ -1387,3 +1387,78 @@ def check_cached_public_hygiene(root: Path, facts: dict[str, Any]) -> list[str]:
     if key not in _HYGIENE_CACHE:
         _HYGIENE_CACHE[key] = validate_public_hygiene(root, facts=facts)
     return list(_HYGIENE_CACHE[key])
+
+
+def _volume_targets_secrets(entry: Any) -> tuple[bool, str | None]:
+    if isinstance(entry, str):
+        parts = entry.split(":")
+        if len(parts) < 2:
+            return False, None
+        src, tgt = parts[0].strip(), parts[1].strip()
+        if tgt == "/secrets" or tgt.startswith("/secrets/"):
+            return True, src
+        return False, None
+    if isinstance(entry, dict):
+        tgt = str(entry.get("target") or "").strip()
+        if tgt == "/secrets" or tgt.startswith("/secrets/"):
+            if str(entry.get("type") or "volume").strip() != "volume":
+                return True, ""
+            return True, str(entry.get("source") or "").strip()
+    return False, None
+
+
+def extract_non_tmpfs_secret_mount_errors(root: Path) -> list[str]:
+    """Verify every /secrets mount in services/*/compose.yaml uses a tmpfs named volume."""
+    services_dir = root / "services"
+    files = (
+        sorted([*services_dir.rglob("compose.yaml"), *services_dir.rglob("compose.yml")])
+        if services_dir.is_dir()
+        else []
+    )
+    if not files:
+        return ["missing services/*/compose.yaml for tmpfs secret mount check"]
+    errs: list[str] = []
+    seen_secret_mounts = 0
+    has_vault_agent = False
+    for cf in files:
+        rel = cf.relative_to(root).as_posix()
+        raw_text = cf.read_text(encoding="utf-8")
+        if "vault-agent" in raw_text:
+            has_vault_agent = True
+        yerrs: list[str] = []
+        doc = strict_yaml_load(raw_text, rel, yerrs)
+        if yerrs or not isinstance(doc, dict):
+            errs.extend(yerrs or [f"{rel}: compose must parse to a YAML mapping"])
+            continue
+        top_vols = doc.get("volumes") if isinstance(doc.get("volumes"), dict) else {}
+        svcs = doc.get("services") if isinstance(doc.get("services"), dict) else {}
+        for sname, sbody in svcs.items():
+            if not isinstance(sbody, dict):
+                continue
+            for entry in sbody.get("volumes") or ():
+                is_sec, src = _volume_targets_secrets(entry)
+                if not is_sec:
+                    continue
+                seen_secret_mounts += 1
+                if not src or src.startswith((".", "/", "~")) or src not in top_vols:
+                    errs.append(f"{rel}:{sname}:non_named_secret_mount({src!r})")
+                    continue
+                vdef = top_vols.get(src)
+                drv_opts = vdef.get("driver_opts") if isinstance(vdef, dict) else None
+                vtype = (
+                    str((drv_opts or {}).get("type") or "")
+                    if isinstance(drv_opts, dict)
+                    else ""
+                )
+                vdev = (
+                    str((drv_opts or {}).get("device") or "")
+                    if isinstance(drv_opts, dict)
+                    else ""
+                )
+                if vtype != "tmpfs" or vdev != "tmpfs":
+                    errs.append(
+                        f"{rel}:{sname}:secret_volume_not_tmpfs({src}:type={vtype!r},dev={vdev!r})"
+                    )
+    if seen_secret_mounts == 0 and (root == REPO_ROOT or has_vault_agent):
+        errs.append("no /secrets tmpfs mount found in services/*/compose.yaml")
+    return errs

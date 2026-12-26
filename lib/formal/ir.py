@@ -40,6 +40,7 @@ from lib.formal.ir_artifacts import (
     extract_host_backup_timer_errors,
     extract_module_stack_facts,
     extract_non_gw_tailscale_hits,
+    extract_non_tmpfs_secret_mount_errors,
     extract_public_internal_dns_records,
     extract_rustfs_and_driver_errors,
     extract_staging_secret_escalation_errors,
@@ -471,13 +472,19 @@ def build_repo_ir(
         200,
         "account-wide 24h 1Password CLI call volume pending runtime telemetry (R-013)",
     )
-    ir.assume(
-        "secrets_tmpfs_only",
-        True,
-        "vault-agent tmpfs secret mount verified by runtime host probe (R-013)",
+    has_sec_compose = (root / "services").is_dir() and any(
+        [*((root / "services").rglob("compose.yaml")), *((root / "services").rglob("compose.yml"))]
     )
-    if connect_hits:
-        ir.fail_context[("R-013", "V-M2-01")] = f"1password/connect reference(s): {connect_hits}"
+    if not has_sec_compose and root != REPO_ROOT:
+        ir.pending_gates[("R-013", "V-M2-01")] = "services/*/compose.yaml not yet present"
+        secret_mount_errs: list[str] = []
+    else:
+        secret_mount_errs = extract_non_tmpfs_secret_mount_errors(root)
+        b["secrets_tmpfs_only"] = not secret_mount_errs
+    if connect_hits or secret_mount_errs:
+        ir.fail_context[("R-013", "V-M2-01")] = (
+            f"1password/connect={connect_hits} secret_mounts={secret_mount_errs}"
+        )
     ir.fail_context.setdefault(("R-013", "V-M2-03"), "R-013 backoff quota breach")
     dk_status, dk_detail = extract_dokploy_unseal_fact(root)
     dk_timers = extract_dokploy_unseal_timers(root) if dk_status == "PASS" else None

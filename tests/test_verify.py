@@ -26,6 +26,7 @@ from lib.formal.ir_artifacts import (
     extract_ansible_pull_script_errors,
     extract_compose_db_swap_errors,
     extract_dokploy_unseal_fact,
+    extract_non_tmpfs_secret_mount_errors,
 )
 from lib.formal.ir_inventory import (
     RepoIR,
@@ -1346,3 +1347,48 @@ def test_r020_preview_timeout_over_2h_rejected(tmp_path: Path) -> None:
     assert extract_release_train_facts(tmp_path, repo_root / "production.json")[
         "preview_teardown_wired"
     ] is False
+
+
+def test_r013_non_tmpfs_secret_mount_rejected(tmp_path: Path) -> None:
+    svc_dir = tmp_path / "services" / "canary"
+    svc_dir.mkdir(parents=True)
+    compose = svc_dir / "compose.yaml"
+    valid_compose = (
+        "services:\n"
+        "  app:\n"
+        "    volumes:\n"
+        "      - sec:/secrets:ro\n"
+        "volumes:\n"
+        "  sec:\n"
+        "    driver: local\n"
+        "    driver_opts:\n"
+        "      type: tmpfs\n"
+        "      device: tmpfs\n"
+    )
+    compose.write_text(valid_compose, encoding="utf-8")
+    assert extract_non_tmpfs_secret_mount_errors(tmp_path) == []
+
+    compose.write_text(valid_compose.replace("type: tmpfs", "type: none"), encoding="utf-8")
+    errs = extract_non_tmpfs_secret_mount_errors(tmp_path)
+    assert errs and "secret_volume_not_tmpfs" in errs[0]
+
+    compose.write_text(valid_compose.replace("device: tmpfs", "device: /tmp"), encoding="utf-8")
+    dev_errs = extract_non_tmpfs_secret_mount_errors(tmp_path)
+    assert dev_errs and "secret_volume_not_tmpfs" in dev_errs[0]
+
+    compose.write_text(
+        "services:\n"
+        "  app:\n"
+        "    volumes:\n"
+        "      - type: bind\n"
+        "        source: sec\n"
+        "        target: /secrets\n"
+        "volumes:\n"
+        "  sec:\n"
+        "    driver_opts:\n"
+        "      type: tmpfs\n"
+        "      device: tmpfs\n",
+        encoding="utf-8",
+    )
+    bind_errs = extract_non_tmpfs_secret_mount_errors(tmp_path)
+    assert bind_errs and "non_named_secret_mount" in bind_errs[0]
