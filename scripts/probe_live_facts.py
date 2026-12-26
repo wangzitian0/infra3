@@ -3,16 +3,21 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-OUT = Path(__file__).resolve().parents[1] / "laws" / "live_facts.json"
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "laws" / "live_facts.json"
+ENV_KEYS_OUT = ROOT / "laws" / "live_env_keys.json"
 OWNER = "wangzitian0"
 REPO = f"repos/{OWNER}/infra3"
 REQUIRED_MAIN_CHECKS = frozenset({"ci", "iac_gate"})
+GH_ENVS = ("production", "production-plan", "staging", "preview", "watchdog")
 
 
 def gh(path: str) -> Any:
@@ -62,7 +67,70 @@ def production_locked_to_owner_on_main(
     return False
 
 
-def main() -> int:
+def probe_gh_env_secret_names() -> dict[str, list[str]]:
+    """Query GitHub Environment secret names only (zero values) across GH_ENVS."""
+    result: dict[str, list[str]] = {}
+    for env_name in sorted(GH_ENVS):
+        try:
+            data = gh(f"{REPO}/environments/{env_name}/secrets?per_page=100")
+        except subprocess.CalledProcessError as exc:
+            if "404" in (exc.stderr or "") or "Not Found" in (exc.stderr or ""):
+                result[env_name] = []
+                continue
+            raise
+        names = sorted(
+            {str(s["name"]) for s in (data.get("secrets") or ()) if isinstance(s, dict)}
+        )
+        result[env_name] = names
+    return result
+
+
+def write_env_keys(today: str, root: Path = ROOT, out: Path = ENV_KEYS_OUT) -> dict[str, list[str]]:
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from lib.formal.env_ir import extract_wf_secret_refs
+
+    gh_secrets = probe_gh_env_secret_names()
+    env_lines = ",\n".join(
+        f"    {json.dumps(env)}: {json.dumps(names)}" for env, names in sorted(gh_secrets.items())
+    )
+    out.write_text(
+        "{\n"
+        '  "schema_version": 1,\n'
+        f'  "observed_on": {json.dumps(today)},\n'
+        '  "source": "GitHub API: environments/*/secrets names only (zero values)",\n'
+        '  "github_environment_secrets": {\n'
+        f"{env_lines}\n"
+        "  }\n"
+        "}\n",
+        "utf-8",
+    )
+    refs, _fallbacks = extract_wf_secret_refs(root / ".github" / "workflows")
+    orphans = sorted(
+        f"{env}:{name}"
+        for env, names in gh_secrets.items()
+        for name in set(names) - refs.get(env, set())
+    )
+    unpopulated = sorted(
+        f"{env}:{name}"
+        for env, rnames in refs.items()
+        if env in gh_secrets
+        for name in set(rnames) - set(gh_secrets[env]) - {"STATE_ENCRYPTION_KEY"}
+    )
+    print(f"env_keys_out = {out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}")
+    print(f"gh_env_orphans ({len(orphans)}) = {orphans}")
+    print(f"wf_unpopulated_secrets ({len(unpopulated)}) = {unpopulated}")
+    return gh_secrets
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--env-keys-only", action="store_true")
+    args = parser.parse_args(argv)
+    today = datetime.now(UTC).date().isoformat()
+    write_env_keys(today)
+    if args.env_keys_only:
+        return 0
     env = f"{REPO}/environments/production"
     rulesets = [gh(f"{REPO}/rulesets/{rs['id']}") for rs in gh(f"{REPO}/rulesets")]
     readings = {
@@ -85,7 +153,6 @@ def main() -> int:
             "GitHub API: rulesets required_status_checks (ci, iac_gate)",
         ),
     }
-    today = datetime.now(UTC).date().isoformat()
     facts = {
         name: {"value": value, "observed_on": today, "source": source}
         for name, (value, source) in readings.items()
