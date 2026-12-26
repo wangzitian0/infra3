@@ -119,6 +119,7 @@ if [ "${INFRA3_OP_LOADED:-0}" != "1" ]; then
     def id($t): ($m[$t].id // error("missing 1Password item: \($t)"));
     "AWS_ACCESS_KEY_ID=op://\($v)/\(id("infra3/ci/cloudflare-tokens"))/R2_STATE_PROD_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY=op://\($v)/\(id("infra3/ci/cloudflare-tokens"))/R2_STATE_PROD_SECRET_ACCESS_KEY",
+    "STATE_ENCRYPTION_KEY=op://\($v)/\(id("infra3/ci/cloudflare-tokens"))/STATE_ENCRYPTION_KEY_PROD",
     "AWS_ENDPOINT_URL_S3=op://\($v)/\(id("infra3/ci/cloudflare-tokens"))/R2_S3_ENDPOINT",
     "PVE_TOKEN_ID=op://\($v)/\(id("infra3/ci/pve-token"))/PVE_TOKEN_ID",
     "PVE_TOKEN_SECRET=op://\($v)/\(id("infra3/ci/pve-token"))/PVE_TOKEN_SECRET",
@@ -139,7 +140,8 @@ if [ "${INFRA3_OP_LOADED:-0}" != "1" ]; then
 fi
 
 export AWS_REGION="auto"
-export PLAN_ENCRYPTION_KEY="${AWS_SECRET_ACCESS_KEY:?}"
+: "${STATE_ENCRYPTION_KEY:?}"
+export STATE_ENCRYPTION_KEY
 export TF_VAR_pve_api_token="${PVE_TOKEN_ID:?}=${PVE_TOKEN_SECRET:?}"
 TF_VAR_ssh_authorized_keys="$(jq -n --arg k1 "${SSH_PUB_PRIMARY:-}" --arg k2 "${SSH_PUB_SECONDARY:-}" '[$k1, $k2] | map(select(length > 0)) | unique')"
 export TF_VAR_ssh_authorized_keys

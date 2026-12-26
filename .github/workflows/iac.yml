@@ -631,6 +631,7 @@ jobs:
           TARGET_ACTION: ${{ inputs.action }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
           PLAN_BIND_SHA: ${{ github.sha }}
           EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
@@ -645,7 +646,7 @@ jobs:
         run: |
           set -euo pipefail
           missing=""
-          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 DOKPLOY_API_KEY; do
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3 DOKPLOY_API_KEY; do
             [ -n "${!name:-}" ] || missing="${missing} ${name}"
           done
           if [ -z "${STAGING_RUSTFS_ROLE_ID:-}" ] && [ -z "${STAGING_CANARY_ROLE_ID:-}" ]; then
@@ -884,6 +885,7 @@ jobs:
           SHA: ${{ github.sha }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
           EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
@@ -898,7 +900,7 @@ jobs:
           TF_VAR_watchdog_config_json: ${{ secrets.WATCHDOG_CONFIG_JSON }}
         run: |
           set -euo pipefail
-          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 \
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3 \
             TF_VAR_cloudflare_api_token TF_VAR_cloudflare_account_id TF_VAR_cloudflare_zone_id \
             TF_VAR_gateway00_tunnel_id TF_VAR_ci_staging_service_token_id TF_VAR_ci_production_service_token_id \
             TF_VAR_owner_email TF_VAR_ai_email; do
@@ -932,6 +934,7 @@ jobs:
           SHA: ${{ github.sha }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
           EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
@@ -940,7 +943,7 @@ jobs:
           TF_VAR_cf_access_client_secret: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: |
           set -euo pipefail
-          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 \
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3 \
             TF_VAR_openbao_token TF_VAR_cf_access_client_id TF_VAR_cf_access_client_secret; do
             [ -n "${!name:-}" ] || { echo "FAIL: missing required secret ${name} for stacks/15-secrets/prod" >&2; exit 1; }
           done
@@ -976,6 +979,7 @@ jobs:
           SHA: ${{ github.sha }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
           EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
@@ -984,7 +988,7 @@ jobs:
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
         run: |
           set -euo pipefail
-          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 \
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3 \
             CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET DOKPLOY_API_KEY; do
             [ -n "${!name:-}" ] || { echo "FAIL: missing required secret ${name} for stacks/10-base/nodes" >&2; exit 1; }
           done
@@ -1015,10 +1019,11 @@ jobs:
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
         run: |
           set -euo pipefail
-          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3; do
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3; do
             [ -n "${!name:-}" ] || { echo "FAIL: missing required secret ${name}" >&2; exit 1; }
           done
           export TF_ENCRYPTION
@@ -1045,6 +1050,7 @@ jobs:
           SHA: ${{ github.sha }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
           EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
@@ -1056,7 +1062,7 @@ jobs:
           TF_VAR_portal_secret_id: ${{ secrets.PROD_PORTAL_SECRET_ID }}
         run: |
           set -euo pipefail
-          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 \
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3 \
             CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET DOKPLOY_API_KEY \
             TF_VAR_data00_server_id TF_VAR_portal_role_id TF_VAR_portal_secret_id; do
             [ -n "${!name:-}" ] || { echo "FAIL: missing required secret/input ${name} for stacks/20-platform" >&2; exit 1; }
@@ -1094,6 +1100,7 @@ jobs:
           SHA: ${{ github.sha }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
           AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
           EXPECTED_PLAN_SHA256: ${{ inputs.expected_plan_sha256 }}
           CONFIRM_DESTROY_TARGETS: ${{ inputs.confirm_destroy_targets }}
@@ -1108,7 +1115,7 @@ jobs:
           PROD_CANARY_SECRET_ID: ${{ secrets.PROD_CANARY_SECRET_ID }}
         run: |
           set -euo pipefail
-          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 \
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3 \
             CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET DOKPLOY_API_KEY \
             TF_VAR_data00_server_id TF_VAR_prod00_server_id; do
             [ -n "${!name:-}" ] || { echo "FAIL: missing required secret/input ${name} for stacks/30-apps/production" >&2; exit 1; }

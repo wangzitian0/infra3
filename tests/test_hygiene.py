@@ -497,7 +497,11 @@ def test_compute_gh_env_key_diffs() -> None:
         },
     )
     assert orphans == ["staging:OLD"]
-    assert unpopulated == ["<repo_unscoped>:UNSCOPED_SEC", "staging:MISSING"]
+    assert unpopulated == [
+        "<repo_unscoped>:UNSCOPED_SEC",
+        "staging:MISSING",
+        "staging:STATE_ENCRYPTION_KEY",
+    ]
 
 
 def test_check_sh_fails_closed_when_external_tools_missing(tmp_path: Path) -> None:
