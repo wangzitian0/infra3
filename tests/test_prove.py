@@ -209,15 +209,24 @@ def test_dead_weight_law_detection_and_r028_promotion_stays_proven() -> None:
 
 def test_networkx_impact_closure_and_cycle_detection() -> None:
     laws = load_laws()
-    assert compute_impact(laws, "R-004") == (
-        ["R-004", "R-005", "R-008", "R-010", "R-027", "R-028"],
-        ["MOD-02", "MOD-03", "MOD-04", "MOD-06"],
-        ["V-M1-01", "V-M2-01", "V-M4-01", "V-M4-02"],
-    )
+    r4_d, m4_d, v4_d = compute_impact(laws, "R-004")
+    assert r4_d == ["R-004", "R-005", "R-008", "R-010", "R-027", "R-028"]
+    assert m4_d == ["MOD-02", "MOD-03", "MOD-04", "MOD-06"]
+    for req in ("V-M1-01", "V-M2-01", "V-M2-07", "V-M3-00", "V-M4-01", "V-M4-02"):
+        assert req in v4_d
+    # Unratified M4 gates not tied to R_delta must stay excluded.
+    assert "V-M4-03" not in v4_d and "V-M4-04" not in v4_d
+
     r_d, m_d, v_d = compute_impact(laws, "R-002")
     assert r_d == ["R-002", "R-023"]
-    assert "MOD-07" in m_d
-    assert "V-M2-08" in v_d and "V-M2-09" in v_d
+    assert m_d == ["MOD-07", "MOD-08"]
+    assert "V-M2-08" in v_d and "V-M2-09" in v_d and "V-M3-07" in v_d
+
+    # V2.2 worked example: deprecated R-007 traces to MOD-01/03/04 and active delivery gates.
+    r7_d, m7_d, v7_d = compute_impact(laws, "R-007")
+    assert r7_d == ["R-007"]
+    assert m7_d == ["MOD-01", "MOD-03", "MOD-04"]
+    assert "V-M2-01" in v7_d and "V-M2-04" in v7_d and "V-M2-07" in v7_d
 
     cyclic = copy.deepcopy(laws)
     for law in cyclic:

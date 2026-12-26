@@ -334,6 +334,12 @@ class World:
     ci_secrets_o1_bounded: z3.BoolRef
     pre_merge_write_debt_bounded: z3.BoolRef
     pre_merge_zero_write_creds: z3.BoolRef
+    m3_migration_one_way_ssh_only: z3.BoolRef
+    compose_hardcoded_internal_ip_count: z3.ArithRef
+    portal_uses_cloudflare_access: z3.BoolRef
+    prod_s3_dedicated_disk_gib: z3.ArithRef
+    staging_benchmark_hook_wired: z3.BoolRef
+    public_routes_pinned_in_production: z3.BoolRef
 
     # 6. Dynamic Z3 EnumSort + TransitiveClosure Network Graph (non-scalar metadata)
     prefix: str

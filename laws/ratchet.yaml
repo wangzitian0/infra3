@@ -53,6 +53,7 @@ pinned_clauses:
     home_independent_of_vps: "951f001ed4d7586b"
     vps_offline_autonomy_days: "a985c07b7b906511"
     vps_federation_disabled: "059d408506dcc8a6"
+    vps_cutover_offline_autonomy: "20ce205fc282b43e"
   R-010:
     zero_inbound_wan_ports: "99e5930dce24cd9a"
     no_public_ipv6_ra: "3662d58382c784d2"
@@ -76,11 +77,13 @@ pinned_clauses:
     staging_no_prod_vault_or_dk: "2dbdb9e2d6fb7627"
     staging_no_prod_or_backup_r2: "9a7cbdad9cc09d24"
     bot_no_prod_or_backup_r2: "4eda3d637a6b5892"
+    m3_migration_ssh_one_way: "38031ec66a877cac"
   R-012:
     single_editable_facts: "58f0f7ba9f648ed8"
     derived_files_parity: "0dc5965d718aeecb"
     names_bijective: "04f0df2a189f0c1e"
     internal_dns_zero_public: "105a04366304e54e"
+    compose_zero_hardcoded_internal_ips: "253a685424a20571"
   R-013:
     no_connect_server: "9057fe056d861b70"
     no_reusable_ts_auth_key: "d62b34e9e9a01fd0"
@@ -96,6 +99,7 @@ pinned_clauses:
     no_cross_repo_ledger: "1d603b220e6b14f5"
     telemetry_no_health_break: "43386e352492a4f8"
     sdk_no_code_rewrite: "9fb04f375e8ad75f"
+    portal_access_replaces_authentik: "c0f8293e05bac2ec"
   R-016:
     dokploy_only_in_stack_module: "817c326787f78897"
     swap_touch_points_bounded: "3c7340456937e7c7"
@@ -123,6 +127,7 @@ pinned_clauses:
     single_iac_pointer: "fd40d9aa2e2cdc5f"
     no_unapproved_main_facts_read: "bb20a8222cc53090"
     prod_train_tag_dual_approval: "6d5418807906b7c5"
+    cutover_public_routes_pinned_in_prod: "f37d45e836a9258b"
   R-019:
     openbao_retries_until_wan: "737693580427efa6"
     unseal_horizon_gt_ont_sync: "8e55f771af8f3eaf"
@@ -140,6 +145,7 @@ pinned_clauses:
     staging_no_full_prod_dump: "1dfef1abf968a5a9"
     staging_reset_le_derived_sla: "a9f2e519dc4bbf98"
     prod_hooks_strictly_readonly: "c394d0ca8f246234"
+    staging_seed_benchmark_and_reset_ready: "77bb06e36c369b0b"
   R-021:
     reject_wan_write_coupling: "9445d7ff91858fe2"
     worm_lock_enabled: "f70c0d2e78a44771"
@@ -205,6 +211,7 @@ pinned_clauses:
     vps_restore_drills_ge_min: "d73831681b6aeb0e"
     all_disks_discard_enabled: "5bd4356c7e92c1e1"
     data_db_no_container_swap: "24c83f5c5868ed63"
+    prod_s3_dedicated_disk_isolated: "4f097ecaa3ecd093"
   R-027:
     ops00_physical_workstation: "37a09c3d0c87532c"
     ops00_zero_host_ram_footprint: "73e4c0af96678078"

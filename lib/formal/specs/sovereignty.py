@@ -46,6 +46,7 @@ def r018_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ("V-M1-01", "single_iac_pointer", w.single_iac_pointer),
         ("V-M1-01", "no_unapproved_main_facts_read", z3.Not(w.unapproved_main_facts_read)),
         ("V-M1-01", "prod_train_tag_dual_approval", w.prod_uses_train_tag_and_dual_approval),
+        ("V-M3-05", "cutover_public_routes_pinned_in_prod", w.public_routes_pinned_in_production),
     ]
 
 

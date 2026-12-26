@@ -61,15 +61,22 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         "R-005 [V-M2-02]:",
         "R-008 [V-M2-05]:",
         "R-009 [V-M2-01]:",
+        "R-009 [V-M3-06]:",
+        "R-011 [V-M3-00]:",
         "R-012 [V-M1-01]:",
+        "R-012 [V-M3-01]:",
         "R-013 [V-M2-03]:",
         "R-015 [V-M2-07]:",
+        "R-015 [V-M3-02]:",
         "R-016 [V-M2-07]:",
+        "R-018 [V-M3-05]:",
         "R-019 [V-M2-10]:",
+        "R-020 [V-M3-04]:",
         "R-021 [V-M2-02]:",
         "R-025 [V-M3-07]:",
         "R-026 [V-M2-02]:",
         "R-026 [V-M2-06]:",
+        "R-026 [V-M3-03]:",
     ):
         assert any(msg.startswith(real_gate) for msg in vr.passed_checks), f"{real_gate} not PASS"
         assert not any(msg.startswith(real_gate) for msg in vr.assumed_checks)
@@ -304,19 +311,26 @@ def test_tristate_ratchet_and_multihop_isolation_checks(tmp_path: Path) -> None:
         for e in verify_repo(facts, laws, load_ratchet(), _CO_PATH, bad_prod).hard_errors
     )
 
-    assert verify_repo(facts, laws, gates("V-M1-01", "V-M2-02")).hard_errors == []
+    assert verify_repo(facts, laws, gates("V-M1-01", "V-M2-01", "V-M2-02")).hard_errors == []
     empty_root = tmp_path / "empty"
     empty_root.mkdir()
     vr_empty = verify_repo(
-        facts, laws, gates("V-M1-01", "V-M2-02"), _CO_PATH, root=empty_root
+        facts, laws, gates("V-M1-01", "V-M2-01", "V-M2-02"), _CO_PATH, root=empty_root
     )
     assert any("R-005 [V-M2-02]:" in e for e in vr_empty.hard_errors)
     assert any("R-026 [V-M2-02]:" in e for e in vr_empty.hard_errors)
-    assert verify_repo(facts, laws, gates("V-M1-01", "V-M2-03")).hard_errors == []
+    assert (
+        verify_repo(facts, laws, gates("V-M1-01", "V-M2-01", "V-M2-02", "V-M2-03")).hard_errors
+        == []
+    )
     assert any(
         "R-013 [V-M2-03]:" in e
         for e in verify_repo(
-            facts, laws, gates("V-M1-01", "V-M2-03"), _CO_PATH, root=empty_root
+            facts,
+            laws,
+            gates("V-M1-01", "V-M2-01", "V-M2-02", "V-M2-03"),
+            _CO_PATH,
+            root=empty_root,
         ).hard_errors
     )
 

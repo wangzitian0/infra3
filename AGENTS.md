@@ -53,4 +53,5 @@ All non-production changes (feature and scaffolding code, `facts.yaml`, unlocked
 | Service compose directory layout | [`services/README.md`](services/README.md) |
 | Host `ansible-pull` layout and version pinning | [`hosts/README.md`](hosts/README.md) |
 | Ratified legislative laws and proposal inbox | [`laws/confirmed.yaml`](laws/confirmed.yaml), [`lib/formal/proposals.yaml`](lib/formal/proposals.yaml) |
+| Architectural module contracts and milestone DAG | [`laws/modules.yaml`](laws/modules.yaml), [`laws/milestones.yaml`](laws/milestones.yaml) |
 | Generated formal requirements matrix | [`docs/wiki/Requirements.md`](docs/wiki/Requirements.md) |

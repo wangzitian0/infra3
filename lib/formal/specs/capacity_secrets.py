@@ -51,6 +51,11 @@ def r012_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ("V-M1-01", "derived_files_parity", w.derived_files_parity_checked),
         ("V-M1-01", "names_bijective", w.names_bijective),
         ("V-M1-01", "internal_dns_zero_public", w.internal_dns_public_records == 0),
+        (
+            "V-M3-01",
+            "compose_zero_hardcoded_internal_ips",
+            w.compose_hardcoded_internal_ip_count == 0,
+        ),
     ]
 
 
@@ -111,6 +116,7 @@ def r026_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ),
         ("V-M2-02", "all_disks_discard_enabled", w.all_disks_discard_enabled),
         ("V-M2-06", "data_db_no_container_swap", z3.Not(w.data_db_container_swap)),
+        ("V-M3-03", "prod_s3_dedicated_disk_isolated", w.prod_s3_dedicated_disk_gib >= 300),
     ]
 
 

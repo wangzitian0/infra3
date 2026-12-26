@@ -572,6 +572,15 @@ def r020_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
             w.staging_reset_sec <= w.derived_staging_reset_sla_sec,
         ),
         ("V-M2-07", "prod_hooks_strictly_readonly", w.prod_hook_mutating_task_count == 0),
+        (
+            "V-M3-04",
+            "staging_seed_benchmark_and_reset_ready",
+            z3.And(
+                w.staging_benchmark_hook_wired,
+                z3.Not(w.staging_holds_full_prod_dump),
+                w.staging_reset_sec <= w.derived_staging_reset_sla_sec,
+            ),
+        ),
     ]
 
 

@@ -17,6 +17,7 @@ __all__ = [
     "compute_stratum_poset",
     "load_modules",
     "resolve_path_owner",
+    "validate_module_law_orthogonality",
     "validate_modules_doc",
     "validate_modules_file",
 ]
@@ -87,12 +88,17 @@ class _UnitDef(BaseModel):
     title: NonEmptyStr
     owned_paths: list[NonEmptyStr] = Field(min_length=1)
     provides: list[NonEmptyStr] = Field(min_length=1)
+    consumes: list[NonEmptyStr] = Field(default_factory=list)
     facets: _UnitFacets
 
     @model_validator(mode="after")
     def _check_prefix_match(self) -> _UnitDef:
         if not self.id.startswith(self.module):
             raise ValueError(f"unit id {self.id!r} must share prefix with module {self.module!r}")
+        for field_name in ("provides", "consumes"):
+            vals = getattr(self, field_name)
+            if len(vals) != len(set(vals)):
+                raise ValueError(f"unit {self.id!r}: duplicate entry in {field_name}")
         for p in self.owned_paths:
             if p.startswith("/") or ".." in p.split("/"):
                 raise ValueError(f"unit {self.id!r}: owned_path {p!r} must be clean repo-relative")
@@ -123,6 +129,8 @@ class _ModulesDoc(BaseModel):
         seen_units: set[str] = set()
         seen_mods: set[str] = set()
         seen_paths: dict[str, str] = {}
+        provider_of: dict[str, str] = {}
+        by_stratum: dict[str, list[str]] = {}
         for u in self.units:
             if u.id in seen_units:
                 raise ValueError(f"duplicate unit id {u.id!r}")
@@ -130,12 +138,36 @@ class _ModulesDoc(BaseModel):
             seen_mods.add(u.module)
             if u.stratum not in strata_ids:
                 raise ValueError(f"unit {u.id!r}: unknown stratum {u.stratum!r}")
+            by_stratum.setdefault(u.stratum, []).append(u.id)
             for p in u.owned_paths:
                 if p in seen_paths:
                     raise ValueError(
                         f"duplicate owned_path {p!r} in {seen_paths[p]!r} and {u.id!r}"
                     )
                 seen_paths[p] = u.id
+            for cap in u.provides:
+                if cap in provider_of:
+                    raise ValueError(
+                        f"duplicate provides capability {cap!r} "
+                        f"in {provider_of[cap]!r} and {u.id!r}"
+                    )
+                provider_of[cap] = u.id
+        for u in self.units:
+            below_or_eq_strata = {u.stratum} | nx.ancestors(g, u.stratum)
+            allowed_units = {
+                peer for b_st in below_or_eq_strata for peer in by_stratum.get(b_st, ())
+            }
+            for cap in u.consumes:
+                prov = provider_of.get(cap)
+                if prov is None:
+                    raise ValueError(f"unit {u.id!r}: unknown consumes capability {cap!r}")
+                if prov == u.id:
+                    raise ValueError(f"unit {u.id!r}: cannot consume own capability {cap!r}")
+                if prov not in allowed_units:
+                    raise ValueError(
+                        f"unit {u.id!r} ({u.stratum}): "
+                        f"consumes {cap!r} from non-lower unit {prov!r}"
+                    )
         missing_mods = sorted(REQUIRED_MODULES - seen_mods)
         if missing_mods:
             raise ValueError(f"modules.yaml missing coverage for modules: {missing_mods}")
@@ -215,3 +247,31 @@ def resolve_path_owner(rel_posix: str, modules_doc: dict[str, Any]) -> tuple[str
     if len(winners) > 1:
         return None, winners
     return winners[0], winners
+
+
+def validate_module_law_orthogonality(
+    laws: list[dict[str, Any]],
+    spec_law_ids: set[str],
+) -> list[str]:
+    """Enforce R <-> MOD forward coverage and reverse pruning from single-source enforced_by."""
+    errors: list[str] = []
+    confirmed_mods: set[str] = set()
+    for law in laws:
+        lid = str(law.get("id") or "")
+        status = law.get("status")
+        mods = list(law.get("enforced_by") or ())
+        unknown = sorted(set(mods) - REQUIRED_MODULES)
+        if unknown:
+            errors.append(f"{lid}: enforced_by references unknown modules {unknown}")
+        if status in {"Confirmed", "Deprecated-Pending"} and not mods:
+            errors.append(f"{lid}: active law must declare enforced_by")
+        if status == "Confirmed":
+            if lid not in spec_law_ids:
+                errors.append(f"{lid}: confirmed law has zero Z3 clauses in SPECS")
+            confirmed_mods.update(mods)
+    pruned_gaps = sorted(REQUIRED_MODULES - confirmed_mods)
+    for mod in pruned_gaps:
+        errors.append(
+            f"module {mod}: reverse-pruning violation (enforced by zero Confirmed laws)"
+        )
+    return errors
