@@ -107,14 +107,21 @@ vendor_and_platform_priors:
       - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
   cloudflare_free_monitoring_quotas:
     workers_daily_invocations: 100000
+    workers_max_cron_triggers: 5
+    workers_max_subrequests_per_invocation: 50
     kv_daily_reads: 100000
     kv_daily_writes: 1000
     d1_daily_rows_read: 5000000
     d1_daily_rows_written: 100000
+    d1_max_single_db_bytes: 500000000
     sources:
       - "https://developers.cloudflare.com/workers/platform/limits/"
       - "https://developers.cloudflare.com/kv/platform/limits/"
       - "https://developers.cloudflare.com/d1/platform/limits/"
+  resend_free_email_quotas:
+    daily_emails: 100
+    monthly_emails: 3000
+    source_url: "https://resend.com/pricing"
 
 replication_topologies:
   workload_cycles:

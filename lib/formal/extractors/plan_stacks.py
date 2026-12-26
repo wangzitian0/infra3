@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import json
 import re
-from pathlib import Path
 from typing import Any
 
 from lib.formal.extractors.infra_hcl import (
@@ -12,17 +10,11 @@ from lib.formal.extractors.infra_hcl import (
     STATEFUL_PROTECTED_RESOURCE_TYPES,
     STATELESS_RESOURCE_TYPES,
 )
-from lib.formal.extractors.monitoring import (
-    bind_r022_monitoring_ir,
-    bind_r022_slim_plan_ir,
-    derive_watchdog_budget,
-    extract_monitoring_and_watchdog_facts,
-    parse_cron_interval_sec,
-)
 from lib.formal.extractors.openbao_policy import (
     validate_openbao_approle_least_privilege,
     validate_openbao_policy_least_privilege,
 )
+from lib.formal.extractors.plan_10_base import extract_10_base_plan_ir
 from lib.formal.extractors.plan_helpers import (
     check_plan_access,
     extract_compose_service_env_keys,
@@ -52,19 +44,6 @@ _DOKPLOY_RESOURCE_TYPES = frozenset(
         "dokploy_server",
         "dokploy_ssh_key",
         "tls_private_key",
-    }
-)
-_CLOUD_EDGE_RESOURCE_TYPES = frozenset(
-    {
-        "cloudflare_dns_record",
-        "cloudflare_workers_cron_trigger",
-        "cloudflare_workers_kv_namespace",
-        "cloudflare_workers_script",
-        "cloudflare_workers_script_subdomain",
-        "cloudflare_zero_trust_access_application",
-        "cloudflare_zero_trust_access_policy",
-        "cloudflare_zero_trust_access_service_token",
-        "cloudflare_zero_trust_tunnel_cloudflared_config",
     }
 )
 _LEGACY_PLAINTEXT_PLATFORM_ENVS = (
@@ -287,175 +266,6 @@ def extract_secrets_plan_ir(
         ir.fail_context[("R-021", "V-M2-02")] = f"15-secrets delete-lock violations: {bad_locks}"
     if pol_errs:
         ir.fail_context[("R-011", "V-M2-01")] = f"15-secrets policy escalation: {pol_errs}"
-
-
-def extract_10_base_plan_ir(
-    ir: RepoIR, plan_json: dict[str, Any], *, root: Path
-) -> None:
-    b = ir.scalar_bindings
-    active = iter_active_plan_resources(plan_json)
-    bad_refs: list[str] = []
-    bad_access: list[str] = []
-    bad_locks: list[str] = []
-    encap_errs: list[str] = []
-    dokploy_outside = 0
-
-    for rc in plan_json.get("resource_changes") or ():
-        if not isinstance(rc, dict):
-            continue
-        rt = str(rc.get("type") or "")
-        addr = str(rc.get("address") or f"{rt}.{rc.get('name')}")
-        change = rc.get("change") if isinstance(rc.get("change"), dict) else {}
-        actions = {str(a) for a in (change.get("actions") or ())}
-        if rt in STATEFUL_PROTECTED_RESOURCE_TYPES and (actions & _DESTRUCTIVE_ACTIONS):
-            bad_locks.append(f"{addr}:destructive_action_on_stateful_resource({sorted(actions)})")
-
-    for res in active:
-        rt = res["type"]
-        addr = res["address"]
-        vals = res["values"]
-        if rt not in _CLOUD_EDGE_RESOURCE_TYPES:
-            encap_errs.append(f"{addr}:non_cloud_edge_resource({rt})")
-            if rt.startswith(("dokploy_", "vault_")):
-                ir.unit_edges_by_kind["unit_converge_dep"][("MOD-04.edge", "MOD-04.ctrl")] = (
-                    f"{addr}:10-base references home control-plane resource {rt}"
-                )
-            if rt.startswith("dokploy_"):
-                dokploy_outside += 1
-        safe_meta = " ".join(
-            str(x)
-            for x in (
-                addr,
-                res["name"],
-                res.get("index") or "",
-                vals.get("name") or "",
-                vals.get("domain") or "",
-            )
-        )
-        hits = [
-            t
-            for t in FORBIDDEN_FOUNDATION_TOKENS
-            if re.search(rf"\b{re.escape(t)}\b", safe_meta)
-        ]
-        if hits:
-            bad_refs.append(f"{addr}:{hits}")
-        check_plan_access(res, bad_access)
-
-    if not active and not (plan_json.get("resource_changes") or ()):
-        encap_errs.append("empty 10-base plan contains zero resources or changes")
-
-    b["rescue_managed_by_iac"] = bool(bad_refs)
-    b["access_bypass_outside_vnc_ws"] = bool(bad_access)
-    b["keep_vms_dual_delete_protected"] = not bad_locks
-    b["dokploy_provider_outside_stack_module"] = dokploy_outside
-    has_wd_kv = any(
-        r["type"] == "cloudflare_workers_kv_namespace" and r["name"] == "watchdog"
-        for r in active
-    )
-    uses_d1 = any(r["type"] == "cloudflare_d1_database" for r in active)
-    wd_script = next(
-        (
-            r
-            for r in active
-            if r["type"] == "cloudflare_workers_script"
-            and r["name"] == "watchdog"
-            and str((r["values"] or {}).get("script_name") or "") == "infra3-watchdog"
-        ),
-        None,
-    )
-    has_wd_script = wd_script is not None
-    cron_secs = [
-        parse_cron_interval_sec(str(s.get("cron") or ""))
-        for r in active
-        if r["type"] == "cloudflare_workers_cron_trigger" and r["name"] == "watchdog"
-        for s in ((r["values"] or {}).get("schedules") or ())
-        if isinstance(s, dict)
-    ]
-    cron_secs = [s for s in cron_secs if s > 0]
-    cron_sec = max(cron_secs) if cron_secs else 0
-
-    prod_hb_max_age_sec = 900
-    prod_hb_min_write_sec = 300
-    prod_hb_changes = 24
-    sched_hb_min_write_sec = 43200
-    sched_hb_changes = 2
-    if wd_script is not None:
-        for bind in (wd_script["values"] or {}).get("bindings") or ():
-            if isinstance(bind, dict) and bind.get("name") == "WATCHDOG_HEARTBEATS_JSON":
-                try:
-                    hb_list = json.loads(str(bind.get("text") or "[]"))
-                except (TypeError, ValueError):
-                    hb_list = []
-                for hb in hb_list if isinstance(hb_list, list) else ():
-                    if not isinstance(hb, dict):
-                        continue
-                    if hb.get("name") == "platform-alerting-probes":
-                        prod_hb_max_age_sec = int(hb.get("maxAgeSeconds", prod_hb_max_age_sec))
-                        prod_hb_min_write_sec = int(
-                            hb.get("minWriteIntervalSeconds", prod_hb_min_write_sec)
-                        )
-                        prod_hb_changes = int(
-                            hb.get("statusChangeWritesPerDay", prod_hb_changes)
-                        )
-                    elif hb.get("name") == "ops-checks-scheduler":
-                        sched_hb_min_write_sec = int(
-                            hb.get("minWriteIntervalSeconds", sched_hb_min_write_sec)
-                        )
-                        sched_hb_changes = int(
-                            hb.get("statusChangeWritesPerDay", sched_hb_changes)
-                        )
-
-    wd_plan_ok = (has_wd_kv or uses_d1) and has_wd_script and cron_sec > 0
-    if wd_plan_ok:
-        plan_detect_sec, plan_daily_writes, plan_daily_invocations = derive_watchdog_budget(
-            cron_sec=cron_sec,
-            prod_hb_max_age_sec=prod_hb_max_age_sec,
-            prod_hb_min_write_sec=prod_hb_min_write_sec,
-            prod_hb_changes=prod_hb_changes,
-            sched_hb_min_write_sec=sched_hb_min_write_sec,
-            sched_hb_changes=sched_hb_changes,
-        )
-    else:
-        plan_detect_sec, plan_daily_writes, plan_daily_invocations = 0, 0, 0
-
-    if (root / "services" / "watchdog" / "worker.js").is_file():
-        mon = extract_monitoring_and_watchdog_facts(
-            root, ir.facts, production_path=root / "production.json"
-        )
-        bind_r022_monitoring_ir(ir, mon)
-        b["oob_deadman_chain_live_verified"] = bool(wd_plan_ok and mon["static_chain_wired"])
-        b["p0_worst_case_detect_sec"] = (
-            max(plan_detect_sec, mon["p0_worst_case_detect_sec"]) if wd_plan_ok else 0
-        )
-        b["monitor_uses_d1_backend"] = uses_d1 or mon["monitor_uses_d1_backend"]
-        b["monitor_daily_writes"] = max(plan_daily_writes, mon["monitor_daily_writes"])
-        b["monitor_daily_invocations"] = max(
-            plan_daily_invocations, mon["monitor_daily_invocations"]
-        )
-    else:
-        bind_r022_slim_plan_ir(
-            ir,
-            wd_plan_ok=wd_plan_ok,
-            uses_d1=uses_d1,
-            plan_detect_sec=plan_detect_sec,
-            plan_daily_writes=plan_daily_writes,
-            plan_daily_invocations=plan_daily_invocations,
-        )
-    seed_plan_module_facts(ir, "stacks/10-base", active, encap_errs)
-    if not wd_plan_ok:
-        ir.fail_context[("R-022", "V-M2-09")] = (
-            "10-base plan disables or omits watchdog state backend, Worker script "
-            "(infra3-watchdog), or valid Cron trigger"
-        )
-    if bad_refs:
-        ir.fail_context[("R-005", "V-M2-02")] = f"10-base rescue/host refs: {bad_refs}"
-    if bad_access:
-        ir.fail_context[("R-008", "V-M2-05")] = f"10-base Access bypass violations: {bad_access}"
-    if bad_locks:
-        ir.fail_context[("R-021", "V-M2-02")] = f"10-base delete-lock violations: {bad_locks}"
-    if encap_errs:
-        ir.fail_context[("R-016", "V-M2-04")] = f"10-base edge boundary errors: {encap_errs}"
-        ir.fail_context[("R-016", "V-M2-07")] = f"10-base edge boundary errors: {encap_errs}"
 
 
 def extract_dokploy_module_plan_ir(

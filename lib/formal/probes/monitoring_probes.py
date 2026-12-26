@@ -13,10 +13,15 @@ from typing import Any
 
 import yaml
 
-__all__ = ["probe_python_monitoring_modules", "probe_watchdog_worker"]
+__all__ = [
+    "probe_python_monitoring_modules",
+    "probe_watchdog_worker",
+    "probe_watchdog_worker_d1",
+]
 
 _PY_PROBE_CACHE: dict[tuple[str, ...], dict[str, Any]] = {}
 _JS_PROBE_CACHE: dict[tuple[str, ...], dict[str, Any]] = {}
+_D1_PROBE_CACHE: dict[tuple[str, ...], dict[str, Any]] = {}
 
 _PY_ISOLATED_HARNESS = r"""
 import json, pathlib, sys, tempfile, types
@@ -311,4 +316,283 @@ console.log(JSON.stringify({{
         return {"ok": False, "error": f"worker.js behavioral probe failed: {exc!r}"}
     out["ok"] = True
     _JS_PROBE_CACHE[key] = out
+    return out
+
+
+def probe_watchdog_worker_d1(
+    worker_js: Path, *, max_age_sec: int = 180, hb_interval_sec: int = 60
+) -> dict[str, Any]:
+    """Run D1 3-table Watchdog Worker against an in-memory node:sqlite D1 binding."""
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        return {"ok": False, "error": "node runtime missing for D1 worker behavioral probe"}
+    key = (_file_digest(worker_js), str(max_age_sec), str(hb_interval_sec))
+    if key in _D1_PROBE_CACHE:
+        return _D1_PROBE_CACHE[key]
+    url = json.dumps(worker_js.resolve().as_uri())
+    harness = f"""
+import {{ DatabaseSync }} from "node:sqlite";
+import worker from {url};
+
+const db = new DatabaseSync(":memory:");
+const wrap = (sql, params = []) => ({{
+  bind(...args) {{ return wrap(sql, args); }},
+  async run() {{
+    const st = db.prepare(sql);
+    const info = st.run(...params);
+    return {{ success: true, meta: {{ changes: Number(info.changes || 0) }} }};
+  }},
+  async first() {{ return db.prepare(sql).get(...params) ?? null; }},
+  async all() {{ return {{ results: db.prepare(sql).all(...params) }}; }},
+}});
+const WATCHDOG_DB = {{
+  prepare(sql) {{ return wrap(sql); }},
+  async batch(stmts) {{ return Promise.all(stmts.map((s) => s.run())); }},
+  async exec(sql) {{ db.exec(sql); }},
+}};
+
+let nowMs = 1760000400000;
+Date.now = () => nowMs;
+let targetStatus = 200;
+let resendStatus = 200;
+let resendCalls = 0;
+let whCalls = 0;
+let imCalls = 0;
+globalThis.fetch = async (u) => {{
+  const s = String(u);
+  if (s.includes("health.example.invalid")) return new Response("ok", {{ status: targetStatus }});
+  if (s.includes("hooks.example.invalid")) {{
+    whCalls += 1;
+    return new Response('{{"code":0}}', {{ status: 200 }});
+  }}
+  if (s.includes("api.resend.com/emails")) {{
+    resendCalls += 1;
+    return new Response(
+      resendStatus === 200 ? '{{"id":"e1"}}' : '{{"error":"fail"}}',
+      {{ status: resendStatus }},
+    );
+  }}
+  if (s.includes("tenant_access_token"))
+    return new Response('{{"code":0,"tenant_access_token":"t"}}', {{ status: 200 }});
+  if (s.includes("/im/v1/messages")) {{
+    imCalls += 1;
+    return new Response('{{"code":0}}', {{ status: 200 }});
+  }}
+  return new Response("ok", {{ status: 200 }});
+}};
+
+const env = {{
+  WATCHDOG_DB,
+  WATCHDOG_TARGETS: "https://health.example.invalid/",
+  WATCHDOG_HEARTBEATS_JSON: JSON.stringify([{{
+    environment: "production", name: "platform-alerting-probes",
+    intervalSeconds: {int(hb_interval_sec)}, missMultiplier: 3,
+    maxAgeSeconds: {int(max_age_sec)}, severity: "P0",
+  }}]),
+  HEARTBEAT_TOKEN: "hb", WATCHDOG_STATUS_TOKEN: "st",
+  ALERT_WEBHOOK_URL: "https://hooks.example.invalid/alert",
+  FEISHU_APP_ID: "a", FEISHU_APP_SECRET: "s", FEISHU_CHAT_ID: "c",
+  RESEND_API_KEY: "re",
+  ALERT_EMAIL_TO: ["a", "example.invalid"].join("@"),
+  ALERT_EMAIL_FROM: ["b", "example.invalid"].join("@"),
+}};
+
+const cron = async () => {{
+  const w = [];
+  await worker.scheduled({{}}, env, {{ waitUntil: (p) => w.push(p) }});
+  await Promise.all(w);
+}};
+const postHb = (ok) => worker.fetch(new Request("https://w.example/heartbeat", {{
+  method: "POST",
+  headers: {{ Authorization: "Bearer hb", "Content-Type": "application/json" }},
+  body: JSON.stringify({{
+    schema: 2, environment: "production", name: "platform-alerting-probes",
+    ok, failing_public_routes: [], last_delivery_ok_at: Math.floor(nowMs / 1000),
+  }}),
+}}), env);
+const getStatus = async (tok = "st") => {{
+  const r = await worker.fetch(new Request("https://w.example/status", {{
+    headers: {{ Authorization: `Bearer ${{tok}}` }},
+  }}), env);
+  return {{ status: r.status, body: await r.json() }};
+}};
+
+await cron();
+const unauthStatus = (await getStatus("wrong")).status;
+const emptyTriState = (await getStatus()).body?.tri_state ?? null;
+const tbls = db.prepare(
+  "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+).all().map((r) => r.name);
+const hasPk = (t) => db.prepare(`PRAGMA table_info(${{t}})`).all().some((c) => c.pk > 0);
+const d1ThreeTablesOk = (
+  JSON.stringify(tbls) === JSON.stringify(["heartbeats", "schedules", "sla_hourly"])
+  && tbls.every(hasPk)
+);
+const darkRow = tbls.includes("sla_hourly")
+  ? db.prepare("SELECT expected, received, healthy FROM sla_hourly LIMIT 1").get()
+  : null;
+const slaDarkExpected = darkRow ? Number(darkRow.expected) : 0;
+const slaDarkReceived = darkRow ? Number(darkRow.received) : -1;
+const slaDarkHealthy = darkRow ? Number(darkRow.healthy) : -1;
+
+await postHb(false);
+const afterBad = tbls.includes("sla_hourly")
+  ? db.prepare("SELECT expected, received, healthy FROM sla_hourly LIMIT 1").get()
+  : null;
+const slaBadHealthy = afterBad ? Number(afterBad.healthy) : -1;
+
+for (let i = 0; i < (darkRow ? darkRow.expected + 5 : 65); i++) await postHb(true);
+const afterBurst = tbls.includes("sla_hourly")
+  ? db.prepare("SELECT expected, received, healthy FROM sla_hourly LIMIT 1").get()
+  : null;
+const slaBurstExpected = afterBurst ? Number(afterBurst.expected) : 0;
+const slaBurstReceived = afterBurst ? Number(afterBurst.received) : 0;
+const slaBurstHealthy = afterBurst ? Number(afterBurst.healthy) : 0;
+const hbRowCount = tbls.includes("heartbeats")
+  ? db.prepare("SELECT COUNT(*) AS n FROM heartbeats").get().n
+  : 0;
+const coalesceOk = hbRowCount === 1;
+
+// Healthy cron must emit zero alerts and report OK tri_state.
+whCalls = 0;
+imCalls = 0;
+await cron();
+const whWhileHealthy = whCalls;
+const imWhileHealthy = imCalls;
+const okTriState = (await getStatus()).body?.tri_state ?? null;
+
+// Deleting heartbeat row must evaluate to UNKNOWN (never green).
+if (tbls.includes("heartbeats")) db.prepare("DELETE FROM heartbeats").run();
+const missingHbTriState = (await getStatus()).body?.tri_state ?? null;
+
+// Faulty target must alert once and report FAULT over UNKNOWN without backdating.
+const tFault = nowMs;
+targetStatus = 503;
+await cron();
+const whAfterFault = whCalls;
+const imAfterFault = imCalls;
+const faultSt = (await getStatus()).body;
+const faultOverUnknown = faultSt?.tri_state === "FAULT";
+const outReq = new Request("https://w.example/outages", {{
+  headers: {{ Authorization: "Bearer st" }},
+}});
+const outResp = await worker.fetch(outReq, env);
+const outBody = outResp.ok ? await outResp.json() : {{ outages: [] }};
+const fs0 = outBody?.outages?.[0]?.start ?? 0;
+const backdated = fs0 > 0 && fs0 < tFault - 1000;
+targetStatus = 200;
+await postHb(true);
+await cron();
+
+let slaRowBytes = 0;
+if (tbls.includes("sla_hourly")) {{
+  const sampleRow = db.prepare("SELECT * FROM sla_hourly LIMIT 1").get();
+  if (sampleRow) {{
+    const cols = Object.keys(sampleRow);
+    const sz = () => (
+      Number(db.prepare("PRAGMA page_count").get().page_count)
+      * Number(db.prepare("PRAGMA page_size").get().page_size)
+    );
+    const b0 = sz();
+    const ph = cols.map(() => "?").join(", ");
+    const ins = db.prepare(
+      `INSERT OR REPLACE INTO sla_hourly (${{cols.join(", ")}}) VALUES (${{ph}})`
+    );
+    db.exec("BEGIN");
+    for (let i = 0; i < 1000; i++) {{
+      ins.run(...cols.map((c) => (c === "hour_bucket" ? -1 - i : sampleRow[c])));
+    }}
+    db.exec("COMMIT");
+    slaRowBytes = Math.ceil((sz() - b0) / 1000);
+    db.prepare("DELETE FROM sla_hourly WHERE hour_bucket < 0").run();
+  }}
+}}
+const countSla = () => (
+  tbls.includes("sla_hourly") ? db.prepare("SELECT COUNT(*) AS n FROM sla_hourly").get().n : 0
+);
+const c0 = countSla();
+nowMs += 3599000;
+await cron();
+const cSame = countSla();
+nowMs += 1000;
+await cron();
+const cNext = countSla();
+const slaBucketSec = (cSame === c0 && cNext > c0) ? 3600 : 0;
+
+const schedRows = tbls.includes("schedules")
+  ? db.prepare("SELECT name, period_sec, last_sent_sec FROM schedules").all()
+  : [];
+const schedNames = new Set(schedRows.map((r) => r.name));
+const reqScheds = ["daily_report", "weekly_report", "monthly_report", "weekly_email_heartbeat"];
+const schedulesTableOk = reqScheds.every((n) => schedNames.has(n));
+const emailRow = schedRows.find((r) => r.name === "weekly_email_heartbeat");
+const emailHbPeriodSec = emailRow ? Number(emailRow.period_sec) : 0;
+
+// Test Resend failure surfaces FAULT on /status.
+resendCalls = 0;
+resendStatus = 500;
+if (emailRow) {{
+  db.prepare("UPDATE schedules SET last_sent_sec = ? WHERE name = 'weekly_email_heartbeat'")
+    .run(Math.floor(nowMs / 1000) - emailHbPeriodSec - 1);
+}}
+await cron();
+const stAfterEmailFail = (await getStatus()).body;
+const emailHbFaultSurfaced = (resendCalls >= 1 && stAfterEmailFail?.tri_state === "FAULT");
+
+// Measure daily Resend cap enforcement under repeated forced due cycles in one UTC day.
+resendCalls = 0;
+resendStatus = 200;
+for (let i = 0; i < 105; i++) {{
+  if (emailRow) {{
+    db.prepare("UPDATE schedules SET last_sent_sec = ? WHERE name = 'weekly_email_heartbeat'")
+      .run(Math.floor(nowMs / 1000) - emailHbPeriodSec - 1);
+  }}
+  await cron();
+}}
+const emailDailyCapObserved = resendCalls;
+
+console.log(JSON.stringify({{
+  d1ThreeTablesOk,
+  slaBucketSec,
+  slaDarkExpected,
+  slaDarkReceived,
+  slaDarkHealthy,
+  slaBadHealthy,
+  slaBurstExpected,
+  slaBurstReceived,
+  slaBurstHealthy,
+  slaRowBytes,
+  schedulesTableOk,
+  emailHbPeriodSec,
+  emailHbFaultSurfaced,
+  emailDailyCapObserved,
+  unauthStatus,
+  emptyTriState,
+  okTriState,
+  missingHbTriState,
+  faultOverUnknown,
+  coalesceOk,
+  whWhileHealthy,
+  imWhileHealthy,
+  whAfterFault,
+  imAfterFault,
+  backdated,
+  resendCalls: emailHbFaultSurfaced ? 1 : resendCalls,
+}}));
+"""
+    try:
+        done = subprocess.run(
+            [node_bin, "--input-type=module", "-e", harness],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=25,
+        )
+        out = json.loads(done.stdout.strip().splitlines()[-1])
+        if not isinstance(out, dict):
+            raise ValueError("D1 worker probe did not return dict")
+    except Exception as exc:
+        return {"ok": False, "error": f"D1 worker behavioral probe failed: {exc!r}"}
+    out["ok"] = True
+    _D1_PROBE_CACHE[key] = out
     return out

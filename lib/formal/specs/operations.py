@@ -286,6 +286,89 @@ def r022_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
             "public_fallback_enum_sanitized",
             z3.Not(w.monitor_public_surface_leaks_raw_detail),
         ),
+        (
+            "V-M2-09",
+            "d1_three_table_decouples_kv_pool",
+            z3.And(
+                w.monitor_uses_d1_backend,
+                z3.Not(w.monitor_kv_bound_to_worker),
+                w.d1_three_table_schema_complete,
+            ),
+        ),
+        (
+            "V-M2-09",
+            "hb_closed_loop_k_under_cron",
+            z3.And(
+                w.watchdog_hb_interval_sec >= 1,
+                w.watchdog_hb_miss_multiplier >= w.derived_retry_breaker_k,
+                w.watchdog_hb_stale_sec >= w.min_k_hb_stale_sec,
+                w.watchdog_hb_stale_sec < w.watchdog_cron_interval_sec,
+            ),
+        ),
+        (
+            "V-M2-09",
+            "sla_hourly_bucket_accounting",
+            z3.And(
+                w.sla_bucket_width_sec == 3600,
+                w.sla_dark_hour_expected >= 1,
+                w.sla_dark_hour_received == 0,
+                w.sla_dark_hour_healthy == 0,
+                w.sla_bad_hb_healthy_count == 0,
+                w.sla_burst_received <= w.sla_burst_expected,
+                w.sla_burst_healthy >= 1,
+                w.sla_burst_healthy <= w.sla_burst_received,
+            ),
+        ),
+        (
+            "V-M2-09",
+            "sla_hundred_year_footprint_within_d1",
+            z3.And(
+                w.monitored_sla_source_count >= 1,
+                w.d1_sla_hourly_row_bytes >= 1,
+                w.d1_sla_hourly_row_bytes <= w.max_sla_hourly_row_bytes,
+                w.sla_hundred_year_projected_bytes <= w.d1_single_db_byte_quota,
+            ),
+        ),
+        (
+            "V-M2-09",
+            "monitor_daily_reads_within_quota",
+            w.monitor_daily_reads <= w.monitor_platform_daily_read_quota,
+        ),
+        (
+            "V-M2-09",
+            "watchdog_cron_triggers_within_quota",
+            z3.And(
+                w.watchdog_cron_trigger_count >= 1,
+                w.watchdog_cron_trigger_count <= w.monitor_platform_cron_quota,
+            ),
+        ),
+        (
+            "V-M2-09",
+            "watchdog_subrequests_within_quota",
+            z3.And(
+                w.watchdog_max_subrequests_per_run >= 1,
+                w.watchdog_max_subrequests_per_run <= w.monitor_platform_subrequest_quota,
+            ),
+        ),
+        (
+            "V-M2-09",
+            "weekly_email_channel_heartbeat_active",
+            z3.And(
+                w.email_heartbeat_period_sec >= w.diurnal_cycle_hours * 3600,
+                w.email_heartbeat_period_sec <= w.weekly_cycle_hours * 3600,
+                w.email_heartbeat_failure_surfaces_fault,
+                w.email_daily_send_cap >= 1,
+                w.email_daily_send_cap <= w.resend_daily_email_quota,
+            ),
+        ),
+        (
+            "V-M2-09",
+            "schedule_table_governs_ephemeral_reports",
+            z3.And(
+                w.schedule_table_tracks_report_cadences,
+                z3.Not(w.watchdog_workflow_writes_git_contents),
+            ),
+        ),
     ]
 
 
