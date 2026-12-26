@@ -179,3 +179,71 @@ def test_bad_live_keys_file_is_an_extraction_error(tmp_path: Path, bad: str) -> 
     root = _tree(tmp_path, live={}, workflow="jobs: {}\n")
     _write(root, "laws/live_env_keys.json", bad)
     assert build_env_graph(root, as_of=TODAY).errors
+
+
+_CALL = 'bash "$RUNNER_TEMP/run_iac_stack.sh" '
+
+
+def _b3_errors(tmp_path: Path, run: str, stack_tf: str = 'variable "a" {\n}\n') -> list[str]:
+    wf = "jobs:\n  j:\n    steps:\n      - run: |\n" + "".join(
+        f"          {line}\n" for line in run.splitlines()
+    )
+    root = _tree(tmp_path, live={}, workflow=wf, stack_tf=stack_tf)
+    return [m for _l, _g, m in build_env_graph(root, as_of=TODAY).errors]
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        _CALL + '"$STACK" stacks/x"\n',  # quote spans the line
+        _CALL + "pr-plan \"$STACK\"",  # stack is not a literal
+        'bash -c "' + _CALL + 'plan stacks/10-base" "unterminated',
+    ],
+)
+def test_unparsable_wrapper_call_is_an_error_not_a_missing_obligation(
+    tmp_path: Path, run: str
+) -> None:
+    assert any(e.startswith("B3:iac.yml:j:") for e in _b3_errors(tmp_path, run))
+
+
+def test_backslash_continuation_and_dot_slash_stack_are_followed(tmp_path: Path) -> None:
+    root = _tree(
+        tmp_path,
+        live={},
+        workflow=(
+            "jobs:\n  j:\n    steps:\n      - run: |\n"
+            "          export TF_VAR_a=1\n"
+            "          bash run_iac_stack.sh plan \\\n            ./stacks/10-base\n"
+            "          export TF_VAR_late=1\n"
+        ),
+        stack_tf='variable "a" {\n}\n',
+    )
+    g = build_env_graph(root, as_of=TODAY)
+    assert g.errors == []
+    assert [k for k in g.edges["env_prod"]] == [("B3.iac/j/stacks/10-base", "TF_VAR_a")]
+
+
+def test_unset_and_missing_stack_and_broken_yaml_fail_closed(tmp_path: Path) -> None:
+    errs = _b3_errors(tmp_path, "export TF_VAR_a=1\nunset TF_VAR_a\n" + _CALL + "plan stacks/ghost")
+    assert "B3:stack_missing:stacks/ghost" in errs
+    root = _tree(tmp_path / "y", live={}, workflow="jobs: [unclosed\n")
+    assert any(m.endswith("yaml_error") for _l, _g, m in build_env_graph(root).errors)
+    root = _tree(tmp_path / "z", live={}, workflow="- not\n- a mapping\n")
+    assert any(m.endswith("yaml_error") for _l, _g, m in build_env_graph(root).errors)
+
+
+def test_deleted_vendored_sdk_dir_is_an_error_when_production_pins_canary(tmp_path: Path) -> None:
+    assert load_sdk_contract(tmp_path) == (None, [])
+    (tmp_path / "production.json").write_text('{"apps": {"canary": {}}}', encoding="utf-8")
+    assert load_sdk_contract(tmp_path)[1] == ["vendored SDK contract directory is missing"]
+
+
+def test_stale_live_reading_is_surfaced_and_empty_universe_binds(tmp_path: Path) -> None:
+    root = _tree(tmp_path, live={"staging": []}, workflow="jobs:\n  s:\n    environment: staging\n")
+    g = build_env_graph(root, as_of=date(2036, 1, 1))
+    assert g.stale and g.errors == []
+    ir = RepoIR(facts={}, priors={})
+    extract_env_graph(ir, root)
+    assert ir.env_boundaries and not ir.env_vars  # boundary only: the placeholder var must bind
+    w = build_world("e_", facts=load_facts(), env_universe=(ir.env_boundaries, ir.env_vars))
+    assert [lbl for lbl, _ in bind_ir_assertions(w, ir) if lbl == "no_env_edges"]

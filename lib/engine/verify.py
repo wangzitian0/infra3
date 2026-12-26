@@ -43,6 +43,7 @@ from lib.engine.registry import (
     detect_untracked_ir_literals,
     ensure_formal_registered,
 )
+from lib.formal.env_world import norm_universe
 from lib.formal.ir import build_repo_ir
 from lib.formal.plan_verify import extract_stack_plan_ir
 from lib.formal.world import World, build_world
@@ -202,7 +203,9 @@ def _gate_assumed_symbols(
 
 def _bind_env_edges(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
     """Assert each extracted env edge by name and negate every other (boundary, variable) pair."""
-    if (tuple(w.env_boundaries), tuple(w.env_vars)) != (ir.env_boundaries, ir.env_vars):
+    if (tuple(w.env_boundaries), tuple(w.env_vars)) != norm_universe(
+        (ir.env_boundaries, ir.env_vars)
+    ):
         raise ValueError("World env sorts do not match the RepoIR env universe")
     tracked: list[tuple[str, z3.BoolRef]] = []
     absent: list[z3.BoolRef] = []
@@ -276,7 +279,7 @@ def bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
                         neg_unit_terms.append(z3.Not(u_edge_fn(su, dv)))
         if neg_unit_terms:
             tracked.append(("no_unit_edges", z3.And(*neg_unit_terms)))
-    if ir.env_boundaries:
+    if ir.env_boundaries or ir.env_vars:
         tracked.extend(_bind_env_edges(w, ir))
     return tracked
 

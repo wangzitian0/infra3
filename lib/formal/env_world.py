@@ -7,7 +7,7 @@ from typing import Any
 
 import z3
 
-__all__ = ["ENV_FIELD_NAMES", "ENV_RELATIONS", "EnvUniverse", "env_symbols"]
+__all__ = ["ENV_FIELD_NAMES", "ENV_RELATIONS", "EnvUniverse", "env_symbols", "norm_universe"]
 
 _ENV_CACHE: dict[tuple[str, tuple[str, ...], tuple[str, ...]], dict[str, Any]] = {}
 EnvUniverse = tuple[tuple[str, ...], tuple[str, ...]]  # (boundary names, variable names)
@@ -27,9 +27,15 @@ ENV_FIELD_NAMES = frozenset(
 )
 
 
+def norm_universe(universe: EnvUniverse) -> EnvUniverse:
+    """EnumSorts need a member, so an empty side becomes the placeholder `_`."""
+    bnames, vnames = (tuple(n) or ("_",) for n in universe)
+    return bnames, vnames
+
+
 def env_symbols(prefix: str, universe: EnvUniverse, ctx: z3.Context | None) -> dict[str, Any]:
     """Build the env EnumSorts and relations; relation names carry no universe digest."""
-    bnames, vnames = (tuple(n) or ("_",) for n in universe)
+    bnames, vnames = norm_universe(universe)
     key = (prefix, bnames, vnames)
     if ctx is None and key in _ENV_CACHE:
         return _ENV_CACHE[key]
