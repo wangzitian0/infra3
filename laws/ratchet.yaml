@@ -165,6 +165,7 @@ pinned_clauses:
     worm_retention_gt_verify_plus_restore: "ff68a76b6138e97e"
     worm_retention_gt_weekly_alert: "0392db63874476f1"
   R-022:
+    l1_rescue_roots_monitored_out_of_band: "ea6b0871fffedddf"
     dag_roots_monitored: "4c4bc64d923018da"
     dag_terminals_monitored: "66844a7cd11a159f"
     inactive_vps_no_false_prod_alert: "6a6616f99e5d065f"

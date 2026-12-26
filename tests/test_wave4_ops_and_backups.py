@@ -302,7 +302,7 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         "daily_backup_age_hours": 10,
         "arp_conflicts": 0,
         "unhealthy_containers": [],
-        "running_containers": ["canary-app-production"],
+        "running_containers": ["canary-app"],
         "open_breakers": 0,
         "retry_errors": 0,
         "cf_rescue_ok": True,
@@ -327,6 +327,7 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         f["id"] == "host:prod00:stale" and f.get("status") == "UNKNOWN" for f in stale_faults
     )
 
+    expected_apps = ("canary-app",)
     # Omitting ANY required metric must evaluate to UNKNOWN (never silent GREEN, #117).
     for key in (
         "disk_pct",
@@ -339,7 +340,11 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         partial = dict(prod_base)
         partial.pop(key)
         f_list = alert_runner.evaluate_host_faults(
-            {"prod00": partial}, alerts_cfg, now_ts=now, expected_hosts=("prod00",)
+            {"prod00": partial},
+            alerts_cfg,
+            now_ts=now,
+            expected_hosts=("prod00",),
+            expected_prod_app_containers=expected_apps,
         )
         assert any(
             f["id"] == "host:prod00:incomplete" and f.get("status") == "UNKNOWN" for f in f_list
@@ -421,7 +426,7 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         ("host:prod00:breaker", {"retry_errors": alerts_cfg["ERROR_PAGE_THRESHOLD"]}),
         ("host:prod00:rescue_door", {"cf_rescue_ok": False}),
         ("host:prod00:rescue_door", {"ts_rescue_ok": False}),
-        ("app:canary-app-production:down", {"running_containers": []}),
+        ("app:canary-app:down", {"running_containers": []}),
     ]
     for fid, override in cases:
         res = alert_runner.evaluate_host_faults(
@@ -429,6 +434,7 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
             alerts_cfg,
             now_ts=now,
             expected_hosts=("prod00",),
+            expected_prod_app_containers=expected_apps,
         )
         assert any(f["id"] == fid for f in res), fid
 

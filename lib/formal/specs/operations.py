@@ -209,6 +209,11 @@ def r021_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
 @register_spec("R-022", "r022_topological_monitoring_and_watchdog")
 def r022_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     return [
+        (
+            "V-M1-01",
+            "l1_rescue_roots_monitored_out_of_band",
+            z3.And(w.host_outbound_cf, w.host_outbound_ts),
+        ),
         ("V-M2-09", "dag_roots_monitored", w.unmonitored_dag_root_count == 0),
         ("V-M2-09", "dag_terminals_monitored", w.unmonitored_dag_terminal_count == 0),
         (

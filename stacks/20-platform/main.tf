@@ -1,6 +1,14 @@
 locals {
-  facts = yamldecode(file("${path.module}/../../facts.yaml"))
-  names = jsondecode(file("${path.module}/../../names.json"))
+  facts    = yamldecode(file("${path.module}/../../facts.yaml"))
+  names    = jsondecode(file("${path.module}/../../names.json"))
+  prod_pin = jsondecode(file("${path.module}/../../production.json"))
+
+  expected_prod_app_containers = join(",", sort([
+    for app in keys(try(local.prod_pin.apps, {})) :
+    local.names.instances["${app}:production"].container
+    if contains(keys(local.names.instances), "${app}:production")
+    && local.names.instances["${app}:production"].machine == "prod00"
+  ]))
 
   otlp_domain          = "${local.names.shared.otlp.public_label}.${local.facts.domain}"
   analytics_domain     = "${local.names.shared.analytics.public_label}.${local.facts.domain}"
@@ -30,12 +38,13 @@ module "platform" {
         homer_alerts_cfg      = file("${path.module}/../../services/homer/alerts.yaml")
       }
       extra_env = {
-        PUBLIC_DOMAIN   = local.otlp_domain
-        INTERNAL_DOMAIN = "in.${local.facts.domain}"
-        VAULT_ADDR      = local.openbao_addr
-        VAULT_ROLE_ID   = var.portal_role_id
-        VAULT_SECRET_ID = var.portal_secret_id
-        SECRET_PATH     = local.platform_secret_path
+        PUBLIC_DOMAIN                = local.otlp_domain
+        INTERNAL_DOMAIN              = "in.${local.facts.domain}"
+        EXPECTED_PROD_APP_CONTAINERS = local.expected_prod_app_containers
+        VAULT_ADDR                   = local.openbao_addr
+        VAULT_ROLE_ID                = var.portal_role_id
+        VAULT_SECRET_ID              = var.portal_secret_id
+        SECRET_PATH                  = local.platform_secret_path
       }
       domains = {
         signoz = {

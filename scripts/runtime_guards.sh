@@ -11,8 +11,6 @@ usage() {
 Usage: runtime_guards.sh [--check-storage] [--path <dir>] [--mock-pct <int>] [--halt-flag <file>]
                          [--check-arp] [--neigh-file <file>] [--snapshot-out <file>]
                          [--backup-status-file <file>] [--guardian-state-file <file>]
-                         [--cf-rescue-ok <true|false>] [--ts-rescue-ok <true|false>]
-                         [--check-rescue-doors]
                          [--otlp-url <url>] [--weekly-backup] [--no-backup]
                          [--host-name <name>] [--show-policy]
 EOF
@@ -30,9 +28,6 @@ neigh_file=""
 snapshot_out=""
 backup_status_file="/var/lib/infra3/backup-status.json"
 guardian_state_file="/var/lib/infra3-bot-guardian/state.json"
-cf_rescue_ok=""
-ts_rescue_ok=""
-check_rescue_doors=0
 otlp_url=""
 host_name=""
 
@@ -52,9 +47,6 @@ while [ "$#" -gt 0 ]; do
     --snapshot-out) snapshot_out="$2"; shift 2 ;;
     --backup-status-file) backup_status_file="$2"; shift 2 ;;
     --guardian-state-file) guardian_state_file="$2"; shift 2 ;;
-    --cf-rescue-ok) cf_rescue_ok="$2"; shift 2 ;;
-    --ts-rescue-ok) ts_rescue_ok="$2"; shift 2 ;;
-    --check-rescue-doors) check_rescue_doors=1; shift ;;
     --otlp-url) otlp_url="$2"; shift 2 ;;
     --weekly-backup) weekly_backup=1; shift ;;
     --no-backup) no_backup=1; shift ;;
@@ -142,15 +134,6 @@ if [ "$do_arp" = "1" ] || [ -n "$snapshot_out" ]; then
   fi
 fi
 
-if [ "$check_rescue_doors" = "1" ] && command -v systemctl >/dev/null 2>&1; then
-  if [ -z "$cf_rescue_ok" ]; then
-    if systemctl is-active --quiet cloudflared; then cf_rescue_ok="true"; else cf_rescue_ok="false"; fi
-  fi
-  if [ -z "$ts_rescue_ok" ]; then
-    if systemctl is-active --quiet tailscaled; then ts_rescue_ok="true"; else ts_rescue_ok="false"; fi
-  fi
-fi
-
 if [ -n "$snapshot_out" ]; then
   oom_count=""
   unhealthy_raw=""
@@ -161,7 +144,7 @@ if [ -n "$snapshot_out" ]; then
     running_raw="$(docker ps --format '{{.Names}}' | sort -u || true)"
   fi
   mkdir -p "$(dirname "$snapshot_out")"
-  python3 - "$snapshot_out" "$pct" "$oom_count" "$conflicts" "$backup_status_file" "$guardian_state_file" "$weekly_backup" "$no_backup" "$host_name" "$unhealthy_raw" "$running_raw" "$cf_rescue_ok" "$ts_rescue_ok" "$otlp_url" <<'PY'
+  python3 - "$snapshot_out" "$pct" "$oom_count" "$conflicts" "$backup_status_file" "$guardian_state_file" "$weekly_backup" "$no_backup" "$host_name" "$unhealthy_raw" "$running_raw" "$otlp_url" <<'PY'
 import json
 import os
 import sys
@@ -179,20 +162,7 @@ skip_backup = sys.argv[8] == "1"
 host_name = sys.argv[9]
 unhealthy = [line.strip() for line in sys.argv[10].splitlines() if line.strip()]
 running = [line.strip() for line in sys.argv[11].splitlines() if line.strip()]
-
-
-def _opt_bool(raw: str) -> bool | None:
-    low = raw.strip().lower()
-    if low == "true":
-        return True
-    if low == "false":
-        return False
-    return None
-
-
-cf_rescue = _opt_bool(sys.argv[12])
-ts_rescue = _opt_bool(sys.argv[13])
-otlp_url = sys.argv[14].strip()
+otlp_url = sys.argv[12].strip()
 
 now = int(time.time())
 backup_age_h: int | None = None
@@ -240,8 +210,8 @@ payload = {
     "running_containers": running,
     "open_breakers": open_breakers,
     "retry_errors": retry_errors,
-    "cf_rescue_ok": cf_rescue,
-    "ts_rescue_ok": ts_rescue,
+    "cf_rescue_ok": None,
+    "ts_rescue_ok": None,
 }
 body_text = json.dumps(payload, sort_keys=True)
 tmp = out_path.with_suffix(".tmp")

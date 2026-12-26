@@ -94,6 +94,7 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         "R-020 [V-M2-07]:",
         "R-021 [V-M2-01]:",
         "R-021 [V-M3-03]:",
+        "R-022 [V-M1-01]:",
         "R-023 [V-M2-09]:",
         "R-024 [V-M2-02]:",
         "R-026 [V-M2-01]:",

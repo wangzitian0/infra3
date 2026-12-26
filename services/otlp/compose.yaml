@@ -273,6 +273,7 @@ services:
     environment:
       PORT: "8080"
       INTERNAL_DOMAIN: "${INTERNAL_DOMAIN:-in.zitian.party}"
+      EXPECTED_PROD_APP_CONTAINERS: "${EXPECTED_PROD_APP_CONTAINERS:-}"
       ALERTING_ENV_FILE: /secrets/app.env
       ALERTS_CONFIG_FILE: /app/alerts.yaml
       ALERT_STATE_DIR: /var/lib/infra3-alert

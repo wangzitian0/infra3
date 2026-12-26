@@ -17,7 +17,10 @@ from lib.engine.hygiene import validate_skill_mirrors
 from lib.engine.paths import CODEOWNERS_PATH, EXPECTED_OWNER_HANDLE
 from lib.engine.priors import validate_priors
 from lib.formal.config_extract import extract_code_and_alert_facts
-from lib.formal.domains.monitoring import extract_monitoring_and_watchdog_facts
+from lib.formal.domains.monitoring import (
+    bind_r022_monitoring_ir,
+    extract_monitoring_and_watchdog_facts,
+)
 from lib.formal.domains.release_train import (
     RELEASE_TASKS,
     extract_release_train_facts,
@@ -817,34 +820,7 @@ def build_repo_ir(
             "Monitoring and Cloudflare watchdog artifacts not yet present"
         )
     else:
-        b["unmonitored_dag_root_count"] = mon["unmonitored_dag_root_count"]
-        b["unmonitored_dag_terminal_count"] = mon["unmonitored_dag_terminal_count"]
-        b["unmonitored_module_count"] = mon["unmonitored_module_count"]
-        b["vps_offline_triggers_home_prod_alert"] = mon["vps_offline_triggers_home_prod_alert"]
-        b["in_domain_monitor_unguarded_count"] = mon["in_domain_monitor_unguarded_count"]
-        b["oob_deadman_chain_live_verified"] = mon["static_chain_wired"]
-        b["p0_worst_case_detect_sec"] = mon["p0_worst_case_detect_sec"]
-        b["missing_or_stale_signal_evaluates_green"] = mon[
-            "missing_or_stale_signal_evaluates_green"
-        ]
-        b["single_status_surface_present"] = mon["single_status_surface_present"]
-        b["sla_ledger_backdates_coalesce_window"] = mon["sla_ledger_backdates_coalesce_window"]
-        b["alert_channels_isolated_by_env_and_kind"] = mon[
-            "alert_channels_isolated_by_env_and_kind"
-        ]
-        b["monitor_probe_debounce_count"] = mon["monitor_probe_debounce_count"]
-        b["im_channel_alerts_only_on_real_fault"] = mon["im_channel_alerts_only_on_real_fault"]
-        b["monitor_suppresses_dag_child_cascades"] = mon[
-            "monitor_suppresses_dag_child_cascades"
-        ]
-        b["alert_fallback_channel_independent"] = mon["alert_fallback_channel_independent"]
-        b["monitor_holds_prod_write_creds"] = mon["monitor_holds_prod_write_creds"]
-        b["monitor_uses_d1_backend"] = mon["monitor_uses_d1_backend"]
-        b["monitor_daily_writes"] = mon["monitor_daily_writes"]
-        b["monitor_daily_invocations"] = mon["monitor_daily_invocations"]
-        b["monitor_public_surface_leaks_raw_detail"] = mon[
-            "monitor_public_surface_leaks_raw_detail"
-        ]
+        bind_r022_monitoring_ir(ir, mon)
         if mon["errors"]:
             ir.fail_context[("R-022", "V-M2-09")] = f"R-022 violations: {mon['errors']}"
 

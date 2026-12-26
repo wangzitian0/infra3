@@ -7,8 +7,11 @@ import re
 from typing import Any
 
 from lib.formal.domains.monitoring import (
-    _parse_cron_interval_sec,
+    bind_r022_monitoring_ir,
+    bind_r022_slim_plan_ir,
+    derive_watchdog_budget,
     extract_monitoring_and_watchdog_facts,
+    parse_cron_interval_sec,
 )
 from lib.formal.ir_artifacts import (
     STATEFUL_PROTECTED_RESOURCE_TYPES,
@@ -384,7 +387,7 @@ def _extract_10_base_plan_ir(ir: RepoIR, plan_json: dict[str, Any]) -> None:
     )
     has_wd_script = wd_script is not None
     cron_secs = [
-        _parse_cron_interval_sec(str(s.get("cron") or ""))
+        parse_cron_interval_sec(str(s.get("cron") or ""))
         for r in active
         if r["type"] == "cloudflare_workers_cron_trigger" and r["name"] == "watchdog"
         for s in ((r["values"] or {}).get("schedules") or ())
@@ -425,79 +428,41 @@ def _extract_10_base_plan_ir(ir: RepoIR, plan_json: dict[str, Any]) -> None:
                         )
 
     wd_plan_ok = (has_wd_kv or uses_d1) and has_wd_script and cron_sec > 0
-    plan_detect_sec = (cron_sec + prod_hb_max_age_sec) if wd_plan_ok else 0
-    plan_daily_writes = (
-        (
-            (86400 // cron_sec)
-            + (86400 // max(1, prod_hb_min_write_sec))
-            + (86400 // max(1, sched_hb_min_write_sec))
-            + prod_hb_changes
-            + sched_hb_changes
-            + 48
+    if wd_plan_ok:
+        plan_detect_sec, plan_daily_writes, plan_daily_invocations = derive_watchdog_budget(
+            cron_sec=cron_sec,
+            prod_hb_max_age_sec=prod_hb_max_age_sec,
+            prod_hb_min_write_sec=prod_hb_min_write_sec,
+            prod_hb_changes=prod_hb_changes,
+            sched_hb_min_write_sec=sched_hb_min_write_sec,
+            sched_hb_changes=sched_hb_changes,
         )
-        if wd_plan_ok
-        else 0
-    )
-    plan_daily_invocations = ((86400 // cron_sec) + 1440 + 24) if wd_plan_ok else 0
+    else:
+        plan_detect_sec, plan_daily_writes, plan_daily_invocations = 0, 0, 0
 
     if (REPO_ROOT / "services" / "watchdog" / "worker.js").is_file():
         mon = extract_monitoring_and_watchdog_facts(
             REPO_ROOT, ir.facts, production_path=REPO_ROOT / "production.json"
         )
-        b["unmonitored_dag_root_count"] = mon["unmonitored_dag_root_count"]
-        b["unmonitored_dag_terminal_count"] = mon["unmonitored_dag_terminal_count"]
-        b["unmonitored_module_count"] = mon["unmonitored_module_count"]
-        b["vps_offline_triggers_home_prod_alert"] = mon["vps_offline_triggers_home_prod_alert"]
-        b["in_domain_monitor_unguarded_count"] = mon["in_domain_monitor_unguarded_count"]
+        bind_r022_monitoring_ir(ir, mon)
         b["oob_deadman_chain_live_verified"] = bool(wd_plan_ok and mon["static_chain_wired"])
         b["p0_worst_case_detect_sec"] = (
             max(plan_detect_sec, mon["p0_worst_case_detect_sec"]) if wd_plan_ok else 0
         )
-        b["missing_or_stale_signal_evaluates_green"] = mon[
-            "missing_or_stale_signal_evaluates_green"
-        ]
-        b["single_status_surface_present"] = mon["single_status_surface_present"]
-        b["sla_ledger_backdates_coalesce_window"] = mon["sla_ledger_backdates_coalesce_window"]
-        b["alert_channels_isolated_by_env_and_kind"] = mon[
-            "alert_channels_isolated_by_env_and_kind"
-        ]
-        b["monitor_probe_debounce_count"] = mon["monitor_probe_debounce_count"]
-        b["im_channel_alerts_only_on_real_fault"] = mon["im_channel_alerts_only_on_real_fault"]
-        b["monitor_suppresses_dag_child_cascades"] = mon[
-            "monitor_suppresses_dag_child_cascades"
-        ]
-        b["alert_fallback_channel_independent"] = mon["alert_fallback_channel_independent"]
-        b["monitor_holds_prod_write_creds"] = mon["monitor_holds_prod_write_creds"]
         b["monitor_uses_d1_backend"] = uses_d1 or mon["monitor_uses_d1_backend"]
         b["monitor_daily_writes"] = max(plan_daily_writes, mon["monitor_daily_writes"])
         b["monitor_daily_invocations"] = max(
             plan_daily_invocations, mon["monitor_daily_invocations"]
         )
-        b["monitor_public_surface_leaks_raw_detail"] = mon[
-            "monitor_public_surface_leaks_raw_detail"
-        ]
     else:
-        reason = "out-of-plan R-022 repo artifact omitted from formal snapshot"
-        ir.assume("unmonitored_dag_root_count", 0, reason)
-        ir.assume("unmonitored_dag_terminal_count", 0, reason)
-        ir.assume("unmonitored_module_count", 0, reason)
-        ir.assume("vps_offline_triggers_home_prod_alert", False, reason)
-        ir.assume("in_domain_monitor_unguarded_count", 0, reason)
-        ir.assume("missing_or_stale_signal_evaluates_green", False, reason)
-        ir.assume("single_status_surface_present", True, reason)
-        ir.assume("sla_ledger_backdates_coalesce_window", False, reason)
-        ir.assume("alert_channels_isolated_by_env_and_kind", True, reason)
-        ir.assume("monitor_probe_debounce_count", 3, reason)
-        ir.assume("im_channel_alerts_only_on_real_fault", True, reason)
-        ir.assume("monitor_suppresses_dag_child_cascades", True, reason)
-        ir.assume("alert_fallback_channel_independent", True, reason)
-        ir.assume("monitor_holds_prod_write_creds", False, reason)
-        ir.assume("monitor_public_surface_leaks_raw_detail", False, reason)
-        b["oob_deadman_chain_live_verified"] = wd_plan_ok
-        b["monitor_uses_d1_backend"] = uses_d1
-        b["p0_worst_case_detect_sec"] = plan_detect_sec
-        b["monitor_daily_writes"] = plan_daily_writes
-        b["monitor_daily_invocations"] = plan_daily_invocations
+        bind_r022_slim_plan_ir(
+            ir,
+            wd_plan_ok=wd_plan_ok,
+            uses_d1=uses_d1,
+            plan_detect_sec=plan_detect_sec,
+            plan_daily_writes=plan_daily_writes,
+            plan_daily_invocations=plan_daily_invocations,
+        )
     _seed_plan_module_facts(ir, "stacks/10-base", active, encap_errs)
     if not wd_plan_ok:
         ir.fail_context[("R-022", "V-M2-09")] = (
