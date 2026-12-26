@@ -68,7 +68,7 @@ ci_secret_contract:
     - DOKPLOY_API_KEY
   account_rescue_blast_secrets:
     - CLOUDFLARE_API_TOKEN
-  non_allowlist_ratchet_ceiling: 23
+  non_allowlist_ratchet_ceiling: 20
 
 units:
   - id: MOD-01

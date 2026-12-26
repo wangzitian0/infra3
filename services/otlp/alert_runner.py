@@ -173,7 +173,7 @@ def deliver_card(
 ) -> None:
     mode = (cfg.get("ALERT_DELIVERY_MODE") or "feishu_app").strip()
     if mode == "feishu_webhook":
-        url = (cfg.get("FEISHU_WEBHOOK_URL") or cfg.get("ALERT_WEBHOOK_URL") or "").strip()
+        url = (cfg.get("FEISHU_WEBHOOK_URL") or "").strip()
         if not url:
             raise RuntimeError("delivery_unconfigured:webhook_url")
         body = json.dumps({"msg_type": "interactive", "card": card}).encode("utf-8")
@@ -194,7 +194,7 @@ def deliver_card(
         chat_id = (cfg.get("FEISHU_STAGING_CHAT_ID") or "").strip()
         chat_key = "FEISHU_STAGING_CHAT_ID"
     else:
-        chat_id = (cfg.get("FEISHU_PUSH_CHAT_ID") or cfg.get("FEISHU_CHAT_ID") or "").strip()
+        chat_id = (cfg.get("FEISHU_PUSH_CHAT_ID") or "").strip()
         chat_key = "FEISHU_PUSH_CHAT_ID"
     if not (cfg.get("FEISHU_APP_ID") and cfg.get("FEISHU_APP_SECRET") and chat_id):
         raise RuntimeError(f"delivery_unconfigured:feishu_app:{chat_key}")
@@ -216,7 +216,7 @@ def deliver_card(
 
 def build_probe_specs(cfg: dict[str, str]) -> list[dict[str, Any]]:
     int_dom = cfg.get("INTERNAL_DOMAIN", "in.zitian.party").strip()
-    ch_pw = cfg.get("OTLP_CLICKHOUSE_PASSWORD") or cfg.get("CLICKHOUSE_PASSWORD") or ""
+    ch_pw = cfg.get("OTLP_CLICKHOUSE_PASSWORD") or ""
     gw_dns_host = (cfg.get("GATEWAY_DNS_HOST") or f"gateway00.{int_dom}").strip()
     specs: list[dict[str, Any]] = [
         {
@@ -371,7 +371,7 @@ def fetch_host_snapshots(
     expected_hosts: tuple[str, ...] = DEFAULT_EXPECTED_HOSTS,
     optional_hosts: tuple[str, ...] = (),
 ) -> dict[str, dict[str, Any]]:
-    ch_pw = cfg.get("OTLP_CLICKHOUSE_PASSWORD") or cfg.get("CLICKHOUSE_PASSWORD") or ""
+    ch_pw = cfg.get("OTLP_CLICKHOUSE_PASSWORD") or ""
     if not ch_pw:
         return {}
     now_ts = int(time.time())
@@ -900,8 +900,8 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
     state["failing_public_routes"] = sorted(failing_public)
     _write_json(state_file, state)
 
-    hb_url = (cfg.get("HEARTBEAT_URL") or cfg.get("INFRA_PROBE_HEARTBEAT_URL") or "").strip()
-    hb_tok = (cfg.get("HEARTBEAT_TOKEN") or cfg.get("INFRA_PROBE_HEARTBEAT_TOKEN") or "").strip()
+    hb_url = (cfg.get("HEARTBEAT_URL") or "").strip()
+    hb_tok = (cfg.get("HEARTBEAT_TOKEN") or "").strip()
     if hb_url and hb_tok:
         hb = build_heartbeat_payload(
             ok=delivery_ok,
@@ -955,7 +955,7 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(404, {"error": "not_found"})
             return
         cfg = load_env_file(DEFAULT_ENV_FILE)
-        expected_tok = (cfg.get("SIGNOZ_WEBHOOK_TOKEN") or cfg.get("HEARTBEAT_TOKEN") or "").strip()
+        expected_tok = (cfg.get("SIGNOZ_WEBHOOK_TOKEN") or "").strip()
         auth_hdr = self.headers.get("Authorization") or ""
         if not expected_tok or not hmac.compare_digest(auth_hdr, f"Bearer {expected_tok}"):
             self._reply(401, {"error": "unauthorized"})

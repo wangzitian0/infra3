@@ -15,11 +15,11 @@ from lib.formal.parsers import extract_hcl_resources, hcl_unquote
 __all__ = ["extract_env_var_report", "extract_wf_secret_refs", "validate_env_var_contracts"]
 
 # Ratchet ceilings (may only decrease as backlog items are cleaned up).
-GH_ORPHAN_SECRET_CEILING = 2
-WF_UNPOPULATED_SECRET_CEILING = 5
-WF_FALLBACK_CEILING = 2
+GH_ORPHAN_SECRET_CEILING = 0
+WF_UNPOPULATED_SECRET_CEILING = 0
+WF_FALLBACK_CEILING = 1
 WORKER_UNWIRED_ENV_CEILING = 11
-SIDECAR_ALIAS_CEILING = 7
+SIDECAR_ALIAS_CEILING = 0
 MAX_VALID_DAYS = 30
 
 _CANONICAL_TIERS = frozenset({"preview", "staging", "production"})

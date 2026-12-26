@@ -531,6 +531,10 @@ def test_env_var_contracts_live_and_fail_closed(tmp_path: Path) -> None:
     assert rep["invalid_environment_tiers"] == []
     assert rep["missing_compose_required_env"] == []
     assert rep["unseal_env_drift"] == []
+    assert rep["gh_env_orphans"] == []
+    assert rep["wf_unpopulated_secrets"] == []
+    assert rep["sidecar_aliases"] == []
+    assert rep["wf_fallbacks"] == ["run_iac_stack.sh:STATE_ENCRYPTION_KEY"]
     assert rep["live_env_keys_fresh"] is True
     assert validate_env_var_contracts(REPO_ROOT) == []
     # Expired readings keep enforcing set invariants without breaking unrelated runs.

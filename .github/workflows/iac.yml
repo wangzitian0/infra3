@@ -299,7 +299,6 @@ jobs:
           TF_VAR_ci_production_service_token_id: ${{ secrets.CI_PRODUCTION_SERVICE_TOKEN_ID }}
           TF_VAR_owner_email: ${{ secrets.OWNER_EMAIL }}
           TF_VAR_ai_email: ${{ secrets.AI_EMAIL }}
-          TF_VAR_cloudflare_zone_ids: ${{ secrets.CLOUDFLARE_ZONE_IDS_JSON || '{}' }}
           TF_VAR_watchdog_config_json: ${{ secrets.WATCHDOG_CONFIG_JSON }}
         run: |
           set -euo pipefail
@@ -413,7 +412,6 @@ jobs:
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
           TF_VAR_data00_server_id: ${{ steps.nodes.outputs.data00_id }}
           TF_VAR_prod00_server_id: ${{ steps.nodes.outputs.prod00_id }}
-          PROD_APPROLE_CREDENTIALS_JSON: ${{ secrets.PROD_APPROLE_CREDENTIALS_JSON }}
           PROD_RUSTFS_ROLE_ID: ${{ secrets.PROD_RUSTFS_ROLE_ID }}
           PROD_RUSTFS_SECRET_ID: ${{ secrets.PROD_RUSTFS_SECRET_ID }}
           PROD_CANARY_ROLE_ID: ${{ secrets.PROD_CANARY_ROLE_ID }}
@@ -427,11 +425,7 @@ jobs:
           done
           TF_VAR_approle_credentials="$(python3 - <<'PY'
           import json, os, sys
-          raw = os.environ.get("PROD_APPROLE_CREDENTIALS_JSON") or "{}"
-          creds = json.loads(raw)
-          if not isinstance(creds, dict):
-              sys.stderr.write("FAIL: PROD_APPROLE_CREDENTIALS_JSON must decode to a JSON object\n")
-              sys.exit(1)
+          creds = {}
           for app, env_p in (("rustfs", "PROD_RUSTFS"), ("canary", "PROD_CANARY")):
               rid = (os.environ.get(f"{env_p}_ROLE_ID") or "").strip()
               sid = (os.environ.get(f"{env_p}_SECRET_ID") or "").strip()
@@ -644,7 +638,6 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
-          STAGING_APPROLE_CREDENTIALS_JSON: ${{ secrets.STAGING_APPROLE_CREDENTIALS_JSON }}
           STAGING_RUSTFS_ROLE_ID: ${{ secrets.STAGING_RUSTFS_ROLE_ID }}
           STAGING_RUSTFS_SECRET_ID: ${{ secrets.STAGING_RUSTFS_SECRET_ID }}
           STAGING_CANARY_ROLE_ID: ${{ secrets.STAGING_CANARY_ROLE_ID }}
@@ -655,8 +648,8 @@ jobs:
           for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 DOKPLOY_API_KEY; do
             [ -n "${!name:-}" ] || missing="${missing} ${name}"
           done
-          if [ -z "${STAGING_APPROLE_CREDENTIALS_JSON:-}" ] && [ -z "${STAGING_RUSTFS_ROLE_ID:-}" ] && [ -z "${STAGING_CANARY_ROLE_ID:-}" ]; then
-            missing="${missing} STAGING_APPROLE_CREDENTIALS_JSON"
+          if [ -z "${STAGING_RUSTFS_ROLE_ID:-}" ] && [ -z "${STAGING_CANARY_ROLE_ID:-}" ]; then
+            missing="${missing} STAGING_RUSTFS_ROLE_ID"
           fi
           if [ -n "$missing" ]; then
             [ "$EVENT_NAME" != "workflow_dispatch" ] || { echo "FAIL: missing required staging secrets:${missing}" >&2; exit 1; }
@@ -665,11 +658,7 @@ jobs:
           fi
           TF_VAR_approle_credentials="$(python3 - <<'PY'
           import json, os, re, sys
-          raw = os.environ.get("STAGING_APPROLE_CREDENTIALS_JSON") or "{}"
-          creds = json.loads(raw)
-          if not isinstance(creds, dict):
-              sys.stderr.write("FAIL: STAGING_APPROLE_CREDENTIALS_JSON must decode to a JSON object\n")
-              sys.exit(1)
+          creds = {}
           for app, env_p in (("rustfs", "STAGING_RUSTFS"), ("canary", "STAGING_CANARY")):
               rid = (os.environ.get(f"{env_p}_ROLE_ID") or "").strip()
               sid = (os.environ.get(f"{env_p}_SECRET_ID") or "").strip()
@@ -906,7 +895,6 @@ jobs:
           TF_VAR_ci_production_service_token_id: ${{ secrets.CI_PRODUCTION_SERVICE_TOKEN_ID }}
           TF_VAR_owner_email: ${{ secrets.OWNER_EMAIL }}
           TF_VAR_ai_email: ${{ secrets.AI_EMAIL }}
-          TF_VAR_cloudflare_zone_ids: ${{ secrets.CLOUDFLARE_ZONE_IDS_JSON || '{}' }}
           TF_VAR_watchdog_config_json: ${{ secrets.WATCHDOG_CONFIG_JSON }}
         run: |
           set -euo pipefail
@@ -1114,7 +1102,6 @@ jobs:
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
           TF_VAR_data00_server_id: ${{ steps.nodes.outputs.data00_id }}
           TF_VAR_prod00_server_id: ${{ steps.nodes.outputs.prod00_id }}
-          PROD_APPROLE_CREDENTIALS_JSON: ${{ secrets.PROD_APPROLE_CREDENTIALS_JSON }}
           PROD_RUSTFS_ROLE_ID: ${{ secrets.PROD_RUSTFS_ROLE_ID }}
           PROD_RUSTFS_SECRET_ID: ${{ secrets.PROD_RUSTFS_SECRET_ID }}
           PROD_CANARY_ROLE_ID: ${{ secrets.PROD_CANARY_ROLE_ID }}
@@ -1128,11 +1115,7 @@ jobs:
           done
           TF_VAR_approle_credentials="$(python3 - <<'PY'
           import json, os, sys
-          raw = os.environ.get("PROD_APPROLE_CREDENTIALS_JSON") or "{}"
-          creds = json.loads(raw)
-          if not isinstance(creds, dict):
-              sys.stderr.write("FAIL: PROD_APPROLE_CREDENTIALS_JSON must decode to a JSON object\n")
-              sys.exit(1)
+          creds = {}
           for app, env_p in (("rustfs", "PROD_RUSTFS"), ("canary", "PROD_CANARY")):
               rid = (os.environ.get(f"{env_p}_ROLE_ID") or "").strip()
               sid = (os.environ.get(f"{env_p}_SECRET_ID") or "").strip()
