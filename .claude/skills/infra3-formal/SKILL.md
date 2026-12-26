@@ -23,15 +23,15 @@ This skill fuses universal formal-verification practices (distilled from `tlaplu
 |---|---|---|---|
 | Verification engine | `lib/engine/`, `laws/ratchet.yaml` | `CODEOWNERS` | Stage 0 `hygiene.py`, AST literal anti-cheat (`detect_untracked_ir_literals`), Z3 prover/verifier/plan gate (`COVERED_PLAN_STACKS`), L1 derivations (`derivation.py`, `priors.py`), monotonic 4-ratchet lock. |
 | 1. Priors (`c`) | `laws/priors.yaml` | `CODEOWNERS` | External vendor caps, outage rates, and measured baselines with primary sources. |
-| 2. Causal axioms (`y = f(x, c)`) | `lib/formal/axioms.py` | Open | Objective physics and Z3 graph `TransitiveClosure`; **no target thresholds**. Keep `release_train_axioms` registered first (`AXIOMS[0]`) for deterministic `Requirements.md` counterexamples. |
+| 2. Causal axioms (`y = f(x, c)`) | `lib/formal/axioms.py`, `lib/formal/world.py` | Open | Objective physics (`axioms.py`) and Z3 graph `TransitiveClosure` (`world.py`); **no target thresholds**. Keep `release_train_axioms` registered first (`AXIOMS[0]`) for deterministic `Requirements.md` counterexamples. |
 | 3. Laws & specs (`y <= Target`) | `laws/confirmed.yaml`, `lib/formal/proposals.yaml`, `lib/formal/specs/*.py` | `confirmed.yaml` locked | Target bounds and fault-survival theorems `F-R*`; clause digests are SHA-256 pinned in `laws/ratchet.yaml`. `proposals.yaml` holds non-blocking future candidates. |
 | 4. Modules | `laws/modules.yaml`, `lib/formal/modules_ir.py` | `modules.yaml` locked | 11-stratum `MOD-01..08` file-ownership partition and downward fault-immunity poset (`unit_run_dep`, `unit_converge_dep`, `unit_can_damage`). |
 | 5. Milestones | `laws/milestones.yaml` | `CODEOWNERS` | `M1 -> M4` (`V-M*`) topological delivery DAG governing `ratcheted_gates`. |
-| Stage 1 sensors | `lib/formal/ir.py`, `lib/formal/plan_verify.py`, `lib/formal/extractors/*.py`, `lib/formal/probes/*.py` | Open | Pure declarative AST/plan binding (`< 600` lines/file, zero policy inequalities, zero `.sh`/`.py` regex scraping). `probes/` wraps SHA-256-cached black-box `show-policy` / `status` and sandbox behavioral probes. |
+| Stage 1 sensors | `lib/formal/ir.py`, `lib/formal/plan_verify.py`, `lib/formal/extractors/*.py`, `lib/formal/probes/*.py` | Open | Pure declarative AST/plan binding (`< 600` lines/file, zero policy inequalities, no new `.sh`/`.py` regex scraping). `probes/` wraps SHA-256-cached black-box `show-policy` / `status` and sandbox behavioral probes (retiring legacy script checks like `release_train.py` `RESET_SLA_SECONDS`). |
 
-Note: `lib/formal/domains/` is an empty compatibility package imported by locked `lib/engine/registry.py`. Every file under `.agents/` and `.claude/` must be listed in `laws/modules.yaml` (`MOD-01.owned_paths`).
+Note: `lib/formal/domains/` is an empty compatibility package imported by locked `lib/engine/registry.py`. Every file under `.agents/` and `.claude/` must match an `owned_paths` prefix in `laws/modules.yaml` (e.g., `MOD-01` for `infra3-formal/` and `infra3-promote/`, `MOD-02` for `remote-dev/`).
 
-### Dimension 2 — Evidence and verdict states (6 states)
+### Dimension 2 — Evidence and verdict states
 
 | Level | State | Meaning |
 |---|---|---|
@@ -39,8 +39,8 @@ Note: `lib/formal/domains/` is an empty compatibility package imported by locked
 | Input binding | `LIVE` | Dated API reading in `laws/live_facts.json`; **auto-degrades to `ASSUMED` after 30 days**. |
 | Input binding | `ASSUMED` (subset `PROXY`) | Unverified assumption (`ir.assume`) or weaker surface check (`ir.proxy`, never masked by `LIVE`). |
 | `(Law, Gate)` verdict | `PASS` | Z3 `UNSAT` entailment from `EXTRACTED`/`LIVE` inputs only, zero assumptions or undecided clauses. |
-| `(Law, Gate)` verdict | `ASSUMED` / `UNDECIDED` | Transitional yellow: depends on assumed/proxy inputs or an allowlisted entry in `undecided_clauses`; never reported as `PASS`. |
-| `(Law, Gate)` verdict | `PENDING` / `FAIL` | `PENDING` is allowed only for unratcheted future artifacts; any violation or ratcheted gap reports `FAIL` and blocks CI. |
+| `(Law, Gate)` verdict | `ASSUMED` | Transitional yellow: depends on assumed/proxy inputs or an allowlisted entry in `undecided_clauses`; never reported as `PASS`. |
+| `(Law, Gate)` verdict | `PENDING` / `FAIL` | `PENDING` is allowed only for unratcheted future artifacts; any violation, unallowlisted undecided clause, or ratcheted gap reports `FAIL` and blocks CI. |
 
 ### Dimension 3 — Provenance basis tags (4 tags)
 
