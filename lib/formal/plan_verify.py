@@ -1,4 +1,4 @@
-"""Per-stack OpenTofu `tofu show -json` plan IR extractors (#79 Slice 6)."""
+"""Per-stack OpenTofu `tofu show -json` plan IR extractors covering all 7 stacks."""
 
 from __future__ import annotations
 
@@ -12,12 +12,44 @@ from lib.formal.ir_artifacts import (
     validate_openbao_policy_least_privilege,
 )
 from lib.formal.ir_inventory import RepoIR, extract_flows
-from lib.ssot import OUT_OF_POOL_HOSTS
+from lib.ssot import OUT_OF_POOL_HOSTS, get_internal_domain
 
 __all__ = ["extract_stack_plan_ir"]
 
 _FORBIDDEN_FOUNDATION_TOKENS = (*sorted(OUT_OF_POOL_HOSTS), "Sys.Modify", "Perm.Modify")
 _DESTRUCTIVE_ACTIONS = frozenset({"delete", "forget"})
+_PVE_VNC_REGEX = "^/api2/json/nodes/[^/]+/(qemu|lxc)/[0-9]+/vncwebsocket$"
+_DOKPLOY_RESOURCE_TYPES = frozenset(
+    {
+        "dokploy_project",
+        "dokploy_environment",
+        "dokploy_compose",
+        "dokploy_deployment",
+        "dokploy_domain",
+        "dokploy_server",
+        "dokploy_ssh_key",
+        "tls_private_key",
+    }
+)
+_CLOUD_EDGE_RESOURCE_TYPES = frozenset(
+    {
+        "cloudflare_dns_record",
+        "cloudflare_workers_cron_trigger",
+        "cloudflare_workers_kv_namespace",
+        "cloudflare_workers_script",
+        "cloudflare_workers_script_subdomain",
+        "cloudflare_zero_trust_access_application",
+        "cloudflare_zero_trust_access_service_token",
+        "cloudflare_zero_trust_tunnel_cloudflared_config",
+    }
+)
+_LEGACY_PLAINTEXT_PLATFORM_ENVS = (
+    "SIGNOZ_JWT_SECRET",
+    "ANALYTICS_COOKIE_SECRET",
+    "ANALYTICS_PG_PASSWORD",
+    "ANALYTICS_REDIS_PASSWORD",
+)
+_FORBIDDEN_STAGING_PROD_PATHS = ("/srv/infra3-prod", "/srv/rustfs/data")
 
 
 def _iter_planned_resources(plan_json: dict[str, Any]) -> list[dict[str, Any]]:
@@ -91,6 +123,26 @@ def _is_persistent_vm(res: dict[str, Any], facts: dict[str, Any]) -> bool:
     if vm_name in machines:
         return bool(machines[vm_name].get("keep"))
     return res.get("name") != "disposable"
+
+
+def _seed_plan_module_facts(
+    ir: RepoIR, norm_stack: str, active: list[dict[str, Any]], encap_errs: list[str]
+) -> None:
+    """Derive plan-level module partition, encapsulation, and inline-config booleans."""
+    from lib.engine.modules import load_modules, resolve_path_owner
+
+    mods = load_modules()
+    owner, _winners = resolve_path_owner(f"{norm_stack}/", mods)
+    b = ir.scalar_bindings
+    b["module_partition_clean"] = owner is not None
+    b["module_encapsulation_clean"] = not encap_errs
+    bad_inline = False
+    for res in active:
+        if res["type"] == "dokploy_compose":
+            body = str((res["values"] or {}).get("compose_file_content") or "")
+            if "/etc/dokploy/configs/" in body:
+                bad_inline = True
+    b["sidecar_configs_inlined_in_compose"] = not bad_inline
 
 
 def _extract_foundation_plan_ir(
@@ -248,11 +300,190 @@ def _extract_secrets_plan_ir(
         ir.fail_context[("R-011", "V-M2-01")] = f"15-secrets policy escalation: {pol_errs}"
 
 
+def _extract_10_base_plan_ir(ir: RepoIR, plan_json: dict[str, Any]) -> None:
+    b = ir.scalar_bindings
+    active = _iter_active_plan_resources(plan_json)
+    bad_refs: list[str] = []
+    bad_access: list[str] = []
+    bad_locks: list[str] = []
+    encap_errs: list[str] = []
+    dokploy_outside = 0
+
+    for rc in plan_json.get("resource_changes") or ():
+        if not isinstance(rc, dict):
+            continue
+        rt = str(rc.get("type") or "")
+        addr = str(rc.get("address") or f"{rt}.{rc.get('name')}")
+        change = rc.get("change") if isinstance(rc.get("change"), dict) else {}
+        actions = {str(a) for a in (change.get("actions") or ())}
+        if rt in STATEFUL_PROTECTED_RESOURCE_TYPES and (actions & _DESTRUCTIVE_ACTIONS):
+            bad_locks.append(f"{addr}:destructive_action_on_stateful_resource({sorted(actions)})")
+
+    for res in active:
+        rt = res["type"]
+        addr = res["address"]
+        vals = res["values"]
+        if rt not in _CLOUD_EDGE_RESOURCE_TYPES:
+            encap_errs.append(f"{addr}:non_cloud_edge_resource({rt})")
+            if rt.startswith(("dokploy_", "vault_")):
+                ir.unit_edges_by_kind["unit_converge_dep"][("MOD-04.edge", "MOD-04.ctrl")] = (
+                    f"{addr}:10-base references home control-plane resource {rt}"
+                )
+            if rt.startswith("dokploy_"):
+                dokploy_outside += 1
+        safe_meta = " ".join(
+            str(x)
+            for x in (
+                addr,
+                res["name"],
+                res.get("index") or "",
+                vals.get("name") or "",
+                vals.get("domain") or "",
+            )
+        )
+        hits = [
+            t
+            for t in _FORBIDDEN_FOUNDATION_TOKENS
+            if re.search(rf"\b{re.escape(t)}\b", safe_meta)
+        ]
+        if hits:
+            bad_refs.append(f"{addr}:{hits}")
+        if "access" in rt:
+            for pol in vals.get("policies") or ():
+                if isinstance(pol, dict) and str(pol.get("decision") or "").lower() == "bypass":
+                    dom = str(vals.get("domain") or "")
+                    if _PVE_VNC_REGEX not in dom:
+                        bad_access.append(f"{addr}:unexpected_bypass_policy")
+
+    if not active and not (plan_json.get("resource_changes") or ()):
+        encap_errs.append("empty 10-base plan contains zero resources or changes")
+
+    b["rescue_managed_by_iac"] = bool(bad_refs)
+    b["access_bypass_outside_vnc_ws"] = bool(bad_access)
+    b["keep_vms_dual_delete_protected"] = not bad_locks
+    b["dokploy_provider_outside_stack_module"] = dokploy_outside
+    _seed_plan_module_facts(ir, "stacks/10-base", active, encap_errs)
+    if bad_refs:
+        ir.fail_context[("R-005", "V-M2-02")] = f"10-base rescue/host refs: {bad_refs}"
+    if bad_access:
+        ir.fail_context[("R-008", "V-M2-05")] = f"10-base Access bypass violations: {bad_access}"
+    if bad_locks:
+        ir.fail_context[("R-021", "V-M2-02")] = f"10-base delete-lock violations: {bad_locks}"
+    if encap_errs:
+        ir.fail_context[("R-016", "V-M2-04")] = f"10-base edge boundary errors: {encap_errs}"
+        ir.fail_context[("R-016", "V-M2-07")] = f"10-base edge boundary errors: {encap_errs}"
+
+
+def _extract_dokploy_module_plan_ir(
+    ir: RepoIR,
+    norm_stack: str,
+    plan_json: dict[str, Any],
+    facts: dict[str, Any],
+) -> None:
+    b = ir.scalar_bindings
+    active = _iter_active_plan_resources(plan_json)
+    internal_dom = get_internal_domain(facts)
+    vps_hosts = {
+        n
+        for n, m in (facts.get("machines") or {}).items()
+        if isinstance(m, dict) and m.get("external")
+    }
+    encap_errs: list[str] = []
+    dokploy_outside = 0
+    platform_errs: list[str] = []
+    app_iso_errs: list[str] = []
+
+    for res in active:
+        rt = res["type"]
+        addr = res["address"]
+        vals = res["values"]
+        if rt not in _DOKPLOY_RESOURCE_TYPES:
+            encap_errs.append(f"{addr}:unexpected_resource_type({rt})")
+        elif not addr.startswith("module."):
+            dokploy_outside += 1
+            encap_errs.append(f"{addr}:dokploy_resource_outside_module_stack")
+
+        if norm_stack == "stacks/10-base/nodes" and rt == "dokploy_server":
+            ip_addr = str(vals.get("ip_address") or "")
+            if any(h in ip_addr for h in vps_hosts):
+                encap_errs.append(f"{addr}:external_vps_registered_on_dokploy00")
+                ir.unit_edges_by_kind["unit_converge_dep"][("MOD-06.vps", "MOD-04.ctrl")] = (
+                    f"{addr}:vps server registered on home dokploy00"
+                )
+
+        if norm_stack == "stacks/20-platform" and rt == "dokploy_compose":
+            env_blob = str(vals.get("env") or "")
+            for bad_env in _LEGACY_PLAINTEXT_PLATFORM_ENVS:
+                if f"{bad_env}=" in env_blob:
+                    platform_errs.append(f"{addr}:legacy_plaintext_env({bad_env})")
+
+        if norm_stack == "stacks/30-apps/staging" and rt == "dokploy_compose":
+            env_blob = str(vals.get("env") or "")
+            compose_blob = str(vals.get("compose_file_content") or "")
+            for bad_path in _FORBIDDEN_STAGING_PROD_PATHS:
+                if bad_path in env_blob or bad_path in compose_blob:
+                    app_iso_errs.append(f"{addr}:staging_mounts_prod_path({bad_path})")
+            if "/production/" in env_blob or "/production/" in compose_blob:
+                app_iso_errs.append(f"{addr}:staging_references_production_secret_path")
+
+        if norm_stack == "stacks/30-apps/production" and rt == "dokploy_compose":
+            env_blob = str(vals.get("env") or "")
+            compose_blob = str(vals.get("compose_file_content") or "")
+            if "/staging/" in env_blob or "/staging/" in compose_blob:
+                app_iso_errs.append(f"{addr}:production_references_staging_secret_path")
+            if any(
+                f"{h}_" in addr or f"infra3-production-{h}" in str(vals.get("name") or "")
+                for h in vps_hosts
+            ):
+                if internal_dom in env_blob or internal_dom in compose_blob:
+                    app_iso_errs.append(f"{addr}:ext_vps_depends_on_home_internal_domain")
+                    ir.unit_edges_by_kind["unit_run_dep"][("MOD-06.vps", "MOD-04.ctrl")] = (
+                        f"{addr}:ext_vps compose references home {internal_dom}"
+                    )
+
+    if not active and not (plan_json.get("resource_changes") or ()):
+        encap_errs.append(f"empty {norm_stack} plan contains zero resources or changes")
+
+    all_encap = [*encap_errs, *platform_errs]
+    b["dokploy_provider_outside_stack_module"] = dokploy_outside
+    _seed_plan_module_facts(ir, norm_stack, active, all_encap)
+    if all_encap:
+        ir.fail_context[("R-016", "V-M2-04")] = f"{norm_stack} module violations: {all_encap}"
+        ir.fail_context[("R-016", "V-M2-07")] = f"{norm_stack} module violations: {all_encap}"
+
+    if norm_stack in {"stacks/30-apps/production", "stacks/30-apps/staging"}:
+        extract_flows(ir, r028_confirmed=False)
+        ir.assume(
+            "bot_access_ai_or_prod_vault",
+            False,
+            "out-of-plan R-011 symbol during 30-apps plan check",
+        )
+        ir.assume(
+            "bot_access_prod_or_backup_r2",
+            False,
+            "out-of-plan R-011 symbol during 30-apps plan check",
+        )
+        ir.assume(
+            "staging_access_prod_or_backup_r2",
+            False,
+            "out-of-plan R-011 symbol during 30-apps plan check",
+        )
+        b["staging_access_prod_vault_or_dokploy"] = bool(app_iso_errs)
+        if app_iso_errs:
+            ir.fail_context[("R-011", "V-M2-01")] = (
+                f"{norm_stack} isolation violations: {app_iso_errs}"
+            )
+
+
 def extract_stack_plan_ir(
     ir: RepoIR, norm_stack: str, plan_json: dict[str, Any], facts: dict[str, Any]
 ) -> None:
     """Populate `ir` from a single covered stack's `tofu show -json` plan."""
     if norm_stack == "stacks/00-foundation":
         _extract_foundation_plan_ir(ir, plan_json, facts)
-    else:
+    elif norm_stack == "stacks/15-secrets/prod":
         _extract_secrets_plan_ir(ir, plan_json, facts)
+    elif norm_stack == "stacks/10-base":
+        _extract_10_base_plan_ir(ir, plan_json)
+    else:
+        _extract_dokploy_module_plan_ir(ir, norm_stack, plan_json, facts)

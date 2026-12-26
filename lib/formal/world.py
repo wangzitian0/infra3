@@ -326,8 +326,14 @@ class World:
     large_object_threshold_mb: z3.ArithRef
     large_object_hairpins_home_uplink: z3.BoolRef
 
-    # 5. Module Stratified Poset Partition (R-016)
+    # 5. Module 6-Facet Contract & Stratified CI Controls (R-013, R-016, R-017)
     module_partition_clean: z3.BoolRef
+    module_encapsulation_clean: z3.BoolRef
+    verifier_clean_env_isolated: z3.BoolRef
+    ci_secrets_ratchet_held: z3.BoolRef
+    ci_secrets_o1_bounded: z3.BoolRef
+    pre_merge_write_debt_bounded: z3.BoolRef
+    pre_merge_zero_write_creds: z3.BoolRef
 
     # 6. Dynamic Z3 EnumSort + TransitiveClosure Network Graph (non-scalar metadata)
     prefix: str

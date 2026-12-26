@@ -168,6 +168,18 @@ component_capabilities:
     supported: true
     source_url: "https://opentofu.org/docs/language/meta-arguments/lifecycle/"
     basis: "OpenTofu prevent_destroy blocks plans destroying stateful resources."
+  cloudflare_account_scoped_tunnel_rbac:
+    component: cloudflare_iam
+    supported: false
+    source_url: "https://developers.cloudflare.com/fundamentals/api/reference/permissions/"
+    basis: "Cloudflare Tunnel:Edit and Access:Edit permissions scope to the entire account rather than a single tunnel ID, so write tokens reach L1 rescue tunnels in the same account."
+  dokploy_readonly_api_key:
+    component: dokploy
+    supported: false
+    min_version: "0.31.9"
+    max_version_exclusive: "1.0.0"
+    source_url: "https://github.com/Dokploy/dokploy/releases"
+    basis: "Dokploy API keys carry full project and compose mutation privileges without a native read-only plan role."
 
 measured_baselines:
   operations:

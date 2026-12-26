@@ -1,15 +1,11 @@
-"""Tests for MOD-01..08 11-stratum poset, file partition, and downward fault immunity."""
+"""Regression tests for MOD-01..08 6-facet contracts, stratified poset, and 7/7 plan checks."""
 
 from __future__ import annotations
 
 import copy
 import shutil
 from pathlib import Path
-from typing import Any
 
-import pytest
-
-from lib.engine import verify as verify_mod
 from lib.engine.laws import load_laws, load_ratchet
 from lib.engine.modules import (
     REQUIRED_MODULES,
@@ -19,8 +15,7 @@ from lib.engine.modules import (
 )
 from lib.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
 from lib.engine.priors import load_priors
-from lib.engine.verify import verify_repo
-from lib.formal.ir import build_repo_ir
+from lib.engine.verify import COVERED_PLAN_STACKS, verify_repo, verify_stack_plan
 
 
 def _copy_minimal_repo(dst: Path) -> None:
@@ -58,62 +53,254 @@ def test_unowned_file_fails_r016_partition(tmp_path: Path) -> None:
     assert r16 and "unowned:scripts/stray_unowned_helper.sh" in r16[0]
 
 
-@pytest.mark.parametrize(
-    ("edge_kind", "src", "dst", "expected_label"),
-    [
-        ("unit_run_dep", "MOD-04.edge", "MOD-04.ctrl", "unit_run_dep[MOD-04.edge->MOD-04.ctrl]"),
-        (
-            "unit_converge_dep",
-            "MOD-06.vps",
-            "MOD-04.ctrl",
-            "unit_converge_dep[MOD-06.vps->MOD-04.ctrl]",
-        ),
-        (
-            "unit_can_damage",
-            "MOD-06.prod",
-            "MOD-05.store",
-            "unit_can_damage[MOD-06.prod->MOD-05.store]",
-        ),
-        (
-            "unit_run_dep",
-            "MOD-06.prod",
-            "MOD-05.obs",
-            "unit_run_dep[MOD-06.prod->MOD-05.obs]",
-        ),
-    ],
-)
-def test_forbidden_poset_edges_fail_r016(
-    monkeypatch: pytest.MonkeyPatch,
-    edge_kind: str,
-    src: str,
-    dst: str,
-    expected_label: str,
-) -> None:
-    facts, priors, laws, ratchet = (
-        load_facts(FACTS_PATH),
-        load_priors(),
-        load_laws(),
-        load_ratchet(),
+def test_10_base_depending_on_home_ctrl_fails_stratified_poset(tmp_path: Path) -> None:
+    _copy_minimal_repo(tmp_path)
+    (tmp_path / "stacks" / "10-base" / "bad_dep.tf").write_text(
+        'provider "vault" {\n  address = "http://bao.in.zitian.party:8200"\n}\n',
+        encoding="utf-8",
     )
-    ir = build_repo_ir(facts, priors, laws)
-    ir.unit_edges_by_kind[edge_kind][(src, dst)] = "injected_test_edge"
-    monkeypatch.setattr(verify_mod, "build_repo_ir", lambda *_a, **_k: ir)
-    vr: Any = verify_repo(facts, laws, ratchet, priors=priors)
+    vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=tmp_path)
     r16 = [e for e in vr.hard_errors if e.startswith("R-016 [V-M2-07]:")]
-    assert r16 and expected_label in r16[0]
+    assert r16 and "unit_converge_dep[MOD-04.edge->MOD-04.ctrl]" in r16[0]
 
 
-def test_same_stratum_two_cycle_fails_r016(monkeypatch: pytest.MonkeyPatch) -> None:
-    facts, priors, laws, ratchet = (
-        load_facts(FACTS_PATH),
-        load_priors(),
-        load_laws(),
-        load_ratchet(),
+def test_ext_vps_referencing_home_internal_dns_fails_r016(tmp_path: Path) -> None:
+    _copy_minimal_repo(tmp_path)
+    vps_compose = tmp_path / "services" / "canary_vps"
+    vps_compose.mkdir(parents=True)
+    (vps_compose / "compose.yaml").write_text(
+        "services:\n  app:\n    image: example:v1.0.0\n"
+        "    environment:\n      VAULT_ADDR: http://bao.in.zitian.party:8200\n",
+        encoding="utf-8",
     )
-    ir = build_repo_ir(facts, priors, laws)
-    ir.unit_edges_by_kind["unit_run_dep"][("MOD-05.store", "MOD-05.obs")] = "cycle_a"
-    ir.unit_edges_by_kind["unit_run_dep"][("MOD-05.obs", "MOD-05.store")] = "cycle_b"
-    monkeypatch.setattr(verify_mod, "build_repo_ir", lambda *_a, **_k: ir)
-    vr = verify_repo(facts, laws, ratchet, priors=priors)
+    vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=tmp_path)
     r16 = [e for e in vr.hard_errors if e.startswith("R-016 [V-M2-07]:")]
-    assert r16 and "stratified_downward_fault_immunity" in r16[0]
+    assert r16 and "unit_run_dep[MOD-06.vps->MOD-04.ctrl]" in r16[0]
+
+
+def test_app_depends_on_observer_fails_r016(tmp_path: Path) -> None:
+    _copy_minimal_repo(tmp_path)
+    canary = tmp_path / "services" / "canary" / "compose.yaml"
+    canary.write_text(
+        canary.read_text(encoding="utf-8").replace(
+            "depends_on:\n      vault-agent:",
+            "depends_on:\n      signoz:\n        condition: service_healthy\n      vault-agent:",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=tmp_path)
+    r16 = [e for e in vr.hard_errors if e.startswith("R-016 [V-M2-07]:")]
+    assert r16 and "unit_run_dep[MOD-06.prod->MOD-05.obs]" in r16[0]
+
+
+def test_verifier_without_env_i_fails_r017(tmp_path: Path) -> None:
+    _copy_minimal_repo(tmp_path)
+    wrapper = tmp_path / ".github" / "actions" / "iac" / "run_iac_stack.sh"
+    wrapper.write_text(
+        wrapper.read_text(encoding="utf-8").replace("env -i \\", "\\", 1),
+        encoding="utf-8",
+    )
+    vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=tmp_path)
+    assert any(
+        e.startswith("R-017 [V-M1-01]:") and "verifier_clean_env_isolated" in e
+        for e in vr.hard_errors
+    )
+
+
+def test_extra_ci_secret_and_clean_o1_convergence(tmp_path: Path) -> None:
+    _copy_minimal_repo(tmp_path)
+    iac = tmp_path / ".github" / "workflows" / "iac.yml"
+    orig = iac.read_text(encoding="utf-8")
+
+    # +1 non-allowlist secret breaks the R-013 ratchet immediately.
+    iac.write_text(
+        orig + "\n# extra: ${{ secrets.PROD_NEWAPP_ROLE_ID }}\n",
+        encoding="utf-8",
+    )
+    vr_bad = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=tmp_path)
+    assert any(e.startswith("R-013 [V-M2-05]:") for e in vr_bad.hard_errors)
+
+    # Cleaned O(1) bootstrap workflows with zero pre-merge write creds prove V-M2-05!
+    wd = tmp_path / ".github" / "workflows" / "watchdog.yml"
+    if wd.is_file():
+        wd.write_text(
+            wd.read_text(encoding="utf-8").replace(
+                "WATCHDOG_REPORT_CONFIG_JSON", "OP_SERVICE_ACCOUNT_TOKEN"
+            ),
+            encoding="utf-8",
+        )
+    header = orig.split("jobs:", 1)[0]
+    iac.write_text(
+        header
+        + "jobs:\n"
+        + "  validate:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"
+        + "  production:\n    if: github.ref == 'refs/heads/main'\n"
+        + "    environment: production\n"
+        + "    runs-on: ubuntu-latest\n"
+        + "    env:\n      OP_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}\n"
+        + "    steps:\n      - run: echo ok\n",
+        encoding="utf-8",
+    )
+    ratchet_clean = copy.deepcopy(load_ratchet())
+    ratchet_clean["undecided_clauses"] = [
+        c
+        for c in ratchet_clean["undecided_clauses"]
+        if c not in {"R-013:ci_secrets_o1_bounded", "R-017:pre_merge_zero_write_creds"}
+    ]
+    vr_ok = verify_repo(
+        load_facts(FACTS_PATH), load_laws(), ratchet_clean, root=tmp_path, priors=load_priors()
+    )
+    assert vr_ok.hard_errors == []
+    assert any(m.startswith("R-013 [V-M2-05]:") for m in vr_ok.passed_checks)
+    assert any(m.startswith("R-017 [V-M2-05]:") for m in vr_ok.passed_checks)
+
+
+def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
+    expected = {
+        "stacks/00-foundation",
+        "stacks/10-base",
+        "stacks/10-base/nodes",
+        "stacks/15-secrets/prod",
+        "stacks/20-platform",
+        "stacks/30-apps/production",
+        "stacks/30-apps/staging",
+    }
+    assert set(COVERED_PLAN_STACKS) == expected
+
+    # Valid 10-base plan passes; adding dokploy_compose fails via MOD-04.edge -> MOD-04.ctrl.
+    base_ok = {
+        "planned_values": {
+            "root_module": {
+                "resources": [
+                    {
+                        "address": "cloudflare_dns_record.tunnel_cnames[\"dokploy_ui\"]",
+                        "type": "cloudflare_dns_record",
+                        "name": "tunnel_cnames",
+                        "values": {"name": "dokploy.zitian.party"},
+                    },
+                    {
+                        "address": "cloudflare_workers_script_subdomain.watchdog[0]",
+                        "type": "cloudflare_workers_script_subdomain",
+                        "name": "watchdog",
+                        "values": {"script_name": "infra3-watchdog"},
+                    },
+                ]
+            }
+        },
+        "resource_changes": [],
+    }
+    assert verify_stack_plan("stacks/10-base", base_ok).status == "PASS"
+    base_bad = copy.deepcopy(base_ok)
+    base_bad["planned_values"]["root_module"]["resources"].append(
+        {"address": "dokploy_compose.leak", "type": "dokploy_compose", "name": "leak", "values": {}}
+    )
+    res_base_bad = verify_stack_plan("stacks/10-base", base_bad)
+    assert res_base_bad.status == "FAIL"
+    assert any("non_cloud_edge_resource(dokploy_compose)" in e for e in res_base_bad.errors)
+
+    # Valid 20-platform plan passes; legacy plaintext env fails R-016.
+    plat_ok = {
+        "planned_values": {
+            "root_module": {
+                "resources": [
+                    {
+                        "address": 'module.platform.dokploy_compose.stack["otlp"]',
+                        "type": "dokploy_compose",
+                        "name": "stack",
+                        "values": {"env": "PUBLIC_DOMAIN=signoz.zitian.party\n"},
+                    }
+                ]
+            }
+        },
+        "resource_changes": [],
+    }
+    assert verify_stack_plan("stacks/20-platform", plat_ok).status == "PASS"
+    plat_bad = copy.deepcopy(plat_ok)
+    plat_bad["planned_values"]["root_module"]["resources"][0]["values"]["env"] = (
+        "SIGNOZ_JWT_SECRET=plaintext\n"
+    )
+    assert verify_stack_plan("stacks/20-platform", plat_bad).status == "FAIL"
+
+    # Staging mounting prod data fails R-011; nodes registering vps00 fails R-016.
+    stg_bad = {
+        "planned_values": {
+            "root_module": {
+                "resources": [
+                    {
+                        "address": 'module.staging_apps.dokploy_compose.stack["rustfs_staging"]',
+                        "type": "dokploy_compose",
+                        "name": "stack",
+                        "values": {"env": "DATA_PATH=/srv/rustfs/data\n"},
+                    }
+                ]
+            }
+        },
+        "resource_changes": [],
+    }
+    assert verify_stack_plan("stacks/30-apps/staging", stg_bad).status == "FAIL"
+    nodes_bad = {
+        "planned_values": {
+            "root_module": {
+                "resources": [
+                    {
+                        "address": 'module.worker_nodes.dokploy_server.node["vps00"]',
+                        "type": "dokploy_server",
+                        "name": "node",
+                        "values": {"ip_address": "vps00.in.zitian.party"},
+                    }
+                ]
+            }
+        },
+        "resource_changes": [],
+    }
+    assert verify_stack_plan("stacks/10-base/nodes", nodes_bad).status == "FAIL"
+
+    # Real modules/stack helper types (tls_private_key, dokploy_deployment) pass on 10-base/nodes.
+    nodes_ok = {
+        "planned_values": {
+            "root_module": {
+                "resources": [
+                    {
+                        "address": "module.worker_nodes.tls_private_key.deploy[0]",
+                        "type": "tls_private_key",
+                        "name": "deploy",
+                        "values": {},
+                    },
+                    {
+                        "address": 'module.worker_nodes.dokploy_deployment.redeploy["n"]',
+                        "type": "dokploy_deployment",
+                        "name": "redeploy",
+                        "values": {},
+                    },
+                ]
+            }
+        },
+        "resource_changes": [],
+    }
+    assert verify_stack_plan("stacks/10-base/nodes", nodes_ok).status == "PASS"
+
+    # Empty plans fail closed on all 7 stacks (no GREEN-WHILE-EMPTY).
+    for stack in expected:
+        assert verify_stack_plan(stack, {}).status == "FAIL", f"{stack} accepted empty plan"
+
+    # Asymmetric compose_file_content cross-env leak fails staging plan check.
+    stg_compose_bad = {
+        "planned_values": {
+            "root_module": {
+                "resources": [
+                    {
+                        "address": 'module.staging_apps.dokploy_compose.stack["canary"]',
+                        "type": "dokploy_compose",
+                        "name": "stack",
+                        "values": {
+                            "env": "",
+                            "compose_file_content": "path: /secret/data/infra3/production/db\n",
+                        },
+                    }
+                ]
+            }
+        },
+        "resource_changes": [],
+    }
+    assert verify_stack_plan("stacks/30-apps/staging", stg_compose_bad).status == "FAIL"

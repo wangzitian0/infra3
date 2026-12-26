@@ -141,7 +141,13 @@ verify_formal_plan() {
       py_bin="python3"
     fi
   fi
-  PYTHONSAFEPATH=1 PYTHONPATH="${formal_root}${PYTHONPATH:+:$PYTHONPATH}" \
+  env -i \
+    PATH="${PATH:-/usr/bin:/bin}" \
+    HOME="${HOME:-/tmp}" \
+    TMPDIR="${TMPDIR:-/tmp}" \
+    LANG="${LANG:-C.UTF-8}" \
+    PYTHONSAFEPATH=1 \
+    PYTHONPATH="${formal_root}" \
     "$py_bin" -P -m lib.engine verify-plan --stack "$stack_rel" --plan-json "$plan_json" || rc=$?
   if [ "$rc" -eq 0 ]; then
     LAST_FORMAL_STATUS="PASS"

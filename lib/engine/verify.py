@@ -45,9 +45,29 @@ COVERED_PLAN_STACKS: dict[str, tuple[tuple[str, str], ...]] = {
         ("R-021", "V-M2-02"),
         ("R-026", "V-M2-02"),
     ),
+    "stacks/10-base": (
+        ("R-005", "V-M2-02"),
+        ("R-008", "V-M2-05"),
+        ("R-016", "V-M2-07"),
+        ("R-021", "V-M2-02"),
+    ),
+    "stacks/10-base/nodes": (
+        ("R-016", "V-M2-07"),
+    ),
     "stacks/15-secrets/prod": (
         ("R-011", "V-M2-01"),
         ("R-021", "V-M2-02"),
+    ),
+    "stacks/20-platform": (
+        ("R-016", "V-M2-07"),
+    ),
+    "stacks/30-apps/production": (
+        ("R-011", "V-M2-01"),
+        ("R-016", "V-M2-07"),
+    ),
+    "stacks/30-apps/staging": (
+        ("R-011", "V-M2-01"),
+        ("R-016", "V-M2-07"),
     ),
 }
 
@@ -547,7 +567,16 @@ def verify_stack_plan(
                     f"{lid} [{gate}]: {len(clauses)} clause(s) proved from the plan and inventory"
                 )
         else:
+            unit_hits = sorted(
+                str(c)
+                for c in solver.unsat_core()
+                if str(c).startswith(
+                    ("unit_run_dep[", "unit_converge_dep[", "unit_can_damage[")
+                )
+            )
             ctx_msg = ir.fail_context.get((lid, gate), "Z3 UNSAT on stack plan")
+            if unit_hits:
+                ctx_msg = f"{ctx_msg}; core_edges={unit_hits}"
             res.errors.append(f"{lid} [{gate}]: {ctx_msg}")
 
     if res.errors:

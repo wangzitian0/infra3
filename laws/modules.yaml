@@ -46,6 +46,30 @@ strata:
     plane: external_vps
     description: "External VPS workloads decoupled from home runtime until R-028 multi-node quorum"
 
+ci_secret_contract:
+  bootstrap_allowlist:
+    - GITHUB_TOKEN
+    - OP_SERVICE_ACCOUNT_TOKEN
+    - R2_ACCESS_KEY_ID
+    - R2_SECRET_ACCESS_KEY
+    - STATE_ENCRYPTION_KEY
+    - CLOUDFLARE_API_TOKEN
+    - CF_ACCESS_CLIENT_ID
+    - CF_ACCESS_CLIENT_SECRET
+    - OPENBAO_TOKEN
+    - DOKPLOY_API_KEY
+    - VAULT_ROLE_ID
+    - VAULT_SECRET_ID
+  write_capable_secrets:
+    - OP_SERVICE_ACCOUNT_TOKEN
+    - R2_SECRET_ACCESS_KEY
+    - CLOUDFLARE_API_TOKEN
+    - OPENBAO_TOKEN
+    - DOKPLOY_API_KEY
+  account_rescue_blast_secrets:
+    - CLOUDFLARE_API_TOKEN
+  non_allowlist_ratchet_ceiling: 23
+
 units:
   - id: MOD-01
     module: MOD-01
