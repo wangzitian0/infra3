@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from lib.formal.extractors.infra_hcl import (
+    FORBIDDEN_FOUNDATION_TOKENS,
     STATEFUL_PROTECTED_RESOURCE_TYPES,
     STATELESS_RESOURCE_TYPES,
 )
@@ -30,7 +31,7 @@ from lib.formal.extractors.plan_helpers import (
     iter_active_plan_resources,
     seed_plan_module_facts,
 )
-from lib.formal.ir_inventory import OUT_OF_POOL_HOSTS, RepoIR, extract_flows
+from lib.formal.ir_inventory import RepoIR, extract_flows
 from lib.ssot import get_internal_domain
 
 __all__ = [
@@ -40,7 +41,6 @@ __all__ = [
     "extract_secrets_plan_ir",
 ]
 
-_FORBIDDEN_FOUNDATION_TOKENS = (*sorted(OUT_OF_POOL_HOSTS), "Sys.Modify", "Perm.Modify")
 _DESTRUCTIVE_ACTIONS = frozenset({"delete", "forget"})
 _DOKPLOY_RESOURCE_TYPES = frozenset(
     {
@@ -109,7 +109,7 @@ def extract_foundation_plan_ir(
         )
         hits = [
             t
-            for t in _FORBIDDEN_FOUNDATION_TOKENS
+            for t in FORBIDDEN_FOUNDATION_TOKENS
             if re.search(rf"\b{re.escape(t)}\b", safe_meta)
         ]
         if hits:
@@ -334,7 +334,7 @@ def extract_10_base_plan_ir(
         )
         hits = [
             t
-            for t in _FORBIDDEN_FOUNDATION_TOKENS
+            for t in FORBIDDEN_FOUNDATION_TOKENS
             if re.search(rf"\b{re.escape(t)}\b", safe_meta)
         ]
         if hits:

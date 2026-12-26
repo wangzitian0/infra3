@@ -62,8 +62,6 @@ def build_repo_ir(
     codeowners_path: Path = CODEOWNERS_PATH,
     production_path: Path = PRODUCTION_PATH,
     root: Path = REPO_ROOT,
-    *,
-    tofu_plan_json: dict[str, Any] | None = None,
 ) -> RepoIR:
     """Build the single typed RepoIR snapshot consumed by the Z3 instance verifier."""
     ir = RepoIR(facts=facts, priors=priors)
@@ -264,7 +262,7 @@ def build_repo_ir(
     if r05_errs:
         ir.fail_context[("R-005", "V-M2-01")] = f"rescue-base violations: {r05_errs}"
 
-    found = extract_foundation_facts(root, tofu_plan_json=tofu_plan_json)
+    found = extract_foundation_facts(root)
     if not found["present"]:
         for key in (
             ("R-005", "V-M2-02"),

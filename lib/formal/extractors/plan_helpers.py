@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from lib.formal.extractors.infra_hcl import validate_access_policies
+from lib.formal.extractors.infra_hcl import extract_access_targets, validate_access_policies
 from lib.formal.ir_inventory import RepoIR
 from lib.formal.parsers import strict_yaml_load
 
@@ -202,24 +202,7 @@ def check_plan_access(res: dict[str, Any], bad_access: list[str]) -> None:
     if "access" not in rt or rt.endswith("_service_token"):
         return
     standalone = rt.endswith("_policy")
-    targets: list[str] = []
-    if not standalone:
-        for k in ("domain", "path"):
-            if isinstance(vals.get(k), str):
-                targets.append(vals[k])
-        for s in vals.get("self_hosted_domains") or ():
-            if isinstance(s, str):
-                targets.append(s)
-        for d in vals.get("destinations") or ():
-            if (
-                isinstance(d, dict)
-                and isinstance(d.get("uri"), str)
-                and d["uri"].strip()
-                and not (set(d) - {"type", "uri"})
-            ):
-                targets.append(d["uri"])
-            else:
-                targets.append("<non_uri_destination>")
+    targets = [] if standalone else extract_access_targets(vals)
     bad_access.extend(
         validate_access_policies(
             res["address"],

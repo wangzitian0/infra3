@@ -127,31 +127,6 @@ def extract_hcl_vm_resources(
     return [(lbl, body) for _, lbl, body in rows], [d.split(".", 1)[-1] for d in dups], err
 
 
-def extract_tofu_plan_vms(plan_data: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    """Extract proxmox_virtual_environment_vm resources from compiled `tofu show -json` data."""
-    root_mod = (
-        (plan_data.get("planned_values") or {}).get("root_module")
-        or (plan_data.get("values") or {}).get("root_module")
-        or {}
-    )
-    vms: list[tuple[str, dict[str, Any]]] = []
-
-    def _walk_mod(mod: dict[str, Any]) -> None:
-        for res in mod.get("resources") or ():
-            if isinstance(res, dict) and res.get("type") == "proxmox_virtual_environment_vm":
-                label = str(res.get("name") or res.get("address") or "vm")
-                vals = res.get("values")
-                if isinstance(vals, dict):
-                    vms.append((label, vals))
-        for child in mod.get("child_modules") or ():
-            if isinstance(child, dict):
-                _walk_mod(child)
-
-    if isinstance(root_mod, dict):
-        _walk_mod(root_mod)
-    return vms
-
-
 def extract_hcl_disks(vm_body: dict[str, Any]) -> list[dict[str, Any]]:
     """Collect static disk {} and dynamic 'disk' { content {} } blocks from a VM AST."""
     disks = [d for d in (vm_body.get("disk") or ()) if isinstance(d, dict)]
