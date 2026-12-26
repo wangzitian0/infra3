@@ -8,7 +8,7 @@
 1. Enable collaborator-only pull requests in GitHub repository settings (Lock 1).
 2. Set GitHub Actions fork approval to require approval for all outside collaborators (Lock 2).
 3. Protect `main` via ruleset: require pull requests, linear history, `ci` status check, Code Owner review (with Repository admin bypass), and auto-delete merged head branches (Lock 3).
-4. Enforce 10-path `.github/CODEOWNERS` (`/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/confirmed.yaml`, `/laws/priors.yaml`, `/laws/ratchet.yaml`, `/lib/formal/verify.py`, `/production.json`, `/scripts/ansible_pull_run.sh`, `/stacks/00-foundation/`) and GitHub `production` environment required reviewers restricted to `main` (Lock 4).
+4. Enforce 10-path `.github/CODEOWNERS` (`/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/`, `/lib/__init__.py`, `/lib/engine/`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, `/stacks/00-foundation/`) and GitHub `production` environment restricted to `main` (single-approval Merge-to-Apply, Lock 4).
 
 In-home `runner00` is retired (`R-007`); CI and deployments use GitHub-hosted runners with Cloudflare Access service tokens.
 
@@ -53,8 +53,9 @@ Create this file by hand **before** a release first brings the timers to the hos
 |---|---|
 | `BACKUP_PASSPHRASE` | restic password, a different one per environment |
 | `BACKUP_DEST`, `BACKUP_REQUIRE_MOUNTPOINT` | `/srv/backups`, and `0` while that path is not a separate disk |
-| `BACKUP_DATA_DIR`, `BACKUP_PG_*`, `BACKUP_REDIS_CONTAINER` | what this host stores |
-| `BACKUP_R2_DEST`, `BACKUP_DRIVE_DEST` | rclone targets. Both are mandatory on the three production hosts |
+| `BACKUP_DATA_DIR`, `BACKUP_PG_*`, `BACKUP_REDIS_CONTAINER`, `BACKUP_OPENBAO_DATA_DIR`, `BACKUP_S3_SOURCE` | what this host stores (use `BACKUP_OPENBAO_DATA_DIR` on `dokploy00` for PebbleDB and `BACKUP_S3_SOURCE` on `data00` for RustFS S3-protocol bucket export) |
+| `BACKUP_DIRECT_OFFSITE`, `BACKUP_METADATA_ONLY_RESTORE`, `BACKUP_CHECK_SUBSET` | set `1` / `1` / `10%` on large hosts (`data00`) to stream `restic` directly to `rclone:` remotes without a full local `restic-repo` copy or full `/tmp` restore |
+| `BACKUP_R2_DEST`, `BACKUP_DRIVE_DEST` | rclone targets. Both are mandatory on the three production hosts (R2 is append-only; no `forget`/`prune`) |
 | `RCLONE_CONFIG_*` | credentials of the two rclone remotes |
 
 Alerts are delivered centrally by the `alert-bridge` sidecar inside `services/otlp/compose.yaml` on `data00` using OpenBao `tmpfs` secrets (no plaintext `/etc/infra3/alert.env` on hosts).

@@ -276,7 +276,7 @@ def yaml_installs_tailscale(path: Path) -> list[str]:
 def extract_rustfs_image_tags(cleaned_text: str) -> list[str]:
     """Extract container image tags for RustFS without matching URLs or volume mounts."""
     return [
-        tag
+        re.sub(r"@sha256:[0-9a-f]{64}\Z", "", tag)
         for m in _RUSTFS_IMG_LINE_RE.finditer(cleaned_text)
         if (tag := (m.group(1) or m.group(2))) and not tag.startswith("/")
     ]

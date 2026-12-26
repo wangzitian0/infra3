@@ -10,8 +10,9 @@ usage() {
   cat <<'EOF'
 Usage: runtime_guards.sh [--check-storage] [--path <dir>] [--mock-pct <int>] [--halt-flag <file>]
                          [--check-arp] [--neigh-file <file>] [--snapshot-out <file>]
-                         [--backup-status-file <file>] [--otlp-url <url>]
-                         [--weekly-backup] [--host-name <name>] [--show-policy]
+                         [--backup-status-file <file>] [--guardian-state-file <file>]
+                         [--otlp-url <url>] [--weekly-backup] [--no-backup]
+                         [--host-name <name>] [--show-policy]
 EOF
 }
 
@@ -19,12 +20,14 @@ do_storage=0
 do_arp=0
 do_policy=0
 weekly_backup=0
+no_backup=0
 check_path="/"
 mock_pct=""
 halt_flag="/tmp/infra3-crawler-halt.flag"
 neigh_file=""
 snapshot_out=""
 backup_status_file="/var/lib/infra3/backup-status.json"
+guardian_state_file="/var/lib/infra3-bot-guardian/state.json"
 otlp_url=""
 host_name=""
 
@@ -43,8 +46,10 @@ while [ "$#" -gt 0 ]; do
     --neigh-file) neigh_file="$2"; shift 2 ;;
     --snapshot-out) snapshot_out="$2"; shift 2 ;;
     --backup-status-file) backup_status_file="$2"; shift 2 ;;
+    --guardian-state-file) guardian_state_file="$2"; shift 2 ;;
     --otlp-url) otlp_url="$2"; shift 2 ;;
     --weekly-backup) weekly_backup=1; shift ;;
+    --no-backup) no_backup=1; shift ;;
     --host-name) host_name="$2"; shift 2 ;;
     --show-policy) do_policy=1; shift ;;
     *) usage >&2; exit 2 ;;
@@ -130,14 +135,14 @@ if [ "$do_arp" = "1" ] || [ -n "$snapshot_out" ]; then
 fi
 
 if [ -n "$snapshot_out" ]; then
-  oom_count=0
+  oom_count=""
   unhealthy_raw=""
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     oom_count="$(docker ps -a --format '{{.ID}}' | xargs -r docker inspect --format '{{.State.OOMKilled}}' | grep -c '^true$' || true)"
     unhealthy_raw="$(docker ps -a --format '{{.Names}}\t{{.State}}\t{{.Status}}' | awk -F'\t' '$2 == "restarting" || $3 ~ /\(unhealthy\)/ {print $1}' | sort -u || true)"
   fi
   mkdir -p "$(dirname "$snapshot_out")"
-  python3 - "$snapshot_out" "$pct" "$oom_count" "$conflicts" "$backup_status_file" "$weekly_backup" "$host_name" "$unhealthy_raw" "$otlp_url" <<'PY'
+  python3 - "$snapshot_out" "$pct" "$oom_count" "$conflicts" "$backup_status_file" "$guardian_state_file" "$weekly_backup" "$no_backup" "$host_name" "$unhealthy_raw" "$otlp_url" <<'PY'
 import json
 import os
 import sys
@@ -145,25 +150,49 @@ import time
 from pathlib import Path
 
 out_path = Path(sys.argv[1])
-disk_pct, oom_count, arp_conflicts = int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+disk_pct, arp_conflicts = int(sys.argv[2]), int(sys.argv[4])
+oom_raw = sys.argv[3].strip()
+oom_count: int | None = int(oom_raw) if oom_raw.isdigit() else None
 bkp_path = Path(sys.argv[5])
-is_weekly = sys.argv[6] == "1"
-host_name = sys.argv[7]
-unhealthy = [line.strip() for line in sys.argv[8].splitlines() if line.strip()]
-otlp_url = sys.argv[9].strip()
+guardian_path = Path(sys.argv[6])
+is_weekly = sys.argv[7] == "1"
+skip_backup = sys.argv[8] == "1"
+host_name = sys.argv[9]
+unhealthy = [line.strip() for line in sys.argv[10].splitlines() if line.strip()]
+otlp_url = sys.argv[11].strip()
 
 now = int(time.time())
-backup_age_h = 999
-if bkp_path.is_file():
+backup_age_h: int | None = None
+if not skip_backup:
+    backup_age_h = 999
+    if bkp_path.is_file():
+        try:
+            last_ok = int(json.loads(bkp_path.read_text(encoding="utf-8"))["last_success_unix"])
+            backup_age_h = max(0, (now - last_ok) // 3600)
+        except Exception:
+            backup_age_h = 999
+    elif bkp_path.parent.is_dir():
+        backup_age_h = max(0, (now - int(bkp_path.parent.stat().st_mtime)) // 3600)
+    elif Path("/etc/machine-id").is_file():
+        backup_age_h = max(0, (now - int(Path("/etc/machine-id").stat().st_mtime)) // 3600)
+
+open_breakers: int | None = None
+retry_errors: int | None = None
+if guardian_path.is_file():
     try:
-        last_ok = int(json.loads(bkp_path.read_text(encoding="utf-8"))["last_success_unix"])
-        backup_age_h = max(0, (now - last_ok) // 3600)
+        gdata = json.loads(guardian_path.read_text(encoding="utf-8"))
+        tasks = gdata.get("tasks") if isinstance(gdata, dict) else None
+        if isinstance(tasks, dict):
+            open_breakers = sum(
+                1 for v in tasks.values() if isinstance(v, dict) and v.get("breaker") == "OPEN"
+            )
+            retry_errors = max(
+                (int(v.get("count", 0)) for v in tasks.values() if isinstance(v, dict)),
+                default=0,
+            )
     except Exception:
-        backup_age_h = 999
-elif bkp_path.parent.is_dir():
-    backup_age_h = max(0, (now - int(bkp_path.parent.stat().st_mtime)) // 3600)
-elif Path("/etc/machine-id").is_file():
-    backup_age_h = max(0, (now - int(Path("/etc/machine-id").stat().st_mtime)) // 3600)
+        open_breakers = None
+        retry_errors = None
 
 # null = not measured on this host. The evaluator shows it as UNKNOWN, never as healthy.
 payload = {
@@ -171,12 +200,12 @@ payload = {
     "host": host_name,
     "disk_pct": disk_pct,
     "oom_count": oom_count,
-    "daily_backup_age_hours": None if is_weekly else backup_age_h,
-    "weekly_backup_age_hours": backup_age_h if is_weekly else None,
+    "daily_backup_age_hours": None if (skip_backup or is_weekly) else backup_age_h,
+    "weekly_backup_age_hours": backup_age_h if (is_weekly and not skip_backup) else None,
     "arp_conflicts": arp_conflicts,
     "unhealthy_containers": unhealthy,
-    "open_breakers": None,
-    "retry_errors": None,
+    "open_breakers": open_breakers,
+    "retry_errors": retry_errors,
     "cf_rescue_ok": None,
     "ts_rescue_ok": None,
 }

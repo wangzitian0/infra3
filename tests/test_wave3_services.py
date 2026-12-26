@@ -67,7 +67,11 @@ def test_wave3_no_certresolver_no_authentik_no_hardcoded_ips() -> None:
 
 def test_wave3_rustfs_semver_and_stacks_split_state() -> None:
     rustfs_txt = (ROOT / "services/rustfs/compose.yaml").read_text(encoding="utf-8")
-    assert "image: rustfs/rustfs:1.1.0\n" in rustfs_txt
+    assert (
+        "image: rustfs/rustfs:1.1.0"
+        "@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620\n"
+        in rustfs_txt
+    )
     rustfs = yaml.safe_load(rustfs_txt)
     assert "entrypoint" in rustfs["services"]["s3"]
     assert "command" not in rustfs["services"]["s3"]
@@ -98,10 +102,17 @@ def test_ubuntu102_playbook_configures_otlp_heartbeat() -> None:
     pb = (ROOT / "hosts/ubuntu102/playbook.yml").read_text(encoding="utf-8")
     assert "OTEL_EXPORTER_OTLP_ENDPOINT" in pb
     assert "infra3-bot-otlp-heartbeat.timer" in pb
+    assert "../common/runtime_guards.yml" in pb
 
 
 def test_rustfs_mount_guard_subdir_and_no_create_host_path() -> None:
+    from lib.engine.priors import load_priors
+    from lib.formal.ir_artifacts import extract_rustfs_and_driver_errors
+
     compose = yaml.safe_load((ROOT / "services/rustfs/compose.yaml").read_text(encoding="utf-8"))
+    s3_img = compose["services"]["s3"]["image"]
+    assert "@sha256:" in s3_img
+    assert extract_rustfs_and_driver_errors(ROOT, load_priors()) == []
     vols = compose["services"]["s3"]["volumes"]
     data_binds = [v for v in vols if isinstance(v, dict) and v.get("target") == "/data"]
     assert len(data_binds) == 1
