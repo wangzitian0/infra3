@@ -90,13 +90,13 @@ def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
             "R-018:prod_train_tag_dual_approval",
         ],
     }
-    code_cfg = root / "scripts" / "backup_and_crawl.sh"
+    code_cfg = root / "scripts" / "backup_and_crawl.env"
     alert_dir = root / "services" / "homer"
     alert_dir.mkdir(parents=True)
     alert_cfg = alert_dir / "alerts.yaml"
 
     code_cfg.write_text(
-        "#!/usr/bin/env bash\nSTORAGE_HALT_PCT=85\nMAX_DAILY_INGEST_GROWTH_PCT=5\n"
+        "STORAGE_HALT_PCT=85\nMAX_DAILY_INGEST_GROWTH_PCT=5\n"
         "RETRY_BREAKER_LIMIT=3\nEGRESS_RECALL_DELAY_SEC=600\nPROD_BACKUP_INTERVAL_HOURS=24\n"
         "PROD_BACKUP_MAX_RUN_HOURS=2\nNONPROD_BACKUP_INTERVAL_HOURS=168\n"
         "NONPROD_BACKUP_MAX_RUN_HOURS=4\nAUTO_INTEGRITY_VERIFY_HOURS=168\n"
@@ -113,7 +113,7 @@ def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
     assert not any(m.startswith("R-023 [V-M2-09]:") for m in vr_ok.passed_checks)
 
     code_cfg.write_text(
-        "#!/usr/bin/env bash\nSTORAGE_HALT_PCT=70\nMAX_DAILY_INGEST_GROWTH_PCT=5\n"
+        "STORAGE_HALT_PCT=70\nMAX_DAILY_INGEST_GROWTH_PCT=5\n"
         "RETRY_BREAKER_LIMIT=3\nEGRESS_RECALL_DELAY_SEC=600\nPROD_BACKUP_INTERVAL_HOURS=24\n"
         "PROD_BACKUP_MAX_RUN_HOURS=2\nNONPROD_BACKUP_INTERVAL_HOURS=168\n"
         "NONPROD_BACKUP_MAX_RUN_HOURS=4\nAUTO_INTEGRITY_VERIFY_HOURS=168\n"
@@ -253,9 +253,10 @@ def test_oss_parsers_hcl2_dotenv_and_yaml_edges(tmp_path: Path) -> None:
 
     (tmp_path / "scripts").mkdir()
     (tmp_path / "services" / "app").mkdir(parents=True)
-    (tmp_path / "scripts" / "a.py").write_text("STORAGE_HALT_PCT = 99\n")
+    # Arbitrary .py/.sh source text must NOT be regex-scraped by config_extract.py.
+    (tmp_path / "scripts" / "a.py").write_text("AUTO_INTEGRITY_VERIFY_HOURS = 77\n")
     (tmp_path / "scripts" / "b.toml").write_text("MAX_DAILY_INGEST_GROWTH_PCT = 10\n")
-    (tmp_path / "scripts" / "c.sh").write_text('STORAGE_HALT_PCT=99; echo "a # b"\n')
+    (tmp_path / "scripts" / "c.sh").write_text('PROD_BACKUP_INTERVAL_HOURS=77; echo "a # b"\n')
     (tmp_path / "services" / "app" / ".env").write_text(
         'FOO="line1\nRETRY_BREAKER_LIMIT=99\n"\nRETRY_BREAKER_LIMIT=5#inline\n'
     )
@@ -270,6 +271,8 @@ def test_oss_parsers_hcl2_dotenv_and_yaml_edges(tmp_path: Path) -> None:
         "RETRY_BREAKER_LIMIT": 5,
         "EGRESS_RECALL_DELAY_SEC": 600,
     }
+    assert "AUTO_INTEGRITY_VERIFY_HOURS" not in cf
+    assert "PROD_BACKUP_INTERVAL_HOURS" not in cf
     assert errs == []
 
     bad = tmp_path / "dup"

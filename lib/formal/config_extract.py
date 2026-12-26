@@ -1,10 +1,9 @@
-"""Stage 1 L2/L3 config key/value extractor backed by ruamel.yaml, JSON, TOML, and dotenv."""
+"""Stage 1 L2/L3 declarative config extractor (ruamel.yaml/JSON/TOML/dotenv) + policy probes."""
 
 from __future__ import annotations
 
 import io
 import json
-import re
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -14,11 +13,9 @@ from ruamel.yaml.error import YAMLError
 
 from lib.engine.derivation import L2_CODE_KEYS, L3_ALERT_KEYS
 from lib.formal.parsers import strict_yaml_load
+from lib.formal.probes.runtime_probes import probe_runtime_policy_facts
 
 _ALERT_NAME_TOKENS = ("alert", "watchdog", "monitor")
-_INT_ASSIGN_RE = re.compile(
-    r"(?:^|[\s{,;])([A-Za-z_][A-Za-z0-9_]*)\s*[:=]\s*[\"']?(-?\d+)[\"']?(?=[\s,;}]|$)"
-)
 
 
 def _strip_unquoted_comment(line: str) -> str:
@@ -118,15 +115,6 @@ def _extract_kv_from_file(
             return c_out, a_out, [f"{rel}: invalid TOML: {exc}"]
     elif path.suffix == ".env" or path.name == ".env":
         pairs.extend(_extract_dotenv_pairs(text, rel, errs))
-    else:
-        for line in text.splitlines():
-            s = line.strip()
-            if not s or s.startswith("#"):
-                continue
-            for m in _INT_ASSIGN_RE.finditer(_strip_unquoted_comment(line)):
-                ku = m.group(1).upper()
-                if ku in (*L2_CODE_KEYS, *L3_ALERT_KEYS):
-                    pairs.append((ku, m.group(2)))
     for k, raw in pairs:
         try:
             val = int(raw) if not isinstance(raw, bool) else None
@@ -146,13 +134,13 @@ def _extract_kv_from_file(
 def extract_code_and_alert_facts(
     root: Path,
 ) -> tuple[dict[str, int], dict[str, int], list[str]]:
-    """Extract L2 code facts and L3 alert thresholds, failing on conflicts or role leakage."""
+    """Extract L2 code facts (declarative + show-policy probes) and L3 alert thresholds."""
     code_facts: dict[str, int] = {}
     code_src: dict[str, str] = {}
     alert_facts: dict[str, int] = {}
     alert_src: dict[str, str] = {}
     errors: list[str] = []
-    exts = {".sh", ".yml", ".yaml", ".env", ".json", ".toml", ".py"}
+    exts = {".yml", ".yaml", ".env", ".json", ".toml"}
     for sub in ("scripts", "hosts", "services"):
         base = root / sub
         if not base.exists():
@@ -185,4 +173,17 @@ def extract_code_and_alert_facts(
                             f"conflicting {k}: {code_src[k]}={code_facts[k]} vs {rel}={v}"
                         )
                     code_facts[k], code_src[k] = v, rel
+    probed_vals, probed_srcs, probe_errs = probe_runtime_policy_facts(root)
+    errors.extend(probe_errs)
+    for k, v in probed_vals.items():
+        if k in L3_ALERT_KEYS:
+            errors.append(f"{probed_srcs[k]}: alert keys inside code path: {[k]}")
+            continue
+        if k not in L2_CODE_KEYS:
+            continue
+        if k in code_facts and code_facts[k] != v:
+            errors.append(
+                f"conflicting {k}: {code_src[k]}={code_facts[k]} vs {probed_srcs[k]}={v}"
+            )
+        code_facts[k], code_src[k] = v, probed_srcs[k]
     return code_facts, alert_facts, errors

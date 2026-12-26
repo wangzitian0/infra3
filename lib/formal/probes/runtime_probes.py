@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -12,7 +13,13 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
-__all__ = ["probe_circuit_breaker_scripts", "probe_openbao_unseal_behavior"]
+__all__ = [
+    "probe_circuit_breaker_scripts",
+    "probe_openbao_unseal_behavior",
+    "probe_runtime_policy_facts",
+]
+
+_POLICY_PROBE_CACHE: dict[tuple[str, ...], tuple[dict[str, int], dict[str, str], list[str]]] = {}
 
 _UNSEAL_PROBE_CACHE: dict[str, list[str]] = {}
 
@@ -177,3 +184,89 @@ def probe_circuit_breaker_scripts(
             and json.loads(snap_file.read_text(encoding="utf-8")).get("open_breakers") == 1
         )
     return {"storage_toggle_ok": storage_toggle_ok, "arp_ok": arp_ok, "snap_ok": snap_ok}
+
+
+def _file_digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else ""
+
+
+def _parse_kv_policy_stdout(
+    text: str, src: str, out: dict[str, int], srcs: dict[str, str], errs: list[str]
+) -> None:
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        ku = k.strip().upper()
+        try:
+            val = int(v.strip())
+        except ValueError:
+            errs.append(f"{src}: non-integer policy value for {ku}: {v.strip()!r}")
+            continue
+        if ku in out and out[ku] != val:
+            errs.append(f"conflicting {ku}: {srcs[ku]}={out[ku]} vs {src}={val}")
+        out[ku], srcs[ku] = val, src
+
+
+def probe_runtime_policy_facts(
+    root: Path,
+) -> tuple[dict[str, int], dict[str, str], list[str]]:
+    """Query live script show-policy/status black-box interfaces (SHA-256 cached)."""
+    scripts = root / "scripts"
+    backup_sh = scripts / "backup_and_verify.sh"
+    guard_sh = scripts / "runtime_guards.sh"
+    guardian_py = scripts / "bot_os_guardian.py"
+    key = (_file_digest(backup_sh), _file_digest(guard_sh), _file_digest(guardian_py))
+    if key == ("", "", ""):
+        return {}, {}, []
+    if key in _POLICY_PROBE_CACHE:
+        cached_vals, cached_srcs, cached_errs = _POLICY_PROBE_CACHE[key]
+        return dict(cached_vals), dict(cached_srcs), list(cached_errs)
+
+    vals: dict[str, int] = {}
+    srcs: dict[str, str] = {}
+    errs: list[str] = []
+    for path, args in (
+        (backup_sh, ["bash", str(backup_sh), "show-policy"]),
+        (guard_sh, ["bash", str(guard_sh), "--show-policy"]),
+    ):
+        if not path.is_file():
+            continue
+        rel = f"scripts/{path.name}"
+        proc = _run_cmd(args)
+        if proc.returncode != 0:
+            errs.append(f"{rel}: policy probe exited {proc.returncode}: {proc.stderr.strip()}")
+            continue
+        _parse_kv_policy_stdout(proc.stdout, rel, vals, srcs, errs)
+
+    if guardian_py.is_file():
+        rel = f"scripts/{guardian_py.name}"
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = _run_cmd(
+                [sys.executable, str(guardian_py), "--state-file", f"{tmp}/state.json", "status"]
+            )
+        if proc.returncode != 0:
+            errs.append(f"{rel}: status probe exited {proc.returncode}: {proc.stderr.strip()}")
+        else:
+            try:
+                doc = json.loads(proc.stdout)
+            except json.JSONDecodeError as exc:
+                errs.append(f"{rel}: invalid status JSON: {exc}")
+            else:
+                for json_key, cfg_key in (
+                    ("retry_breaker_limit", "RETRY_BREAKER_LIMIT"),
+                    ("egress_recall_delay_sec", "EGRESS_RECALL_DELAY_SEC"),
+                ):
+                    raw = doc.get(json_key)
+                    if isinstance(raw, bool) or not isinstance(raw, int):
+                        errs.append(f"{rel}: missing integer {json_key}")
+                        continue
+                    if cfg_key in vals and vals[cfg_key] != raw:
+                        errs.append(
+                            f"conflicting {cfg_key}: {srcs[cfg_key]}={vals[cfg_key]} vs {rel}={raw}"
+                        )
+                    vals[cfg_key], srcs[cfg_key] = raw, rel
+
+    _POLICY_PROBE_CACHE[key] = (dict(vals), dict(srcs), list(errs))
+    return vals, srcs, errs
