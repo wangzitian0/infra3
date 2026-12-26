@@ -19,6 +19,7 @@ from lib.engine import (
 )
 from lib.engine import main as formal_cli_main
 from lib.engine.hygiene import validate_public_hygiene, validate_workflows
+from lib.engine.paths import FACTS_PATH, load_facts
 from lib.formal.domains.release_train import (
     RELEASE_TRAIN_HOOKS,
     extract_release_train_facts,
@@ -33,20 +34,16 @@ from lib.formal.ir_artifacts import (
 )
 from lib.formal.ir_inventory import (
     RepoIR,
+    compute_disk_summary,
     extract_capacity,
     extract_flows,
     validate_production_json,
+    vps_canary_allowlist,
 )
 from lib.formal.parsers import extract_hcl_disks, extract_hcl_vm_resources
 from lib.names import build_names_table
 from lib.remote_dev import build_probe_script
-from lib.ssot import (
-    FACTS_PATH,
-    compute_disk_summary,
-    get_internal_domain,
-    load_facts,
-    vps_canary_allowlist,
-)
+from lib.ssot import get_internal_domain
 
 _CO_PATH = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
 

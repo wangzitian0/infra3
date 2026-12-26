@@ -15,7 +15,7 @@ from lib.engine.derivation import (
 )
 from lib.engine.hygiene import validate_skill_mirrors
 from lib.engine.modules import load_modules
-from lib.engine.paths import CODEOWNERS_PATH, EXPECTED_OWNER_HANDLE
+from lib.engine.paths import CODEOWNERS_PATH, EXPECTED_OWNER_HANDLE, PRODUCTION_PATH, REPO_ROOT
 from lib.engine.priors import validate_priors
 from lib.formal.ci_gate_ir import extract_ci_gate_facts
 from lib.formal.config_extract import extract_code_and_alert_facts
@@ -52,6 +52,11 @@ from lib.formal.ir_artifacts import (
 )
 from lib.formal.ir_inventory import (
     EDGE_KINDS,
+    KEEP_TRUE_TIERS,
+    OUT_OF_POOL_HOSTS,
+    PRODUCTION_PINNED_TIERS,
+    RETIRED_RUNNER_RE,
+    VALID_TIERS,
     RepoIR,
     extract_capacity,
     extract_flows,
@@ -64,13 +69,6 @@ from lib.formal.monitoring_ir import extract_circuit_breaker_facts
 from lib.names import VALID_ENVS, validate_names_parity
 from lib.ssot import (
     FOLLOW_MAIN_TIERS,
-    KEEP_TRUE_TIERS,
-    OUT_OF_POOL_HOSTS,
-    PRODUCTION_PATH,
-    PRODUCTION_PINNED_TIERS,
-    REPO_ROOT,
-    RETIRED_RUNNER_RE,
-    VALID_TIERS,
     get_internal_domain,
     is_strict_int,
     machines_by_tier,

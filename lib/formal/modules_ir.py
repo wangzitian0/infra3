@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 
 from lib.engine.modules import load_modules, resolve_path_owner
+from lib.engine.paths import REPO_ROOT
 from lib.engine.registry import RepoIR
 from lib.formal.env_ir import validate_env_var_contracts
 from lib.formal.parsers import (
@@ -19,7 +20,6 @@ from lib.formal.parsers import (
     walk_hcl_tokens,
 )
 from lib.ssot import (
-    REPO_ROOT,
     get_internal_domain,
     prod_s3_endpoint,
     shared_endpoint,
