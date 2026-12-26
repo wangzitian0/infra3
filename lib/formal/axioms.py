@@ -8,13 +8,9 @@ import z3
 
 from lib.engine.derivation import derive_l1_thresholds, derived_operation_bound_sec
 from lib.engine.registry import register_axioms
+from lib.formal.ir_inventory import compute_disk_summary, compute_ram_summary
 from lib.formal.world import World, reaches_via_ssh_pivots, z3_backoff_elapsed
-from lib.ssot import (
-    FOLLOW_MAIN_TIERS,
-    compute_disk_summary,
-    compute_ram_summary,
-    machines_by_tier,
-)
+from lib.ssot import FOLLOW_MAIN_TIERS, machines_by_tier
 
 
 def _law_param(laws: list[dict[str, Any]], law_id: str, key: str, default: int) -> int:

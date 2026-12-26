@@ -21,26 +21,115 @@ from lib.ssot import (
     FOLLOW_MAIN_TIERS,
     PRODUCTION_PATH,
     REPO_ROOT,
-    REQUIRED_KEEP_TIERS,
-    VALID_TIERS,
     all_deploy_ctrl_endpoints,
-    compute_disk_summary,
-    compute_ram_summary,
     is_strict_int,
     machines_by_tier,
     prod_s3_endpoint,
     shared_endpoint,
-    vps_canary_allowlist,
 )
+
+VALID_TIERS = frozenset({
+    "net_gateway", "deploy_ctrl", "shared_data", "prod_app",
+    "nonprod_app", "bot_sandbox", "external_vps",
+})
+REQUIRED_KEEP_TIERS = frozenset({"deploy_ctrl", "shared_data", "prod_app"})
+KEEP_TRUE_TIERS = frozenset({"deploy_ctrl", "shared_data", "prod_app", "external_vps"})
+PRODUCTION_PINNED_TIERS = frozenset({
+    "net_gateway", "deploy_ctrl", "shared_data", "prod_app", "external_vps",
+})
+THIN_POOL_DEFAULT_MAX_RATIO = 0.85
+OUT_OF_POOL_HOSTS = frozenset({"ops00", "pve_host", "pve", "router", "ont"})
+RETIRED_RUNNER_RE = re.compile(r"^(?:runner|ci[-_]?runner)\d*\Z", re.IGNORECASE)
+
+
+def dns_port(facts: dict[str, Any]) -> int:
+    net_gws = machines_by_tier(facts, "net_gateway")
+    if net_gws:
+        val = facts["machines"][net_gws[0]].get("dns_port")
+        if is_strict_int(val):
+            return val
+    return 53
+
+
+def vps_canary_allowlist(facts: dict[str, Any]) -> dict[str, frozenset[int]]:
+    """Derive exact VPS canary inbound allowlist dynamically from facts.yaml."""
+    mapping: dict[str, set[int]] = {}
+    for gw in machines_by_tier(facts, "net_gateway"):
+        mapping.setdefault(gw, set()).add(dns_port(facts))
+    for section, key, getter in (
+        ("shared", "bao", lambda f: shared_endpoint(f, "bao")),
+        ("shared", "otlp", lambda f: shared_endpoint(f, "otlp")),
+        ("apps", "rustfs", prod_s3_endpoint),
+    ):
+        if key in (facts.get(section) or {}):
+            host, port = getter(facts)
+            mapping.setdefault(host, set()).add(port)
+    return {host: frozenset(ports) for host, ports in mapping.items()}
+
+
+def compute_ram_summary(facts: dict[str, Any]) -> dict[str, int]:
+    """Single calculation of host, ops00, net pool budget, min/max RAM, and vCPU bounds."""
+    cap, machines = facts["capacity"], facts["machines"]
+    host_ram, ops_ram = int(cap["host_ram_gb"]), int(cap.get("ops00_ram_gb", 0))
+    usable_ram, cluster_vcpu = int(cap["total_ram_gb"]), int(cap.get("cluster_vcpu_limit", 8))
+    pool_min = pool_max = max_vcpu = 0
+    for spec in machines.values():
+        if spec.get("external"):
+            continue
+        m_max = int(spec.get("ram_gb", 0))
+        pool_min += int(spec.get("min_ram_gb", m_max)) if spec.get("balloon") else m_max
+        pool_max += m_max
+        max_vcpu = max(max_vcpu, int(spec.get("cpu", 0)))
+    pool_budget = usable_ram - host_ram - ops_ram
+    return {
+        "host_ram_gb": host_ram, "ops00_ram_gb": ops_ram, "pool_ram_budget_gb": pool_budget,
+        "pool_floor_limit_gb": (pool_budget * 2) // 3, "pool_ceil_limit_gb": (pool_budget * 4) // 3,
+        "pool_min_ram_gb": pool_min, "pool_max_ram_gb": pool_max,
+        "guest_min_ram_gb": ops_ram + pool_min, "guest_max_ram_gb": ops_ram + pool_max,
+        "total_min_ram_gb": host_ram + ops_ram + pool_min,
+        "total_max_ram_gb": host_ram + ops_ram + pool_max,
+        "usable_ram_gb": usable_ram, "cluster_vcpu_limit": cluster_vcpu, "max_vm_vcpu": max_vcpu,
+    }
+
+
+def compute_disk_summary(facts: dict[str, Any]) -> dict[str, Any]:
+    """Single calculation of committed thin-pool disk usage and limit from facts.yaml."""
+    cap = facts["capacity"]
+    ops_disk = int(cap.get("ops00_disk_gib", 0))
+    total_disk = int(cap["host_backup_disk_gib"]) + ops_disk
+    for spec in facts["machines"].values():
+        if not spec.get("external"):
+            total_disk += int(spec.get("disk_gib", 0)) + sum(
+                int(extra.get("size_gib", 0)) for extra in spec.get("extra_disks") or ()
+            )
+    thin_pool = int(cap["thin_pool_gib"])
+    max_ratio = float(cap.get("thin_pool_max_ratio", THIN_POOL_DEFAULT_MAX_RATIO))
+    return {
+        "ops00_disk_gib": ops_disk, "total_disk_gib": total_disk, "thin_pool_gib": thin_pool,
+        "thin_pool_max_ratio": max_ratio, "thin_pool_max_pct": int(round(max_ratio * 100)),
+        "max_disk_gib": thin_pool * max_ratio,
+    }
+
 
 __all__ = [
     "EDGE_KINDS",
+    "KEEP_TRUE_TIERS",
+    "OUT_OF_POOL_HOSTS",
+    "PRODUCTION_PINNED_TIERS",
+    "REQUIRED_KEEP_TIERS",
+    "RETIRED_RUNNER_RE",
+    "THIN_POOL_DEFAULT_MAX_RATIO",
+    "VALID_TIERS",
     "RepoIR",
+    "compute_disk_summary",
+    "compute_ram_summary",
     "detect_untracked_ir_literals",
+    "dns_port",
     "extract_capacity",
     "extract_flows",
     "record_ir_error",
     "validate_production_json",
+    "vps_canary_allowlist",
 ]
 
 _REQUIRED_POS_CAP_KEYS = (

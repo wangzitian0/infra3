@@ -17,8 +17,9 @@ from lib.engine import (
     render_wiki,
     verify_repo,
 )
+from lib.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
 from lib.formal.ir import build_repo_ir
-from lib.ssot import FACTS_PATH, REPO_ROOT, compute_ram_summary, load_facts
+from lib.formal.ir_inventory import compute_ram_summary
 
 
 def test_dynamic_3hop_ssh_pivot_caught_by_z3_transitive_closure() -> None:
@@ -172,3 +173,62 @@ def test_gate_audit_regression_guards(tmp_path: Path) -> None:
     assert any(
         e.startswith("R-026 ") and "vps_min_restore_drills_ge_2" in e for e in vr_p.hard_errors
     )
+
+
+def test_ssot_sparse_checkout_standalone_import(tmp_path: Path) -> None:
+    """scripts/ansible_pull_run.sh checks out only facts.yaml, lib/__init__.py, lib/ssot.py."""
+    import shutil
+    import subprocess
+    import sys
+
+    iso = tmp_path / "sparse"
+    (iso / "lib").mkdir(parents=True)
+    for rel in ("facts.yaml", "lib/__init__.py", "lib/ssot.py"):
+        shutil.copy2(Path(REPO_ROOT) / rel, iso / rel)
+
+    strip_editable = (
+        "import sys; from pathlib import Path; "
+        "sys.meta_path = [m for m in sys.meta_path if 'editable' not in repr(m).lower()]; "
+        "sys.path = [sys.argv[1], *[p for p in sys.path "
+        "if p and 'editable' not in p.lower() and not (Path(p) / 'lib' / 'engine').is_dir()]]; "
+        "sys.path_importer_cache.clear(); "
+    )
+
+    ok_proc = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            strip_editable
+            + "import lib.ssot; "
+            "assert Path(lib.ssot.__file__).resolve() == "
+            "(Path(sys.argv[1]) / 'lib' / 'ssot.py').resolve(); "
+            "from lib.ssot import FOLLOW_MAIN_TIERS, load_facts; "
+            "assert 'nonprod_app' in FOLLOW_MAIN_TIERS; "
+            "assert load_facts(Path(sys.argv[1]) / 'facts.yaml')['machines']",
+            str(iso),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert ok_proc.returncode == 0, ok_proc.stderr
+
+    # Negative check: any internal lib.engine import breaks the 3-file sparse checkout.
+    bad_ssot = iso / "lib" / "ssot.py"
+    bad_ssot.write_text(
+        bad_ssot.read_text(encoding="utf-8") + "\nfrom lib.engine import paths\n",
+        encoding="utf-8",
+    )
+    bad_proc = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            strip_editable + "from lib.ssot import FOLLOW_MAIN_TIERS",
+            str(iso),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert bad_proc.returncode != 0
+    assert "ModuleNotFoundError" in bad_proc.stderr

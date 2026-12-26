@@ -9,8 +9,8 @@ import z3
 from lib.engine.derivation import effective_outage_c_hr
 from lib.engine.prove import law_assertions, prove_non_vacuous
 from lib.engine.registry import build_axioms, register_spec, register_theorems
+from lib.formal.ir_inventory import compute_disk_summary, compute_ram_summary
 from lib.formal.world import World, build_world
-from lib.ssot import compute_disk_summary, compute_ram_summary
 
 
 @register_spec("R-003", "r003_downtime_budget")
