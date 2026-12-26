@@ -289,6 +289,26 @@ def extract_foundation_facts(
                 pd_vals = [b.get("prevent_destroy") for b in lc if isinstance(b, dict)]
                 if not pd_vals or any(v is not True for v in pd_vals):
                     bad_locks.append(f"{tf.name}:{lbl}:invalid_prevent_destroy")
+            elif str(hcl_unquote(body.get("for_each") or "")).strip() not in {
+                "local.disposable_vms",
+                "${local.disposable_vms}",
+            }:
+                bad_locks.append(f"{tf.name}:{lbl}:for_each_not_disposable_vms")
+        fw_rows, fw_dups, _fe = extract_hcl_resources(
+            tf,
+            frozenset(
+                {
+                    "proxmox_virtual_environment_firewall_options",
+                    "proxmox_virtual_environment_firewall_ipset",
+                    "proxmox_virtual_environment_firewall_rules",
+                }
+            ),
+        )
+        if fw_dups:
+            bad_refs.append(f"{rel}:duplicate_firewall_labels({fw_dups})")
+        for rt, flbl, fbody in fw_rows:
+            if fbody.get("vm_id") is None and fbody.get("container_id") is None:
+                bad_refs.append(f"{rel}:{rt}.{flbl}:node_level_firewall")
         if _scan_bad_discard(ast):
             bad_discard.append(f"{rel}:discard_off")
     if not found_vm:
@@ -305,22 +325,169 @@ def extract_foundation_facts(
     }
 
 
-def _audit_access_ast(obj: Any, has_vnc_regex: bool, rel: str, bad: list[str]) -> None:
-    if isinstance(obj, dict):
-        raw_dec = obj.get("decision")
-        dec = str(hcl_unquote(raw_dec)).lower() if isinstance(raw_dec, str) else ""
-        if dec == "bypass" and not has_vnc_regex:
-            bad.append(f"{rel}:unrestricted_bypass")
-        elif dec == "non_identity" and not re.search(
-            r"\bservice_token\b", "\n".join(walk_hcl_tokens(obj.get("include")))
-        ):
-            bad.append(f"{rel}:non_identity_without_service_token")
-        for k, v in obj.items():
-            if k != "__comments__":
-                _audit_access_ast(v, has_vnc_regex, rel, bad)
-    elif isinstance(obj, list):
-        for item in obj:
-            _audit_access_ast(item, has_vnc_regex, rel, bad)
+def _has_dangerous_access_selector(inc: list[Any]) -> bool:
+    for item in inc:
+        if isinstance(item, dict):
+            ev = item.get("everyone")
+            if ev is not None and ev is not False:
+                return True
+            av = item.get("any_valid_service_token")
+            if av is not None and av is not False:
+                return True
+    toks = walk_hcl_tokens(inc)
+    return "0.0.0.0/0" in toks or "::/0" in toks
+
+
+def _unpack_hcl_obj_list(val: Any, *, allow_hcl_expr: bool) -> list[dict[str, Any]] | None:
+    if val is None:
+        return []
+    if isinstance(val, list):
+        return val if all(isinstance(x, dict) for x in val) else None
+    if isinstance(val, dict):
+        return [val]
+    if not (allow_hcl_expr and isinstance(val, str)):
+        return None
+    s = val.strip()
+    if not s:
+        return []
+    if s.startswith("${") and s.endswith("}"):
+        s = s[2:-1].strip()
+    out: list[dict[str, Any]] = []
+    residual_parts: list[str] = []
+    depth_sq = 0
+    depth_cu = 0
+    in_str = False
+    esc = False
+    start: int | None = None
+    last_end = 0
+    found_lit = False
+    for i, ch in enumerate(s):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth_cu += 1
+        elif ch == "}":
+            depth_cu -= 1
+        elif ch == "[" and depth_cu == 0:
+            if depth_sq == 0:
+                start = i
+                residual_parts.append(s[last_end:i])
+            depth_sq += 1
+        elif ch == "]" and depth_cu == 0:
+            depth_sq -= 1
+            if depth_sq == 0 and start is not None:
+                found_lit = True
+                try:
+                    parsed = hcl2.loads("items = " + s[start : i + 1]).get("items")
+                except Exception:
+                    return None
+                if not isinstance(parsed, list) or not all(isinstance(x, dict) for x in parsed):
+                    return None
+                out.extend(parsed)
+                residual_parts.append("__LIT__")
+                last_end = i + 1
+                start = None
+    if depth_sq != 0 or depth_cu != 0 or in_str or not found_lit:
+        return None
+    residual_parts.append(s[last_end:])
+    residual = "".join(residual_parts)
+    # Fail closed if any non-literal list operand remains (e.g. var.extra_policies / local.x).
+    prev = None
+    while prev != residual:
+        prev = residual
+        residual = re.sub(
+            r"(?:\([^()]*\)|[^,()?:\s][^,()?:]*)\s*\?\s*__LIT__\s*:\s*__LIT__",
+            "__LIT__",
+            residual,
+        )
+        residual = re.sub(
+            r"\bconcat\s*\(\s*(?:__LIT__\s*,\s*)*__LIT__\s*,?\s*\)",
+            "__LIT__",
+            residual,
+        )
+    if residual.strip() != "__LIT__":
+        return None
+    return out
+
+
+def validate_access_policies(
+    addr: str,
+    *,
+    is_standalone_policy: bool,
+    app_targets: list[str],
+    raw_policies: Any,
+    allow_hcl_expr: bool = False,
+) -> list[str]:
+    """Validate Access policies per-policy without resource-level has_vnc masking."""
+    errs: list[str] = []
+    pols = (
+        [raw_policies]
+        if (is_standalone_policy and isinstance(raw_policies, dict))
+        else _unpack_hcl_obj_list(raw_policies, allow_hcl_expr=allow_hcl_expr)
+    )
+    if pols is None or not pols:
+        return [f"{addr}:missing_or_invalid_access_policies"]
+    all_targets_vnc = (
+        bool(app_targets)
+        and all(t.endswith(_PVE_VNC_REGEX) for t in app_targets)
+        and not is_standalone_policy
+    )
+    for pol in pols:
+        dec = str(hcl_unquote(pol.get("decision") or "")).lower()
+        inc = _unpack_hcl_obj_list(pol.get("include"), allow_hcl_expr=allow_hcl_expr)
+        if inc is None:
+            errs.append(f"{addr}:invalid_access_include")
+            continue
+        dangerous = _has_dangerous_access_selector(inc)
+        if dec == "bypass":
+            if not all_targets_vnc:
+                errs.append(f"{addr}:unrestricted_bypass")
+        elif dec in {"non_identity", "service_auth"}:
+            ok_st = bool(inc) and not dangerous and all(
+                isinstance(it, dict) and it.get("service_token") not in (None, False)
+                for it in inc
+            )
+            if not ok_st:
+                errs.append(f"{addr}:non_identity_without_service_token")
+        elif dec == "allow":
+            ok_allow = bool(inc) and not dangerous and all(
+                isinstance(it, dict) and bool(it) for it in inc
+            )
+            if not ok_allow:
+                errs.append(f"{addr}:unauthenticated_allow_policy")
+        else:
+            errs.append(f"{addr}:unknown_access_decision({dec})")
+    return errs
+
+
+def _extract_access_targets(body: dict[str, Any]) -> list[str]:
+    targets: list[str] = []
+    for k in _ACCESS_PATH_KEYS:
+        val = body.get(k)
+        if isinstance(val, str):
+            targets.append(str(hcl_unquote(val)))
+        elif isinstance(val, list):
+            for item in val:
+                if isinstance(item, str):
+                    targets.append(str(hcl_unquote(item)))
+                elif (
+                    isinstance(item, dict)
+                    and isinstance(item.get("uri"), str)
+                    and item["uri"].strip()
+                    and not (set(item) - {"type", "uri"})
+                ):
+                    targets.append(str(hcl_unquote(item["uri"])))
+                else:
+                    targets.append("<non_uri_destination>")
+    return targets
 
 
 def extract_access_facts(root: Path) -> tuple[int, list[str]]:
@@ -337,11 +504,17 @@ def extract_access_facts(root: Path) -> tuple[int, list[str]]:
             continue
         if "10-base/" in rel:
             base_count += len(rows)
-        for _rt, _lbl, body in rows:
-            has_vnc = _PVE_VNC_REGEX in walk_hcl_tokens(
-                [body[k] for k in _ACCESS_PATH_KEYS if k in body]
+        for rt, lbl, body in rows:
+            standalone = rt.endswith("_policy")
+            bad.extend(
+                validate_access_policies(
+                    f"{rel}:{rt}.{lbl}",
+                    is_standalone_policy=standalone,
+                    app_targets=[] if standalone else _extract_access_targets(body),
+                    raw_policies=body if standalone else body.get("policies"),
+                    allow_hcl_expr=True,
+                )
             )
-            _audit_access_ast(body, has_vnc, rel, bad)
     return base_count, bad
 
 
