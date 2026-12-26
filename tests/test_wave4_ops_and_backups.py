@@ -1365,3 +1365,26 @@ def test_watchdog_cold_start_scheduler_stale_clears_and_closes_issue(
         m == "PATCH" and u.endswith("/issues/141") and b == {"state": "closed"}
         for m, u, b in calls
     )
+
+
+def test_runtime_guards_mountpoint_and_no_backup_mtime_false_green(tmp_path: Path) -> None:
+    guard = ROOT / "scripts" / "runtime_guards.sh"
+    snap = tmp_path / "snap.json"
+    halt = tmp_path / "halt.flag"
+    missing_bkp = tmp_path / "backup-status.json"
+    subprocess.run(
+        [
+            "bash", str(guard), "--mock-pct", "20", "--path", "/srv/rustfs",
+            "--require-mountpoint", "--mock-unmounted", "--halt-flag", str(halt),
+            "--backup-status-file", str(missing_bkp),
+            "--guardian-state-file", str(tmp_path / "guardian.json"),
+            "--snapshot-out", str(snap),
+        ],
+        capture_output=True, text=True, check=True,
+    )
+    doc = json.loads(snap.read_text(encoding="utf-8"))
+    assert halt.is_file()
+    assert "mount:/srv/rustfs:unmounted" in doc["unhealthy_containers"]
+    assert doc["daily_backup_age_hours"] == 999
+    assert doc["oom_count"] is None or isinstance(doc["oom_count"], int)
+    assert doc["open_breakers"] is None

@@ -43,13 +43,55 @@
           - restic
         state: present
 
-    - name: Ensure /srv/rustfs mount point exists
+    - name: Check whether /srv/rustfs mount point already exists
+      ansible.builtin.stat:
+        path: /srv/rustfs
+      register: rustfs_mount_dir
+
+    - name: Ensure /srv/rustfs mount point exists without altering locked bare permissions
       ansible.builtin.file:
         path: /srv/rustfs
         state: directory
         owner: root
         group: root
         mode: "0755"
+      when: not rustfs_mount_dir.stat.exists
+
+    - name: Lock underlying rootfs /srv/rustfs mountpoint as 0555 immutable
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mnt="$(mktemp -d)"
+        cleanup() {
+          umount "$mnt" 2>/dev/null || true
+          rmdir "$mnt" 2>/dev/null || true
+        }
+        trap cleanup EXIT
+        mount --bind / "$mnt"
+        bare="$mnt/srv/rustfs"
+        mkdir -p "$bare"
+        if [ -n "$(find "$bare" -mindepth 1 -print -quit)" ]; then
+          echo "ERROR: refusing to lock non-empty bare rootfs /srv/rustfs" >&2
+          exit 1
+        fi
+        changed=0
+        if [ "$(stat -c '%a' "$bare")" != "555" ]; then
+          chmod 0555 "$bare"
+          changed=1
+        fi
+        if command -v lsattr >/dev/null 2>&1 && command -v chattr >/dev/null 2>&1; then
+          attrs="$(lsattr -d "$bare" 2>/dev/null | awk '{print $1}')"
+          case "$attrs" in
+            *i*) ;;
+            *) chattr +i "$bare"; changed=1 ;;
+          esac
+        fi
+        if [ "$changed" -eq 1 ]; then
+          echo "locked"
+        fi
+      args:
+        executable: /bin/bash
+      register: rustfs_bare_lock
+      changed_when: "'locked' in rustfs_bare_lock.stdout"
 
     - name: Resolve dedicated RustFS disk by deterministic serial
       ansible.builtin.shell: |
@@ -203,6 +245,7 @@
       ansible.builtin.import_tasks: ../common/runtime_guards.yml
       vars:
         guard_path: /srv/rustfs
+        guard_require_mountpoint: true
 
     - name: Ensure backup config, staging, and status directories exist
       ansible.builtin.file:
