@@ -64,8 +64,6 @@ _SLIM_PLAN_ASSUMPTIONS: tuple[tuple[str, Any], ...] = (
     ("monitor_holds_prod_write_creds", False),
     ("monitor_public_surface_leaks_raw_detail", False),
 )
-_PY_PROBE_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
-_JS_PROBE_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 _FORBIDDEN_WRITE_SECRET_TOKENS = (
     "CLOUDFLARE_API_TOKEN",
     "PROXMOX_API_TOKEN",

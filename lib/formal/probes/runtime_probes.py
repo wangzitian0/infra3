@@ -21,8 +21,6 @@ __all__ = [
 
 _POLICY_PROBE_CACHE: dict[tuple[str, ...], tuple[dict[str, int], dict[str, str], list[str]]] = {}
 
-_UNSEAL_PROBE_CACHE: dict[str, list[str]] = {}
-
 
 def _make_unseal_probe_handler(state: dict[str, Any], op_log: Path) -> type[BaseHTTPRequestHandler]:
     def _count_op() -> int:
@@ -32,7 +30,7 @@ def _make_unseal_probe_handler(state: dict[str, Any], op_log: Path) -> type[Base
 
     class _Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
-            del format, args
+            return
 
         def _send_json(self, code: int, payload: dict[str, Any]) -> None:
             raw = json.dumps(payload).encode("utf-8")
