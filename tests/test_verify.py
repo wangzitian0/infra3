@@ -920,22 +920,17 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     stg_vars.write_text(orig_stg_vars, encoding="utf-8")
 
     # 4. R-022: decoupled topological monitoring deliberate breakages fail closed.
-    wd_tf = mutated / "stacks" / "10-base" / "watchdog.tf"
-    orig_tf = wd_tf.read_text(encoding="utf-8")
-    wd_tf.write_text(
-        orig_tf.replace(
-            "maxAgeSeconds            = 900",
-            "maxAgeSeconds            = 5400",
-            1,
-        ),
-        encoding="utf-8",
-    )
+    wd_sources = mutated / "services" / "watchdog" / "sources.json"
+    orig_sources = wd_sources.read_text(encoding="utf-8")
+    mutated_sources = orig_sources.replace('"maxAgeSeconds": 900', '"maxAgeSeconds": 5400', 1)
+    assert mutated_sources != orig_sources
+    wd_sources.write_text(mutated_sources, encoding="utf-8")
     vr_age = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
     assert any(
         e.startswith("R-022 [V-M2-09]:") and "p0_detect_plus_human_le_recovery" in e
         for e in vr_age.hard_errors
     )
-    wd_tf.write_text(orig_tf, encoding="utf-8")
+    wd_sources.write_text(orig_sources, encoding="utf-8")
 
     runner_py = mutated / "services" / "otlp" / "alert_runner.py"
     orig_runner = runner_py.read_text(encoding="utf-8")
@@ -1635,37 +1630,27 @@ def _write_d1_watchdog_tf(
         if include_kv
         else ""
     )
-    extra_hbs = "".join(
-        f"""    {{
-      environment = "production"
-      name        = "extra-source-{i}"
-      severity    = "P2"
-    }},
-"""
-        for i in range(extra_hb_sources)
-    )
+    sources = [
+        {
+            "environment": "production", "name": "platform-alerting-probes",
+            "intervalSeconds": hb_interval, "missMultiplier": hb_mult,
+            "maxAgeSeconds": hb_interval * hb_mult, "severity": "P0",
+        },
+        {
+            "environment": "production", "name": "ops-checks-scheduler",
+            "maxAgeSeconds": 93600, "minWriteIntervalSeconds": 43200,
+            "statusChangeWritesPerDay": 2, "severity": "P0",
+        },
+        *(
+            {"environment": "production", "name": f"extra-source-{i}", "severity": "P2"}
+            for i in range(extra_hb_sources)
+        ),
+    ]
+    sources_path = path.parents[2] / "services" / "watchdog" / "sources.json"
+    sources_path.parent.mkdir(parents=True, exist_ok=True)
+    sources_path.write_text(json.dumps(sources), encoding="utf-8")
     path.write_text(
         f"""
-locals {{
-  watchdog_heartbeats_json = jsonencode([
-    {{
-      environment     = "production"
-      name            = "platform-alerting-probes"
-      intervalSeconds = {hb_interval}
-      missMultiplier  = {hb_mult}
-      maxAgeSeconds   = {hb_interval * hb_mult}
-      severity        = "P0"
-    }},
-    {{
-      environment              = "production"
-      name                     = "ops-checks-scheduler"
-      maxAgeSeconds            = 93600
-      minWriteIntervalSeconds  = 43200
-      statusChangeWritesPerDay = 2
-      severity                 = "P0"
-    }},
-{extra_hbs}  ])
-}}
 resource "cloudflare_d1_database" "watchdog" {{
   account_id = "acct"
   name       = "infra3-watchdog"

@@ -24,6 +24,7 @@ from lib.formal.extractors.plan_helpers import (
     iter_active_plan_resources,
     seed_plan_module_facts,
 )
+from lib.formal.extractors.watchdog_sources import PLAN_DEFAULTS, summarize_watchdog_sources
 from lib.formal.ir_inventory import RepoIR
 
 _CLOUD_EDGE_RESOURCE_TYPES = frozenset(
@@ -130,14 +131,7 @@ def extract_10_base_plan_ir(
     cron_trigger_count = len(cron_secs)
     cron_sec = max(cron_secs) if cron_secs else 0
 
-    prod_hb_max_age_sec = 900
-    prod_hb_interval_sec = 0
-    prod_hb_miss_mult = 0
-    prod_hb_min_write_sec = 300
-    prod_hb_changes = 24
-    sched_hb_min_write_sec = 43200
-    sched_hb_changes = 2
-    hb_source_count = 2
+    hb_list: Any = []
     has_kv_binding = False
     has_d1_binding = False
     target_count = 1
@@ -161,34 +155,15 @@ def extract_10_base_plan_ir(
                     hb_list = json.loads(str(bind.get("text") or "[]"))
                 except (TypeError, ValueError):
                     hb_list = []
-                if isinstance(hb_list, list) and hb_list:
-                    hb_source_count = len(hb_list)
-                for hb in hb_list if isinstance(hb_list, list) else ():
-                    if not isinstance(hb, dict):
-                        continue
-                    if hb.get("name") == "platform-alerting-probes":
-                        prod_hb_interval_sec = int(hb.get("intervalSeconds", 0))
-                        prod_hb_miss_mult = int(hb.get("missMultiplier", 0))
-                        prod_hb_max_age_sec = int(
-                            hb.get(
-                                "maxAgeSeconds",
-                                prod_hb_interval_sec * prod_hb_miss_mult
-                                or prod_hb_max_age_sec,
-                            )
-                        )
-                        prod_hb_min_write_sec = int(
-                            hb.get("minWriteIntervalSeconds", prod_hb_min_write_sec)
-                        )
-                        prod_hb_changes = int(
-                            hb.get("statusChangeWritesPerDay", prod_hb_changes)
-                        )
-                    elif hb.get("name") == "ops-checks-scheduler":
-                        sched_hb_min_write_sec = int(
-                            hb.get("minWriteIntervalSeconds", sched_hb_min_write_sec)
-                        )
-                        sched_hb_changes = int(
-                            hb.get("statusChangeWritesPerDay", sched_hb_changes)
-                        )
+    hb = summarize_watchdog_sources(hb_list, defaults=PLAN_DEFAULTS)
+    hb_source_count = hb["hb_source_count"]
+    prod_hb_interval_sec = hb["prod_hb_interval_sec"]
+    prod_hb_miss_mult = hb["prod_hb_miss_mult"]
+    prod_hb_max_age_sec = hb["prod_hb_max_age_sec"]
+    prod_hb_min_write_sec = hb["prod_hb_min_write_sec"]
+    prod_hb_changes = hb["prod_hb_changes"]
+    sched_hb_min_write_sec = hb["sched_hb_min_write_sec"]
+    sched_hb_changes = hb["sched_hb_changes"]
 
     wd_plan_ok = (has_wd_kv or uses_d1) and has_wd_script and cron_sec > 0
     if wd_plan_ok:

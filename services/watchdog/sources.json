@@ -1,0 +1,18 @@
+[
+  {
+    "environment": "production",
+    "maxAgeSeconds": 900,
+    "minWriteIntervalSeconds": 300,
+    "name": "platform-alerting-probes",
+    "severity": "P0",
+    "statusChangeWritesPerDay": 24
+  },
+  {
+    "environment": "production",
+    "maxAgeSeconds": 93600,
+    "minWriteIntervalSeconds": 43200,
+    "name": "ops-checks-scheduler",
+    "severity": "P0",
+    "statusChangeWritesPerDay": 2
+  }
+]

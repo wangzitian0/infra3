@@ -7,6 +7,12 @@ import re
 from pathlib import Path
 from typing import Any
 
+from lib.formal.extractors.watchdog_sources import (
+    REPO_DEFAULTS,
+    SOURCES_REL,
+    load_watchdog_sources,
+    summarize_watchdog_sources,
+)
 from lib.formal.parsers import hcl_unquote, load_hcl_file, strict_yaml_load
 from lib.formal.probes.monitoring_probes import (
     probe_python_monitoring_modules,
@@ -188,14 +194,14 @@ def bind_r022_slim_plan_ir(
     ir.scalar_bindings["watchdog_max_subrequests_per_run"] = max_subrequests_per_run
 
 
-def _parse_watchdog_tf(tf_path: Path, errs: list[str]) -> dict[str, Any]:
+def _parse_watchdog_tf(
+    tf_path: Path, sources_path: Path, errs: list[str]
+) -> dict[str, Any]:
     out: dict[str, Any] = {
         "cron_sec": 0, "cron_trigger_count": 0,
         "uses_d1": False, "has_kv_binding": False, "has_d1_binding": False,
-        "targets_home_health": False, "target_count": 0, "hb_source_count": 0,
-        "prod_hb_max_age_sec": 0, "prod_hb_interval_sec": 0, "prod_hb_miss_mult": 0,
-        "prod_hb_min_write_sec": 0, "prod_hb_changes": 0,
-        "sched_hb_min_write_sec": 0, "sched_hb_changes": 0,
+        "targets_home_health": False, "target_count": 0,
+        **summarize_watchdog_sources([], defaults=REPO_DEFAULTS),
     }
     if not tf_path.is_file():
         errs.append("missing stacks/10-base/watchdog.tf")
@@ -233,40 +239,11 @@ def _parse_watchdog_tf(tf_path: Path, errs: list[str]) -> dict[str, Any]:
                         out["targets_home_health"] = True
                     parts = [p.strip() for p in hcl_unquote(raw_t).split(",") if p.strip()]
                     out["target_count"] = max(out["target_count"], len(parts))
-    for loc_blk in ast.get("locals") or ():
-        hb_raw = loc_blk.get("watchdog_heartbeats_json") if isinstance(loc_blk, dict) else None
-        m_list = (
-            re.search(r"jsonencode\s*\(\s*(\[[\s\S]*?\])\s*\)", hb_raw)
-            if isinstance(hb_raw, str)
-            else None
+    out.update(
+        summarize_watchdog_sources(
+            load_watchdog_sources(sources_path, errs), defaults=REPO_DEFAULTS
         )
-        if not m_list:
-            continue
-        for obj_m in re.finditer(r"\{([^{}]+)\}", m_list.group(1)):
-            name_m = re.search(r'\bname\s*=\s*"([^"]+)"', obj_m.group(1))
-            if not name_m:
-                continue
-            out["hb_source_count"] += 1
-            vals = {
-                k: int(v)
-                for k, v in re.findall(
-                    r"\b(maxAgeSeconds|intervalSeconds|missMultiplier|"
-                    r"minWriteIntervalSeconds|statusChangeWritesPerDay)\s*=\s*(\d+)",
-                    obj_m.group(1),
-                )
-            }
-            if name_m.group(1) == "platform-alerting-probes":
-                out["prod_hb_interval_sec"] = vals.get("intervalSeconds", 0)
-                out["prod_hb_miss_mult"] = vals.get("missMultiplier", 0)
-                out["prod_hb_max_age_sec"] = vals.get(
-                    "maxAgeSeconds",
-                    out["prod_hb_interval_sec"] * out["prod_hb_miss_mult"],
-                )
-                out["prod_hb_min_write_sec"] = vals.get("minWriteIntervalSeconds", 0)
-                out["prod_hb_changes"] = vals.get("statusChangeWritesPerDay", 0)
-            elif name_m.group(1) == "ops-checks-scheduler":
-                out["sched_hb_min_write_sec"] = vals.get("minWriteIntervalSeconds", 0)
-                out["sched_hb_changes"] = vals.get("statusChangeWritesPerDay", 0)
+    )
     return out
 
 
@@ -477,7 +454,7 @@ def extract_monitoring_and_watchdog_facts(
         return {"present": False}
 
     errs: list[str] = []
-    tf = _parse_watchdog_tf(watchdog_tf, errs)
+    tf = _parse_watchdog_tf(watchdog_tf, root / SOURCES_REL, errs)
     py = probe_python_monitoring_modules(runner_py, report_py, alerts_yaml)
     if not py.get("ok"):
         errs.append(str(py.get("error") or "python monitoring probe failed"))
