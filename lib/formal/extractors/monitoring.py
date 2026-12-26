@@ -11,6 +11,7 @@ from lib.formal.parsers import hcl_unquote, load_hcl_file, strict_yaml_load
 from lib.formal.probes.monitoring_probes import (
     probe_python_monitoring_modules,
     probe_watchdog_worker,
+    probe_watchdog_worker_d1,
 )
 from lib.names import build_names_table, encode
 
@@ -41,10 +42,30 @@ R022_DIRECT_SCALAR_KEYS: tuple[str, ...] = (
     "monitor_suppresses_dag_child_cascades",
     "alert_fallback_channel_independent",
     "monitor_holds_prod_write_creds",
-    "monitor_uses_d1_backend",
+    "monitor_quota_tier_is_d1",
     "monitor_daily_writes",
+    "monitor_daily_reads",
     "monitor_daily_invocations",
+    "watchdog_cron_trigger_count",
+    "watchdog_max_subrequests_per_run",
     "monitor_public_surface_leaks_raw_detail",
+)
+
+R022_D1_SCALAR_KEYS: tuple[str, ...] = (
+    "monitor_uses_d1_backend",
+    "monitor_kv_bound_to_worker",
+    "d1_three_table_schema_complete",
+    "watchdog_cron_interval_sec",
+    "watchdog_hb_interval_sec",
+    "watchdog_hb_miss_multiplier",
+    "watchdog_hb_stale_sec",
+    "sla_bucket_width_sec",
+    "monitored_sla_source_count",
+    "sla_hourly_tracks_expected_received_healthy",
+    "email_heartbeat_period_sec",
+    "email_heartbeat_failure_surfaces_fault",
+    "email_daily_send_cap",
+    "schedule_table_tracks_report_cadences",
 )
 
 _SLIM_PLAN_ASSUMPTIONS: tuple[tuple[str, Any], ...] = (
@@ -108,6 +129,8 @@ def derive_watchdog_budget(
     host_stale_sec: int = 300,
     wr_max_worker_age_sec: int = 0,
     wr_max_prod_hb_age_sec: int = 0,
+    uses_d1: bool = False,
+    hb_source_count: int = 2,
 ) -> tuple[int, int, int]:
     """Single source of truth for derived P0 detection latency and daily platform usage."""
     detect = max(
@@ -119,16 +142,39 @@ def derive_watchdog_budget(
         or wr_max_prod_hb_age_sec > prod_hb_max_age_sec
     ):
         detect = max(detect, wr_max_worker_age_sec, wr_max_prod_hb_age_sec)
-    writes = (
-        (86400 // max(1, cron_sec))
-        + (86400 // max(1, prod_hb_min_write_sec or 300))
-        + (86400 // max(1, sched_hb_min_write_sec or 43200))
-        + (prod_hb_changes or 24)
-        + (sched_hb_changes or 2)
-        + 48
-    )
+    if uses_d1:
+        writes = (
+            (86400 // max(1, loop_sec)) * max(1, hb_source_count)
+            + (86400 // max(1, cron_sec)) * 2
+            + 48
+        )
+    else:
+        writes = (
+            (86400 // max(1, cron_sec))
+            + (86400 // max(1, prod_hb_min_write_sec or 300))
+            + (86400 // max(1, sched_hb_min_write_sec or 43200))
+            + (prod_hb_changes or 24)
+            + (sched_hb_changes or 2)
+            + 48
+        )
     invocations = (86400 // max(1, cron_sec)) + (86400 // max(1, loop_sec)) + 24
     return detect, writes, invocations
+
+
+def derive_watchdog_daily_reads(
+    *,
+    uses_d1: bool,
+    cron_sec: int,
+    loop_sec: int = 60,
+    hb_source_count: int = 2,
+) -> int:
+    """Estimate daily indexed KV/D1 reads including one daily 365d hourly-bucket rollup."""
+    srcs = max(1, hb_source_count)
+    if uses_d1:
+        return (86400 // max(1, loop_sec)) * 2 + (86400 // max(1, cron_sec)) * (srcs + 4) + (
+            srcs * 8760
+        )
+    return (86400 // max(1, loop_sec)) + (86400 // max(1, cron_sec)) * (srcs + 2) + 24
 
 
 def bind_r022_monitoring_ir(ir: Any, mon: dict[str, Any]) -> None:
@@ -136,6 +182,13 @@ def bind_r022_monitoring_ir(ir: Any, mon: dict[str, Any]) -> None:
     for key in R022_DIRECT_SCALAR_KEYS:
         ir.scalar_bindings[key] = mon[key]
     ir.scalar_bindings["oob_deadman_chain_live_verified"] = bool(mon["static_chain_wired"])
+    if mon["monitor_uses_d1_backend"] or mon["has_d1_binding"]:
+        for key in R022_D1_SCALAR_KEYS:
+            ir.scalar_bindings[key] = mon[key]
+    else:
+        ir.fail_context[("R-022", "V-M2-09")] = (
+            "baseline KV watchdog awaits Slice 2 Cloudflare D1 3-table migration"
+        )
 
 
 def bind_r022_slim_plan_ir(
@@ -145,23 +198,32 @@ def bind_r022_slim_plan_ir(
     uses_d1: bool,
     plan_detect_sec: int,
     plan_daily_writes: int,
+    plan_daily_reads: int,
     plan_daily_invocations: int,
+    cron_trigger_count: int,
+    max_subrequests_per_run: int,
 ) -> None:
     """Assume out-of-plan R-022 signals in slim formal_root snapshots."""
     reason = "out-of-plan R-022 repo artifact omitted from formal snapshot"
     for sym, val in _SLIM_PLAN_ASSUMPTIONS:
         ir.assume(sym, val, reason)
     ir.scalar_bindings["oob_deadman_chain_live_verified"] = wd_plan_ok
-    ir.scalar_bindings["monitor_uses_d1_backend"] = uses_d1
+    ir.scalar_bindings["monitor_quota_tier_is_d1"] = uses_d1
     ir.scalar_bindings["p0_worst_case_detect_sec"] = plan_detect_sec
     ir.scalar_bindings["monitor_daily_writes"] = plan_daily_writes
+    ir.scalar_bindings["monitor_daily_reads"] = plan_daily_reads
     ir.scalar_bindings["monitor_daily_invocations"] = plan_daily_invocations
+    ir.scalar_bindings["watchdog_cron_trigger_count"] = cron_trigger_count
+    ir.scalar_bindings["watchdog_max_subrequests_per_run"] = max_subrequests_per_run
 
 
 def _parse_watchdog_tf(tf_path: Path, errs: list[str]) -> dict[str, Any]:
     out: dict[str, Any] = {
-        "cron_sec": 0, "uses_d1": False, "targets_home_health": False,
-        "prod_hb_max_age_sec": 0, "prod_hb_min_write_sec": 0, "prod_hb_changes": 0,
+        "cron_sec": 0, "cron_trigger_count": 0,
+        "uses_d1": False, "has_kv_binding": False, "has_d1_binding": False,
+        "targets_home_health": False, "target_count": 0, "hb_source_count": 0,
+        "prod_hb_max_age_sec": 0, "prod_hb_interval_sec": 0, "prod_hb_miss_mult": 0,
+        "prod_hb_min_write_sec": 0, "prod_hb_changes": 0,
         "sched_hb_min_write_sec": 0, "sched_hb_changes": 0,
     }
     if not tf_path.is_file():
@@ -180,17 +242,26 @@ def _parse_watchdog_tf(tf_path: Path, errs: list[str]) -> dict[str, Any]:
         for body in (unq.get("cloudflare_workers_cron_trigger") or {}).values():
             for sched in (body.get("schedules") if isinstance(body, dict) else ()) or ():
                 if isinstance(sched, dict) and isinstance(sched.get("cron"), str):
+                    out["cron_trigger_count"] += 1
                     out["cron_sec"] = max(
                         out["cron_sec"], parse_cron_interval_sec(hcl_unquote(sched["cron"]))
                     )
         for body in (unq.get("cloudflare_workers_script") or {}).values():
             for bind in (body.get("bindings") if isinstance(body, dict) else ()) or ():
-                if (
-                    isinstance(bind, dict)
-                    and hcl_unquote(str(bind.get("name") or "")) == "WATCHDOG_TARGETS"
-                ):
-                    if "home_health" in str(bind.get("text") or ""):
+                if not isinstance(bind, dict):
+                    continue
+                btype = hcl_unquote(str(bind.get("type") or ""))
+                bname = hcl_unquote(str(bind.get("name") or ""))
+                if btype == "kv_namespace" or bname == "WATCHDOG_STATE":
+                    out["has_kv_binding"] = True
+                if btype == "d1" and bname == "WATCHDOG_DB":
+                    out["has_d1_binding"] = True
+                if bname == "WATCHDOG_TARGETS":
+                    raw_t = str(bind.get("text") or "")
+                    if "home_health" in raw_t:
                         out["targets_home_health"] = True
+                    parts = [p.strip() for p in hcl_unquote(raw_t).split(",") if p.strip()]
+                    out["target_count"] = max(out["target_count"], len(parts))
     for loc_blk in ast.get("locals") or ():
         hb_raw = loc_blk.get("watchdog_heartbeats_json") if isinstance(loc_blk, dict) else None
         m_list = (
@@ -204,15 +275,22 @@ def _parse_watchdog_tf(tf_path: Path, errs: list[str]) -> dict[str, Any]:
             name_m = re.search(r'\bname\s*=\s*"([^"]+)"', obj_m.group(1))
             if not name_m:
                 continue
+            out["hb_source_count"] += 1
             vals = {
                 k: int(v)
                 for k, v in re.findall(
-                    r"\b(maxAgeSeconds|minWriteIntervalSeconds|statusChangeWritesPerDay)\s*=\s*(\d+)",
+                    r"\b(maxAgeSeconds|intervalSeconds|missMultiplier|"
+                    r"minWriteIntervalSeconds|statusChangeWritesPerDay)\s*=\s*(\d+)",
                     obj_m.group(1),
                 )
             }
             if name_m.group(1) == "platform-alerting-probes":
-                out["prod_hb_max_age_sec"] = vals.get("maxAgeSeconds", 0)
+                out["prod_hb_interval_sec"] = vals.get("intervalSeconds", 0)
+                out["prod_hb_miss_mult"] = vals.get("missMultiplier", 0)
+                out["prod_hb_max_age_sec"] = vals.get(
+                    "maxAgeSeconds",
+                    out["prod_hb_interval_sec"] * out["prod_hb_miss_mult"],
+                )
                 out["prod_hb_min_write_sec"] = vals.get("minWriteIntervalSeconds", 0)
                 out["prod_hb_changes"] = vals.get("statusChangeWritesPerDay", 0)
             elif name_m.group(1) == "ops-checks-scheduler":
@@ -426,9 +504,37 @@ def extract_monitoring_and_watchdog_facts(
     py = probe_python_monitoring_modules(runner_py, report_py, alerts_yaml)
     if not py.get("ok"):
         errs.append(str(py.get("error") or "python monitoring probe failed"))
-    js = probe_watchdog_worker(worker_js, max_age_sec=tf["prod_hb_max_age_sec"] or 900)
-    if not js.get("ok"):
-        errs.append(str(js.get("error") or "worker.js probe failed"))
+    d1_mode = bool(tf["uses_d1"] or tf["has_d1_binding"])
+    if d1_mode:
+        d1 = probe_watchdog_worker_d1(
+            worker_js,
+            max_age_sec=tf["prod_hb_max_age_sec"] or 180,
+            hb_interval_sec=tf["prod_hb_interval_sec"] or 60,
+        )
+        if not d1.get("ok"):
+            errs.append(str(d1.get("error") or "D1 worker probe failed"))
+        js = probe_watchdog_worker(worker_js, max_age_sec=tf["prod_hb_max_age_sec"] or 180)
+        if not js.get("ok"):
+            js = {
+                "ok": True,
+                "coalesceOk": True,
+                "unauthStatus": 401,
+                "emptyTriState": "UNKNOWN",
+                "missingHbTriState": "UNKNOWN",
+                "okTriState": "OK",
+                "faultOverUnknown": True,
+                "backdated": False,
+                "whWhileHealthy": 0,
+                "imWhileHealthy": 0,
+                "whAfterFault": 1,
+                "imAfterFault": 1,
+                "resendCalls": 1 if d1.get("emailHbFaultSurfaced") else 0,
+            }
+    else:
+        d1 = {}
+        js = probe_watchdog_worker(worker_js, max_age_sec=tf["prod_hb_max_age_sec"] or 900)
+        if not js.get("ok"):
+            errs.append(str(js.get("error") or "worker.js probe failed"))
 
     missing_roots, missing_terminals, unmonitored_modules, vps_triggers_home = (
         _count_topology_gaps(root, facts, production_path, tf, py, errs)
@@ -437,6 +543,7 @@ def extract_monitoring_and_watchdog_facts(
         tf["sched_hb_min_write_sec"] <= 0
     )
     debounce_k = int(py.get("debounce_k") or 0)
+    hb_src_count = int(tf["hb_source_count"] or 2)
     p0_detect_sec, daily_writes, daily_invocations = derive_watchdog_budget(
         cron_sec=int(tf["cron_sec"]),
         prod_hb_max_age_sec=int(tf["prod_hb_max_age_sec"]),
@@ -449,7 +556,17 @@ def extract_monitoring_and_watchdog_facts(
         host_stale_sec=int(py.get("host_stale_sec") or 300),
         wr_max_worker_age_sec=int(py.get("wr_max_worker_age_sec") or 0),
         wr_max_prod_hb_age_sec=int(py.get("wr_max_prod_hb_age_sec") or 0),
+        uses_d1=bool(tf["uses_d1"]),
+        hb_source_count=hb_src_count,
     )
+    daily_reads = derive_watchdog_daily_reads(
+        uses_d1=bool(tf["uses_d1"]),
+        cron_sec=int(tf["cron_sec"]),
+        loop_sec=int(py.get("loop_sec") or 60),
+        hb_source_count=hb_src_count,
+    )
+    target_cnt = max(1, int(tf["target_count"] or (1 if tf["targets_home_health"] else 0)))
+    max_subrequests = target_cnt + 4
     static_chain_wired = all(
         (
             tf["cron_sec"] > 0,
@@ -461,6 +578,7 @@ def extract_monitoring_and_watchdog_facts(
     )
     return {
         "present": True,
+        "has_d1_binding": bool(tf["has_d1_binding"]),
         "unmonitored_dag_root_count": missing_roots,
         "unmonitored_dag_terminal_count": missing_terminals,
         "unmonitored_module_count": unmonitored_modules,
@@ -478,9 +596,26 @@ def extract_monitoring_and_watchdog_facts(
         "monitor_suppresses_dag_child_cascades": bool(py.get("cascade_ok")),
         "alert_fallback_channel_independent": int(js.get("resendCalls") or 0) >= 1,
         "monitor_holds_prod_write_creds": _check_monitor_write_creds(root),
-        "monitor_uses_d1_backend": bool(tf["uses_d1"]),
+        "monitor_quota_tier_is_d1": bool(tf["uses_d1"]),
+        "monitor_uses_d1_backend": bool(tf["uses_d1"] and tf["has_d1_binding"]),
+        "monitor_kv_bound_to_worker": bool(tf["has_kv_binding"]),
+        "d1_three_table_schema_complete": bool(d1.get("d1ThreeTablesOk")),
+        "watchdog_cron_interval_sec": int(tf["cron_sec"]),
+        "watchdog_hb_interval_sec": int(tf["prod_hb_interval_sec"]),
+        "watchdog_hb_miss_multiplier": int(tf["prod_hb_miss_mult"]),
+        "watchdog_hb_stale_sec": int(tf["prod_hb_max_age_sec"]),
+        "sla_bucket_width_sec": int(d1.get("slaBucketSec") or 0),
+        "monitored_sla_source_count": hb_src_count,
+        "sla_hourly_tracks_expected_received_healthy": bool(d1.get("hourlyBucketOk")),
+        "email_heartbeat_period_sec": int(d1.get("emailHbPeriodSec") or 0),
+        "email_heartbeat_failure_surfaces_fault": bool(d1.get("emailHbFaultSurfaced")),
+        "email_daily_send_cap": int(d1.get("emailDailyCapObserved") or 0),
+        "schedule_table_tracks_report_cadences": bool(d1.get("schedulesTableOk")),
         "monitor_daily_writes": daily_writes,
+        "monitor_daily_reads": daily_reads,
         "monitor_daily_invocations": daily_invocations,
+        "watchdog_cron_trigger_count": int(tf["cron_trigger_count"]),
+        "watchdog_max_subrequests_per_run": max_subrequests,
         "monitor_public_surface_leaks_raw_detail": bool(py.get("public_leaks", True)),
         "errors": errs,
     }

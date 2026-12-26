@@ -389,7 +389,7 @@ units:
       - cloudflare_edge_routing
     facets:
       network: "Executes on Cloudflare edge independently of home WAN and power"
-      storage: "Workers KV outage-transition state with prevent_destroy"
+      storage: "Cloudflare D1 three-table state (heartbeats, sla_hourly, schedules) with prevent_destroy"
       compute: "Cloudflare Worker scheduled Cron bounded by derived MTTD and platform write quota plus scheduled watchdog_report.py"
       secrets: "Access probe token and alert webhook bound outside git"
       telemetry: "Dispatches IM webhook strictly on active fault transitions"

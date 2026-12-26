@@ -43,6 +43,7 @@ def _scan_bad_discard(obj: Any) -> bool:
 
 STATEFUL_PROTECTED_RESOURCE_TYPES = frozenset(
     {
+        "cloudflare_d1_database",
         "cloudflare_workers_kv_namespace",
         "vault_mount",
         "vault_auth_backend",

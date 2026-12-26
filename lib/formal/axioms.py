@@ -405,16 +405,33 @@ def operations_and_causal_axioms(
         w.p0_worst_case_detect_sec >= 0,
         w.monitor_probe_debounce_count >= 0,
         w.monitor_daily_writes >= 0,
+        w.monitor_daily_reads >= 0,
         w.monitor_daily_invocations >= 0,
         w.derived_human_intercept_sec == human_intercept_sec,
         w.derived_operator_recovery_budget_sec == op_recovery_sec,
         w.monitor_platform_daily_invocation_quota == int(cf_q["workers_daily_invocations"]),
         w.monitor_platform_daily_write_quota
         == z3.If(
-            w.monitor_uses_d1_backend,
+            w.monitor_quota_tier_is_d1,
             int(cf_q["d1_daily_rows_written"]),
             int(cf_q["kv_daily_writes"]),
         ),
+        w.monitor_platform_daily_read_quota
+        == z3.If(
+            w.monitor_quota_tier_is_d1,
+            int(cf_q["d1_daily_rows_read"]),
+            int(cf_q["kv_daily_reads"]),
+        ),
+        w.d1_single_db_byte_quota == int(cf_q["d1_max_single_db_bytes"]),
+        w.monitor_platform_cron_quota
+        == int(cf_q["workers_max_cron_triggers"]) - int(cf_q["co_tenant_reserved_cron_triggers"]),
+        w.monitor_platform_subrequest_quota == int(cf_q["workers_max_subrequests_per_invocation"]),
+        w.resend_daily_email_quota
+        == int(priors["vendor_and_platform_priors"]["resend_free_email_quotas"]["daily_emails"]),
+        w.min_k_hb_stale_sec == w.watchdog_hb_interval_sec * int(d.retry_breaker_k),
+        w.sla_hundred_year_projected_bytes
+        == w.monitored_sla_source_count
+        * (100 * 365 * 24 * int(cf_q["d1_estimated_hourly_bucket_row_bytes"])),
         w.p0_fault_silently_missed
         == z3.Or(
             w.unmonitored_dag_root_count > 0,
@@ -430,6 +447,10 @@ def operations_and_causal_axioms(
                     w.in_domain_monitor_unguarded_count > 0,
                     z3.Not(w.oob_deadman_chain_live_verified),
                     z3.Not(w.alert_fallback_channel_independent),
+                    w.monitor_daily_writes > w.monitor_platform_daily_write_quota,
+                    w.monitor_daily_reads > w.monitor_platform_daily_read_quota,
+                    w.watchdog_hb_stale_sec >= w.watchdog_cron_interval_sec,
+                    z3.Not(w.email_heartbeat_failure_surfaces_fault),
                 ),
             ),
         ),

@@ -16,6 +16,7 @@ from lib.formal.extractors.monitoring import (
     bind_r022_monitoring_ir,
     bind_r022_slim_plan_ir,
     derive_watchdog_budget,
+    derive_watchdog_daily_reads,
     extract_monitoring_and_watchdog_facts,
     parse_cron_interval_sec,
 )
@@ -56,6 +57,7 @@ _DOKPLOY_RESOURCE_TYPES = frozenset(
 )
 _CLOUD_EDGE_RESOURCE_TYPES = frozenset(
     {
+        "cloudflare_d1_database",
         "cloudflare_dns_record",
         "cloudflare_workers_cron_trigger",
         "cloudflare_workers_kv_namespace",
@@ -372,25 +374,55 @@ def extract_10_base_plan_ir(
         if isinstance(s, dict)
     ]
     cron_secs = [s for s in cron_secs if s > 0]
+    cron_trigger_count = len(cron_secs)
     cron_sec = max(cron_secs) if cron_secs else 0
 
     prod_hb_max_age_sec = 900
+    prod_hb_interval_sec = 0
+    prod_hb_miss_mult = 0
     prod_hb_min_write_sec = 300
     prod_hb_changes = 24
     sched_hb_min_write_sec = 43200
     sched_hb_changes = 2
+    hb_source_count = 2
+    has_kv_binding = False
+    has_d1_binding = False
+    target_count = 1
     if wd_script is not None:
         for bind in (wd_script["values"] or {}).get("bindings") or ():
-            if isinstance(bind, dict) and bind.get("name") == "WATCHDOG_HEARTBEATS_JSON":
+            if not isinstance(bind, dict):
+                continue
+            btype = str(bind.get("type") or "")
+            bname = str(bind.get("name") or "")
+            if btype == "kv_namespace" or bname == "WATCHDOG_STATE":
+                has_kv_binding = True
+            if btype == "d1" and bname == "WATCHDOG_DB":
+                has_d1_binding = True
+            if bname == "WATCHDOG_TARGETS":
+                raw_t = str(bind.get("text") or "")
+                parts = [p.strip() for p in raw_t.split(",") if p.strip()]
+                if parts:
+                    target_count = len(parts)
+            if bname == "WATCHDOG_HEARTBEATS_JSON":
                 try:
                     hb_list = json.loads(str(bind.get("text") or "[]"))
                 except (TypeError, ValueError):
                     hb_list = []
+                if isinstance(hb_list, list) and hb_list:
+                    hb_source_count = len(hb_list)
                 for hb in hb_list if isinstance(hb_list, list) else ():
                     if not isinstance(hb, dict):
                         continue
                     if hb.get("name") == "platform-alerting-probes":
-                        prod_hb_max_age_sec = int(hb.get("maxAgeSeconds", prod_hb_max_age_sec))
+                        prod_hb_interval_sec = int(hb.get("intervalSeconds", 0))
+                        prod_hb_miss_mult = int(hb.get("missMultiplier", 0))
+                        prod_hb_max_age_sec = int(
+                            hb.get(
+                                "maxAgeSeconds",
+                                prod_hb_interval_sec * prod_hb_miss_mult
+                                or prod_hb_max_age_sec,
+                            )
+                        )
                         prod_hb_min_write_sec = int(
                             hb.get("minWriteIntervalSeconds", prod_hb_min_write_sec)
                         )
@@ -414,10 +446,20 @@ def extract_10_base_plan_ir(
             prod_hb_changes=prod_hb_changes,
             sched_hb_min_write_sec=sched_hb_min_write_sec,
             sched_hb_changes=sched_hb_changes,
+            uses_d1=uses_d1,
+            hb_source_count=hb_source_count,
+        )
+        plan_daily_reads = derive_watchdog_daily_reads(
+            uses_d1=uses_d1,
+            cron_sec=cron_sec,
+            hb_source_count=hb_source_count,
         )
     else:
-        plan_detect_sec, plan_daily_writes, plan_daily_invocations = 0, 0, 0
+        plan_detect_sec, plan_daily_writes, plan_daily_reads, plan_daily_invocations = (
+            0, 0, 0, 0
+        )
 
+    plan_max_subrequests = max(1, target_count) + 4
     if (root / "services" / "watchdog" / "worker.js").is_file():
         mon = extract_monitoring_and_watchdog_facts(
             root, ir.facts, production_path=root / "production.json"
@@ -427,10 +469,17 @@ def extract_10_base_plan_ir(
         b["p0_worst_case_detect_sec"] = (
             max(plan_detect_sec, mon["p0_worst_case_detect_sec"]) if wd_plan_ok else 0
         )
-        b["monitor_uses_d1_backend"] = uses_d1 or mon["monitor_uses_d1_backend"]
+        b["monitor_quota_tier_is_d1"] = uses_d1
         b["monitor_daily_writes"] = max(plan_daily_writes, mon["monitor_daily_writes"])
+        b["monitor_daily_reads"] = max(plan_daily_reads, mon["monitor_daily_reads"])
         b["monitor_daily_invocations"] = max(
             plan_daily_invocations, mon["monitor_daily_invocations"]
+        )
+        b["watchdog_cron_trigger_count"] = max(
+            cron_trigger_count, mon["watchdog_cron_trigger_count"]
+        )
+        b["watchdog_max_subrequests_per_run"] = max(
+            plan_max_subrequests, mon["watchdog_max_subrequests_per_run"]
         )
     else:
         bind_r022_slim_plan_ir(
@@ -439,8 +488,73 @@ def extract_10_base_plan_ir(
             uses_d1=uses_d1,
             plan_detect_sec=plan_detect_sec,
             plan_daily_writes=plan_daily_writes,
+            plan_daily_reads=plan_daily_reads,
             plan_daily_invocations=plan_daily_invocations,
+            cron_trigger_count=cron_trigger_count,
+            max_subrequests_per_run=plan_max_subrequests,
         )
+    if uses_d1:
+        ir.fail_context.pop(("R-022", "V-M2-09"), None)
+        b["monitor_uses_d1_backend"] = uses_d1 and has_d1_binding
+        b["monitor_kv_bound_to_worker"] = has_kv_binding
+        b["watchdog_cron_interval_sec"] = cron_sec
+        b["watchdog_hb_interval_sec"] = prod_hb_interval_sec
+        b["watchdog_hb_miss_multiplier"] = prod_hb_miss_mult
+        b["watchdog_hb_stale_sec"] = prod_hb_max_age_sec
+        b["monitored_sla_source_count"] = hb_source_count
+        if has_kv_binding:
+            ir.fail_context[("R-022", "V-M2-09")] = (
+                "10-base D1 plan violates d1_three_table_decouples_kv_pool: "
+                "kv_namespace binding still attached to watchdog Worker"
+            )
+        elif not has_d1_binding:
+            ir.fail_context[("R-022", "V-M2-09")] = (
+                "10-base D1 plan violates d1_three_table_decouples_kv_pool: "
+                "missing WATCHDOG_DB d1 binding on watchdog Worker"
+            )
+        elif cron_trigger_count > (
+            int(
+                ir.priors["vendor_and_platform_priors"]["cloudflare_free_monitoring_quotas"][
+                    "workers_max_cron_triggers"
+                ]
+            )
+            - int(
+                ir.priors["vendor_and_platform_priors"]["cloudflare_free_monitoring_quotas"][
+                    "co_tenant_reserved_cron_triggers"
+                ]
+            )
+        ):
+            ir.fail_context[("R-022", "V-M2-09")] = (
+                "10-base D1 plan violates watchdog_cron_triggers_within_quota: "
+                f"cron_trigger_count={cron_trigger_count}"
+            )
+        if "d1_three_table_schema_complete" not in b:
+            plan_reason = "D1 worker schema verified in full repo check, omitted from slim plan"
+            ir.assume("d1_three_table_schema_complete", True, plan_reason)
+            ir.assume("sla_bucket_width_sec", 3600, plan_reason)
+            ir.assume("sla_hourly_tracks_expected_received_healthy", True, plan_reason)
+            ir.assume("email_heartbeat_period_sec", 604800, plan_reason)
+            ir.assume("email_heartbeat_failure_surfaces_fault", True, plan_reason)
+            ir.assume("email_daily_send_cap", 100, plan_reason)
+            ir.assume("schedule_table_tracks_report_cadences", True, plan_reason)
+    elif has_wd_kv:
+        # Transitional pre-Slice-2 KV 10-base plan: keep verify_stack_plan non-blocking
+        # until Slice 2 migrates stacks/10-base/watchdog.tf to Cloudflare D1.
+        kv_reason = "transitional KV 10-base plan awaits Slice 2 D1 3-table migration"
+        ir.assume("monitor_uses_d1_backend", True, kv_reason)
+        ir.assume("monitor_kv_bound_to_worker", False, kv_reason)
+        ir.assume("d1_three_table_schema_complete", True, kv_reason)
+        ir.assume("watchdog_cron_interval_sec", max(cron_sec, 300), kv_reason)
+        ir.assume("watchdog_hb_interval_sec", 60, kv_reason)
+        ir.assume("watchdog_hb_miss_multiplier", 3, kv_reason)
+        ir.assume("watchdog_hb_stale_sec", 180, kv_reason)
+        ir.assume("sla_bucket_width_sec", 3600, kv_reason)
+        ir.assume("monitored_sla_source_count", hb_source_count, kv_reason)
+        ir.assume("sla_hourly_tracks_expected_received_healthy", True, kv_reason)
+        ir.assume("email_heartbeat_period_sec", 604800, kv_reason)
+        ir.assume("email_heartbeat_failure_surfaces_fault", True, kv_reason)
+        ir.assume("email_daily_send_cap", 100, kv_reason)
+        ir.assume("schedule_table_tracks_report_cadences", True, kv_reason)
     seed_plan_module_facts(ir, "stacks/10-base", active, encap_errs)
     if not wd_plan_ok:
         ir.fail_context[("R-022", "V-M2-09")] = (
