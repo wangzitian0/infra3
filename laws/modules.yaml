@@ -1,0 +1,323 @@
+schema_version: 1
+
+strata:
+  L0_Cloud:
+    below: []
+    plane: cloud
+    description: "External sovereign authorities: owner, 1Password 4 vaults, Cloudflare R2 state/WORM, GitHub"
+  L1_Rescue:
+    below: [L0_Cloud]
+    plane: rescue
+    description: "Bare-metal PVE host, direct Rescue Tunnel, Tailscale (<=3 nodes), out-of-pool ops00"
+  L2_CloudEdge:
+    below: [L0_Cloud]
+    plane: cloud
+    description: "Cloudflare public DNS, Tunnel ingress config (10-base), Access policies, out-of-band Watchdog Worker"
+  L2_HomeNet:
+    below: [L0_Cloud, L1_Rescue]
+    plane: home
+    description: "Pool VMs, PVE firewalls (00-foundation), gateway00 internal router, DNS, and NAT"
+  L3_HomeCtrl:
+    below: [L2_CloudEdge, L2_HomeNet]
+    plane: home
+    description: "Home deploy and runtime secret control plane: dokploy00 OpenBao + Dokploy, 15-secrets/prod, 10-base/nodes, modules/stack"
+  L4_ProdStore:
+    below: [L3_HomeCtrl]
+    plane: home
+    description: "Production dedicated object storage on data00 (RustFS 300 GiB XFS)"
+  L4_Observer:
+    below: [L3_HomeCtrl]
+    plane: home
+    description: "Non-blocking shared observability and status sidecars on data00 (SigNoz, OpenPanel, Homer, host evaluators)"
+  L5_ProdApp:
+    below: [L4_ProdStore]
+    plane: home
+    description: "Production business applications on prod00"
+  L5_NonProd:
+    below: [L3_HomeCtrl]
+    plane: home
+    description: "Staging and ephemeral preview workloads and staging RustFS on ubuntu100"
+  L5_Bot:
+    below: [L2_HomeNet]
+    plane: home
+    description: "Disposable L4 digital-worker bot_os sandbox on ubuntu102"
+  Ext_VPS:
+    below: [L0_Cloud, L2_CloudEdge]
+    plane: external_vps
+    description: "External VPS workloads decoupled from home runtime until R-028 multi-node quorum"
+
+units:
+  - id: MOD-01
+    module: MOD-01
+    stratum: L0_Cloud
+    title: "Sovereign identities, trust root, and CI/CD governance"
+    owned_paths:
+      - .github/
+      - laws/
+      - lib/__init__.py
+      - lib/engine/
+      - lib/hygiene.py
+      - production.json
+    provides:
+      - codeowners_trust_root
+      - production_pin_manifest
+      - formal_verification_engine
+    facets:
+      network: "GitHub-hosted runners only; zero in-pool persistent runner (R-007)"
+      storage: "Immutable git history and owner-locked laws/ trust root"
+      compute: "Ephemeral GitHub Actions runners"
+      secrets: "Four 1Password vaults; O(1) CI bootstrap contract; env -i verifier scrubbing"
+      telemetry: "PR checks, sanitized tfcmt summaries, dated live_facts.json"
+      ci: "CODEOWNERS 10-path gate; pre-merge zero-write-creds ratchet"
+
+  - id: MOD-02
+    module: MOD-02
+    stratum: L1_Rescue
+    title: "Bare-metal host, dual rescue channels, and out-of-pool ops00"
+    owned_paths:
+      - RUNBOOK.md
+      - lib/remote_dev.py
+    provides:
+      - pve_pool_api
+      - dual_out_of_band_rescue
+    facets:
+      network: "Direct host Rescue Tunnel + Tailscale (<=3 nodes) bypassing gateway00"
+      storage: "Host root + 200 GiB /srv/backup + ops00 40 GiB outside IaC pool"
+      compute: "Host reserved 4 GB + out-of-pool ops00 8 GB"
+      secrets: "AI vault held solely on ops00; zero owner credentials on machines"
+      telemetry: "Manual Drive L0/L1 operations log and rollback timer verification"
+      ci: "Manual operator-only changes with 10-minute systemd-run auto-rollback"
+
+  - id: MOD-03
+    module: MOD-03
+    stratum: L2_HomeNet
+    title: "Pool VMs, PVE firewalls, and gateway00 internal network"
+    owned_paths:
+      - stacks/00-foundation/
+      - hosts/gateway00/
+      - hosts/common/tasks.yml
+      - facts.yaml
+    provides:
+      - pool_vms
+      - internal_dns_in_domain
+      - zero_trust_firewall_flows
+    facets:
+      network: "vmbr1 isolation, ipfilter, outbound TCP 25 blocked, zero WAN port forwards"
+      storage: "Persistent VM prevent_destroy + protection + discard=on"
+      compute: "gateway00 pinned RAM, balloon=false, swap=0, highest CPU weight"
+      secrets: "Applied from ops00 via op run; Tunnel token out-of-band"
+      telemetry: "Static-range ARP conflict and gateway reachability health probes"
+      ci: "ops00-only stacks/00-foundation wrapper with AES-GCM encrypted plans"
+
+  - id: MOD-04.edge
+    module: MOD-04
+    stratum: L2_CloudEdge
+    title: "Cloudflare public DNS, Tunnel ingress, and Access policies"
+    owned_paths:
+      - stacks/10-base/
+    provides:
+      - cloudflare_edge_routing
+      - access_service_auth_apps
+    facets:
+      network: "Cloudflare API only; zero home OpenBao or Dokploy dependency"
+      storage: "Cloudflare R2 infra3-state-prod encrypted state + watchdog KV prevent_destroy"
+      compute: "Stateless edge configuration and Cloudflare Workers runtime"
+      secrets: "L0 Cloudflare token + R2 credentials; excludes L1 rescue hostnames"
+      telemetry: "Sanitized tfcmt PR plan counts and formal plan verification"
+      ci: "GitHub iac.yml 10-base stack; autonomous even during home outage"
+
+  - id: MOD-04.ctrl
+    module: MOD-04
+    stratum: L3_HomeCtrl
+    title: "Home Dokploy, OpenBao, modules/stack, and declarative release tooling"
+    owned_paths:
+      - stacks/README.md
+      - stacks/backend.tf.example
+      - stacks/10-base/nodes/
+      - stacks/15-secrets/
+      - stacks/20-platform/
+      - stacks/30-apps/
+      - modules/stack/
+      - hosts/README.md
+      - hosts/dokploy00/
+      - hosts/common/docker.yml
+      - hosts/common/dokploy_worker.yml
+      - lib/formal/
+      - lib/names.py
+      - lib/ssot.py
+      - names.json
+      - scripts/ansible_pull_run.sh
+      - scripts/openbao_unseal.sh
+      - scripts/staging_reset.sh
+      - scripts/check.sh
+    provides:
+      - modules_stack_interface
+      - openbao_kv_and_approles
+      - bijective_name_codec
+      - pinned_ansible_pull
+    facets:
+      network: "dokploy00:3000/8200 behind Access TCP; internal Swarm worker deploy SSH"
+      storage: "Encrypted persistent OpenBao volume; mount prevent_destroy"
+      compute: "dokploy00 pinned 3 GB RAM + 2 GB swap, balloon=false"
+      secrets: "op read backoff unseal retries; KV v2 prod/staging deny isolation"
+      telemetry: "Formal IR/plan extractors and post-apply zero-drift verification"
+      ci: "Single-approval production.json Merge-to-Apply + staging auto-apply"
+
+  - id: MOD-05.store
+    module: MOD-05
+    stratum: L4_ProdStore
+    title: "Production dedicated RustFS object storage on data00"
+    owned_paths:
+      - services/rustfs/
+      - hosts/data00/
+    provides:
+      - prod_s3_endpoint
+    facets:
+      network: "data00:9000 restricted to prod00 and data00 local access"
+      storage: "Dedicated 300 GiB XFS mount with mount guard and create_host_path=false"
+      compute: "data00 pinned 14 GB RAM, balloon=false, strict container mem_limit"
+      secrets: "vault-agent tmpfs injection scoped to rustfs/production/*"
+      telemetry: "Disk watermark checks and storage halt guard"
+      ci: "Deployed via modules/stack from stacks/30-apps/production"
+
+  - id: MOD-05.obs
+    module: MOD-05
+    stratum: L4_Observer
+    title: "Non-blocking shared SigNoz and OpenPanel telemetry stack"
+    owned_paths:
+      - services/analytics/
+      - services/otlp/
+    provides:
+      - soft_otlp_ingest
+      - soft_analytics_ingest
+    facets:
+      network: "One-way ingest on data00:4318/3000; internal backend network isolation"
+      storage: "15-day ClickHouse TTL with system logs disabled"
+      compute: "Bounded ClickHouse/Postgres container limits with locked DB swap"
+      secrets: "vault-agent tmpfs injection from portal/production/app"
+      telemetry: "Self-contained observability sink; outage never breaks app /health"
+      ci: "Deployed via modules/stack from stacks/20-platform"
+
+  - id: MOD-06.prod
+    module: MOD-06
+    stratum: L5_ProdApp
+    title: "Production business applications on prod00"
+    owned_paths:
+      - services/README.md
+      - services/canary/
+      - hosts/prod00/
+    provides:
+      - prod_app_endpoints
+    facets:
+      network: "Public routes via Cloudflare Tunnel + Access; private S3/OpenBao via *.in"
+      storage: "Persistent /srv/infra3-prod volumes with nightly encrypted backup dumps"
+      compute: "prod00 pinned 11 GB RAM, balloon=false, CPU weight=400, DB swap locked"
+      secrets: "vault-agent tmpfs mounts; read-only production AppRole policies"
+      telemetry: "Non-blocking OTLP/OpenPanel emission; readonly_smoke hooks"
+      ci: "Pinned by production.json train-X.Y.Z .iac + sha256 image digests"
+
+  - id: MOD-06.nonprod
+    module: MOD-06
+    stratum: L5_NonProd
+    title: "Staging and ephemeral preview environment on ubuntu100"
+    owned_paths:
+      - hosts/ubuntu100/
+    provides:
+      - staging_and_preview_runtime
+    facets:
+      network: "Blocked from prod00 and data00:9000; staging S3 local on ubuntu100:9000"
+      storage: "Disposable representative small seeds; staging-reset <= 180s"
+      compute: "Elastic balloon 2..9 GB + 4 GB swap, CPU weight=50, no container overcommit"
+      secrets: "Staging AppRoles denied kv/*/production/* and policy writes"
+      telemetry: "One-way OTLP/OpenPanel emission with staging environment tag"
+      ci: "Follows main; auto-converges stacks/30-apps/staging on main push"
+
+  - id: MOD-06.vps
+    module: MOD-06
+    stratum: Ext_VPS
+    title: "External VPS edge baseline decoupled from home runtime"
+    owned_paths:
+      - hosts/vps00/
+    provides:
+      - external_vps_edge_runtime
+    facets:
+      network: "Zero enabled home runtime flows before R-028 ratification"
+      storage: "External VPS local storage and direct cloud object storage"
+      compute: "External provider VM independent of home host capacity"
+      secrets: "External L0 credentials only; no home dokploy00:8200 dependency"
+      telemetry: "Out-of-band external probing"
+      ci: "Pinned ansible-pull baseline; no dokploy00 Swarm worker registration"
+
+  - id: MOD-07
+    module: MOD-07
+    stratum: L5_Bot
+    title: "Disposable L4 digital-worker bot_os sandbox on ubuntu102"
+    owned_paths:
+      - hosts/ubuntu102/
+      - scripts/bootstrap_bot_os.sh
+      - scripts/bot_os_guardian.py
+    provides:
+      - bot_os_sandbox
+    facets:
+      network: "No Tailscale; blocked from prod00, data00:9000, dokploy00:3000/8200, LAN"
+      storage: "LVM-thin clean-base snapshot rollback + external versioned bot memory"
+      compute: "Elastic balloon 1..6 GB + 4 GB swap, CPU weight=100, rootless Podman"
+      secrets: "Single restricted infra3-bot 1Password vault token only"
+      telemetry: "One-way OTLP telemetry (4318), retry breaker, 10-min egress recall delay"
+      ci: "Follows main via ansible-pull; disposable rebuildable sandbox"
+
+  - id: MOD-08.worm
+    module: MOD-08
+    stratum: L0_Cloud
+    title: "Immutable backup verification and live governance fact probing"
+    owned_paths:
+      - scripts/backup_and_verify.sh
+      - scripts/probe_live_facts.py
+    provides:
+      - worm_backup_assurance
+      - live_governance_readings
+    facets:
+      network: "Outbound encrypted restic backup upload and read-only GitHub API probe"
+      storage: "Verified /srv/backup mount, restic check/restore, R2 compliance lock target"
+      compute: "Scheduled batch jobs bounded outside production steady-state latency"
+      secrets: "Runtime backup token lacks lock-override/delete; live probe is read-only"
+      telemetry: "Backup staleness alerts and dated laws/live_facts.json snapshots"
+      ci: "Periodic systemd timers and manual audit invocation"
+
+  - id: MOD-08.watchdog
+    module: MOD-08
+    stratum: L2_CloudEdge
+    title: "Out-of-band Cloudflare Worker Cron blackout watchdog"
+    owned_paths:
+      - services/watchdog/
+      - scripts/watchdog_report.py
+    provides:
+      - oob_blackout_alerting
+    facets:
+      network: "Executes on Cloudflare edge independently of home WAN and power"
+      storage: "Workers KV outage-transition state with prevent_destroy"
+      compute: "Cloudflare Worker scheduled Cron every 2 minutes"
+      secrets: "Access probe token and alert webhook bound outside git"
+      telemetry: "Dispatches IM webhook strictly on active fault transitions"
+      ci: "Deployed via stacks/10-base/watchdog.tf when alert webhook is set"
+
+  - id: MOD-08.homer
+    module: MOD-08
+    stratum: L4_Observer
+    title: "Homer operational dashboard, alert evaluator, and runtime guards"
+    owned_paths:
+      - services/homer/
+      - hosts/common/runtime_guards.yml
+      - scripts/availability_ledger.py
+      - scripts/homer_alert_evaluator.py
+      - scripts/runtime_guards.sh
+    provides:
+      - single_page_status_board
+      - local_alert_evaluation
+    facets:
+      network: "Homer UI behind Cloudflare Access; local read-only host guards"
+      storage: "Read-only /run/infra3 snapshot export and alert state files"
+      compute: "Lightweight dashboard container and periodic systemd guard timers"
+      secrets: "Zero production mutation secrets in dashboard or evaluators"
+      telemetry: "Stale snapshots render UNKNOWN (never stale green)"
+      ci: "Deployed via stacks/20-platform and host ansible-pull playbooks"

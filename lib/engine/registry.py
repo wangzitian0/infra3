@@ -33,6 +33,11 @@ EDGE_KINDS = (
     "ctrl_edge",
     "non_telemetry_data_edge",
 )
+UNIT_EDGE_KINDS = (
+    "unit_run_dep",
+    "unit_converge_dep",
+    "unit_can_damage",
+)
 _UNSET = object()
 
 
@@ -57,6 +62,9 @@ class RepoIR:
     live_facts: dict[str, str] = field(default_factory=dict)
     flow_edges_by_kind: dict[str, dict[tuple[str, str], str]] = field(
         default_factory=lambda: {k: {} for k in EDGE_KINDS}
+    )
+    unit_edges_by_kind: dict[str, dict[tuple[str, str], str]] = field(
+        default_factory=lambda: {k: {} for k in UNIT_EDGE_KINDS}
     )
     pending_gates: dict[tuple[str, str], str] = field(default_factory=dict)
     extraction_errors: dict[tuple[str, str], list[str]] = field(default_factory=dict)

@@ -8,6 +8,7 @@ from typing import Any
 
 import z3
 
+from lib.engine.modules import load_modules
 from lib.engine.paths import (
     CODEOWNERS_PATH,
     CONFIRMED_PATH,
@@ -25,6 +26,7 @@ __all__ = [
     "GRAPH_EDGE_FIELDS",
     "PROPOSALS_PATH",
     "RATCHET_PATH",
+    "UNIT_GRAPH_EDGE_FIELDS",
     "WIKI_PATH",
     "World",
     "build_world",
@@ -33,7 +35,7 @@ __all__ = [
     "scalar_world_field_names",
     "z3_backoff_elapsed",
 ]
-_GRAPH_CACHE: dict[tuple[str, tuple[str, ...]], tuple[Any, ...]] = {}
+_GRAPH_CACHE: dict[tuple[str, tuple[str, ...], tuple[str, ...]], tuple[Any, ...]] = {}
 _NON_SCALAR_FIELDS = frozenset(
     {
         "prefix",
@@ -48,6 +50,16 @@ _NON_SCALAR_FIELDS = frozenset(
         "bao_edge",
         "ctrl_edge",
         "non_telemetry_data_edge",
+        "unit_names",
+        "unit_sort",
+        "units",
+        "unit_run_dep",
+        "unit_converge_dep",
+        "unit_can_damage",
+        "unit_self_fault",
+        "unit_up",
+        "unit_healthy",
+        "unit_convergeable",
     }
 )
 GRAPH_EDGE_FIELDS = (
@@ -57,6 +69,11 @@ GRAPH_EDGE_FIELDS = (
     "bao_edge",
     "ctrl_edge",
     "non_telemetry_data_edge",
+)
+UNIT_GRAPH_EDGE_FIELDS = (
+    "unit_run_dep",
+    "unit_converge_dep",
+    "unit_can_damage",
 )
 
 
@@ -309,7 +326,8 @@ class World:
     large_object_threshold_mb: z3.ArithRef
     large_object_hairpins_home_uplink: z3.BoolRef
 
-    # 5. Causal Fault Triggers & Physical Consequences (eliminates A |- A tautologies)
+    # 5. Module Stratified Poset Partition (R-016)
+    module_partition_clean: z3.BoolRef
 
     # 6. Dynamic Z3 EnumSort + TransitiveClosure Network Graph (non-scalar metadata)
     prefix: str
@@ -324,6 +342,18 @@ class World:
     bao_edge: z3.FuncDeclRef
     ctrl_edge: z3.FuncDeclRef
     non_telemetry_data_edge: z3.FuncDeclRef
+
+    # 7. Dynamic Z3 EnumSort + TransitiveClosure Module Unit Poset Graph
+    unit_names: tuple[str, ...]
+    unit_sort: z3.DatatypeSortRef
+    units: dict[str, z3.DatatypeRef]
+    unit_run_dep: z3.FuncDeclRef
+    unit_converge_dep: z3.FuncDeclRef
+    unit_can_damage: z3.FuncDeclRef
+    unit_self_fault: z3.FuncDeclRef
+    unit_up: z3.FuncDeclRef
+    unit_healthy: z3.FuncDeclRef
+    unit_convergeable: z3.FuncDeclRef
 
 
 def scalar_world_field_names() -> tuple[str, ...]:
@@ -341,7 +371,11 @@ def build_world(
     ref_facts = facts if facts is not None else load_facts()
     machine_names = tuple(sorted((ref_facts.get("machines") or {}).keys()))
     node_names = (*machine_names, "home_lan")
-    digest = hashlib.sha256(",".join(node_names).encode("utf-8")).hexdigest()[:8]
+    modules_doc = load_modules()
+    unit_names = tuple(sorted(str(u["id"]) for u in (modules_doc.get("units") or ())))
+    digest = hashlib.sha256(
+        ",".join((*node_names, "|", *unit_names)).encode("utf-8")
+    ).hexdigest()[:8]
     uid = f"{prefix}g{digest}_"
     if ctx is not None:
         bool_sort = z3.BoolSort(ctx=ctx)
@@ -349,6 +383,15 @@ def build_world(
         nodes = dict(zip(node_names, consts, strict=True))
         ssh_edge = z3.Function(f"{uid}ssh_edge", node_sort, node_sort, bool_sort)
         tc_ssh = z3.TransitiveClosure(ssh_edge)
+        unit_sort, uconsts = z3.EnumSort(
+            f"{uid}Unit", [f"{uid}u_{n}" for n in unit_names], ctx=ctx
+        )
+        units = dict(zip(unit_names, uconsts, strict=True))
+        unit_run_dep = z3.Function(f"{uid}unit_run_dep", unit_sort, unit_sort, bool_sort)
+        unit_converge_dep = z3.Function(
+            f"{uid}unit_converge_dep", unit_sort, unit_sort, bool_sort
+        )
+        unit_can_damage = z3.Function(f"{uid}unit_can_damage", unit_sort, unit_sort, bool_sort)
         graph_tuple = (
             node_sort,
             nodes,
@@ -359,14 +402,32 @@ def build_world(
             z3.Function(f"{uid}bao_edge", node_sort, node_sort, bool_sort),
             z3.Function(f"{uid}ctrl_edge", node_sort, node_sort, bool_sort),
             z3.Function(f"{uid}non_telemetry_data_edge", node_sort, node_sort, bool_sort),
+            unit_sort,
+            units,
+            unit_run_dep,
+            unit_converge_dep,
+            unit_can_damage,
+            z3.Function(f"{uid}unit_self_fault", unit_sort, bool_sort),
+            z3.Function(f"{uid}unit_up", unit_sort, bool_sort),
+            z3.Function(f"{uid}unit_healthy", unit_sort, bool_sort),
+            z3.Function(f"{uid}unit_convergeable", unit_sort, bool_sort),
         )
     else:
-        cache_key = (prefix, node_names)
+        cache_key = (prefix, node_names, unit_names)
         if cache_key not in _GRAPH_CACHE:
             node_sort, consts = z3.EnumSort(f"{uid}Node", [f"{uid}{n}" for n in node_names])
             nodes = dict(zip(node_names, consts, strict=True))
             ssh_edge = z3.Function(f"{uid}ssh_edge", node_sort, node_sort, z3.BoolSort())
             tc_ssh = z3.TransitiveClosure(ssh_edge)
+            unit_sort, uconsts = z3.EnumSort(f"{uid}Unit", [f"{uid}u_{n}" for n in unit_names])
+            units = dict(zip(unit_names, uconsts, strict=True))
+            unit_run_dep = z3.Function(f"{uid}unit_run_dep", unit_sort, unit_sort, z3.BoolSort())
+            unit_converge_dep = z3.Function(
+                f"{uid}unit_converge_dep", unit_sort, unit_sort, z3.BoolSort()
+            )
+            unit_can_damage = z3.Function(
+                f"{uid}unit_can_damage", unit_sort, unit_sort, z3.BoolSort()
+            )
             _GRAPH_CACHE[cache_key] = (
                 node_sort,
                 nodes,
@@ -376,7 +437,18 @@ def build_world(
                 z3.Function(f"{uid}prod_s3_edge", node_sort, node_sort, z3.BoolSort()),
                 z3.Function(f"{uid}bao_edge", node_sort, node_sort, z3.BoolSort()),
                 z3.Function(f"{uid}ctrl_edge", node_sort, node_sort, z3.BoolSort()),
-                z3.Function(f"{uid}non_telemetry_data_edge", node_sort, node_sort, z3.BoolSort()),
+                z3.Function(
+                    f"{uid}non_telemetry_data_edge", node_sort, node_sort, z3.BoolSort()
+                ),
+                unit_sort,
+                units,
+                unit_run_dep,
+                unit_converge_dep,
+                unit_can_damage,
+                z3.Function(f"{uid}unit_self_fault", unit_sort, z3.BoolSort()),
+                z3.Function(f"{uid}unit_up", unit_sort, z3.BoolSort()),
+                z3.Function(f"{uid}unit_healthy", unit_sort, z3.BoolSort()),
+                z3.Function(f"{uid}unit_convergeable", unit_sort, z3.BoolSort()),
             )
         graph_tuple = _GRAPH_CACHE[cache_key]
     (
@@ -389,6 +461,15 @@ def build_world(
         bao_edge,
         ctrl_edge,
         non_telemetry_data_edge,
+        unit_sort,
+        units,
+        unit_run_dep,
+        unit_converge_dep,
+        unit_can_damage,
+        unit_self_fault,
+        unit_up,
+        unit_healthy,
+        unit_convergeable,
     ) = graph_tuple
     kwargs: dict[str, Any] = {
         "prefix": prefix,
@@ -403,6 +484,16 @@ def build_world(
         "bao_edge": bao_edge,
         "ctrl_edge": ctrl_edge,
         "non_telemetry_data_edge": non_telemetry_data_edge,
+        "unit_names": unit_names,
+        "unit_sort": unit_sort,
+        "units": units,
+        "unit_run_dep": unit_run_dep,
+        "unit_converge_dep": unit_converge_dep,
+        "unit_can_damage": unit_can_damage,
+        "unit_self_fault": unit_self_fault,
+        "unit_up": unit_up,
+        "unit_healthy": unit_healthy,
+        "unit_convergeable": unit_convergeable,
     }
     for f in fields(World):
         if f.name in _NON_SCALAR_FIELDS:
@@ -430,7 +521,7 @@ def reaches_via_ssh_pivots(w: World, src: str, dst: str, edge_fn: z3.FuncDeclRef
 
 
 def eval_true_graph_edges(w: World, model: z3.ModelRef) -> dict[str, str]:
-    """Return deterministic dict of graph edges evaluated True in model."""
+    """Return deterministic dict of node and unit graph edges evaluated True in model."""
     out: dict[str, str] = {}
     for rel_name in GRAPH_EDGE_FIELDS:
         fn = getattr(w, rel_name)
@@ -439,6 +530,15 @@ def eval_true_graph_edges(w: World, model: z3.ModelRef) -> dict[str, str]:
                 if u_name == v_name:
                     continue
                 val = model.evaluate(fn(w.nodes[u_name], w.nodes[v_name]), model_completion=True)
+                if z3.is_true(val):
+                    out[f"{rel_name}({u_name}->{v_name})"] = "True"
+    for rel_name in UNIT_GRAPH_EDGE_FIELDS:
+        fn = getattr(w, rel_name)
+        for u_name in w.unit_names:
+            for v_name in w.unit_names:
+                if u_name == v_name:
+                    continue
+                val = model.evaluate(fn(w.units[u_name], w.units[v_name]), model_completion=True)
                 if z3.is_true(val):
                     out[f"{rel_name}({u_name}->{v_name})"] = "True"
     return out

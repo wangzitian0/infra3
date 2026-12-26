@@ -8,6 +8,7 @@ from typing import Any
 from lib.engine.derivation import derive_l1_thresholds, effective_outage_c_hr
 from lib.engine.laws import compute_impact
 from lib.engine.live import load_live_facts
+from lib.engine.modules import load_modules
 from lib.engine.paths import LIVE_FACTS_REL, REPO_ROOT, load_facts
 from lib.engine.priors import load_priors
 from lib.engine.prove import prove_laws
@@ -236,5 +237,21 @@ def render_wiki(
     for law in all_laws:
         r_d, m_d, v_d = compute_impact(all_laws, law["id"])
         lines.append(f"| `{law['id']}` | {', '.join(r_d)} | {', '.join(m_d)} | {', '.join(v_d)} |")
+    lines.append("")
+
+    mods_doc = load_modules()
+    lines.append("## Architectural Modules & Stratified Poset (`laws/modules.yaml`)")
+    lines.append("")
+    lines.append("| Unit | Module | Stratum | Plane | Provides | Owned Paths |")
+    lines.append("| --- | --- | --- | --- | --- | --- |")
+    strata = mods_doc.get("strata") or {}
+    for u in mods_doc.get("units") or ():
+        st = str(u["stratum"])
+        plane = str((strata.get(st) or {}).get("plane") or "")
+        provs = ", ".join(f"`{p}`" for p in (u.get("provides") or ()))
+        paths = ", ".join(f"`{p}`" for p in (u.get("owned_paths") or ()))
+        lines.append(
+            f"| `{u['id']}` | `{u['module']}` | `{st}` | `{plane}` | {provs} | {paths} |"
+        )
     lines.append("")
     return "\n".join(lines)

@@ -49,6 +49,7 @@ from lib.formal.ir_inventory import (
     record_ir_error,
     validate_production_json,
 )
+from lib.formal.modules_ir import extract_module_contracts
 from lib.names import VALID_ENVS, validate_names_parity
 from lib.ssot import (
     FOLLOW_MAIN_TIERS,
@@ -852,4 +853,5 @@ def build_repo_ir(
             f"R-025 violations: glue/compose={ratio_str} (max {max_ratio}:1), "
             + f"dup_app_glue={gr['dup_files']}"
         )
+    extract_module_contracts(ir, root=root, laws=laws)
     return ir

@@ -59,7 +59,7 @@ def test_laws_prove_consistent_non_redundant_and_necessary() -> None:
     assert pr.consistent is True
     assert pr.errors == []
     assert pr.unsat_core == []
-    assert len(pr.theorem_proofs) == 7
+    assert len(pr.theorem_proofs) == 8
     for tid, info in pr.theorem_proofs.items():
         assert info["proven"] is True, f"{tid} failed: {info}"
         assert info["vacuous"] is False, f"{tid} vacuous"

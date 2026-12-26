@@ -10,8 +10,10 @@ import yaml
 import z3
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from lib.engine.modules import validate_modules_file
 from lib.engine.paths import (
     CONFIRMED_PATH,
+    MODULES_PATH,
     PROPOSALS_PATH,
     RATCHET_PATH,
     is_strict_int,
@@ -190,6 +192,7 @@ def validate_law_files(
     confirmed_path: Path = CONFIRMED_PATH,
     proposals_path: Path = PROPOSALS_PATH,
     ratchet_path: Path = RATCHET_PATH,
+    modules_path: Path = MODULES_PATH,
 ) -> list[str]:
     """Validate raw YAML law files strictly via Pydantic schemas."""
     errors: list[str] = []
@@ -205,6 +208,8 @@ def validate_law_files(
             model_cls.model_validate(raw)
         except (OSError, yaml.YAMLError, ValidationError) as exc:
             errors.append(f"{path.name}: {exc}")
+    if modules_path.is_file() or modules_path == MODULES_PATH:
+        errors.extend(validate_modules_file(modules_path))
     return errors
 
 
@@ -301,6 +306,9 @@ def validate_laws(
     if not nx.is_directed_acyclic_graph(graph):
         for u, v, *_ in nx.find_cycle(graph, orientation="original"):
             errors.append(f"dependency cycle involving {u} -> {v}")
+
+    if MODULES_PATH.is_file():
+        errors.extend(validate_modules_file(MODULES_PATH))
 
     errors.extend(
         validate_world_coupling(

@@ -24,6 +24,7 @@ from lib.engine.priors import load_priors
 from lib.engine.registry import (
     EDGE_KINDS,
     SPECS,
+    UNIT_EDGE_KINDS,
     RepoIR,
     build_axioms,
     collect_symbol_names,
@@ -201,6 +202,18 @@ def bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
             tracked.append((f"no_{kind}(home_lan->{name})", z3.Not(edge_fn(lan, node))))
             if kind != "ssh_edge" or name not in net_gws:
                 tracked.append((f"no_{kind}({name}->home_lan)", z3.Not(edge_fn(node, lan))))
+    if "module_partition_clean" in ir.scalar_bindings:
+        for ukind in UNIT_EDGE_KINDS:
+            u_edge_fn = getattr(w, ukind)
+            u_true = ir.unit_edges_by_kind.get(ukind) or {}
+            for src in w.unit_names:
+                for dst in w.unit_names:
+                    su, dv = w.units[src], w.units[dst]
+                    if (src, dst) in u_true:
+                        ulbl = f"{ukind}[{src}->{dst}]:{u_true[(src, dst)]}"
+                        tracked.append((ulbl, u_edge_fn(su, dv)))
+                    else:
+                        tracked.append((f"no_{ukind}({src}->{dst})", z3.Not(u_edge_fn(su, dv))))
     return tracked
 
 
@@ -208,7 +221,17 @@ def _canonical(expr: z3.ExprRef) -> str:
     if z3.is_int_value(expr):
         return str(expr.as_long())
     decl = expr.decl() if z3.is_app(expr) else None
-    if decl is None or decl.params() or not (z3.is_bool(expr) or z3.is_int(expr)):
+    if decl is None:
+        raise ValueError(f"clause form cannot be pinned: {expr}")
+    params = decl.params()
+    if params and decl.kind() == z3.Z3_OP_DT_CONSTRUCTOR and not expr.children():
+        return decl.name()
+    if not (z3.is_bool(expr) or z3.is_int(expr)):
+        raise ValueError(f"clause form cannot be pinned: {expr}")
+    if params:
+        if decl.name() == "transitive-closure" and len(params) == 1:
+            args = " ".join(_canonical(c) for c in expr.children())
+            return f"(tc:{params[0].name()} {args})"
         raise ValueError(f"clause form cannot be pinned: {expr}")
     args = " ".join(_canonical(c) for c in expr.children())
     return f"({decl.name()} {args})" if args else decl.name()
@@ -445,7 +468,9 @@ def verify_repo(
                 if cs.check() != z3.sat:
                     violated.append(tag)
                     for core_lbl in (str(c) for c in cs.unsat_core()):
-                        if ":flow(" in core_lbl:
+                        if ":flow(" in core_lbl or core_lbl.startswith(
+                            ("unit_run_dep[", "unit_converge_dep[", "unit_can_damage[")
+                        ):
                             flow_hits.add(core_lbl)
             if not violated:
                 violated = [

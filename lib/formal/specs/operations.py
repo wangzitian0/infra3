@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import z3
 
-from lib.engine.registry import register_spec
-from lib.formal.world import World
+from lib.engine.modules import compute_stratum_poset, load_modules
+from lib.engine.prove import law_assertions, prove_non_vacuous
+from lib.engine.registry import build_axioms, register_spec, register_theorems
+from lib.formal.world import World, build_world
 
 
 @register_spec("R-002", "r002_reversion_sla")
@@ -43,6 +47,52 @@ def r015_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
 
 @register_spec("R-016", "r016_replaceability_and_rebuild")
 def r016_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
+    import networkx as nx
+
+    mods_doc = load_modules()
+    poset = compute_stratum_poset(mods_doc)
+    immunity_terms: list[z3.BoolRef] = []
+    # Exact cycle-free poset homomorphism with zero free rank symbols:
+    # (1) no self-edges, (2) no edge leaves below_or_eq, (3) no simple cycle inside any stratum.
+    for d_name in w.unit_names:
+        d = w.units[d_name]
+        immunity_terms.append(z3.Not(w.unit_run_dep(d, d)))
+        immunity_terms.append(z3.Not(w.unit_converge_dep(d, d)))
+        immunity_terms.append(z3.Not(w.unit_can_damage(d, d)))
+        allowed_below = poset.get(d_name, {d_name})
+        for u_name in w.unit_names:
+            if u_name == d_name or u_name in allowed_below:
+                continue
+            u = w.units[u_name]
+            immunity_terms.append(z3.Not(w.unit_run_dep(d, u)))
+            immunity_terms.append(z3.Not(w.unit_converge_dep(d, u)))
+            immunity_terms.append(z3.Not(w.unit_can_damage(u, d)))
+
+    by_stratum: dict[str, list[str]] = {}
+    for u in mods_doc.get("units") or ():
+        by_stratum.setdefault(str(u["stratum"]), []).append(str(u["id"]))
+    for _, peers in sorted(by_stratum.items()):
+        if len(peers) < 2:
+            continue
+        kg = nx.complete_graph(sorted(peers), create_using=nx.DiGraph)
+        canon_cycles = sorted(
+            {
+                (*cyc[min_i:], *cyc[:min_i])
+                for cyc in nx.simple_cycles(kg)
+                for min_i in (min(range(len(cyc)), key=cyc.__getitem__),)
+            }
+        )
+        for cyc in canon_cycles:
+            k = len(cyc)
+            step_terms = [
+                z3.Or(
+                    w.unit_run_dep(w.units[cyc[i]], w.units[cyc[(i + 1) % k]]),
+                    w.unit_converge_dep(w.units[cyc[i]], w.units[cyc[(i + 1) % k]]),
+                    w.unit_can_damage(w.units[cyc[(i + 1) % k]], w.units[cyc[i]]),
+                )
+                for i in range(k)
+            ]
+            immunity_terms.append(z3.Not(z3.And(*step_terms)))
     return [
         ("V-M2-04", "dokploy_only_in_stack_module", w.dokploy_provider_outside_stack_module == 0),
         (
@@ -62,6 +112,8 @@ def r016_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ),
         ("V-M2-04", "no_irreplaceable_local_state", z3.Not(w.irreplaceable_local_only_state)),
         ("V-M2-07", "sidecar_configs_inlined", w.sidecar_configs_inlined_in_compose),
+        ("V-M2-07", "module_partition_clean", w.module_partition_clean),
+        ("V-M2-07", "stratified_downward_fault_immunity", z3.And(*immunity_terms)),
     ]
 
 
@@ -211,5 +263,44 @@ def r025_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ),
         ("V-M3-07", "no_duplicate_app_test_glue", z3.Not(w.infra_duplicates_app_test_glue)),
     ]
+
+
+@register_theorems
+def operations_theorems(
+    laws: list[dict[str, Any]],
+    facts: dict[str, Any],
+    priors: dict[str, Any],
+    ctx: z3.Context | None = None,
+) -> dict[str, dict[str, Any]]:
+    confirmed = [law for law in laws if law.get("status") == "Confirmed"]
+    w = build_world("t_strata_", facts=facts, ctx=ctx)
+    poset = compute_stratum_poset(load_modules())
+    ax = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w, facts, priors, laws))]
+    # Cut: L0_Cloud, L1_Rescue, and L2_CloudEdge base units are fault-free;
+    # L2_HomeNet, every home-pool runtime unit (L3+), and parallel branches crash.
+    protected = ("MOD-02", "MOD-04.edge", "MOD-08.watchdog")
+    intact_strata = {u for d in protected for u in poset[d]}
+    fault_assertions: list[tuple[str, z3.BoolRef]] = []
+    for uname in w.unit_names:
+        u = w.units[uname]
+        if uname in intact_strata:
+            fault_assertions.append((f"base_ok_{uname}", z3.Not(w.unit_self_fault(u))))
+        else:
+            fault_assertions.append((f"upper_fault_{uname}", w.unit_self_fault(u)))
+            fault_assertions.append((f"upper_down_{uname}", z3.Not(w.unit_up(u))))
+    survival = z3.And(
+        *[
+            z3.And(w.unit_healthy(w.units[d]), w.unit_convergeable(w.units[d]))
+            for d in protected
+        ]
+    )
+    return {
+        "F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED": prove_non_vacuous(
+            [*ax, *law_assertions(w, confirmed, {"R-016"}), *fault_assertions],
+            ("neg_lower_survival", z3.Not(survival)),
+            required_laws={"R-016"},
+            world=w,
+        )
+    }
 
 
