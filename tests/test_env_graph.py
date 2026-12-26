@@ -200,6 +200,7 @@ def _b3_errors(tmp_path: Path, run: str, stack_tf: str = 'variable "a" {\n}\n') 
         "env V=1 ./run_iac_stack.sh apply stacks/10-base",
         "S=run_iac_stack.sh; bash $S plan stacks/10-base",
         "source run_iac_stack.sh plan stacks/10-base",
+        "bash run_iac_stack.sh destroy stacks/10-base",  # a command that is not known to be safe
     ],
 )
 def test_unparsable_wrapper_call_is_an_error_not_a_missing_obligation(
@@ -270,6 +271,21 @@ def test_scan_scope_inline_assignments_and_per_step_obligations(tmp_path: Path) 
     }  # .yaml is scanned, and each step carries its own obligation
     # the inline TF_VAR_a belongs to one call only, the unset removes TF_VAR_b before the second
     assert not [k for k in g.edges["env_prod"] if k[1] in {"TF_VAR_a", "TF_VAR_b"}]
+
+
+def test_plan_summary_needs_its_tf_vars_like_apply(tmp_path: Path) -> None:
+    root = _tree(
+        tmp_path,
+        live={},
+        workflow=(
+            "jobs:\n  j:\n    steps:\n"
+            "      - run: bash run_iac_stack.sh plan-summary stacks/10-base p\n"
+        ),
+        stack_tf='variable "a" {\n}\n',
+    )
+    g = build_env_graph(root, as_of=TODAY)
+    assert ("B3.iac/j/stacks/10-base", "TF_VAR_a") in g.edges["env_req"]
+    assert ("B3.iac/j/stacks/10-base", "TF_VAR_a") not in g.edges["env_prod"]
 
 
 def test_forms_the_scanner_cannot_bind_are_errors(tmp_path: Path) -> None:

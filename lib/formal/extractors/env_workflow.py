@@ -23,7 +23,21 @@ UNSCOPED = "<repo_unscoped>"
 _SECRET_RE = re.compile(r"\bsecrets\.([A-Z][A-Z0-9_]*)\b")
 _FALLBACK_RE = re.compile(r"secrets\.([A-Z][A-Z0-9_]*)\s*\|\|\s*(?:'\{\}'|\"\{\}\"|''|\"\")")
 _WRAPPER = "run_iac_stack.sh"
-_TF_CMDS = frozenset({"plan", "apply", "pr-plan"})
+_TF_CMDS = frozenset({"plan", "plan-summary", "apply", "pr-plan"})  # run tofu: need TF_VAR_*
+_NO_TF_CMDS = frozenset(  # wrapper commands that never run tofu on a stack
+    {
+        "fmt-check",
+        "validate-all",
+        "preview-train",
+        "preview-teardown",
+        "print-tf-encryption",
+        "summarize-plan-json",
+        "plan-changeset-sha256",
+        "verify-destroy-targets",
+        "verify-pr-changeset",
+        "verify-formal-plan",
+    }
+)
 _BENIGN_HEADS = frozenset({"cp", "chmod", "echo", "printf"})
 _SPLIT = str.maketrans({c: " " for c in "\"'()`{}<>"})
 _GATE = ("R-013", "V-M2-05")
@@ -131,11 +145,15 @@ def lex_run(script: str) -> tuple[list[tuple[str, str, frozenset[str]]], list[st
                     cmd = words[i + 1]
                     paths = (w.removeprefix("./") for w in words[i + 2 :])
                     stack = next((w for w in paths if w.startswith("stacks/")), "")
+                    if cmd in _NO_TF_CMDS:
+                        continue
                     if cmd in _TF_CMDS or cmd.startswith("$"):
                         if stack.startswith("stacks/"):
                             calls.append((cmd, stack, frozenset(provided | assigns)))
                         else:
                             errors.append(f"wrapper_call_without_literal_stack:{cmd}")
+                    else:
+                        errors.append(f"unknown_wrapper_command:{cmd}")
             if _WRAPPER in stmt and ok != stmt.count(_WRAPPER):
                 if not (cmd_words and cmd_words[0] in _BENIGN_HEADS):
                     errors.append(f"unrecognised_wrapper_mention:{stmt.strip()[:60]}")
