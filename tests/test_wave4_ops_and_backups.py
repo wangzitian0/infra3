@@ -1367,6 +1367,152 @@ def test_watchdog_cold_start_scheduler_stale_clears_and_closes_issue(
     )
 
 
+def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) -> None:
+    import scripts.watchdog_report as wr
+
+    gov_cfg = {
+        "governance": {
+            "cf_watchdog_ro_token": "tok_test_ro",
+            "cf_account_id": "acct_test",
+            "r2_state_prod_bucket": "b-state-prod",
+            "r2_state_nonprod_bucket": "b-state-nonprod",
+            "r2_backups_bucket": "b-backups",
+            "r2_bot_bucket": "b-bot",
+            "min_access_apps": 5,
+        }
+    }
+    base_status = {
+        "ok": True,
+        "age_sec": 60,
+        "active_alerts": {},
+        "heartbeats": {
+            "production:platform-alerting-probes": {"age_sec": 60, "ok": True, "summary": {}}
+        },
+    }
+    base_ledger = {
+        "trailing_365d_availability_pct": 100.0,
+        "trailing_365d_downtime_hours": 0.0,
+        "annual_budget_hours": 43.8,
+    }
+
+    def make_fake(
+        *, checks: tuple[str, ...] = ("ci", "iac_gate"), cf_status: int = 200, lock_on: bool = True
+    ):
+        def fake_http(url, method="GET", headers=None, body=None, timeout=15.0):
+            del method, headers, body, timeout
+            if url.endswith("/rulesets"):
+                return 200, [{"id": 1, "enforcement": "active"}]
+            if url.endswith("/rulesets/1"):
+                return 200, {
+                    "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+                    "rules": [
+                        {
+                            "type": "pull_request",
+                            "parameters": {"require_code_owner_review": True},
+                        },
+                        {
+                            "type": "required_status_checks",
+                            "parameters": {
+                                "required_status_checks": [{"context": c} for c in checks]
+                            },
+                        },
+                    ],
+                }
+            if url.endswith("/deployment-branch-policies"):
+                return 200, {"branch_policies": [{"type": "branch", "name": "main"}]}
+            if url.endswith("/access/apps"):
+                return cf_status, {"success": cf_status == 200, "result": [{}] * 11}
+            if "/lock" in url:
+                return cf_status, {
+                    "success": cf_status == 200,
+                    "result": {
+                        "rules": [
+                            {
+                                "enabled": lock_on,
+                                "condition": {"maxAgeSeconds": 2592000},
+                            }
+                        ]
+                    },
+                }
+            if "/user/tokens?" in url:
+                return cf_status, {
+                    "success": cf_status == 200,
+                    "result": [
+                        {
+                            "name": "infra3-r2-state-nonprod",
+                            "status": "active",
+                            "policies": [
+                                {
+                                    "resources": {
+                                        "com.cloudflare.edge.r2.bucket.b-state-nonprod": "*"
+                                    },
+                                    "permission_groups": [
+                                        {"name": "Workers R2 Storage Bucket Item Write"}
+                                    ],
+                                }
+                            ],
+                        },
+                        {
+                            "name": "infra3-bot-memory-rw",
+                            "status": "active",
+                            "policies": [
+                                {
+                                    "resources": {"com.cloudflare.edge.r2.bucket.b-bot": "*"},
+                                    "permission_groups": [
+                                        {"name": "Workers R2 Storage Bucket Item Write"}
+                                    ],
+                                }
+                            ],
+                        },
+                        {
+                            "name": "infra3-backups-runtime-rw",
+                            "status": "active",
+                            "policies": [
+                                {
+                                    "resources": {"com.cloudflare.edge.r2.bucket.b-backups": "*"},
+                                    "permission_groups": [
+                                        {"name": "Workers R2 Storage Bucket Item Write"}
+                                    ],
+                                }
+                            ],
+                        },
+                    ],
+                }
+            return 404, {}
+
+        return fake_http
+
+    # 1. All healthy -> green card with 6/6 OK chapter.
+    monkeypatch.setattr(wr, "_http_json", make_fake())
+    glines, gprobs = wr.assess_governance(gov_cfg, repo="wangzitian0/infra3", gh_token="t")
+    assert gprobs == []
+    card_ok = wr.build_report_card("daily", base_status, base_ledger, gprobs, "ok", glines)
+    assert card_ok["header"]["template"] == "green"
+    body_ok = card_ok["elements"][0]["text"]["content"]
+    assert "**Governance & Permissions:**" in body_ok
+    assert "6/6 OK" in body_ok
+
+    # 2. Cloudflare HTTP 403 -> cannot tell -> red card + sanitized closed enum code.
+    monkeypatch.setattr(wr, "_http_json", make_fake(cf_status=403))
+    glines_403, gprobs_403 = wr.assess_governance(gov_cfg, repo="wangzitian0/infra3", gh_token="t")
+    card_403 = wr.build_report_card("daily", base_status, base_ledger, gprobs_403, "ok", glines_403)
+    assert card_403["header"]["template"] == "red"
+    safe_403 = wr.sanitize_public_problems(gprobs_403)
+    assert safe_403 == ["governance_probe_unreachable_or_denied"]
+    assert all("b-backups" not in c and "tok_test_ro" not in c for c in safe_403)
+
+    # 3. Missing iac_gate & disabled WORM lock -> drift -> red card.
+    monkeypatch.setattr(wr, "_http_json", make_fake(checks=("ci",), lock_on=False))
+    _, gprobs_drift = wr.assess_governance(gov_cfg, repo="wangzitian0/infra3", gh_token="t")
+    assert any(p.startswith("governance_drift(gh_main_ruleset:") for p in gprobs_drift)
+    assert any(p.startswith("governance_drift(cf_r2_backups_worm:") for p in gprobs_drift)
+    assert wr.sanitize_public_problems(gprobs_drift) == ["governance_policy_drift"]
+
+    # 4. Production repo missing governance block -> fail closed.
+    _, gprobs_missing = wr.assess_governance({}, repo="wangzitian0/infra3", gh_token="t")
+    assert gprobs_missing == ["governance_config_missing"]
+
+
 def test_runtime_guards_mountpoint_and_no_backup_mtime_false_green(tmp_path: Path) -> None:
     guard = ROOT / "scripts" / "runtime_guards.sh"
     snap = tmp_path / "snap.json"

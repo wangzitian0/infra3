@@ -33,7 +33,13 @@ PUBLIC_PROBLEM_CODES = (
     ("active_alerts=", "active_watchdog_alerts_present"),
     ("report_delivery_failed", "report_delivery_failed"),
     ("scheduler_heartbeat_failed", "scheduler_heartbeat_failed"),
+    ("governance_config_missing", "governance_config_missing"),
+    ("governance_cannot_tell", "governance_probe_unreachable_or_denied"),
+    ("governance_drift", "governance_policy_drift"),
 )
+REQUIRED_MAIN_CHECKS = frozenset({"ci", "iac_gate"})
+MIN_WORM_LOCK_SEC = 2592000
+GOV_PROD_REPO = "wangzitian0/infra3"
 
 
 def sanitize_public_problems(problems: list[str]) -> list[str]:
@@ -57,7 +63,7 @@ def _http_json(
     headers: dict[str, str] | None = None,
     body: dict[str, Any] | None = None,
     timeout: float = 15.0,
-) -> tuple[int, dict[str, Any]]:
+) -> tuple[int, Any]:
     data = json.dumps(body).encode("utf-8") if body is not None else None
     hdrs = {"Accept": "application/json", "User-Agent": "infra3-watchdog-report/1.0"}
     if body is not None:
@@ -146,12 +152,216 @@ def promotion_note(root: Path = REPO_ROOT) -> str:
     return "unknown"
 
 
+def _check_gh_governance(
+    repo: str, token: str, gov: dict[str, Any]
+) -> list[tuple[str, bool, str]]:
+    if not repo:
+        return [("gh_governance", False, "cannot_tell:missing_repo")]
+    hdrs: dict[str, str] = {"Accept": "application/vnd.github+json"}
+    if token:
+        hdrs["Authorization"] = f"Bearer {token}"
+    base = f"https://api.github.com/repos/{repo}"
+    checks: list[tuple[str, bool, str]] = []
+    rs_code, rs_list = _http_json(f"{base}/rulesets", headers=hdrs)
+    if rs_code != 200 or not isinstance(rs_list, list):
+        checks.append(("gh_main_ruleset", False, f"cannot_tell:http_{rs_code}"))
+    else:
+        co_ok = False
+        found_chks: set[str] = set()
+        rs_err = ""
+        for item in rs_list:
+            if not isinstance(item, dict) or item.get("enforcement") != "active":
+                continue
+            d_code, rs = _http_json(f"{base}/rulesets/{item.get('id')}", headers=hdrs)
+            if d_code != 200 or not isinstance(rs, dict):
+                rs_err = f"cannot_tell:ruleset_http_{d_code}"
+                continue
+            ref = ((rs.get("conditions") or {}).get("ref_name") or {})
+            if "~DEFAULT_BRANCH" not in (ref.get("include") or ()) or ref.get("exclude"):
+                continue
+            for rule in rs.get("rules") or ():
+                if not isinstance(rule, dict):
+                    continue
+                params = rule.get("parameters") or {}
+                if rule.get("type") == "pull_request" and params.get("require_code_owner_review"):
+                    co_ok = True
+                elif rule.get("type") == "required_status_checks":
+                    for chk in params.get("required_status_checks") or ():
+                        if isinstance(chk, dict) and chk.get("context"):
+                            found_chks.add(str(chk["context"]))
+        if rs_err and not (co_ok and REQUIRED_MAIN_CHECKS <= found_chks):
+            checks.append(("gh_main_ruleset", False, rs_err))
+        elif co_ok and REQUIRED_MAIN_CHECKS <= found_chks:
+            checks.append(("gh_main_ruleset", True, "codeowners+ci+iac_gate"))
+        else:
+            missing = sorted(REQUIRED_MAIN_CHECKS - found_chks)
+            checks.append(("gh_main_ruleset", False, f"codeowners={co_ok},missing={missing}"))
+
+    ep_code, ep_data = _http_json(
+        f"{base}/environments/production/deployment-branch-policies", headers=hdrs
+    )
+    if ep_code != 200 or not isinstance(ep_data, dict):
+        checks.append(("gh_prod_env_lock", False, f"cannot_tell:http_{ep_code}"))
+    else:
+        bps = [
+            (p.get("type"), p.get("name"))
+            for p in (ep_data.get("branch_policies") or ())
+            if isinstance(p, dict)
+        ]
+        ok_ep = bps == [("branch", "main")]
+        checks.append(("gh_prod_env_lock", ok_ep, "main_only" if ok_ep else f"policies={bps}"))
+
+    admin_tok = str(gov.get("gh_admin_ro_token") or "").strip()
+    if admin_tok:
+        ahdrs = {"Authorization": f"Bearer {admin_tok}", "Accept": "application/vnd.github+json"}
+        il_code, il_data = _http_json(f"{base}/interaction-limits", headers=ahdrs)
+        fp_code, fp_data = _http_json(
+            f"{base}/actions/permissions/fork-pr-contributor-approval", headers=ahdrs
+        )
+        if il_code != 200 or fp_code != 200:
+            checks.append(("gh_admin_switches", False, f"cannot_tell:http_{il_code}_{fp_code}"))
+        else:
+            il_ok = isinstance(il_data, dict) and il_data.get("limit") == "collaborators_only"
+            fp_ok = (
+                isinstance(fp_data, dict)
+                and fp_data.get("approval_policy") == "all_external_contributors"
+            )
+            ok_adm = il_ok and fp_ok
+            detail = "ok" if ok_adm else f"collab={il_ok},fork_approval={fp_ok}"
+            checks.append(("gh_admin_switches", ok_adm, detail))
+    return checks
+
+
+def _check_r2_lock(
+    acct: str, bucket: str, label: str, hdrs: dict[str, str]
+) -> tuple[str, bool, str]:
+    code, body = _http_json(
+        f"https://api.cloudflare.com/client/v4/accounts/{acct}/r2/buckets/{bucket}/lock",
+        headers=hdrs,
+    )
+    if code != 200 or not isinstance(body, dict) or not body.get("success"):
+        return (label, False, f"cannot_tell:http_{code}")
+    rules = ((body.get("result") or {}).get("rules") or ())
+    ok = any(
+        isinstance(r, dict)
+        and r.get("enabled") is True
+        and int(((r.get("condition") or {}).get("maxAgeSeconds")) or 0) >= MIN_WORM_LOCK_SEC
+        for r in rules
+    )
+    return (label, ok, f"rules={len(rules)}" if ok else "missing_enabled_30d_lock")
+
+
+def _check_cf_token_isolation(
+    b_prod: str, b_nonprod: str, b_bkp: str, b_bot: str, hdrs: dict[str, str]
+) -> tuple[str, bool, str]:
+    code, body = _http_json(
+        "https://api.cloudflare.com/client/v4/user/tokens?per_page=50", headers=hdrs
+    )
+    if code != 200 or not isinstance(body, dict) or not body.get("success"):
+        return ("cf_r2_token_isolation", False, f"cannot_tell:http_{code}")
+    by_name = {
+        str(t.get("name")): t
+        for t in (body.get("result") or ())
+        if isinstance(t, dict) and t.get("status") == "active"
+    }
+    specs = (
+        ("infra3-r2-state-nonprod", b_nonprod, (b_prod, b_bkp)),
+        ("infra3-bot-memory-rw", b_bot, (b_prod, b_bkp)),
+        ("infra3-backups-runtime-rw", b_bkp, ()),
+    )
+    bad: list[str] = []
+    for name, must_have, forbidden in specs:
+        tok = by_name.get(name)
+        if not tok:
+            bad.append(f"missing:{name}")
+            continue
+        pols = tok.get("policies") or ()
+        res_keys = [
+            str(rk) for p in pols if isinstance(p, dict) for rk in (p.get("resources") or {})
+        ]
+        pg_names = {
+            str(pg.get("name"))
+            for p in pols
+            if isinstance(p, dict)
+            for pg in (p.get("permission_groups") or ())
+            if isinstance(pg, dict)
+        }
+        if not any(must_have in rk for rk in res_keys):
+            bad.append(f"missing_scope:{name}")
+        if any(fb in rk for fb in forbidden for rk in res_keys):
+            bad.append(f"cross_bucket:{name}")
+        if name == "infra3-backups-runtime-rw" and "Workers R2 Storage Write" in pg_names:
+            bad.append(f"acct_write:{name}")
+    if bad:
+        return ("cf_r2_token_isolation", False, ",".join(bad))
+    return ("cf_r2_token_isolation", True, "3/3 scoped")
+
+
+def _check_cf_governance(gov: dict[str, Any]) -> list[tuple[str, bool, str]]:
+    cf_tok = str(gov.get("cf_watchdog_ro_token") or "").strip()
+    acct = str(gov.get("cf_account_id") or "").strip()
+    b_prod = str(gov.get("r2_state_prod_bucket") or "").strip()
+    b_nonprod = str(gov.get("r2_state_nonprod_bucket") or "").strip()
+    b_bkp = str(gov.get("r2_backups_bucket") or "").strip()
+    b_bot = str(gov.get("r2_bot_bucket") or "").strip()
+    if not all((cf_tok, acct, b_prod, b_nonprod, b_bkp, b_bot)):
+        return [("cf_governance_config", False, "cannot_tell:missing_cf_governance_fields")]
+    hdrs = {"Authorization": f"Bearer {cf_tok}"}
+    min_apps = int(gov.get("min_access_apps", 5))
+    a_code, a_body = _http_json(
+        f"https://api.cloudflare.com/client/v4/accounts/{acct}/access/apps", headers=hdrs
+    )
+    if a_code != 200 or not isinstance(a_body, dict) or not a_body.get("success"):
+        access_res = ("cf_access_apps", False, f"cannot_tell:http_{a_code}")
+    else:
+        cnt = len(a_body.get("result") or ())
+        access_res = ("cf_access_apps", cnt >= min_apps, f"count={cnt}")
+    return [
+        access_res,
+        _check_r2_lock(acct, b_bkp, "cf_r2_backups_worm", hdrs),
+        _check_r2_lock(acct, b_bot, "cf_r2_bot_lock", hdrs),
+        _check_cf_token_isolation(b_prod, b_nonprod, b_bkp, b_bot, hdrs),
+    ]
+
+
+def assess_governance(
+    cfg: dict[str, Any], *, repo: str, gh_token: str, offline: bool = False
+) -> tuple[list[str], list[str]]:
+    gov = cfg.get("governance")
+    if not isinstance(gov, dict):
+        if offline or repo != GOV_PROD_REPO:
+            return [], []
+        return (
+            ["  - `governance_config`: `FAIL` (missing `governance` block in config)"],
+            ["governance_config_missing"],
+        )
+    results = [
+        *_check_gh_governance(repo, gh_token, gov),
+        *_check_cf_governance(gov),
+    ]
+    ok_count = sum(1 for _name, ok, _detail in results if ok)
+    lines = [f"  - Summary: `{ok_count}/{len(results)} OK`"]
+    problems: list[str] = []
+    for name, ok, detail in results:
+        tag = "OK" if ok else "FAIL"
+        lines.append(f"  - `{name}`: `{tag}` ({detail})")
+        if not ok:
+            prefix = (
+                "governance_cannot_tell"
+                if detail.startswith("cannot_tell:")
+                else "governance_drift"
+            )
+            problems.append(f"{prefix}({name}:{detail})")
+    return lines, problems
+
+
 def build_report_card(
     mode: str,
     status: dict[str, Any],
     ledger: dict[str, Any],
     problems: list[str],
     promo: str,
+    governance_lines: list[str] | None = None,
 ) -> dict[str, Any]:
     template = "red" if problems else "green"
     state_txt = "DEGRADED" if problems else "HEALTHY"
@@ -178,6 +388,8 @@ def build_report_card(
     ]
     if host_lines:
         lines.append("**Hosts:**\n" + "\n".join(host_lines))
+    if governance_lines:
+        lines.append("**Governance & Permissions:**\n" + "\n".join(governance_lines))
     if problems:
         lines.append("**Findings:**\n" + "\n".join(f"  - {p}" for p in problems))
     return {
@@ -319,8 +531,15 @@ def main(argv: list[str] | None = None) -> int:
         inc_tmp.write_text("\n".join(json.dumps(x) for x in incidents) + "\n", encoding="utf-8")
         ledger = compute_ledger(args.priors, inc_tmp)
 
-    problems = assess_watchdog_health(status)
-    card = build_report_card(args.mode, status, ledger, problems, promotion_note())
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    gh_token = os.environ.get("GITHUB_TOKEN", "")
+    gov_lines, gov_problems = assess_governance(
+        cfg, repo=repo, gh_token=gh_token, offline=offline
+    )
+    problems = [*assess_watchdog_health(status), *gov_problems]
+    card = build_report_card(
+        args.mode, status, ledger, problems, promotion_note(), governance_lines=gov_lines
+    )
     if args.dry_run:
         print(json.dumps({"problems": problems, "ledger": ledger, "card": card}, indent=2))
         return 0
@@ -356,10 +575,13 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     if hb_ok and not delivery_err:
-        problems = assess_watchdog_health(
-            status,
-            ignore_alert_ids=frozenset({"production:ops-checks-scheduler:heartbeat-stale"}),
-        )
+        problems = [
+            *assess_watchdog_health(
+                status,
+                ignore_alert_ids=frozenset({"production:ops-checks-scheduler:heartbeat-stale"}),
+            ),
+            *gov_problems,
+        ]
 
     sync_fallback_issue(
         problems,
