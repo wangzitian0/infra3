@@ -16,7 +16,7 @@ from lib.engine.live import MAX_VALID_DAYS
 from lib.formal.parsers import extract_hcl_resources, hcl_unquote
 
 __all__ = [
-    "compute_gh_env_secret_diffs",
+    "compute_gh_env_key_diffs",
     "extract_env_var_report",
     "extract_wf_secret_refs",
     "validate_env_var_contracts",
@@ -166,7 +166,7 @@ def _load_live_env_keys(root: Path, ref_day: date) -> tuple[dict[str, list[str]]
     return {k: sorted(set(v)) for k, v in sorted(gh_raw.items())}, fresh, []
 
 
-def compute_gh_env_secret_diffs(
+def compute_gh_env_key_diffs(
     env_key_names: Mapping[str, Sequence[str]],
     wf_ref_names: Mapping[str, AbstractSet[str]],
 ) -> tuple[list[str], list[str]]:
@@ -198,7 +198,7 @@ def extract_env_var_report(root: Path, *, as_of: date | None = None) -> dict[str
     unseal_drift = _extract_unseal_env_drift(root)
     gh_secrets, fresh, ek_errs = _load_live_env_keys(root, ref_day)
     if wf_dir.is_dir() and gh_secrets:
-        gh_env_orphans, wf_unpopulated = compute_gh_env_secret_diffs(gh_secrets, by_env)
+        gh_env_orphans, wf_unpopulated = compute_gh_env_key_diffs(gh_secrets, by_env)
     else:
         gh_env_orphans = []
         wf_unpopulated = []

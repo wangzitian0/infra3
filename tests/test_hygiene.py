@@ -484,10 +484,10 @@ def test_host_playbooks_validate_yaml_and_ip_hygiene(tmp_path: Path) -> None:
     assert any("public IPv4 address 24.8.14.39" in e for e in validate_public_hygiene(tmp_path))
 
 
-def test_compute_gh_env_secret_diffs() -> None:
-    from lib.formal.env_ir import compute_gh_env_secret_diffs
+def test_compute_gh_env_key_diffs() -> None:
+    from lib.formal.env_ir import compute_gh_env_key_diffs
 
-    orphans, unpopulated = compute_gh_env_secret_diffs(
+    orphans, unpopulated = compute_gh_env_key_diffs(
         {"staging": ["A", "OLD"], "production": ["P"]},
         {
             "staging": {"A", "MISSING", "STATE_ENCRYPTION_KEY"},
