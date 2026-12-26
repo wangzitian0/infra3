@@ -877,3 +877,132 @@ def test_plan_fixtures_match_real_tofu_provider_schemas_and_plan_output(tmp_path
         ],
     }
     assert verify_stack_plan("stacks/20-platform", unk_env_plan).status == "FAIL"
+
+    # Schema-validated 00-foundation plan + Access/firewall/VM/disposable mutations.
+    vm_data = {
+        "address": 'proxmox_virtual_environment_vm.persistent["data00"]',
+        "type": "proxmox_virtual_environment_vm", "name": "persistent", "index": "data00",
+        "values": {
+            "name": "data00", "on_boot": True, "protection": True,
+            "cpu": [{"cores": 8}], "memory": [{"dedicated": 14336, "floating": 0}],
+            "disk": [{"discard": "on"}],
+        },
+    }
+    fw_data = {
+        "address": 'proxmox_virtual_environment_firewall_options.persistent["data00"]',
+        "type": "proxmox_virtual_environment_firewall_options",
+        "name": "persistent", "index": "data00",
+        "values": {
+            "vm_id": 1003, "enabled": True, "macfilter": True, "ipfilter": True,
+            "ndp": False, "radv": False, "input_policy": "DROP", "output_policy": "DROP",
+        },
+    }
+    acc_ok = {
+        "address": 'cloudflare_zero_trust_access_application.apps["bao"]',
+        "type": "cloudflare_zero_trust_access_application", "name": "apps", "index": "bao",
+        "values": {
+            "name": "bao", "domain": "bao.zitian.party",
+            "policies": [
+                {"decision": "allow", "include": [{"email": {"email": "@".join(("u", "ex.test"))}}]}
+            ],
+        },
+    }
+    for r in (vm_data, fw_data, acc_ok):
+        _check_tf_block(r["type"], r["values"], rschemas[r["type"]]["block"])
+    fnd_ok = {
+        "planned_values": {"root_module": {"resources": [vm_data, fw_data, acc_ok]}},
+        "resource_changes": [],
+    }
+    assert verify_stack_plan("stacks/00-foundation", fnd_ok).status == "PASS"
+    vnc = "https://a.example/^/api2/json/nodes/[^/]+/(qemu|lxc)/[0-9]+/vncwebsocket$"
+    for idx, patch in (
+        (2, {"policies": [{"decision": "allow", "include": [{"everyone": {}}]}]}),
+        (2, {"policies": []}),
+        (2, {"policies": "not-a-list"}),
+        (
+            2,
+            {
+                "destinations": [{"type": "public", "uri": vnc}, {"type": "public", "uri": "b"}],
+                "policies": [{"decision": "bypass", "include": [{"everyone": {}}]}],
+            },
+        ),
+        (
+            2,
+            {
+                "destinations": [{"type": "public", "uri": vnc}, {"type": "private", "cidr": "x"}],
+                "policies": [{"decision": "bypass", "include": [{"everyone": {}}]}],
+            },
+        ),
+        (
+            2,
+            {
+                "destinations": [{"type": "public", "uri": f"{vnc}/../admin"}],
+                "policies": [{"decision": "bypass", "include": [{"everyone": {}}]}],
+            },
+        ),
+        (1, {"vm_id": None}),
+        (1, {"ipfilter": False}),
+        (0, {"memory": [{"dedicated": 14336, "floating": 2048}]}),
+        (0, {"memory": []}),
+        (0, {"cpu": []}),
+    ):
+        mut = copy.deepcopy(fnd_ok)
+        mut["planned_values"]["root_module"]["resources"][idx]["values"].update(patch)
+        assert verify_stack_plan("stacks/00-foundation", mut).status == "FAIL", patch
+
+    # Non-disposable firewall resource keyed "gateway00" must NOT get the gateway exemption.
+    spoof_gw_fw = copy.deepcopy(fnd_ok)
+    spoof_gw_fw["planned_values"]["root_module"]["resources"][1].update(
+        {
+            "address": 'proxmox_virtual_environment_firewall_options.evil["gateway00"]',
+            "name": "evil",
+            "index": "gateway00",
+        }
+    )
+    spoof_gw_fw["planned_values"]["root_module"]["resources"][1]["values"]["ipfilter"] = False
+    assert verify_stack_plan("stacks/00-foundation", spoof_gw_fw).status == "FAIL"
+
+    # Static HCL falsification on a copied stacks/00-foundation tree.
+    from lib.formal.ir_artifacts import (
+        extract_access_facts,
+        extract_foundation_facts,
+        validate_access_policies,
+    )
+
+    # Non-literal concat operand must fail closed when allow_hcl_expr=True.
+    assert validate_access_policies(
+        "t",
+        is_standalone_policy=False,
+        app_targets=[],
+        raw_policies='concat([{ decision = "allow", include = [{ email = {} }] }], var.extra)',
+        allow_hcl_expr=True,
+    )
+
+    f_copy = tmp_path / "stacks" / "00-foundation"
+    shutil.copytree(REPO_ROOT / "stacks" / "00-foundation", f_copy)
+    assert extract_access_facts(tmp_path)[1] == []
+    cf = f_copy / "cloudflare.tf"
+    cf_orig = cf.read_text(encoding="utf-8")
+    owner_blk = "email = {\n              email = var.owner_email\n            }"
+    cf.write_text(cf_orig.replace(owner_blk, "everyone = {}"), encoding="utf-8")
+    assert extract_access_facts(tmp_path)[1], "everyone = {} must fail static Access check"
+    cf.write_text(cf_orig, encoding="utf-8")
+
+    mtf = f_copy / "vms.tf"
+    mtf_orig = mtf.read_text(encoding="utf-8")
+    assert not extract_foundation_facts(tmp_path)["bad_locks"]
+    mtf.write_text(
+        mtf_orig.replace("for_each = local.disposable_vms", "for_each = local.vm_specs", 1),
+        encoding="utf-8",
+    )
+    assert any(
+        "for_each_not_disposable_vms" in e for e in extract_foundation_facts(tmp_path)["bad_locks"]
+    )
+    mtf.write_text(mtf_orig, encoding="utf-8")
+
+    fwf = f_copy / "firewall.tf"
+    fwf_orig = fwf.read_text(encoding="utf-8")
+    assert not extract_foundation_facts(tmp_path)["bad_refs"]
+    fw_vid = "vm_id         = proxmox_virtual_environment_vm.persistent[each.key].vm_id"
+    fwf.write_text(fwf_orig.replace(fw_vid, "", 1), encoding="utf-8")
+    assert any("node_level_firewall" in e for e in extract_foundation_facts(tmp_path)["bad_refs"])

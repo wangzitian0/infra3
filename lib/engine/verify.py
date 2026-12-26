@@ -51,6 +51,7 @@ PlanVerifyStatus = Literal["PASS", "FAIL", "NOT_COVERED"]
 COVERED_PLAN_STACKS: dict[str, tuple[tuple[str, str], ...]] = {
     "stacks/00-foundation": (
         ("R-005", "V-M2-02"),
+        ("R-008", "V-M2-05"),
         ("R-019", "V-M2-10"),
         ("R-021", "V-M2-02"),
         ("R-026", "V-M2-02"),
