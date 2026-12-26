@@ -22,8 +22,32 @@ if str(REPO_ROOT) not in sys.path:
 from scripts.availability_ledger import compute_ledger  # noqa: E402
 
 ISSUE_TITLE = "[watchdog] Out-of-band watchdog or report delivery failure"
-MAX_WORKER_AGE_SEC = 7200
-MAX_PROD_HB_AGE_SEC = 5400
+MAX_WORKER_AGE_SEC = 1200
+MAX_PROD_HB_AGE_SEC = 900
+PUBLIC_PROBLEM_CODES = (
+    ("worker_unhealthy_or_stale", "worker_unhealthy_or_stale"),
+    ("worker_api_error", "worker_unhealthy_or_stale"),
+    ("missing_prod_probe_heartbeat", "missing_prod_probe_heartbeat"),
+    ("prod_probe_heartbeat_stale", "prod_probe_heartbeat_stale"),
+    ("prod_alert_pipeline_unhealthy", "prod_alert_pipeline_unhealthy"),
+    ("active_alerts=", "active_watchdog_alerts_present"),
+    ("report_delivery_failed", "report_delivery_failed"),
+    ("scheduler_heartbeat_failed", "scheduler_heartbeat_failed"),
+)
+
+
+def sanitize_public_problems(problems: list[str]) -> list[str]:
+    """Map raw findings to closed enum fault codes for public issue hygiene (Q39, R-017)."""
+    codes: list[str] = []
+    for item in problems:
+        raw = str(item)
+        matched = next(
+            (enum_code for prefix, enum_code in PUBLIC_PROBLEM_CODES if raw.startswith(prefix)),
+            "watchdog_check_degraded",
+        )
+        if matched not in codes:
+            codes.append(matched)
+    return codes
 
 
 def _http_json(
@@ -85,7 +109,12 @@ def assess_watchdog_health(status: dict[str, Any]) -> list[str]:
     if not isinstance(prod_hb, dict):
         problems.append("missing_prod_probe_heartbeat")
     else:
-        hb_age = int(prod_hb.get("age_sec") or 999999)
+        raw_hb_age = prod_hb.get("age_sec")
+        hb_age = (
+            int(raw_hb_age)
+            if isinstance(raw_hb_age, (int, float)) and not isinstance(raw_hb_age, bool)
+            else 999999
+        )
         if hb_age > MAX_PROD_HB_AGE_SEC:
             problems.append(f"prod_probe_heartbeat_stale({hb_age}s)")
         if prod_hb.get("ok") is False:
@@ -204,9 +233,10 @@ def sync_fallback_issue(problems: list[str], *, repo: str, token: str) -> None:
     existing = next((i for i in issues if i.get("title") == ISSUE_TITLE), None)
     now_str = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     if problems:
+        safe_codes = sanitize_public_problems(problems)
         body = (
             f"Observed at `{now_str}`:\n\n"
-            + "\n".join(f"- {p}" for p in problems)
+            + "\n".join(f"- `{code}`" for code in safe_codes)
             + "\n\nThis issue closes automatically once the scheduled report succeeds."
         )
         if existing:

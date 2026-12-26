@@ -105,6 +105,16 @@ vendor_and_platform_priors:
     sources:
       - "https://pve.proxmox.com/wiki/Dynamic_Memory_Management"
       - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
+  cloudflare_free_monitoring_quotas:
+    workers_daily_invocations: 100000
+    kv_daily_reads: 100000
+    kv_daily_writes: 1000
+    d1_daily_rows_read: 5000000
+    d1_daily_rows_written: 100000
+    sources:
+      - "https://developers.cloudflare.com/workers/platform/limits/"
+      - "https://developers.cloudflare.com/kv/platform/limits/"
+      - "https://developers.cloudflare.com/d1/platform/limits/"
 
 replication_topologies:
   workload_cycles:
@@ -208,6 +218,12 @@ measured_baselines:
       jitter_multiplier: 3
       sync_wait_ceiling_sec: 900
       basis: "Push notification arrival + unlock + human review ~200s."
+    operator_config_error_recovery:
+      measured_p50_sec: 900
+      observed_override_sec: null
+      jitter_multiplier: 2
+      sync_wait_ceiling_sec: 1800
+      basis: "Single operator configuration fault diagnosis and revert baseline ~900s; 2x jitter bound = 1800s (0.5h per-incident budget in operator_config_error)."
     cold_host_rebuild_restore:
       measured_p50_sec: 43200
       observed_override_sec: null

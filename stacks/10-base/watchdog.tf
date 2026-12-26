@@ -6,10 +6,12 @@ locals {
   watchdog_cfg     = local.watchdog_enabled ? jsondecode(var.watchdog_config_json) : {}
   watchdog_heartbeats_json = jsonencode([
     {
-      environment   = "production"
-      name          = "platform-alerting-probes"
-      maxAgeSeconds = 5400
-      severity      = "P0"
+      environment              = "production"
+      name                     = "platform-alerting-probes"
+      maxAgeSeconds            = 900
+      minWriteIntervalSeconds  = 300
+      statusChangeWritesPerDay = 24
+      severity                 = "P0"
     },
     {
       environment              = "production"
@@ -123,5 +125,5 @@ resource "cloudflare_workers_cron_trigger" "watchdog" {
   count       = local.watchdog_enabled ? 1 : 0
   account_id  = var.cloudflare_account_id
   script_name = cloudflare_workers_script.watchdog[0].script_name
-  schedules   = [{ cron = "*/30 * * * *" }]
+  schedules   = [{ cron = "*/5 * * * *" }]
 }

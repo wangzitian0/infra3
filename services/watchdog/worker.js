@@ -1,13 +1,14 @@
 // Out-of-band Cloudflare Worker watchdog for Infra3 (MOD-08, R-003, R-022).
-// Handles v2 /heartbeat dead-man's switch, KV write budgeting (<= 200 puts/day),
+// Handles v2 /heartbeat dead-man's switch, KV write budgeting (<= 652 puts/day at */5 + 300s),
 // entrypoint suppression when the in-band runner proves delivery, /status, /outages,
 // feishu_app cards, ALERT_WEBHOOK_URL mode, and Resend email escalation.
-const MIN_HB_INTERVAL_SEC = 600;
+const MIN_HB_INTERVAL_SEC = 300;
 const MAX_HB_CHANGES_PER_DAY = 24;
 const SCHED_MIN_HB_INTERVAL_SEC = 43200;
 const SCHED_MAX_HB_CHANGES_PER_DAY = 2;
 const MAX_OUTAGES = 50;
-const CRON_INTERVAL_SEC = 1800;
+const CRON_INTERVAL_SEC = 300;
+const DEFAULT_PROD_HB_MAX_AGE_SEC = 900;
 
 export default {
   async scheduled(_event, env, ctx) {
@@ -105,7 +106,7 @@ function hbKvKey(environment, name) {
 function clampHbBudget(env, hbDef) {
   const isSched = hbDef.name === "ops-checks-scheduler";
   const rawInt = Number(
-    hbDef.minWriteIntervalSeconds ?? env.WATCHDOG_HEARTBEAT_MIN_WRITE_INTERVAL_SECONDS ?? 1800,
+    hbDef.minWriteIntervalSeconds ?? env.WATCHDOG_HEARTBEAT_MIN_WRITE_INTERVAL_SECONDS ?? 300,
   );
   const rawChg = Number(
     hbDef.statusChangeWritesPerDay ?? env.WATCHDOG_HEARTBEAT_STATUS_CHANGE_WRITES_PER_DAY ?? 24,
@@ -229,7 +230,7 @@ async function handleStatus(request, env) {
     return jsonResp(401, { error: "unauthorized" });
   }
   const nowMs = Date.now();
-  const maxAgeSec = Number(env.WATCHDOG_STATUS_MAX_AGE_SECONDS || 7200);
+  const maxAgeSec = Number(env.WATCHDOG_STATUS_MAX_AGE_SECONDS || 1200);
   const state = env.WATCHDOG_STATE
     ? parseJson(await env.WATCHDOG_STATE.get("watchdog:state"), {})
     : {};
@@ -239,28 +240,55 @@ async function handleStatus(request, env) {
   const runTs = Number(lastRun?.ts_ms || state.last_run_ms || 0);
   const ageSec = runTs ? Math.round((nowMs - runTs) / 1000) : null;
   const heartbeats = {};
+  let anyHbUnknown = false;
+  let anyHbFault = false;
   if (env.WATCHDOG_STATE) {
     for (const h of parseHeartbeats(env)) {
       const rec = parseJson(await env.WATCHDOG_STATE.get(hbKvKey(h.environment, h.name)), null);
+      const hbMaxAge = Number(h.maxAgeSeconds || DEFAULT_PROD_HB_MAX_AGE_SEC);
+      const hbAge = rec?.ts_ms ? Math.round((nowMs - Number(rec.ts_ms)) / 1000) : null;
+      const triState =
+        !rec || hbAge === null || hbAge > hbMaxAge
+          ? "UNKNOWN"
+          : rec.ok === false
+            ? "FAULT"
+            : rec.ok === true
+              ? "OK"
+              : "UNKNOWN";
+      if (h.environment === "production") {
+        if (triState === "UNKNOWN") anyHbUnknown = true;
+        if (triState === "FAULT") anyHbFault = true;
+      }
       heartbeats[`${h.environment}:${h.name}`] = rec
         ? {
             schema: rec.schema,
             ok: rec.ok,
+            tri_state: triState,
             ts_ms: rec.ts_ms,
-            age_sec: Math.round((nowMs - Number(rec.ts_ms)) / 1000),
+            age_sec: hbAge,
             detail: String(rec.detail || "").slice(0, 120),
             failing_public_routes: rec.failing_public_routes || [],
             summary: rec.summary || null,
           }
-        : null;
+        : { tri_state: "UNKNOWN", ok: null, age_sec: null };
     }
   }
-  const ok = runTs > 0 && ageSec !== null && ageSec <= maxAgeSec && state.delivery_ok !== false;
+  const deliveryFailed = state.delivery_ok === false;
+  const staleOrNeverRun = !runTs || ageSec === null || ageSec > maxAgeSec;
+  const ok = !staleOrNeverRun && !deliveryFailed;
+  const activeAlertsObj = state.active_alerts || {};
+  const overallTriState =
+    deliveryFailed || anyHbFault || Object.keys(activeAlertsObj).length > 0
+      ? "FAULT"
+      : staleOrNeverRun || anyHbUnknown
+        ? "UNKNOWN"
+        : "OK";
   return jsonResp(200, {
     ok,
+    tri_state: overallTriState,
     last_run_ms: runTs || null,
     age_sec: ageSec,
-    active_alerts: state.active_alerts || {},
+    active_alerts: activeAlertsObj,
     suppressed: Array.isArray(lastRun?.suppressed) ? lastRun.suppressed : state.suppressed || [],
     open_outages: (state.outages || []).filter((o) => o.end === null).slice(-10),
     heartbeats,
@@ -277,9 +305,9 @@ async function handleOutages(request, env) {
   return jsonResp(200, { outages: Array.isArray(state.outages) ? state.outages : [] });
 }
 
-function isSuppressedByHeartbeat(target, prodHb, nowMs, lastHealthyMs) {
+function isSuppressedByHeartbeat(target, prodHb, nowMs, lastHealthyMs, prodHbMaxAgeSec) {
   if (!prodHb || prodHb.schema !== 2 || prodHb.ok === false) return false;
-  const maxAgeMs = 5400 * 1000;
+  const maxAgeMs = Number(prodHbMaxAgeSec || DEFAULT_PROD_HB_MAX_AGE_SEC) * 1000;
   if (!prodHb.ts_ms || nowMs - Number(prodHb.ts_ms) > maxAgeMs) return false;
   const routes = Array.isArray(prodHb.failing_public_routes) ? prodHb.failing_public_routes : [];
   if (!routes.includes(target.name) && !routes.includes(target.url)) return false;
@@ -330,6 +358,10 @@ async function runWatchdog(env, sendCronAlerts) {
     }
   }
   const prodHb = hbRecords["production:platform-alerting-probes"] || null;
+  const prodHbDef = hbDefs.find(
+    (h) => h.environment === "production" && h.name === "platform-alerting-probes",
+  );
+  const prodHbMaxAgeSec = Number(prodHbDef?.maxAgeSeconds || DEFAULT_PROD_HB_MAX_AGE_SEC);
   const streaks = { ...(kvState.streaks || {}) };
   const lastHealthy = { ...(kvState.last_healthy || {}) };
   const currentFailures = [];
@@ -345,7 +377,7 @@ async function runWatchdog(env, sendCronAlerts) {
       }
     }
     if (failure) {
-      if (isSuppressedByHeartbeat(t, prodHb, nowMs, lastHealthy[t.url])) {
+      if (isSuppressedByHeartbeat(t, prodHb, nowMs, lastHealthy[t.url], prodHbMaxAgeSec)) {
         suppressed.push(t.name);
         continue;
       }
@@ -365,7 +397,7 @@ async function runWatchdog(env, sendCronAlerts) {
       if (h.environment !== "production") continue;
       const key = `${h.environment}:${h.name}`;
       const rec = hbRecords[key];
-      const maxAgeSec = Number(h.maxAgeSeconds || 5400);
+      const maxAgeSec = Number(h.maxAgeSeconds || DEFAULT_PROD_HB_MAX_AGE_SEC);
       const staleId = `${key}:heartbeat-stale`;
       const badId = `${key}:heartbeat-unhealthy`;
       if (!rec || !rec.ts_ms || (nowMs - Number(rec.ts_ms)) / 1000 > maxAgeSec) {
@@ -441,7 +473,7 @@ async function runWatchdog(env, sendCronAlerts) {
     console.error(JSON.stringify({ event: "watchdog.delivery.error", err: deliveryErr }));
   } finally {
     if (sendCronAlerts && env.WATCHDOG_STATE) {
-      const nextOutages = updateOutages(kvState.outages || [], isOutage, nowMs, prodHb);
+      const nextOutages = updateOutages(kvState.outages || [], isOutage, nowMs);
       const nextState = {
         ...kvState,
         last_run_ms: nowMs,
@@ -492,7 +524,7 @@ async function runWatchdog(env, sendCronAlerts) {
   };
 }
 
-function updateOutages(existing, down, nowMs, prodHb) {
+function updateOutages(existing, down, nowMs) {
   const list = Array.isArray(existing) ? existing.slice(-MAX_OUTAGES) : [];
   const last = list[list.length - 1];
   const open = last && last.end === null;
@@ -500,7 +532,7 @@ function updateOutages(existing, down, nowMs, prodHb) {
     list.push({
       environment: "production",
       name: "platform-alerting-probes",
-      start: prodHb?.ts_ms ? Number(prodHb.ts_ms) : nowMs,
+      start: nowMs,
       end: null,
     });
   } else if (!down && open) {
@@ -615,7 +647,7 @@ async function sendResendFallback(env, failures, feishuErr) {
     ...failures.map((f) => `${f.url} (${f.status ?? f.error})`),
   ].join("\n");
   try {
-    await fetch("https://api.resend.com/emails", {
+    const emailResp = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -628,6 +660,11 @@ async function sendResendFallback(env, failures, feishuErr) {
         text,
       }),
     });
+    if (!emailResp.ok) {
+      console.error(
+        JSON.stringify({ event: "watchdog.delivery.email_rejected", status: emailResp.status }),
+      );
+    }
   } catch (err) {
     console.error(
       JSON.stringify({ event: "watchdog.delivery.email_error", err: String(err).slice(0, 120) }),

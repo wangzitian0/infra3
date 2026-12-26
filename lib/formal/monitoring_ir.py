@@ -138,7 +138,11 @@ def _run_alert_evaluator(
         "generated_at_unix": now, "disk_pct": 20, "oom_count": 0,
         "arp_conflicts": 0, "unhealthy_containers": [],
     }
-    prod_ok = {**base, "daily_backup_age_hours": 1}
+    prod_ok = {
+        **base,
+        "daily_backup_age_hours": 1,
+        "running_containers": ["canary-app-production"],
+    }
     u100_ok = {**base, "weekly_backup_age_hours": 1}
     u102_br = {**base, "open_breakers": 1, "retry_errors": 0}
     be = {"e": ["prod00", "ubuntu100"], "o": []}

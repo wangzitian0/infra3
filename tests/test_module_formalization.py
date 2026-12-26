@@ -122,11 +122,12 @@ def test_extra_ci_secret_and_clean_o1_convergence(tmp_path: Path) -> None:
     assert any(e.startswith("R-013 [V-M2-05]:") for e in vr_bad.hard_errors)
 
     # Cleaned O(1) bootstrap workflows with zero pre-merge write creds prove V-M2-05!
+    # Watchdog report workflow uses zero production write secrets (satisfies R-022 too).
     wd = tmp_path / ".github" / "workflows" / "watchdog.yml"
     if wd.is_file():
         wd.write_text(
             wd.read_text(encoding="utf-8").replace(
-                "WATCHDOG_REPORT_CONFIG_JSON", "OP_SERVICE_ACCOUNT_TOKEN"
+                "${{ secrets.WATCHDOG_REPORT_CONFIG_JSON }}", '""'
             ),
             encoding="utf-8",
         )
@@ -205,7 +206,7 @@ def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
                         "address": "cloudflare_workers_cron_trigger.watchdog[0]",
                         "type": "cloudflare_workers_cron_trigger",
                         "name": "watchdog",
-                        "values": {"schedules": [{"cron": "*/30 * * * *"}]},
+                        "values": {"schedules": [{"cron": "*/5 * * * *"}]},
                     },
                 ]
             }
@@ -375,7 +376,7 @@ def test_verify_10_base_plan_in_slim_formal_root(monkeypatch, tmp_path: Path) ->
                         "address": "cloudflare_workers_cron_trigger.watchdog[0]",
                         "type": "cloudflare_workers_cron_trigger",
                         "name": "watchdog",
-                        "values": {"schedules": [{"cron": "*/30 * * * *"}]},
+                        "values": {"schedules": [{"cron": "*/5 * * * *"}]},
                     },
                 ]
             }
@@ -386,10 +387,11 @@ def test_verify_10_base_plan_in_slim_formal_root(monkeypatch, tmp_path: Path) ->
     assert res_ok.status == "PASS", res_ok.errors
     assert res_ok.errors == []
 
-    base_no_wd_cron = copy.deepcopy(base_ok)
-    base_no_wd_cron["planned_values"]["root_module"]["resources"][-1]["values"]["schedules"] = [
-        {"cron": "0 0 * * *"}
-    ]
-    res_bad = verify_stack_plan("stacks/10-base", base_no_wd_cron)
-    assert res_bad.status == "FAIL"
-    assert any("R-022 [V-M2-09]:" in e for e in res_bad.errors)
+    for bad_cron in ("*/30 * * * *", "0 0 * * *"):
+        base_bad_cron = copy.deepcopy(base_ok)
+        base_bad_cron["planned_values"]["root_module"]["resources"][-1]["values"]["schedules"] = [
+            {"cron": bad_cron}
+        ]
+        res_bad = verify_stack_plan("stacks/10-base", base_bad_cron)
+        assert res_bad.status == "FAIL", bad_cron
+        assert any("R-022 [V-M2-09]:" in e for e in res_bad.errors), bad_cron

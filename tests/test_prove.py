@@ -59,7 +59,7 @@ def test_laws_prove_consistent_non_redundant_and_necessary() -> None:
     assert pr.consistent is True
     assert pr.errors == []
     assert pr.unsat_core == []
-    assert len(pr.theorem_proofs) == 8
+    assert len(pr.theorem_proofs) == 9
     for tid, info in pr.theorem_proofs.items():
         assert info["proven"] is True, f"{tid} failed: {info}"
         assert info["vacuous"] is False, f"{tid} vacuous"
@@ -210,8 +210,8 @@ def test_dead_weight_law_detection_and_r028_promotion_stays_proven() -> None:
 def test_networkx_impact_closure_and_cycle_detection() -> None:
     laws = load_laws()
     r4_d, m4_d, v4_d = compute_impact(laws, "R-004")
-    assert r4_d == ["R-004", "R-005", "R-008", "R-010", "R-027", "R-028"]
-    assert m4_d == ["MOD-02", "MOD-03", "MOD-04", "MOD-06"]
+    assert r4_d == ["R-004", "R-005", "R-008", "R-010", "R-022", "R-027", "R-028"]
+    assert m4_d == ["MOD-02", "MOD-03", "MOD-04", "MOD-06", "MOD-08"]
     for req in ("V-M1-01", "V-M2-01", "V-M2-07", "V-M3-00", "V-M4-01", "V-M4-02"):
         assert req in v4_d
     # Unratified M4 gates not tied to R_delta must stay excluded.

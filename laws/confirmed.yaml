@@ -375,20 +375,24 @@ laws:
       - "Backup volumes verify the mount point before writing with capacity `>=` staged dump footprint (`2 * 80 + 40 = 200 GiB`), object stores and Docker drivers fall inside verified `component_capabilities` intervals, and missing native provider auth headers require `cloudflared access tcp` compensation."
 
   - id: R-022
-    title: Single-Page Operational Dashboard and Out-of-Band Blackout Watchdog
+    title: Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain
     status: Confirmed
     priority: P1
-    depends_on: [R-003]
+    depends_on: [R-001, R-003, R-004, R-009, R-017]
     enforced_by: [MOD-08]
     ratchet_at: V-M2-09
-    predicate: r022_single_page_status_and_watchdog
+    predicate: r022_topological_monitoring_and_watchdog
+    prior_refs: [cloudflare_free_monitoring_quotas, measured_baselines]
     sources:
       - "https://developers.cloudflare.com/workers/configuration/cron-triggers/"
-      - "https://github.com/bastienwirtz/homer"
+      - "https://developers.cloudflare.com/workers/platform/limits/"
     clauses:
-      - "Homer provides a single-page operational summary across capacity, stability, delivery, recovery, complexity, repository security, dual rescue doors/ARP, and L4 digital-worker heartbeat/breakers/spend."
-      - "Missing or stale collector snapshots (`age > max_age_sec`, with `1 <= max_age_sec <= 900`) must explicitly evaluate to `UNKNOWN` rather than silently retaining stale green status."
-      - "An out-of-band Cloudflare Worker Cron Watchdog probes public health endpoints independently of home power or WAN and dispatches IM webhook alerts strictly on active faults (`failures > 0`) without alert storms."
+      - "Active dependency-DAG boundary nodes — foundational roots with no lower runtime dependencies and top-level deployed services (`production.json`, platform endpoints, and `public_routes`) with no upper consumers — must carry active health monitors, while unactivated external nodes (`R-009`) never trigger home production alerts."
+      - "Every architecture module (`MOD-01`..`MOD-08`) must expose at least one health or governance signal connected to the monitoring pipeline so no module fails silently in a local-only file."
+      - "Monitoring evaluators may run in upper internal strata provided every monitor sharing a fault domain with its targets emits a dead-man's heartbeat to an independent external watchdog (terminating in a cross-cloud check), bounding worst-case `P0` fault detection plus derived human interception within the derived single-incident recovery budget."
+      - "Every monitored signal evaluates strictly to `OK`, `FAULT`, or `UNKNOWN` — missing fields, unreported signals, and stale snapshots evaluate to non-green `UNKNOWN` — and a single authenticated status view aggregates active tri-state readings without binding to a specific dashboard component."
+      - "Availability downtime accounting (`R-003`) accumulates strictly from true probe-failure or true heartbeat-expiry transitions without backdating across normal heartbeat-coalescing quiet intervals."
+      - "Notification routing physically isolates `production` real-time root-cause fault transitions, non-production alerts, and periodic summary reports by `env` and message kind, while deriving probe debounce (`k`), DAG cascade suppression, heterogeneous delivery fallback, read-only privilege, platform quota bounds, and public-surface enum sanitization from priors and parent laws."
 
   - id: R-023
     title: Storage Watermarks and L4 Runaway Circuit Breakers

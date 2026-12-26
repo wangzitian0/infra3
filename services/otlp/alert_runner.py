@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import shlex
+import socket
 import sys
 import threading
 import time
@@ -32,7 +33,12 @@ DEFAULT_EXPECTED_HOSTS = ("dokploy00", "data00", "prod00", "ubuntu100")
 EXPECTED_HOSTS = DEFAULT_EXPECTED_HOSTS
 DEFAULT_OPTIONAL_HOSTS = ("ubuntu102",)
 OPTIONAL_HOSTS = DEFAULT_OPTIONAL_HOSTS
+DEFAULT_EXPECTED_PROD_APP_CONTAINERS = ("canary-app-production",)
 STAGING_HOSTS = frozenset({"ubuntu100", "ubuntu102"})
+
+
+def _is_strict_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
 DEFAULT_THRESHOLDS = {
     "STORAGE_WARN_PCT": 75,
     "DAILY_BACKUP_STALE_ALERT_HOURS": 48,
@@ -209,14 +215,25 @@ def deliver_card(
 def build_probe_specs(cfg: dict[str, str]) -> list[dict[str, Any]]:
     int_dom = cfg.get("INTERNAL_DOMAIN", "in.zitian.party").strip()
     ch_pw = cfg.get("OTLP_CLICKHOUSE_PASSWORD") or cfg.get("CLICKHOUSE_PASSWORD") or ""
+    gw_dns_host = (cfg.get("GATEWAY_DNS_HOST") or f"gateway00.{int_dom}").strip()
     specs: list[dict[str, Any]] = [
+        {
+            "name": "gateway-dns",
+            "env": "production",
+            "severity": "P0",
+            "kind": "dns_tcp",
+            "host": gw_dns_host,
+            "port": 53,
+            "depends_on": None,
+            "is_public": False,
+        },
         {
             "name": "openbao",
             "env": "production",
             "severity": "P0",
             "kind": "openbao",
             "url": f"http://bao.{int_dom}:8200/v1/sys/health",
-            "depends_on": None,
+            "depends_on": "gateway-dns",
             "is_public": False,
         },
         {
@@ -257,7 +274,7 @@ def build_probe_specs(cfg: dict[str, str]) -> list[dict[str, Any]]:
             "kind": "http",
             "url": f"http://s3.{int_dom}:9000/",
             "statuses": (200, 400, 403),
-            "depends_on": None,
+            "depends_on": "gateway-dns",
             "is_public": False,
         },
         {
@@ -294,6 +311,9 @@ def build_probe_specs(cfg: dict[str, str]) -> list[dict[str, Any]]:
 def run_probe(spec: dict[str, Any]) -> tuple[bool, str]:
     kind = spec["kind"]
     try:
+        if kind == "dns_tcp":
+            with socket.create_connection((spec["host"], int(spec["port"])), timeout=4.0):
+                return True, "tcp_ok"
         if kind == "openbao":
             status, body = _http_req(spec["url"], timeout=6.0)
             data = json.loads(body) if body else {}
@@ -395,6 +415,7 @@ def evaluate_host_faults(
     now_ts: int,
     expected_hosts: tuple[str, ...] = EXPECTED_HOSTS,
     optional_hosts: tuple[str, ...] = (),
+    expected_prod_app_containers: tuple[str, ...] = DEFAULT_EXPECTED_PROD_APP_CONTAINERS,
 ) -> list[dict[str, str]]:
     faults: list[dict[str, str]] = []
     optional_set = set(optional_hosts)
@@ -402,19 +423,33 @@ def evaluate_host_faults(
         is_optional = host in optional_set and host not in expected_hosts
         env_name = "staging" if host in STAGING_HOSTS else "production"
         snap = snapshots.get(host)
-        if not snap:
+        if not isinstance(snap, dict) or not snap:
             if not is_optional:
                 faults.append(
                     {
                         "id": f"host:{host}:stale",
                         "env": env_name,
+                        "status": "UNKNOWN",
                         "severity": "P0" if env_name == "production" else "P2",
                         "target": f"host/{host}",
                         "symptom": "No host guard snapshot received in last 15m",
                     }
                 )
             continue
-        age = now_ts - int(snap.get("generated_at_unix") or 0)
+        gen_ts = snap.get("generated_at_unix")
+        if not _is_strict_int(gen_ts):
+            faults.append(
+                {
+                    "id": f"host:{host}:incomplete",
+                    "env": env_name,
+                    "status": "UNKNOWN",
+                    "severity": "P0" if env_name == "production" else "P2",
+                    "target": f"host/{host}",
+                    "symptom": "Host guard snapshot missing valid generated_at_unix",
+                }
+            )
+            continue
+        age = now_ts - gen_ts
         if age > HOST_STALE_SEC:
             if is_optional:
                 continue
@@ -422,36 +457,71 @@ def evaluate_host_faults(
                 {
                     "id": f"host:{host}:stale",
                     "env": env_name,
+                    "status": "UNKNOWN",
                     "severity": "P0" if env_name == "production" else "P2",
                     "target": f"host/{host}",
                     "symptom": f"Host guard snapshot stale ({age}s > {HOST_STALE_SEC}s)",
                 }
             )
-        req_int_keys: list[str] = ["disk_pct", "oom_count", "arp_conflicts"]
-        if host == "ubuntu100":
-            req_int_keys.append("weekly_backup_age_hours")
-        elif not is_optional and host not in STAGING_HOSTS:
-            req_int_keys.append("daily_backup_age_hours")
-        missing = [k for k in req_int_keys if not _is_strict_int(snap.get(k))]
-        if not isinstance(snap.get("unhealthy_containers"), list):
-            missing.append("unhealthy_containers")
-        if missing:
+        missing_fields: list[str] = []
+        disk_pct = snap.get("disk_pct")
+        oom_count = snap.get("oom_count")
+        arp_conflicts = snap.get("arp_conflicts")
+        unhealthy = snap.get("unhealthy_containers")
+        d_age = snap.get("daily_backup_age_hours")
+        w_age = snap.get("weekly_backup_age_hours")
+        cf_rescue = snap.get("cf_rescue_ok")
+        ts_rescue = snap.get("ts_rescue_ok")
+        open_br = snap.get("open_breakers")
+        retry_err = snap.get("retry_errors")
+        if not _is_strict_int(disk_pct):
+            missing_fields.append("disk_pct")
+        if not _is_strict_int(oom_count):
+            missing_fields.append("oom_count")
+        if not _is_strict_int(arp_conflicts):
+            missing_fields.append("arp_conflicts")
+        if not isinstance(unhealthy, list):
+            missing_fields.append("unhealthy_containers")
+        if d_age is not None and not _is_strict_int(d_age):
+            missing_fields.append("daily_backup_age_hours")
+        if w_age is not None and not _is_strict_int(w_age):
+            missing_fields.append("weekly_backup_age_hours")
+        if not is_optional and not _is_strict_int(d_age) and not _is_strict_int(w_age):
+            missing_fields.append("backup_age_hours")
+        if (
+            host == "prod00"
+            and expected_prod_app_containers
+            and not isinstance(snap.get("running_containers"), list)
+        ):
+            missing_fields.append("running_containers")
+        if (cf_rescue is not None and not isinstance(cf_rescue, bool)) or (
+            host == "pve_host" and not isinstance(cf_rescue, bool)
+        ):
+            missing_fields.append("cf_rescue_ok")
+        if (ts_rescue is not None and not isinstance(ts_rescue, bool)) or (
+            host == "pve_host" and not isinstance(ts_rescue, bool)
+        ):
+            missing_fields.append("ts_rescue_ok")
+        if (open_br is not None and not _is_strict_int(open_br)) or (
+            host == "ubuntu102" and not _is_strict_int(open_br)
+        ):
+            missing_fields.append("open_breakers")
+        if (retry_err is not None and not _is_strict_int(retry_err)) or (
+            host == "ubuntu102" and not _is_strict_int(retry_err)
+        ):
+            missing_fields.append("retry_errors")
+        if missing_fields:
             faults.append(
                 {
                     "id": f"host:{host}:incomplete",
                     "env": env_name,
+                    "status": "UNKNOWN",
                     "severity": "P0" if env_name == "production" else "P2",
                     "target": f"host/{host}",
-                    "symptom": (
-                        f"Host guard snapshot missing required metrics ({missing}) -> UNKNOWN"
-                    ),
-                    "status": "UNKNOWN",
+                    "symptom": f"Missing or malformed metrics: {','.join(missing_fields)}",
                 }
             )
-        if (
-            _is_strict_int(snap.get("disk_pct"))
-            and int(snap["disk_pct"]) >= thresholds["STORAGE_WARN_PCT"]
-        ):
+        if _is_strict_int(disk_pct) and disk_pct >= thresholds["STORAGE_WARN_PCT"]:
             faults.append(
                 {
                     "id": f"host:{host}:disk",
@@ -459,35 +529,31 @@ def evaluate_host_faults(
                     "severity": "P1",
                     "target": f"host/{host}",
                     "symptom": (
-                        f"Disk usage {snap.get('disk_pct')}% >= {thresholds['STORAGE_WARN_PCT']}%"
+                        f"Disk usage {disk_pct}% >= {thresholds['STORAGE_WARN_PCT']}%"
                     ),
                 }
             )
-        if _is_strict_int(snap.get("oom_count")) and int(snap["oom_count"]) >= 2:
+        if _is_strict_int(oom_count) and oom_count >= 2:
             faults.append(
                 {
                     "id": f"host:{host}:oom",
                     "env": env_name,
                     "severity": "P1",
                     "target": f"host/{host}",
-                    "symptom": f"OOMKilled container count={snap.get('oom_count')}",
+                    "symptom": f"OOMKilled container count={oom_count}",
                 }
             )
-        if _is_strict_int(snap.get("arp_conflicts")) and int(snap["arp_conflicts"]) > 0:
+        if _is_strict_int(arp_conflicts) and arp_conflicts > 0:
             faults.append(
                 {
                     "id": f"host:{host}:arp",
                     "env": env_name,
                     "severity": "P1",
                     "target": f"host/{host}",
-                    "symptom": f"ARP conflicts={snap.get('arp_conflicts')}",
+                    "symptom": f"ARP conflicts={arp_conflicts}",
                 }
             )
-        d_age = snap.get("daily_backup_age_hours")
-        if (
-            _is_strict_int(d_age)
-            and int(d_age) > thresholds["DAILY_BACKUP_STALE_ALERT_HOURS"]
-        ):
+        if _is_strict_int(d_age) and d_age > thresholds["DAILY_BACKUP_STALE_ALERT_HOURS"]:
             faults.append(
                 {
                     "id": f"host:{host}:backup",
@@ -500,11 +566,7 @@ def evaluate_host_faults(
                     ),
                 }
             )
-        w_age = snap.get("weekly_backup_age_hours")
-        if (
-            _is_strict_int(w_age)
-            and int(w_age) > thresholds["WEEKLY_BACKUP_STALE_ALERT_HOURS"]
-        ):
+        if _is_strict_int(w_age) and w_age > thresholds["WEEKLY_BACKUP_STALE_ALERT_HOURS"]:
             faults.append(
                 {
                     "id": f"host:{host}:backup",
@@ -517,7 +579,6 @@ def evaluate_host_faults(
                     ),
                 }
             )
-        unhealthy = snap.get("unhealthy_containers")
         if isinstance(unhealthy, list) and unhealthy:
             faults.append(
                 {
@@ -531,10 +592,38 @@ def evaluate_host_faults(
                     ),
                 }
             )
-        open_br = snap.get("open_breakers")
-        retry_err = snap.get("retry_errors")
-        if (_is_strict_int(open_br) and int(open_br) > 0) or (
-            _is_strict_int(retry_err) and int(retry_err) >= thresholds["ERROR_PAGE_THRESHOLD"]
+        if host == "prod00" and expected_prod_app_containers:
+            running = snap.get("running_containers")
+            if isinstance(running, list):
+                running_set = {str(x) for x in running}
+                for cname in expected_prod_app_containers:
+                    if cname not in running_set:
+                        faults.append(
+                            {
+                                "id": f"app:{cname}:down",
+                                "env": "production",
+                                "severity": "P0",
+                                "target": f"app/{cname}",
+                                "symptom": f"Expected production container not running: {cname}",
+                            }
+                        )
+        if cf_rescue is False or ts_rescue is False:
+            closed_doors = [
+                name
+                for name, flag in (("cf", cf_rescue), ("ts", ts_rescue))
+                if flag is False
+            ]
+            faults.append(
+                {
+                    "id": f"host:{host}:rescue_door",
+                    "env": env_name,
+                    "severity": "P0" if env_name == "production" else "P1",
+                    "target": f"host/{host}",
+                    "symptom": f"Rescue door down: {','.join(closed_doors)}",
+                }
+            )
+        if (_is_strict_int(open_br) and open_br > 0) or (
+            _is_strict_int(retry_err) and retry_err >= thresholds["ERROR_PAGE_THRESHOLD"]
         ):
             # Route sandbox breaker alerts to staging channel so untrusted ubuntu102
             # cannot spam production paging or skew production availability SLA.
@@ -663,12 +752,19 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
     snapshots = fetch_host_snapshots(
         cfg, expected_hosts=expected_hosts, optional_hosts=optional_hosts
     )
+    raw_expected_apps = (cfg.get("EXPECTED_PROD_APP_CONTAINERS") or "").strip()
+    expected_prod_apps = (
+        tuple(sorted({a.strip() for a in raw_expected_apps.split(",") if a.strip()}))
+        if raw_expected_apps
+        else DEFAULT_EXPECTED_PROD_APP_CONTAINERS
+    )
     host_faults = evaluate_host_faults(
         snapshots,
         thresholds,
         now_ts=now_ts,
         expected_hosts=expected_hosts,
         optional_hosts=optional_hosts,
+        expected_prod_app_containers=expected_prod_apps,
     )
 
     signals: dict[str, dict[str, Any]] = {}

@@ -903,66 +903,61 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     canary_compose.write_text(orig_canary, encoding="utf-8")
     stg_vars.write_text(orig_stg_vars, encoding="utf-8")
 
-    # 4. R-022: stale/incomplete host snapshot or HOST_STALE_SEC > 900s or unguarded webhook.
-    eval_py = mutated / "services" / "otlp" / "alert_runner.py"
-    orig_eval = eval_py.read_text(encoding="utf-8")
-    eval_py.write_text(
-        orig_eval.replace("HOST_STALE_SEC = 300", "HOST_STALE_SEC = 1800", 1),
-        encoding="utf-8",
-    )
-    vr_age = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-022 [V-M2-09]:") and "homer_max_age_le_900s" in e
-        for e in vr_age.hard_errors
-    )
-    eval_py.write_text(
-        orig_eval.replace('if missing:', "if False and missing:", 1),
-        encoding="utf-8",
-    )
-    vr_stale = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-022 [V-M2-09]:") and "homer_stale_renders_unknown" in e
-        for e in vr_stale.hard_errors
-    )
-    eval_py.write_text(
-        orig_eval + "\nHOST_STALE_SEC = 300 * 100\n",
-        encoding="utf-8",
-    )
-    vr_overwrite = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-022 [V-M2-09]:") and "homer_max_age_le_900s" in e
-        for e in vr_overwrite.hard_errors
-    )
-    # The check runs alert_runner.py, so a rule in text that is disabled at runtime fails.
-    for old, new, clause in (
-        ('"status": "UNKNOWN"', '"status": "GREEN"', "homer_stale_renders_unknown"),
-        ('int(snap["oom_count"]) >= 2', 'int(snap["oom_count"]) >= 200', "homer_seven_alert_codes"),
-    ):
-        assert orig_eval.count(old) == 1
-        eval_py.write_text(orig_eval.replace(old, new), encoding="utf-8")
-        vr_eval = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-        assert any(
-            e.startswith("R-022 [V-M2-09]:") and clause in e for e in vr_eval.hard_errors
-        ), clause
-    eval_py.write_text(orig_eval, encoding="utf-8")
-
-    wd_js = mutated / "services" / "watchdog" / "worker.js"
-    orig_wd = wd_js.read_text(encoding="utf-8")
-    wd_js.write_text(
-        'const FAKE = "if (failures.length > 0 && env.ALERT_WEBHOOK_URL) { '
-        'await fetch(env.ALERT_WEBHOOK_URL); }";\n'
-        + orig_wd.replace(
-            "if (failures.length > 0 && env.ALERT_WEBHOOK_URL) {\n"
-            "    await fetch(env.ALERT_WEBHOOK_URL,",
-            "const u = env.ALERT_WEBHOOK_URL;\n  if (u) {\n    await fetch(u,",
+    # 4. R-022: decoupled topological monitoring deliberate breakages fail closed.
+    wd_tf = mutated / "stacks" / "10-base" / "watchdog.tf"
+    orig_tf = wd_tf.read_text(encoding="utf-8")
+    wd_tf.write_text(
+        orig_tf.replace(
+            "maxAgeSeconds            = 900",
+            "maxAgeSeconds            = 5400",
             1,
         ),
         encoding="utf-8",
     )
-    vr_js_spoof = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    vr_age = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
     assert any(
-        e.startswith("R-022 [V-M2-09]:") and "im_alerts_only_on_real_fault" in e
-        for e in vr_js_spoof.hard_errors
+        e.startswith("R-022 [V-M2-09]:") and "p0_detect_plus_human_le_recovery" in e
+        for e in vr_age.hard_errors
+    )
+    wd_tf.write_text(orig_tf, encoding="utf-8")
+
+    runner_py = mutated / "services" / "otlp" / "alert_runner.py"
+    orig_runner = runner_py.read_text(encoding="utf-8")
+    runner_py.write_text(
+        orig_runner.replace('missing_fields.append("disk_pct")', "pass", 1),
+        encoding="utf-8",
+    )
+    vr_missing = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-022 [V-M2-09]:") and "tri_state_missing_or_stale_never_green" in e
+        for e in vr_missing.hard_errors
+    )
+    runner_py.write_text(orig_runner, encoding="utf-8")
+
+    wd_js = mutated / "services" / "watchdog" / "worker.js"
+    orig_wd = wd_js.read_text(encoding="utf-8")
+    wd_js.write_text(
+        orig_wd.replace(
+            "function updateOutages(existing, down, nowMs) {",
+            "function updateOutages(existing, down, nowMs, prodHb) {",
+            1,
+        )
+        .replace(
+            "start: nowMs,",
+            "start: prodHb?.ts_ms ? Number(prodHb.ts_ms) : nowMs,",
+            1,
+        )
+        .replace(
+            "updateOutages(kvState.outages || [], isOutage, nowMs);",
+            "updateOutages(kvState.outages || [], isOutage, nowMs, prodHb);",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    vr_backdate = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-022 [V-M2-09]:") and "sla_ledger_no_coalesce_backdating" in e
+        for e in vr_backdate.hard_errors
     )
     wd_js.write_text(
         orig_wd.replace(
@@ -972,10 +967,10 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         ),
         encoding="utf-8",
     )
-    vr_storm = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    vr_wh_storm = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
     assert any(
         e.startswith("R-022 [V-M2-09]:") and "im_alerts_only_on_real_fault" in e
-        for e in vr_storm.hard_errors
+        for e in vr_wh_storm.hard_errors
     )
     wd_js.write_text(
         orig_wd.replace(
@@ -991,6 +986,23 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         for e in vr_feishu_storm.hard_errors
     )
     wd_js.write_text(orig_wd, encoding="utf-8")
+
+    rep_py = mutated / "scripts" / "watchdog_report.py"
+    orig_rep = rep_py.read_text(encoding="utf-8")
+    rep_py.write_text(
+        orig_rep.replace(
+            "safe_codes = sanitize_public_problems(problems)",
+            "safe_codes = problems",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    vr_leak = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-022 [V-M2-09]:") and "public_fallback_enum_sanitized" in e
+        for e in vr_leak.hard_errors
+    )
+    rep_py.write_text(orig_rep, encoding="utf-8")
 
     # 5. R-025: bloating glue in stacks/ or scripts/ above 3:1 or adding app test glue fails.
     bloat_sh = mutated / "stacks" / "bloat_glue.sh"

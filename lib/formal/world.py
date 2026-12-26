@@ -312,12 +312,32 @@ class World:
     train_manifest_digest_identical_across_envs: z3.BoolRef
     staging_holds_full_prod_dump: z3.BoolRef
     prod_hook_mutating_task_count: z3.ArithRef
-    homer_dashboard_sections_count: z3.ArithRef
-    homer_evaluator_alert_code_count: z3.ArithRef
-    homer_snapshot_max_age_sec: z3.ArithRef
-    homer_stale_renders_unknown: z3.BoolRef
-    oob_watchdog_independent_of_home: z3.BoolRef
+    unmonitored_dag_root_count: z3.ArithRef
+    unmonitored_dag_terminal_count: z3.ArithRef
+    unmonitored_module_count: z3.ArithRef
+    vps_offline_triggers_home_prod_alert: z3.BoolRef
+    in_domain_monitor_unguarded_count: z3.ArithRef
+    oob_deadman_chain_live_verified: z3.BoolRef
+    p0_worst_case_detect_sec: z3.ArithRef
+    derived_human_intercept_sec: z3.ArithRef
+    derived_operator_recovery_budget_sec: z3.ArithRef
+    missing_or_stale_signal_evaluates_green: z3.BoolRef
+    single_status_surface_present: z3.BoolRef
+    sla_ledger_backdates_coalesce_window: z3.BoolRef
+    alert_channels_isolated_by_env_and_kind: z3.BoolRef
+    monitor_probe_debounce_count: z3.ArithRef
     im_channel_alerts_only_on_real_fault: z3.BoolRef
+    monitor_suppresses_dag_child_cascades: z3.BoolRef
+    alert_fallback_channel_independent: z3.BoolRef
+    monitor_holds_prod_write_creds: z3.BoolRef
+    monitor_uses_d1_backend: z3.BoolRef
+    monitor_daily_writes: z3.ArithRef
+    monitor_platform_daily_write_quota: z3.ArithRef
+    monitor_daily_invocations: z3.ArithRef
+    monitor_platform_daily_invocation_quota: z3.ArithRef
+    monitor_public_surface_leaks_raw_detail: z3.BoolRef
+    home_inband_monitor_down: z3.BoolRef
+    p0_fault_silently_missed: z3.BoolRef
     control_plane_glue_lines: z3.ArithRef
     declarative_compose_lines: z3.ArithRef
     max_glue_to_compose_ratio: z3.ArithRef
