@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -40,6 +41,16 @@ PUBLIC_PROBLEM_CODES = (
 REQUIRED_MAIN_CHECKS = frozenset({"ci", "iac_gate"})
 MIN_WORM_LOCK_SEC = 2592000
 GOV_PROD_REPO = "wangzitian0/infra3"
+REPORT_MODES = ("daily", "weekly", "monthly")
+REQUEST_TYPES = (
+    "report",
+    "governance",
+    "health",
+    "worker_probe",
+    "worker_evaluate",
+    "worker_run",
+    "notify_test",
+)
 
 
 def sanitize_public_problems(problems: list[str]) -> list[str]:
@@ -251,6 +262,15 @@ def _check_r2_lock(
     return (label, ok, f"rules={len(rules)}" if ok else "missing_enabled_30d_lock")
 
 
+def _is_bucket_resource_key(rk: str, bucket: str) -> bool:
+    prefix = "com.cloudflare.edge.r2.bucket."
+    if not rk.startswith(prefix) or "*" in rk:
+        return False
+    suffix = rk[len(prefix) :]
+    pattern = r"(?:[0-9a-f]{32}_[a-z0-9-]+_)?" + re.escape(bucket)
+    return bool(re.fullmatch(pattern, suffix))
+
+
 def _check_cf_token_isolation(
     b_prod: str, b_nonprod: str, b_bkp: str, b_bot: str, hdrs: dict[str, str]
 ) -> tuple[str, bool, str]:
@@ -275,22 +295,26 @@ def _check_cf_token_isolation(
         if not tok:
             bad.append(f"missing:{name}")
             continue
-        pols = tok.get("policies") or ()
-        res_keys = [
-            str(rk) for p in pols if isinstance(p, dict) for rk in (p.get("resources") or {})
+        pols = [p for p in (tok.get("policies") or ()) if isinstance(p, dict)]
+        allow_keys = [
+            str(rk)
+            for p in pols
+            if p.get("effect", "allow") != "deny"
+            for rk in (p.get("resources") or {})
         ]
+        all_keys = [str(rk) for p in pols for rk in (p.get("resources") or {})]
         pg_names = {
             str(pg.get("name"))
             for p in pols
-            if isinstance(p, dict)
+            if p.get("effect", "allow") != "deny"
             for pg in (p.get("permission_groups") or ())
             if isinstance(pg, dict)
         }
-        if not any(must_have in rk for rk in res_keys):
-            bad.append(f"missing_scope:{name}")
-        if any(fb in rk for fb in forbidden for rk in res_keys):
+        if any(fb in rk for fb in forbidden for rk in all_keys):
             bad.append(f"cross_bucket:{name}")
-        if name == "infra3-backups-runtime-rw" and "Workers R2 Storage Write" in pg_names:
+        if not allow_keys or not all(_is_bucket_resource_key(rk, must_have) for rk in allow_keys):
+            bad.append(f"wildcard_or_unscoped:{name}")
+        if "Workers R2 Storage Write" in pg_names:
             bad.append(f"acct_write:{name}")
     if bad:
         return ("cf_r2_token_isolation", False, ",".join(bad))
@@ -325,11 +349,16 @@ def _check_cf_governance(gov: dict[str, Any]) -> list[tuple[str, bool, str]]:
 
 
 def assess_governance(
-    cfg: dict[str, Any], *, repo: str, gh_token: str, offline: bool = False
+    cfg: dict[str, Any],
+    *,
+    repo: str,
+    gh_token: str,
+    offline: bool = False,
+    require_config: bool = False,
 ) -> tuple[list[str], list[str]]:
     gov = cfg.get("governance")
     if not isinstance(gov, dict):
-        if offline or repo != GOV_PROD_REPO:
+        if not require_config and (offline or repo != GOV_PROD_REPO):
             return [], []
         return (
             ["  - `governance_config`: `FAIL` (missing `governance` block in config)"],
@@ -403,6 +432,130 @@ def build_report_card(
         },
         "elements": [{"tag": "div", "text": {"tag": "lark_md", "content": "\n".join(lines)}}],
     }
+
+
+def build_governance_card(
+    governance_lines: list[str], problems: list[str], promo: str
+) -> dict[str, Any]:
+    template = "red" if problems else "green"
+    state_txt = "DEGRADED" if problems else "HEALTHY"
+    lines = [
+        f"**Status:** `{state_txt}` (on-demand governance check)",
+        f"**Release pin:** {promo}",
+    ]
+    if governance_lines:
+        lines.append("**Governance & Permissions:**\n" + "\n".join(governance_lines))
+    if problems:
+        lines.append("**Findings:**\n" + "\n".join(f"  - {p}" for p in problems))
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": {
+            "title": {
+                "tag": "plain_text",
+                "content": f"[infra3] Governance Check ({state_txt})",
+            },
+            "template": template,
+        },
+        "elements": [{"tag": "div", "text": {"tag": "lark_md", "content": "\n".join(lines)}}],
+    }
+
+
+def resolve_request_options(args: argparse.Namespace) -> dict[str, Any]:
+    raw_json = (
+        args.request_json
+        if args.request_json is not None
+        else os.environ.get("WATCHDOG_TRIGGER_JSON", "")
+    ).strip()
+    payload: dict[str, Any] = {}
+    if raw_json and raw_json != "null":
+        try:
+            parsed = json.loads(raw_json)
+        except ValueError as exc:
+            raise ValueError(f"invalid request JSON: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError("request JSON must be an object")
+        payload = parsed
+
+    req_type = str(args.request_type or payload.get("request_type") or "report").strip()
+    if req_type not in REQUEST_TYPES:
+        raise ValueError(f"unsupported request_type={req_type!r}")
+    mode = str(args.mode or payload.get("mode") or "daily").strip()
+    if mode not in REPORT_MODES:
+        raise ValueError(f"unsupported mode={mode!r}")
+    raw_target = args.target if args.target is not None else payload.get("target")
+    target = "" if raw_target is None else str(raw_target).strip()
+    if len(target) > 200 or any(ch.isspace() or ord(ch) < 32 for ch in target):
+        raise ValueError("invalid target identifier")
+    force_val = payload.get("force_notify")
+    force_notify = bool(args.force_notify) or (
+        force_val is True or str(force_val).strip().lower() in ("1", "true")
+    )
+    return {
+        "request_type": req_type,
+        "mode": mode,
+        "target": target,
+        "force_notify": force_notify,
+    }
+
+
+def _run_worker_trigger(
+    cfg: dict[str, Any],
+    *,
+    request_type: str,
+    target: str,
+    force_notify: bool,
+    dry_run: bool,
+) -> int:
+    if request_type == "notify_test" and dry_run:
+        print(
+            json.dumps(
+                {
+                    "request_type": "notify_test",
+                    "dry_run": True,
+                    "ok": True,
+                    "skipped_delivery": True,
+                },
+                indent=2,
+            )
+        )
+        return 0
+    worker_map = {
+        "worker_probe": "probe",
+        "worker_evaluate": "evaluate",
+        "worker_run": "evaluate" if dry_run else "run",
+        "notify_test": "notify_test",
+    }
+    worker_type = worker_map[request_type]
+    base_url = str(cfg.get("worker_base_url") or "").rstrip("/")
+    tok = str(cfg.get("auth_token") or cfg.get("status_token") or "").strip()
+    if not (base_url and tok):
+        print("ERROR: worker_base_url and auth_token/status_token are required", file=sys.stderr)
+        return 1
+    body: dict[str, Any] = {"type": worker_type}
+    if target:
+        body["target"] = target
+    if force_notify and worker_type == "run":
+        body["force_notify"] = True
+    code, resp_body = _http_json(
+        f"{base_url}/trigger",
+        method="POST",
+        headers={"Authorization": f"Bearer {tok}"},
+        body=body,
+    )
+    ok = 200 <= code < 300
+    print(
+        json.dumps(
+            {
+                "request_type": request_type,
+                "dry_run": dry_run,
+                "ok": ok,
+                "worker_http_status": code,
+                "worker_response": resp_body,
+            },
+            indent=2,
+        )
+    )
+    return 0 if ok else 1
 
 
 def send_feishu_report(cfg: dict[str, Any], card: dict[str, Any]) -> None:
@@ -486,7 +639,11 @@ def sync_fallback_issue(problems: list[str], *, repo: str, token: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=("daily", "weekly", "monthly"), default="daily")
+    parser.add_argument("--request-type", choices=REQUEST_TYPES, default=None)
+    parser.add_argument("--mode", choices=REPORT_MODES, default=None)
+    parser.add_argument("--target", default=None)
+    parser.add_argument("--force-notify", action="store_true")
+    parser.add_argument("--request-json", default=None)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--status-file", type=Path)
     parser.add_argument("--outages-file", type=Path)
@@ -494,14 +651,67 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--priors", type=Path, default=REPO_ROOT / "laws" / "priors.yaml")
     args = parser.parse_args(argv)
 
+    try:
+        req = resolve_request_options(args)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    request_type = req["request_type"]
+    mode = req["mode"]
+    target = req["target"]
+    force_notify = req["force_notify"]
+
     cfg = load_config()
     offline = bool(args.status_file and args.outages_file)
-    if not offline and not cfg:
+    if not offline and not cfg and not (request_type == "notify_test" and args.dry_run):
         if args.dry_run and args.bootstrap_skip_if_unconfigured:
             print("SKIP: WATCHDOG_REPORT_CONFIG_JSON not configured during dry-run bootstrap")
             return 0
         print("ERROR: WATCHDOG_REPORT_CONFIG_JSON is required", file=sys.stderr)
         return 1
+
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    gh_token = os.environ.get("GITHUB_TOKEN", "")
+    if request_type in ("worker_probe", "worker_evaluate", "worker_run", "notify_test"):
+        return _run_worker_trigger(
+            cfg,
+            request_type=request_type,
+            target=target,
+            force_notify=force_notify,
+            dry_run=bool(args.dry_run),
+        )
+    if request_type == "governance":
+        gov_lines, gov_problems = assess_governance(
+            cfg, repo=repo, gh_token=gh_token, offline=offline, require_config=not offline
+        )
+        card = build_governance_card(gov_lines, gov_problems, promotion_note())
+        if args.dry_run:
+            print(
+                json.dumps(
+                    {
+                        "request_type": "governance",
+                        "ok": not gov_problems,
+                        "problems": gov_problems,
+                        "sanitized_problems": sanitize_public_problems(gov_problems),
+                        "card": card,
+                    },
+                    indent=2,
+                )
+            )
+            return 0
+        send_feishu_report(cfg, card)
+        print(
+            json.dumps(
+                {
+                    "request_type": "governance",
+                    "ok": not gov_problems,
+                    "problems": gov_problems,
+                    "delivered": True,
+                },
+                indent=2,
+            )
+        )
+        return 0 if not gov_problems else 1
 
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
     if offline:
@@ -515,12 +725,8 @@ def main(argv: list[str] | None = None) -> int:
         o_code, o_data = _http_json(f"{base_url}/outages", headers=hdr)
         if s_code != 200 or o_code != 200:
             probs = [f"worker_api_error status_http={s_code} outages_http={o_code}"]
-            if not args.dry_run:
-                sync_fallback_issue(
-                    probs,
-                    repo=os.environ.get("GITHUB_REPOSITORY", ""),
-                    token=os.environ.get("GITHUB_TOKEN", ""),
-                )
+            if request_type == "report" and not args.dry_run:
+                sync_fallback_issue(probs, repo=repo, token=gh_token)
             print("ERROR: " + probs[0], file=sys.stderr)
             return 1
         outages = o_data.get("outages") or []
@@ -531,14 +737,43 @@ def main(argv: list[str] | None = None) -> int:
         inc_tmp.write_text("\n".join(json.dumps(x) for x in incidents) + "\n", encoding="utf-8")
         ledger = compute_ledger(args.priors, inc_tmp)
 
-    repo = os.environ.get("GITHUB_REPOSITORY", "")
-    gh_token = os.environ.get("GITHUB_TOKEN", "")
+    if request_type == "health":
+        problems = assess_watchdog_health(status)
+        card = build_report_card("on-demand", status, ledger, problems, promotion_note())
+        if args.dry_run:
+            print(
+                json.dumps(
+                    {
+                        "request_type": "health",
+                        "ok": not problems,
+                        "problems": problems,
+                        "ledger": ledger,
+                        "card": card,
+                    },
+                    indent=2,
+                )
+            )
+            return 0
+        send_feishu_report(cfg, card)
+        print(
+            json.dumps(
+                {
+                    "request_type": "health",
+                    "ok": not problems,
+                    "problems": problems,
+                    "delivered": True,
+                },
+                indent=2,
+            )
+        )
+        return 0 if not problems else 1
+
     gov_lines, gov_problems = assess_governance(
         cfg, repo=repo, gh_token=gh_token, offline=offline
     )
     problems = [*assess_watchdog_health(status), *gov_problems]
     card = build_report_card(
-        args.mode, status, ledger, problems, promotion_note(), governance_lines=gov_lines
+        mode, status, ledger, problems, promotion_note(), governance_lines=gov_lines
     )
     if args.dry_run:
         print(json.dumps({"problems": problems, "ledger": ledger, "card": card}, indent=2))
@@ -564,7 +799,7 @@ def main(argv: list[str] | None = None) -> int:
                 "environment": "production",
                 "name": "ops-checks-scheduler",
                 "ok": not delivery_err,
-                "detail": delivery_err or f"{args.mode}_report_sent",
+                "detail": delivery_err or f"{mode}_report_sent",
             },
         )
         if 200 <= hb_st < 300:
@@ -583,11 +818,7 @@ def main(argv: list[str] | None = None) -> int:
             *gov_problems,
         ]
 
-    sync_fallback_issue(
-        problems,
-        repo=os.environ.get("GITHUB_REPOSITORY", ""),
-        token=os.environ.get("GITHUB_TOKEN", ""),
-    )
+    sync_fallback_issue(problems, repo=repo, token=gh_token)
     if delivery_err:
         print(f"ERROR: {delivery_err}", file=sys.stderr)
         return 1

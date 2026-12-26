@@ -9,10 +9,11 @@ const SCHED_MAX_HB_CHANGES_PER_DAY = 2;
 const MAX_OUTAGES = 50;
 const CRON_INTERVAL_SEC = 300;
 const DEFAULT_PROD_HB_MAX_AGE_SEC = 900;
+const TRIGGER_TYPES = ["probe", "evaluate", "run", "notify_test", "status"];
 
 export default {
   async scheduled(_event, env, ctx) {
-    ctx.waitUntil(runWatchdog(env, true));
+    ctx.waitUntil(runWatchdog(env, { mode: "cron", forceNotify: false, isManual: false }));
   },
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -28,14 +29,10 @@ export default {
     if (url.pathname === "/outages" && request.method === "GET") {
       return handleOutages(request, env);
     }
-    if (url.pathname !== "/" && url.pathname !== "/probe") {
-      return jsonResp(404, { error: "not_found" });
+    if (url.pathname === "/" || url.pathname === "/probe" || url.pathname === "/trigger") {
+      return handleTrigger(request, env, url);
     }
-    if (!requireBearer(request, env.WATCHDOG_AUTH_TOKEN || env.WATCHDOG_STATUS_TOKEN)) {
-      return jsonResp(401, { error: "unauthorized" });
-    }
-    const result = await runWatchdog(env, false);
-    return jsonResp(result.failures.length === 0 ? 200 : 503, result);
+    return jsonResp(404, { error: "not_found" });
   },
 };
 
@@ -253,10 +250,7 @@ async function handleHeartbeat(request, env) {
   }
 }
 
-async function handleStatus(request, env) {
-  if (!requireBearer(request, env.WATCHDOG_STATUS_TOKEN)) {
-    return jsonResp(401, { error: "unauthorized" });
-  }
+async function buildStatusPayload(env) {
   const nowMs = Date.now();
   const maxAgeSec = Number(env.WATCHDOG_STATUS_MAX_AGE_SECONDS || 1200);
   const state = env.WATCHDOG_STATE
@@ -311,7 +305,7 @@ async function handleStatus(request, env) {
       : staleOrNeverRun || anyHbUnknown
         ? "UNKNOWN"
         : "OK";
-  return jsonResp(200, {
+  return {
     ok,
     tri_state: overallTriState,
     last_run_ms: runTs || null,
@@ -320,6 +314,108 @@ async function handleStatus(request, env) {
     suppressed: Array.isArray(lastRun?.suppressed) ? lastRun.suppressed : state.suppressed || [],
     open_outages: (state.outages || []).filter((o) => o.end === null).slice(-10),
     heartbeats,
+  };
+}
+
+async function handleStatus(request, env) {
+  if (!requireBearer(request, env.WATCHDOG_STATUS_TOKEN)) {
+    return jsonResp(401, { error: "unauthorized" });
+  }
+  return jsonResp(200, await buildStatusPayload(env));
+}
+
+function parseBoolFlag(val) {
+  return val === true || val === "true" || val === "1";
+}
+
+async function handleTrigger(request, env, url) {
+  if (!requireBearer(request, env.WATCHDOG_AUTH_TOKEN || env.WATCHDOG_STATUS_TOKEN)) {
+    return jsonResp(401, { error: "unauthorized" });
+  }
+  if (request.method !== "GET" && request.method !== "POST") {
+    return jsonResp(405, { error: "method_not_allowed" });
+  }
+  let reqType = (url.searchParams.get("type") || "").trim();
+  let target = (url.searchParams.get("target") || "").trim();
+  let forceNotify = parseBoolFlag(url.searchParams.get("force_notify"));
+
+  if (request.method === "POST") {
+    const raw = (await request.text()).trim();
+    if (raw) {
+      let body;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        return jsonResp(400, { error: "invalid_json" });
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return jsonResp(400, { error: "invalid_json" });
+      }
+      if (body.type !== undefined) reqType = String(body.type).trim();
+      if (body.target !== undefined) target = String(body.target).trim();
+      if (body.force_notify !== undefined) forceNotify = parseBoolFlag(body.force_notify);
+    }
+  }
+
+  if (!reqType) {
+    reqType = url.pathname === "/trigger" ? "evaluate" : "probe";
+  }
+  if (!TRIGGER_TYPES.includes(reqType)) {
+    return jsonResp(400, {
+      error: "unsupported_trigger_type",
+      type: reqType,
+      supported_types: TRIGGER_TYPES,
+    });
+  }
+  if (reqType === "run" && target) {
+    return jsonResp(400, { error: "run_requires_all_targets" });
+  }
+  if (reqType === "status") {
+    return jsonResp(200, { type: "status", ...(await buildStatusPayload(env)) });
+  }
+  if (reqType === "notify_test") {
+    const res = await sendTestAlert(env);
+    return jsonResp(res.ok ? 200 : 502, { type: "notify_test", ...res });
+  }
+  if (reqType === "probe") {
+    const result = await runWatchdog(env, { mode: "probe", targetFilter: target });
+    if (result.notFound) {
+      return jsonResp(404, { error: "unknown_target", target });
+    }
+    return jsonResp(result.failures.length === 0 ? 200 : 503, {
+      type: "probe",
+      checked: result.checked,
+      failures: result.failures,
+      suppressed: result.suppressed,
+      notified: 0,
+      delivery_ok: true,
+    });
+  }
+  if (reqType === "evaluate") {
+    const result = await runWatchdog(env, { mode: "evaluate", targetFilter: target });
+    if (result.notFound) {
+      return jsonResp(404, { error: "unknown_target", target });
+    }
+    return jsonResp(result.failures.length === 0 ? 200 : 503, {
+      type: "evaluate",
+      tri_state: result.tri_state,
+      checked: result.checked,
+      target_failures: result.target_failures,
+      heartbeat_failures: result.heartbeat_failures,
+      failures: result.failures,
+      suppressed: result.suppressed,
+      notified: 0,
+      delivery_ok: true,
+    });
+  }
+  const result = await runWatchdog(env, { mode: "cron", forceNotify, isManual: true });
+  return jsonResp(result.failures.length === 0 ? 200 : 503, {
+    type: "run",
+    checked: result.checked,
+    failures: result.failures,
+    suppressed: result.suppressed,
+    notified: result.notified,
+    delivery_ok: result.delivery_ok,
   });
 }
 
@@ -350,9 +446,26 @@ function isSuppressedByHeartbeat(target, prodHb, nowMs, lastHealthyMs, prodHbMax
   return deliveredAtMs >= Math.max(recencyFloorMs, healthyFloorMs);
 }
 
-async function runWatchdog(env, sendCronAlerts) {
+async function runWatchdog(env, options) {
+  const opts =
+    typeof options === "boolean"
+      ? { mode: options ? "cron" : "probe", forceNotify: false, isManual: false, targetFilter: "" }
+      : {
+          mode: options?.mode || "probe",
+          forceNotify: options?.forceNotify === true,
+          isManual: options?.isManual === true,
+          targetFilter: String(options?.targetFilter || "").trim(),
+        };
+  const sendCronAlerts = opts.mode === "cron";
+  const evalHeartbeats = opts.mode === "cron" || opts.mode === "evaluate";
   const nowMs = Date.now();
-  const targets = parseTargets(env);
+  const allTargets = parseTargets(env);
+  const targets = opts.targetFilter
+    ? allTargets.filter((t) => t.name === opts.targetFilter || t.url === opts.targetFilter)
+    : allTargets;
+  if (opts.targetFilter && targets.length === 0) {
+    return { notFound: true, checked: 0, failures: [], suppressed: [], notified: 0 };
+  }
   const hbDefs = parseHeartbeats(env);
   const probeHeaders = {};
   if (env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET) {
@@ -362,10 +475,12 @@ async function runWatchdog(env, sendCronAlerts) {
 
   let kvState = {};
   let prevUrls = [];
-  if (sendCronAlerts && env.WATCHDOG_STATE) {
+  if (evalHeartbeats && env.WATCHDOG_STATE) {
     try {
       kvState = parseJson(await env.WATCHDOG_STATE.get("watchdog:state"), {}) || {};
-      prevUrls = parseJson(await env.WATCHDOG_STATE.get("failing_urls"), []) || [];
+      if (sendCronAlerts) {
+        prevUrls = parseJson(await env.WATCHDOG_STATE.get("failing_urls"), []) || [];
+      }
     } catch {
       kvState = {};
       prevUrls = [];
@@ -420,7 +535,7 @@ async function runWatchdog(env, sendCronAlerts) {
   }
 
   const hbFailures = [];
-  if (sendCronAlerts && hbDefs.length > 0) {
+  if (evalHeartbeats && hbDefs.length > 0) {
     for (const h of hbDefs) {
       if (h.environment !== "production") continue;
       const key = `${h.environment}:${h.name}`;
@@ -445,8 +560,12 @@ async function runWatchdog(env, sendCronAlerts) {
         rec.ok === false &&
         (nowMs - Number(rec.ts_ms)) / 1000 <= maxAgeSec
       ) {
-        streaks[badId] = Number(streaks[badId] || 0) + 1;
-        if (streaks[badId] >= 2) {
+        const nextStreak = Number(streaks[badId] || 0) + 1;
+        if (sendCronAlerts) {
+          streaks[badId] = nextStreak;
+        }
+        const alreadyActive = Boolean((kvState.active_alerts || {})[badId]);
+        if (nextStreak >= 2 || (!sendCronAlerts && alreadyActive)) {
           hbFailures.push({
             id: badId,
             url: key,
@@ -454,13 +573,30 @@ async function runWatchdog(env, sendCronAlerts) {
             severity: "P1",
           });
         }
-      } else {
+      } else if (sendCronAlerts) {
         streaks[badId] = 0;
       }
     }
   }
 
   const allCurrent = [...currentFailures, ...hbFailures];
+  if (!sendCronAlerts) {
+    const triState =
+      allCurrent.length > 0 || Object.keys(kvState.active_alerts || {}).length > 0
+        ? "FAULT"
+        : "OK";
+    return {
+      tri_state: triState,
+      checked: targets.length,
+      target_failures: currentFailures,
+      heartbeat_failures: hbFailures,
+      failures: allCurrent,
+      suppressed,
+      notified: 0,
+      delivery_ok: true,
+    };
+  }
+
   const isOutage = allCurrent.some(
     (f) =>
       f.id === "production:platform-alerting-probes:heartbeat-stale" ||
@@ -469,15 +605,14 @@ async function runWatchdog(env, sendCronAlerts) {
   const prevSet = new Set(Array.isArray(prevUrls) ? prevUrls : []);
   const renotifyMs = Number(env.WATCHDOG_RENOTIFY_SECONDS || 21600) * 1000;
   const activeAlerts = { ...(kvState.active_alerts || {}) };
-  let failures = [];
-  if (sendCronAlerts) {
-    failures = allCurrent.filter((item) => {
-      const prevAlert = activeAlerts[item.id];
-      if (!prevSet.has(item.url) && !prevAlert) return true;
-      if (prevAlert && nowMs - Number(prevAlert.last_sent_ms || 0) >= renotifyMs) return true;
-      return false;
-    });
-  }
+  const failures = opts.forceNotify
+    ? allCurrent
+    : allCurrent.filter((item) => {
+        const prevAlert = activeAlerts[item.id];
+        if (!prevSet.has(item.url) && !prevAlert) return true;
+        if (prevAlert && nowMs - Number(prevAlert.last_sent_ms || 0) >= renotifyMs) return true;
+        return false;
+      });
 
   let deliveryOk = true;
   let deliveryErr = null;
@@ -500,7 +635,7 @@ async function runWatchdog(env, sendCronAlerts) {
     deliveryErr = String(err).slice(0, 120);
     console.error(JSON.stringify({ event: "watchdog.delivery.error", err: deliveryErr }));
   } finally {
-    if (sendCronAlerts && env.WATCHDOG_STATE) {
+    if (env.WATCHDOG_STATE) {
       const nextOutages = updateOutages(kvState.outages || [], isOutage, nowMs);
       const nextState = {
         ...kvState,
@@ -517,21 +652,29 @@ async function runWatchdog(env, sendCronAlerts) {
         JSON.stringify(nextState.active_alerts) !== JSON.stringify(kvState.active_alerts || {}) ||
         JSON.stringify(nextState.outages) !== JSON.stringify(kvState.outages || {}) ||
         JSON.stringify(nextState.streaks) !== JSON.stringify(kvState.streaks || {});
+      const skipManualNoop =
+        opts.isManual &&
+        !transitioned &&
+        !isOutage &&
+        Boolean(kvState.last_run_ms) &&
+        nowMs - Number(kvState.last_run_ms) < MIN_HB_INTERVAL_SEC * 1000;
       try {
-        if (transitioned || !kvState.last_run_ms) {
-          await env.WATCHDOG_STATE.put("watchdog:state", JSON.stringify(nextState));
-        } else {
-          await env.WATCHDOG_STATE.put(
-            "watchdog:last-run",
-            JSON.stringify({ ts_ms: nowMs, suppressed }),
-          );
+        if (!skipManualNoop) {
+          if (transitioned || !kvState.last_run_ms) {
+            await env.WATCHDOG_STATE.put("watchdog:state", JSON.stringify(nextState));
+          } else {
+            await env.WATCHDOG_STATE.put(
+              "watchdog:last-run",
+              JSON.stringify({ ts_ms: nowMs, suppressed }),
+            );
+          }
+          await recordOutage(env.WATCHDOG_STATE, isOutage, nowMs);
         }
-        await recordOutage(env.WATCHDOG_STATE, isOutage, nowMs);
       } catch {
         // KV write failure must not mask the alert outcome.
       }
     }
-    if (sendCronAlerts && env.WATCHDOG_DEADMAN_PING_URL) {
+    if (env.WATCHDOG_DEADMAN_PING_URL) {
       const pingUrl = deliveryOk
         ? env.WATCHDOG_DEADMAN_PING_URL
         : `${env.WATCHDOG_DEADMAN_PING_URL.replace(/\/$/, "")}/fail`;
@@ -610,6 +753,76 @@ async function sendAlert(env, failures, currentFailures, prevUrls, sendCronAlert
     JSON.stringify(nextUrls) !== JSON.stringify(prevUrls || [])
   ) {
     await env.WATCHDOG_STATE.put("failing_urls", JSON.stringify(nextUrls));
+  }
+}
+
+async function sendTestAlert(env) {
+  const channels = [];
+  try {
+    if (env.ALERT_WEBHOOK_URL) {
+      const r = await fetch(env.ALERT_WEBHOOK_URL, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          msg_type: "text",
+          content: { text: "[infra3] INFO: watchdog manual notify_test ok" },
+        }),
+      });
+      const reply = r.ok ? await r.json() : { code: `http_${r.status}` };
+      if (reply.code !== 0) throw new Error(`webhook_rejected_${reply.code}`);
+      channels.push("webhook");
+    }
+    if (env.FEISHU_APP_ID && env.FEISHU_APP_SECRET && env.FEISHU_CHAT_ID) {
+      const apiBase = String(env.FEISHU_API_BASE || "https://open.feishu.cn").replace(/\/$/, "");
+      const tokResp = await fetch(`${apiBase}/open-apis/auth/v3/tenant_access_token/internal`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ app_id: env.FEISHU_APP_ID, app_secret: env.FEISHU_APP_SECRET }),
+      });
+      const tokJson = tokResp.ok ? await tokResp.json() : { code: `http_${tokResp.status}` };
+      if (tokJson.code !== 0 || !tokJson.tenant_access_token) {
+        throw new Error(`feishu_token_${tokJson.code}`);
+      }
+      const card = {
+        config: { wide_screen_mode: true },
+        header: {
+          title: { tag: "plain_text", content: "[infra3] Watchdog Channel Test (INFO)" },
+          template: "blue",
+        },
+        elements: [
+          {
+            tag: "div",
+            text: {
+              tag: "lark_md",
+              content:
+                "**Kind:** `notify_test`\n" +
+                "**Status:** Manual diagnostic delivery succeeded (no active fault).",
+            },
+          },
+        ],
+      };
+      const msgResp = await fetch(`${apiBase}/open-apis/im/v1/messages?receive_id_type=chat_id`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Authorization: `Bearer ${tokJson.tenant_access_token}`,
+        },
+        body: JSON.stringify({
+          receive_id: env.FEISHU_CHAT_ID,
+          msg_type: "interactive",
+          content: JSON.stringify(card),
+        }),
+      });
+      const msgJson = msgResp.ok ? await msgResp.json() : { code: `http_${msgResp.status}` };
+      if (msgJson.code !== 0) throw new Error(`feishu_send_${msgJson.code}`);
+      channels.push("feishu_app");
+    }
+    if (channels.length === 0) {
+      return { ok: false, delivery_ok: false, channels, error: "alert_channel_unconfigured" };
+    }
+    return { ok: true, delivery_ok: true, channels };
+  } catch (err) {
+    return { ok: false, delivery_ok: false, channels, error: String(err).slice(0, 120) };
   }
 }
 
