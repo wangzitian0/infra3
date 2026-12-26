@@ -11,9 +11,9 @@ from typing import Any
 import pytest
 import z3
 
+from lib.engine import load_laws, load_priors, load_ratchet, verify_repo
 from lib.engine import verify as verify_mod
 from lib.engine.live import LIVE_FACTS_REL, MAX_VALID_DAYS, apply_live_facts
-from lib.formal import load_laws, load_priors, load_ratchet, verify_repo
 from lib.formal.domains.monitoring import probe_python_monitoring_modules
 from lib.formal.ir import build_repo_ir
 from lib.ssot import FACTS_PATH, REPO_ROOT, load_facts

@@ -7,13 +7,9 @@ from pathlib import Path
 
 import z3
 
-from lib.engine.priors import version_in_capability_interval
-from lib.engine.prove import prove_non_vacuous
-from lib.formal import (
+from lib.engine import (
     PREDICATES,
-    WIKI_PATH,
     build_axioms,
-    build_world,
     compute_backoff_11th_call_sec,
     compute_impact,
     load_confirmed_laws,
@@ -28,6 +24,10 @@ from lib.formal import (
     validate_priors,
     validate_world_coupling,
 )
+from lib.engine.paths import WIKI_PATH
+from lib.engine.priors import version_in_capability_interval
+from lib.engine.prove import prove_non_vacuous
+from lib.formal.world import build_world
 from lib.ssot import FACTS_PATH, load_facts
 
 

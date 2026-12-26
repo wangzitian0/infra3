@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from lib.formal import (
+from lib.engine import (
     detect_untracked_ir_literals,
     load_laws,
     load_priors,
@@ -17,7 +17,8 @@ from lib.formal import (
     verify_repo,
     verify_stack_plan,
 )
-from lib.formal import main as formal_cli_main
+from lib.engine import main as formal_cli_main
+from lib.engine.hygiene import validate_public_hygiene, validate_workflows
 from lib.formal.domains.release_train import (
     RELEASE_TRAIN_HOOKS,
     extract_release_train_facts,
@@ -37,7 +38,6 @@ from lib.formal.ir_inventory import (
     validate_production_json,
 )
 from lib.formal.parsers import extract_hcl_disks, extract_hcl_vm_resources
-from lib.hygiene import validate_public_hygiene, validate_workflows
 from lib.names import build_names_table
 from lib.remote_dev import build_probe_script
 from lib.ssot import (
@@ -620,7 +620,7 @@ def test_unseal_probe_interval_above_limit_fails_formal_cli(tmp_path: Path) -> N
         encoding="utf-8",
     )
     proc = subprocess.run(
-        [sys.executable, "-m", "lib.formal", "check"],
+        [sys.executable, "-m", "lib.engine", "check"],
         cwd=str(mutated),
         env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(mutated)},
         capture_output=True,
@@ -659,7 +659,7 @@ def test_ci_nonprod_policy_escalation_fails_formal_check_cli(tmp_path: Path) -> 
     )
 
     proc = subprocess.run(
-        [sys.executable, "-m", "lib.formal", "check"],
+        [sys.executable, "-m", "lib.engine", "check"],
         cwd=str(mutated),
         env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(mutated)},
         capture_output=True,
@@ -1086,7 +1086,7 @@ def test_assumed_ratchet_and_untracked_literal_bypass_fail_closed(tmp_path: Path
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
 
     # 1. Exceeding max_assumed_facts via real ratchet.yaml schema & load_ratchet fails closed.
-    from lib.formal import validate_law_files
+    from lib.engine import validate_law_files
 
     ratchet_file = tmp_path / "ratchet.yaml"
     ratchet_file.write_text(

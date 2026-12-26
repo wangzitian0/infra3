@@ -9,25 +9,11 @@ from typing import Any
 import z3
 
 from lib.engine.modules import load_modules
-from lib.engine.paths import (
-    CODEOWNERS_PATH,
-    CONFIRMED_PATH,
-    EXPECTED_OWNER_HANDLE,
-    PROPOSALS_PATH,
-    RATCHET_PATH,
-    WIKI_PATH,
-    load_facts,
-)
+from lib.engine.paths import load_facts
 
 __all__ = [
-    "CODEOWNERS_PATH",
-    "CONFIRMED_PATH",
-    "EXPECTED_OWNER_HANDLE",
     "GRAPH_EDGE_FIELDS",
-    "PROPOSALS_PATH",
-    "RATCHET_PATH",
     "UNIT_GRAPH_EDGE_FIELDS",
-    "WIKI_PATH",
     "World",
     "build_world",
     "eval_true_graph_edges",
