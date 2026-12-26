@@ -13,7 +13,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.constructor import DuplicateKeyError
 from ruamel.yaml.error import YAMLError
 
-from lib.engine.hygiene import iter_ansible_tasks
+from lib.engine.hygiene import _PKG_MODULES, _SVC_MODULES, iter_ansible_tasks
 
 _RUSTFS_IMG_LINE_RE = re.compile(
     r"(?:image\s*[:=]\s*[\"']?(?:[\w.:-]+/)*rustfs(?:/rustfs)?:([^\s\"',\]}]+)"
@@ -21,28 +21,6 @@ _RUSTFS_IMG_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 _TRUTHY_STRS = frozenset({"true", "yes", "1", "on"})
-_PKG_MODULES = frozenset(
-    {
-        "ansible.builtin.apt",
-        "apt",
-        "ansible.builtin.package",
-        "package",
-        "ansible.builtin.dnf",
-        "dnf",
-        "ansible.builtin.yum",
-        "yum",
-    }
-)
-_SVC_MODULES = frozenset(
-    {
-        "ansible.builtin.service",
-        "service",
-        "ansible.builtin.systemd",
-        "systemd",
-        "ansible.builtin.systemd_service",
-        "systemd_service",
-    }
-)
 
 
 _META_KEYS = frozenset({"__comments__", "__is_block__"})

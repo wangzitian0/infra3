@@ -9,13 +9,12 @@ Declarative home-centric infrastructure, SSOT naming, formal legislative checks,
 | [`facts.yaml`](facts.yaml) | Single human-edited source of machines, networks, envs, shared services, apps, and flows |
 | [`laws/`](laws/confirmed.yaml) | Owner-locked trust root: ratified laws (`confirmed.yaml`), priors (`priors.yaml`), ratchet/clause pins (`ratchet.yaml`), and dated live readings (`live_facts.json`) |
 | [`docs/wiki/Requirements.md`](docs/wiki/Requirements.md) | Generated formal requirements matrix and status board (`DO NOT EDIT`) |
-| [`lib/engine/`](lib/engine/__init__.py) | Owner-locked verification engine: canonical paths, Stage 0 hygiene guard (`hygiene.py`), Z3 prover/verifier/plan gate, clause-pin & entailment checks, and live-facts loader |
+| [`lib/engine/`](lib/engine/__init__.py) | Owner-locked verification engine: canonical paths, Stage 0 hygiene guard (`hygiene.py`: `gitleaks`, IP/CJK `<= 5%`, `yamllint`/`actionlint`/`zizmor`, skill mirrors, host playbooks), Z3 prover/verifier/plan gate, clause-pin & entailment checks, and live-facts loader |
 | [`lib/formal/`](lib/formal/__init__.py) | Unlocked domain model: `World`, axioms, release-train/law Z3 specs, Stage 1 `RepoIR`/plan extractors, and non-blocking `proposals.yaml` |
 | [`lib/ssot.py`](lib/ssot.py) | Single accessor layer and capacity/tier helpers over `facts.yaml` |
 | [`lib/names.py`](lib/names.py) | Bidirectional coordinate/name codec generating `names.json` |
 | [`names.json`](names.json) | Generated forward and reverse name lookup tables (`DO NOT EDIT`) |
 | [`production.json`](production.json) | Single `train-X.Y.Z` production release pin for the 40-char `.iac` SHA and app `vX.Y.Z` `sha256:` image digests |
-| [`lib/hygiene.py`](lib/hygiene.py) | Compatibility shim forwarding to locked `lib/engine/hygiene.py` (`gitleaks`, IP/CJK `<= 5%`, `yamllint`/`actionlint`/`zizmor`, skill mirrors, host playbooks) |
 | [`lib/remote_dev.py`](lib/remote_dev.py) | SSH config generator and non-mutating isolation probe for `ubuntu102` |
 | [`hosts/`](hosts/README.md) | Version-pinned `ansible-pull` playbooks (including `ubuntu102` `bot_os` sandbox) |
 | [`scripts/ansible_pull_run.sh`](scripts/ansible_pull_run.sh) | Fail-closed `ansible-pull` wrapper resolving `facts.yaml` from the pinned `.iac` commit |

@@ -3,20 +3,20 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
-from lib.formal import load_laws, load_priors, load_ratchet, verify_repo
-from lib.formal.ir_inventory import (
-    RepoIR,
-    extract_capacity,
-    extract_flows,
-    validate_production_json,
-)
-from lib.hygiene import (
+from lib.engine import load_laws, load_priors, load_ratchet, verify_repo
+from lib.engine.hygiene import (
     cjk_file_stats,
     sync_skill_mirrors,
     validate_host_playbooks,
     validate_public_hygiene,
     validate_skill_mirrors,
     validate_workflows,
+)
+from lib.formal.ir_inventory import (
+    RepoIR,
+    extract_capacity,
+    extract_flows,
+    validate_production_json,
 )
 from lib.ssot import FACTS_PATH, load_facts
 

@@ -6,8 +6,7 @@ import ast
 import copy
 from pathlib import Path
 
-from lib.formal import (
-    build_repo_ir,
+from lib.engine import (
     derive_l1_thresholds,
     load_confirmed_laws,
     load_laws,
@@ -18,6 +17,7 @@ from lib.formal import (
     render_wiki,
     verify_repo,
 )
+from lib.formal.ir import build_repo_ir
 from lib.ssot import FACTS_PATH, REPO_ROOT, compute_ram_summary, load_facts
 
 
@@ -111,14 +111,15 @@ def test_tofu_show_json_plan_hook_catches_violations_via_z3() -> None:
 
 
 def test_stage0_hygiene_has_zero_formal_imports() -> None:
-    for rel in (Path("lib") / "engine" / "hygiene.py", Path("lib") / "hygiene.py"):
-        tree = ast.parse((Path(REPO_ROOT) / rel).read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module:
-                assert not node.module.startswith("lib.formal"), (rel, node.module)
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    assert not alias.name.startswith("lib.formal"), (rel, alias.name)
+    rel = Path("lib") / "engine" / "hygiene.py"
+    tree = ast.parse((Path(REPO_ROOT) / rel).read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            assert not node.module.startswith("lib.formal"), (rel, node.module)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                assert not alias.name.startswith("lib.formal"), (rel, alias.name)
+    assert not (Path(REPO_ROOT) / "lib" / "hygiene.py").exists()
 
 
 def test_gate_audit_regression_guards(tmp_path: Path) -> None:

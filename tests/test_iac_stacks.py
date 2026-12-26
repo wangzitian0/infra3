@@ -604,7 +604,7 @@ def test_codeowners_locked_wrappers_and_foundation_firewall_triggers() -> None:
 
 
 def test_validate_workflows_rejects_duplicate_yaml_keys(tmp_path: Path) -> None:
-    from lib.hygiene import validate_workflows
+    from lib.engine.hygiene import validate_workflows
 
     wf_dir = tmp_path / ".github" / "workflows"
     wf_dir.mkdir(parents=True)
@@ -701,7 +701,7 @@ def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) ->
 
 
 def test_15_secrets_stateful_mounts_prevent_destroy_and_exhaustive_check(tmp_path: Path) -> None:
-    from lib.formal import load_laws, load_ratchet, verify_repo
+    from lib.engine import load_laws, load_ratchet, verify_repo
     from lib.ssot import FACTS_PATH, load_facts
 
     prod_ast = hcl2.loads((ROOT / "stacks/15-secrets/prod/main.tf").read_text(encoding="utf-8"))
