@@ -100,7 +100,9 @@ def outages_to_incidents(outages: list[dict[str, Any]], now_ms: int) -> list[dic
     return out
 
 
-def assess_watchdog_health(status: dict[str, Any]) -> list[str]:
+def assess_watchdog_health(
+    status: dict[str, Any], *, ignore_alert_ids: frozenset[str] = frozenset()
+) -> list[str]:
     problems: list[str] = []
     age = status.get("age_sec")
     if not status.get("ok") or age is None or int(age) > MAX_WORKER_AGE_SEC:
@@ -120,7 +122,9 @@ def assess_watchdog_health(status: dict[str, Any]) -> list[str]:
         if prod_hb.get("ok") is False:
             problems.append(f"prod_alert_pipeline_unhealthy({prod_hb.get('detail')})")
     if status.get("active_alerts"):
-        problems.append(f"active_alerts={sorted(status['active_alerts'].keys())}")
+        rem = sorted(set(status["active_alerts"].keys()) - set(ignore_alert_ids))
+        if rem:
+            problems.append(f"active_alerts={rem}")
     return problems
 
 
@@ -328,6 +332,7 @@ def main(argv: list[str] | None = None) -> int:
         delivery_err = f"report_delivery_failed({exc})"
         problems.append(delivery_err)
 
+    hb_ok = False
     base_url = str(cfg.get("worker_base_url") or "").rstrip("/")
     hb_tok = str(cfg.get("heartbeat_token") or "").strip()
     if base_url and hb_tok:
@@ -343,10 +348,18 @@ def main(argv: list[str] | None = None) -> int:
                 "detail": delivery_err or f"{args.mode}_report_sent",
             },
         )
-        if hb_st < 200 or hb_st >= 300:
+        if 200 <= hb_st < 300:
+            hb_ok = True
+        else:
             problems.append(
                 f"scheduler_heartbeat_failed(status={hb_st}, err={hb_body.get('error')})"
             )
+
+    if hb_ok and not delivery_err:
+        problems = assess_watchdog_health(
+            status,
+            ignore_alert_ids=frozenset({"production:ops-checks-scheduler:heartbeat-stale"}),
+        )
 
     sync_fallback_issue(
         problems,
