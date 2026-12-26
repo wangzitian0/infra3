@@ -14,7 +14,31 @@ from lib.formal.parsers import strict_yaml_load
 
 __all__ = ["extract_circuit_breaker_facts"]
 
-_GUARD_HOSTS = ("data00", "dokploy00", "prod00", "ubuntu100", "ubuntu102")
+_FALLBACK_GUARD_HOSTS = (
+    "gateway00",
+    "dokploy00",
+    "data00",
+    "prod00",
+    "ubuntu100",
+    "ubuntu102",
+)
+
+
+def _guard_hosts(root: Path) -> tuple[str, ...]:
+    facts_file = root / "facts.yaml"
+    if not facts_file.is_file():
+        return _FALLBACK_GUARD_HOSTS
+    data = strict_yaml_load(facts_file.read_text(encoding="utf-8"), "facts.yaml", [])
+    machines = data.get("machines") if isinstance(data, dict) else None
+    if not isinstance(machines, dict) or not machines:
+        return _FALLBACK_GUARD_HOSTS
+    return tuple(
+        sorted(
+            name
+            for name, spec in machines.items()
+            if isinstance(spec, dict) and not spec.get("external")
+        )
+    )
 
 
 def _run_cmd(
@@ -44,7 +68,7 @@ def extract_circuit_breaker_facts(root: Path) -> dict[str, Any]:
         (root / "hosts" / h / "playbook.yml").is_file()
         and "../common/runtime_guards.yml"
         in (root / "hosts" / h / "playbook.yml").read_text(encoding="utf-8")
-        for h in _GUARD_HOSTS
+        for h in _guard_hosts(root)
     )
     if not playbooks_ok:
         errs.append("not all managed hosts import ../common/runtime_guards.yml")

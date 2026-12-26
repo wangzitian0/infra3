@@ -112,7 +112,7 @@ apps = ("canary-app",)
 def snap(h, **kw):
     d = {"generated_at_unix": now - 10, "disk_pct": 25, "oom_count": 0, "arp_conflicts": 0,
          "unhealthy_containers": [], "running_containers": list(apps) if h == "prod00" else [],
-         "daily_backup_age_hours": 4 if h != "ubuntu100" else None,
+         "daily_backup_age_hours": None if h in ("ubuntu100", "gateway00") else 4,
          "weekly_backup_age_hours": 24 if h == "ubuntu100" else None,
          "open_breakers": 0, "retry_errors": 0, "cf_rescue_ok": True, "ts_rescue_ok": True}
     d.update(kw)
@@ -651,7 +651,7 @@ def _count_topology_gaps(
     vps_triggers_home = bool(external_hosts & (expected_hosts | optional_hosts))
     mod_signals = {
         "MOD-01": _mod01_governance_monitored(root, tf),
-        "MOD-03": "gateway-dns" in probe_names,
+        "MOD-03": "gateway-dns" in probe_names and "gateway00" in expected_hosts,
         "MOD-04": "openbao" in probe_names and "dokploy00" in expected_hosts,
         "MOD-05": (
             "clickhouse-otlp" in probe_names

@@ -29,11 +29,13 @@ FAILURE_THRESHOLD = max(1, int(os.getenv("INFRA_PROBE_FAILURE_THRESHOLD", "3")))
 RECOVERY_THRESHOLD = max(1, int(os.getenv("INFRA_PROBE_RECOVERY_THRESHOLD", "2")))
 HOST_STALE_SEC = 300
 RETENTION_DAYS = 35
-DEFAULT_EXPECTED_HOSTS = ("dokploy00", "data00", "prod00", "ubuntu100")
+DEFAULT_EXPECTED_HOSTS = ("gateway00", "dokploy00", "data00", "prod00", "ubuntu100")
 EXPECTED_HOSTS = DEFAULT_EXPECTED_HOSTS
 DEFAULT_OPTIONAL_HOSTS = ("ubuntu102",)
 OPTIONAL_HOSTS = DEFAULT_OPTIONAL_HOSTS
 DEFAULT_EXPECTED_PROD_APP_CONTAINERS: tuple[str, ...] = ()
+NO_BACKUP_HOSTS = frozenset({"gateway00"})
+NO_DOCKER_HOSTS = frozenset({"gateway00", "ubuntu102"})
 STAGING_HOSTS = frozenset({"ubuntu100", "ubuntu102"})
 
 
@@ -476,7 +478,7 @@ def evaluate_host_faults(
         retry_err = snap.get("retry_errors")
         if not _is_strict_int(disk_pct):
             missing_fields.append("disk_pct")
-        if not _is_strict_int(oom_count):
+        if not _is_strict_int(oom_count) and host not in NO_DOCKER_HOSTS:
             missing_fields.append("oom_count")
         if not _is_strict_int(arp_conflicts):
             missing_fields.append("arp_conflicts")
@@ -486,7 +488,12 @@ def evaluate_host_faults(
             missing_fields.append("daily_backup_age_hours")
         if w_age is not None and not _is_strict_int(w_age):
             missing_fields.append("weekly_backup_age_hours")
-        if not is_optional and not _is_strict_int(d_age) and not _is_strict_int(w_age):
+        if (
+            not is_optional
+            and host not in NO_BACKUP_HOSTS
+            and not _is_strict_int(d_age)
+            and not _is_strict_int(w_age)
+        ):
             missing_fields.append("backup_age_hours")
         if (
             host == "prod00"
@@ -738,10 +745,11 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
     specs = build_probe_specs(cfg)
     probe_results, _ = evaluate_probes_with_deps(specs)
     raw_expected = (cfg.get("EXPECTED_GUARD_HOSTS") or "").strip()
-    expected_hosts = (
-        tuple(sorted({h.strip() for h in raw_expected.split(",") if h.strip()}))
-        if raw_expected
-        else DEFAULT_EXPECTED_HOSTS
+    expected_hosts = tuple(
+        sorted(
+            set(DEFAULT_EXPECTED_HOSTS)
+            | {h.strip() for h in raw_expected.split(",") if h.strip()}
+        )
     )
     raw_optional = (cfg.get("OPTIONAL_GUARD_HOSTS") or "").strip()
     optional_hosts = (
