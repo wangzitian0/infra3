@@ -58,8 +58,7 @@ services:
       start_period: 15s
 
   s3:
-    # Verified Docker Hub digest: sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
-    image: rustfs/rustfs:1.1.0
+    image: rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
     container_name: "${APP_CONTAINER:?APP_CONTAINER is required}"
     restart: always
     mem_limit: 1536m

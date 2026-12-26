@@ -17,6 +17,9 @@
     - name: Reload sysctl
       ansible.builtin.command: sysctl --system
       changed_when: true
+    - name: Reload systemd daemon
+      ansible.builtin.systemd:
+        daemon_reload: true
   tasks:
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
@@ -393,3 +396,9 @@
         owner: "{{ dev_user }}"
         group: "{{ dev_user }}"
         mode: "0755"
+
+    - name: Run the runtime and guardian guards every minute
+      ansible.builtin.import_tasks: ../common/runtime_guards.yml
+      vars:
+        guard_path: /
+        guard_no_backup: true

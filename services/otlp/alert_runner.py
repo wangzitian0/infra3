@@ -28,9 +28,11 @@ FAILURE_THRESHOLD = max(1, int(os.getenv("INFRA_PROBE_FAILURE_THRESHOLD", "3")))
 RECOVERY_THRESHOLD = max(1, int(os.getenv("INFRA_PROBE_RECOVERY_THRESHOLD", "2")))
 HOST_STALE_SEC = 300
 RETENTION_DAYS = 35
-DEFAULT_EXPECTED_HOSTS = ("data00", "prod00", "ubuntu100")
+DEFAULT_EXPECTED_HOSTS = ("dokploy00", "data00", "prod00", "ubuntu100")
 EXPECTED_HOSTS = DEFAULT_EXPECTED_HOSTS
-STAGING_HOSTS = frozenset({"ubuntu100"})
+DEFAULT_OPTIONAL_HOSTS = ("ubuntu102",)
+OPTIONAL_HOSTS = DEFAULT_OPTIONAL_HOSTS
+STAGING_HOSTS = frozenset({"ubuntu100", "ubuntu102"})
 DEFAULT_THRESHOLDS = {
     "STORAGE_WARN_PCT": 75,
     "DAILY_BACKUP_STALE_ALERT_HOURS": 48,
@@ -343,7 +345,9 @@ def run_probe(spec: dict[str, Any]) -> tuple[bool, str]:
 
 
 def fetch_host_snapshots(
-    cfg: dict[str, str], expected_hosts: tuple[str, ...] = DEFAULT_EXPECTED_HOSTS
+    cfg: dict[str, str],
+    expected_hosts: tuple[str, ...] = DEFAULT_EXPECTED_HOSTS,
+    optional_hosts: tuple[str, ...] = (),
 ) -> dict[str, dict[str, Any]]:
     ch_pw = cfg.get("OTLP_CLICKHOUSE_PASSWORD") or cfg.get("CLICKHOUSE_PASSWORD") or ""
     if not ch_pw:
@@ -351,7 +355,7 @@ def fetch_host_snapshots(
     now_ts = int(time.time())
     hdr = {"X-ClickHouse-User": "default", "X-ClickHouse-Key": ch_pw}
     latest: dict[str, dict[str, Any]] = {}
-    for host in expected_hosts:
+    for host in dict.fromkeys((*expected_hosts, *optional_hosts)):
         safe_host = host.replace("'", "")
         query = (
             "SELECT body FROM signoz_logs.logs_v2 "
@@ -386,24 +390,30 @@ def evaluate_host_faults(
     *,
     now_ts: int,
     expected_hosts: tuple[str, ...] = EXPECTED_HOSTS,
+    optional_hosts: tuple[str, ...] = (),
 ) -> list[dict[str, str]]:
     faults: list[dict[str, str]] = []
-    for host in expected_hosts:
+    optional_set = set(optional_hosts)
+    for host in dict.fromkeys((*expected_hosts, *optional_hosts)):
+        is_optional = host in optional_set and host not in expected_hosts
         env_name = "staging" if host in STAGING_HOSTS else "production"
         snap = snapshots.get(host)
         if not snap:
-            faults.append(
-                {
-                    "id": f"host:{host}:stale",
-                    "env": env_name,
-                    "severity": "P0" if env_name == "production" else "P2",
-                    "target": f"host/{host}",
-                    "symptom": "No host guard snapshot received in last 15m",
-                }
-            )
+            if not is_optional:
+                faults.append(
+                    {
+                        "id": f"host:{host}:stale",
+                        "env": env_name,
+                        "severity": "P0" if env_name == "production" else "P2",
+                        "target": f"host/{host}",
+                        "symptom": "No host guard snapshot received in last 15m",
+                    }
+                )
             continue
         age = now_ts - int(snap.get("generated_at_unix") or 0)
         if age > HOST_STALE_SEC:
+            if is_optional:
+                continue
             faults.append(
                 {
                     "id": f"host:{host}:stale",
@@ -482,6 +492,25 @@ def evaluate_host_faults(
                     "severity": "P1",
                     "target": f"host/{host}",
                     "symptom": f"Unhealthy/restarting containers: {','.join(unhealthy[:5])}",
+                }
+            )
+        open_br = snap.get("open_breakers")
+        retry_err = snap.get("retry_errors")
+        if (open_br is not None and int(open_br) > 0) or (
+            retry_err is not None and int(retry_err) >= thresholds["ERROR_PAGE_THRESHOLD"]
+        ):
+            # Route sandbox breaker alerts to staging channel so untrusted ubuntu102
+            # cannot spam production paging or skew production availability SLA.
+            faults.append(
+                {
+                    "id": f"host:{host}:breaker",
+                    "env": env_name,
+                    "severity": "P1",
+                    "target": f"host/{host}",
+                    "symptom": (
+                        f"L4 circuit breaker open (open_breakers={open_br}, "
+                        f"retry_errors={retry_err})"
+                    ),
                 }
             )
     return faults
@@ -588,9 +617,21 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
         if raw_expected
         else DEFAULT_EXPECTED_HOSTS
     )
-    snapshots = fetch_host_snapshots(cfg, expected_hosts=expected_hosts)
+    raw_optional = (cfg.get("OPTIONAL_GUARD_HOSTS") or "").strip()
+    optional_hosts = (
+        tuple(sorted({h.strip() for h in raw_optional.split(",") if h.strip()}))
+        if raw_optional
+        else DEFAULT_OPTIONAL_HOSTS
+    )
+    snapshots = fetch_host_snapshots(
+        cfg, expected_hosts=expected_hosts, optional_hosts=optional_hosts
+    )
     host_faults = evaluate_host_faults(
-        snapshots, thresholds, now_ts=now_ts, expected_hosts=expected_hosts
+        snapshots,
+        thresholds,
+        now_ts=now_ts,
+        expected_hosts=expected_hosts,
+        optional_hosts=optional_hosts,
     )
 
     signals: dict[str, dict[str, Any]] = {}
@@ -618,10 +659,16 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
             "is_public": False,
             "public_name": "",
         }
+    optional_set = set(optional_hosts)
     for prev_id in list(items.keys()):
         if prev_id.startswith("host:") and prev_id not in signals:
             parts = prev_id.split(":")
             host = parts[1] if len(parts) > 1 else "unknown"
+            # Do not fabricate RESOLVED for an optional host that stopped reporting.
+            if host in optional_set and host not in expected_hosts:
+                snap = snapshots.get(host)
+                if not snap or (now_ts - int(snap.get("generated_at_unix") or 0)) > HOST_STALE_SEC:
+                    continue
             signals[prev_id] = {
                 "ok": True,
                 "env": "staging" if host in STAGING_HOSTS else "production",

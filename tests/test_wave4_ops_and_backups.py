@@ -852,6 +852,40 @@ def test_central_alert_runner_deps_hosts_and_heartbeat(tmp_path: Path) -> None:
     assert "host:prod00:stale" in ids
     assert "host:dokploy00:stale" in ids
     assert not any(f["id"].startswith("host:ubuntu100:") for f in faults)
+    assert "dokploy00" in alert_runner.DEFAULT_EXPECTED_HOSTS
+    assert "ubuntu102" in alert_runner.DEFAULT_OPTIONAL_HOSTS
+
+    # Optional ubuntu102 omits stale alerts when absent, but emits breaker P1 when fresh.
+    opt_absent = alert_runner.evaluate_host_faults(
+        {},
+        alert_runner.DEFAULT_THRESHOLDS,
+        now_ts=now,
+        expected_hosts=(),
+        optional_hosts=("ubuntu102",),
+    )
+    assert opt_absent == []
+    opt_breaker = alert_runner.evaluate_host_faults(
+        {
+            "ubuntu102": {
+                "generated_at_unix": now - 5,
+                "disk_pct": 20,
+                "oom_count": 0,
+                "arp_conflicts": 0,
+                "weekly_backup_age_hours": 1,
+                "unhealthy_containers": [],
+                "open_breakers": 1,
+                "retry_errors": 3,
+            }
+        },
+        alert_runner.DEFAULT_THRESHOLDS,
+        now_ts=now,
+        expected_hosts=(),
+        optional_hosts=("ubuntu102",),
+    )
+    assert len(opt_breaker) == 1
+    assert opt_breaker[0]["id"] == "host:ubuntu102:breaker"
+    assert opt_breaker[0]["env"] == "staging"
+    assert opt_breaker[0]["severity"] == "P1"
 
     hb = alert_runner.build_heartbeat_payload(
         ok=True,
@@ -966,3 +1000,180 @@ def test_production_backup_needs_offsite_targets_and_never_deletes_in_r2(tmp_pat
     assert other.returncode != 0
     assert "different restic repository" in other.stderr
     assert [c.split()[0] for c in log.read_text(encoding="utf-8").splitlines()] == ["copyto"]
+
+
+def test_runtime_guards_guardian_state_and_backup_direct_offsite(tmp_path: Path) -> None:
+    guard = SCRIPTS / "runtime_guards.sh"
+    snap_absent = tmp_path / "snap_absent.json"
+    subprocess.run(
+        [
+            "bash",
+            str(guard),
+            "--mock-pct",
+            "12",
+            "--neigh-file",
+            str(tmp_path / "empty_neigh")
+            if (tmp_path / "empty_neigh").exists()
+            else "/dev/null",
+            "--guardian-state-file",
+            str(tmp_path / "missing_state.json"),
+            "--snapshot-out",
+            str(snap_absent),
+            "--host-name",
+            "ubuntu102",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    absent_data = json.loads(snap_absent.read_text(encoding="utf-8"))
+    assert absent_data["open_breakers"] is None
+    assert absent_data["retry_errors"] is None
+
+    g_state = tmp_path / "guardian_state.json"
+    g_state.write_text(
+        json.dumps(
+            {
+                "tasks": {
+                    "t1": {"count": 1, "breaker": "CLOSED"},
+                    "t2": {"count": 3, "breaker": "OPEN"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    snap_present = tmp_path / "snap_present.json"
+    subprocess.run(
+        [
+            "bash",
+            str(guard),
+            "--mock-pct",
+            "15",
+            "--neigh-file",
+            "/dev/null",
+            "--guardian-state-file",
+            str(g_state),
+            "--snapshot-out",
+            str(snap_present),
+            "--host-name",
+            "ubuntu102",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    present_data = json.loads(snap_present.read_text(encoding="utf-8"))
+    assert present_data["open_breakers"] == 1
+    assert present_data["retry_errors"] == 3
+
+    # Direct offsite streaming + metadata-only restore + OpenBao PebbleDB snapshot.
+    bkp = SCRIPTS / "backup_and_verify.sh"
+    bao_dir = tmp_path / "openbao_data"
+    bao_dir.mkdir()
+    (bao_dir / "CURRENT").write_text("MANIFEST-000001\n", encoding="utf-8")
+    (bao_dir / "MANIFEST-000001").write_bytes(b"manifest")
+    (bao_dir / "LOCK").write_text("", encoding="utf-8")
+
+    # Stub restic & rclone to prove zero local repo creation, zero R2 forget/prune,
+    # and metadata-only --include flags during restore-verify.
+    log = tmp_path / "direct.log"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    rclone_stub = bin_dir / "rclone"
+    rclone_stub.write_text(
+        f'#!/bin/sh\necho "rclone $@" >> {log}\n'
+        'if [ "$1" = copyto ]; then exit 4; fi\n',
+        encoding="utf-8",
+    )
+    rclone_stub.chmod(0o755)
+    restic_stub = bin_dir / "restic"
+    restic_stub.write_text(
+        f"""#!/usr/bin/env python3
+import os, pathlib, sys
+args = sys.argv[1:]
+repo = os.environ.get("RESTIC_REPOSITORY", "")
+with open({str(log)!r}, "a", encoding="utf-8") as fh:
+    fh.write(f"restic repo={{repo}} args={{' '.join(args)}}\\n")
+if args[:2] == ["cat", "config"]:
+    sys.exit(1)
+if args and args[0] == "snapshots":
+    print('[{{"id":"snap123"}}]')
+if args and args[0] == "restore":
+    tidx = args.index("--target") + 1
+    target = pathlib.Path(args[tidx]) / "meta"
+    (target / "openbao").mkdir(parents=True, exist_ok=True)
+    (target / "created_at_utc.txt").write_text("2026-12-26T00:00:00Z\\n", encoding="utf-8")
+    (target / "openbao" / "openbao_manifest.txt").write_text(
+        "pebbledb_files=2\\n", encoding="utf-8"
+    )
+""",
+        encoding="utf-8",
+    )
+    restic_stub.chmod(0o755)
+
+    dest = tmp_path / "manifest_only_dest"
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "BACKUP_PASSPHRASE": "unit-test-passphrase-only",
+        "BACKUP_DEST": str(dest),
+        "BACKUP_REQUIRE_MOUNTPOINT": "0",
+        "BACKUP_AUTO_DISCOVER_PG": "0",
+        "BACKUP_EPHEMERAL_PG_VERIFY": "0",
+        "BACKUP_DIRECT_OFFSITE": "1",
+        "BACKUP_METADATA_ONLY_RESTORE": "1",
+        "BACKUP_OPENBAO_DATA_DIR": str(bao_dir),
+        "BACKUP_R2_DEST": "r2:infra3-backups/dokploy00",
+        "BACKUP_DRIVE_DEST": "drive:infra3/dokploy00",
+        "BACKUP_STATUS_FILE": str(tmp_path / "bkp-status.json"),
+    }
+    res = subprocess.run(
+        ["bash", str(bkp), "scheduled-run"], env=env, capture_output=True, text=True, check=True
+    )
+    assert "SCHEDULED_BACKUP_OK" in res.stdout
+    assert not (dest / "restic-repo").exists()
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert any(
+        "repo=rclone:r2:infra3-backups/dokploy00/restic-repo args=backup --no-lock" in x
+        for x in lines
+    )
+    assert any(
+        "repo=rclone:r2:infra3-backups/dokploy00/restic-repo args=check --no-lock" in x
+        for x in lines
+    )
+    assert not any(
+        "r2:infra3-backups" in x and ("forget" in x or "prune" in x) for x in lines
+    )
+    assert any(
+        "repo=rclone:drive:infra3/dokploy00/restic-repo args=backup --quiet" in x for x in lines
+    )
+    assert any(
+        "repo=rclone:drive:infra3/dokploy00/restic-repo args=forget --quiet" in x for x in lines
+    )
+    assert any("--read-data-subset=10%" in x for x in lines)
+    assert any("--include */openbao_manifest.txt" in x for x in lines)
+
+    # Identical R2 and Drive destinations must fail closed.
+    bad_env = {**env, "BACKUP_DRIVE_DEST": env["BACKUP_R2_DEST"]}
+    r_same = subprocess.run(
+        ["bash", str(bkp), "scheduled-run"], env=bad_env, capture_output=True, text=True
+    )
+    assert r_same.returncode != 0
+    assert "must be distinct" in r_same.stderr
+
+    # Invalid rustfs digest suffixes must still fail capability interval check.
+    from lib.engine.priors import load_priors, version_in_capability_interval
+    from lib.formal.parsers import extract_rustfs_image_tags
+
+    cap = load_priors()["component_capabilities"]["rustfs_strict_full_disk_safety"]
+    valid = extract_rustfs_image_tags(
+        "image: rustfs/rustfs:1.1.0@sha256:" + "a" * 64
+    )
+    assert [version_in_capability_interval(t, cap) for t in valid] == [True]
+    for bad_img in (
+        "image: rustfs/rustfs:1.1.0@sha256:not-a-valid-digest",
+        "image: rustfs/rustfs:1.1.0@",
+        "image: rustfs/rustfs:1.1.0@garbage",
+    ):
+        tags = extract_rustfs_image_tags(bad_img)
+        assert [version_in_capability_interval(t, cap) for t in tags] == [False]
