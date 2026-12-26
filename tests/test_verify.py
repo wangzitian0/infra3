@@ -342,6 +342,18 @@ def test_tristate_ratchet_and_multihop_isolation_checks(tmp_path: Path) -> None:
         e.startswith("R-011 ") and "dokploy00" in e
         for e in verify_repo(ssh_pivot, laws, ratchet, _CO_PATH).hard_errors
     )
+    dk_pivot = copy.deepcopy(facts)
+    dk_pivot["flows"].append({"from": "ubuntu102", "to": "ubuntu100", "ports": [3000]})
+    assert any(
+        e.startswith("R-011 ") and "bot_no_ctrl_multihop" in e
+        for e in verify_repo(dk_pivot, laws, ratchet, _CO_PATH).hard_errors
+    )
+    dk_ssh_pivot = copy.deepcopy(facts)
+    dk_ssh_pivot["flows"].append({"from": "ubuntu102", "to": "ubuntu100", "ports": [22]})
+    assert any(
+        e.startswith("R-011 ") and "bot_no_ctrl_multihop" in e
+        for e in verify_repo(dk_ssh_pivot, laws, ratchet, _CO_PATH).hard_errors
+    )
     all_vms_bad = copy.deepcopy(facts)
     all_vms_bad["flows"].append({"from": "all_vms", "to": "prod00", "ports": [443]})
     assert any(
