@@ -99,6 +99,8 @@ pinned_clauses:
     external_rebuild_sources_bounded: "29b19c618d9eae07"
     no_irreplaceable_local_state: "ebc19636834372d2"
     sidecar_configs_inlined: "47b7b7d9c18bffb1"
+    module_partition_clean: "5b7a2bfa0b8cb858"
+    stratified_downward_fault_immunity: "6c5d4c4d479a1cf6"
   R-017:
     collaborators_only_pr: "d985b2009c21d550"
     external_wf_approval_required: "db0b8dbca71570ba"

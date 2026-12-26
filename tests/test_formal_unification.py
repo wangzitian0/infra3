@@ -71,7 +71,7 @@ def test_all_survival_theorems_emit_deterministic_drop_witnesses() -> None:
     facts, priors, laws = load_facts(FACTS_PATH), load_priors(), load_laws()
     pr = prove_laws(laws, facts=facts, priors=priors)
     assert pr.consistent is True and pr.errors == []
-    assert len(pr.theorem_proofs) == 7
+    assert len(pr.theorem_proofs) == 8
     for tid, info in pr.theorem_proofs.items():
         assert info["proven"] is True, tid
         assert info["vacuous"] is False, tid

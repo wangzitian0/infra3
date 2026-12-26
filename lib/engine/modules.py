@@ -1,0 +1,191 @@
+"""Strict Pydantic validator, stratum poset builder, and path-ownership resolver."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+import networkx as nx
+import yaml
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from lib.engine.paths import MODULES_PATH
+
+__all__ = [
+    "REQUIRED_FACETS",
+    "REQUIRED_MODULES",
+    "compute_stratum_poset",
+    "load_modules",
+    "resolve_path_owner",
+    "validate_modules_doc",
+    "validate_modules_file",
+]
+
+REQUIRED_MODULES = frozenset(f"MOD-0{i}" for i in range(1, 9))
+REQUIRED_FACETS = frozenset({"network", "storage", "compute", "secrets", "telemetry", "ci"})
+
+
+def _non_empty(val: str) -> str:
+    if not val.strip():
+        raise ValueError("must be non-empty text")
+    return val
+
+
+NonEmptyStr = Annotated[str, AfterValidator(_non_empty)]
+ModId = Annotated[str, Field(pattern=r"^MOD-0[1-8]$")]
+UnitId = Annotated[str, Field(pattern=r"^MOD-0[1-8](\.[a-z][a-z0-9_]*)?$")]
+PlaneKind = Literal["cloud", "rescue", "home", "external_vps"]
+
+
+class _StratumDef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    below: list[NonEmptyStr] = Field(default_factory=list)
+    plane: PlaneKind
+    description: NonEmptyStr
+
+
+class _UnitFacets(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    network: NonEmptyStr
+    storage: NonEmptyStr
+    compute: NonEmptyStr
+    secrets: NonEmptyStr
+    telemetry: NonEmptyStr
+    ci: NonEmptyStr
+
+
+class _UnitDef(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UnitId
+    module: ModId
+    stratum: NonEmptyStr
+    title: NonEmptyStr
+    owned_paths: list[NonEmptyStr] = Field(min_length=1)
+    provides: list[NonEmptyStr] = Field(min_length=1)
+    facets: _UnitFacets
+
+    @model_validator(mode="after")
+    def _check_prefix_match(self) -> _UnitDef:
+        if not self.id.startswith(self.module):
+            raise ValueError(f"unit id {self.id!r} must share prefix with module {self.module!r}")
+        for p in self.owned_paths:
+            if p.startswith("/") or ".." in p.split("/"):
+                raise ValueError(f"unit {self.id!r}: owned_path {p!r} must be clean repo-relative")
+        return self
+
+
+class _ModulesDoc(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal[1]
+    strata: dict[NonEmptyStr, _StratumDef] = Field(min_length=1)
+    units: list[_UnitDef] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _check_graph_and_coverage(self) -> _ModulesDoc:
+        strata_ids = set(self.strata)
+        g = nx.DiGraph()
+        g.add_nodes_from(strata_ids)
+        for sid, sdef in self.strata.items():
+            for dep in sdef.below:
+                if dep not in strata_ids:
+                    raise ValueError(f"stratum {sid!r}: unknown below ref {dep!r}")
+                g.add_edge(dep, sid)
+        if not nx.is_directed_acyclic_graph(g):
+            cyc = nx.find_cycle(g, orientation="original")
+            raise ValueError(f"stratum poset cycle: {cyc}")
+
+        seen_units: set[str] = set()
+        seen_mods: set[str] = set()
+        seen_paths: dict[str, str] = {}
+        for u in self.units:
+            if u.id in seen_units:
+                raise ValueError(f"duplicate unit id {u.id!r}")
+            seen_units.add(u.id)
+            seen_mods.add(u.module)
+            if u.stratum not in strata_ids:
+                raise ValueError(f"unit {u.id!r}: unknown stratum {u.stratum!r}")
+            for p in u.owned_paths:
+                if p in seen_paths:
+                    raise ValueError(
+                        f"duplicate owned_path {p!r} in {seen_paths[p]!r} and {u.id!r}"
+                    )
+                seen_paths[p] = u.id
+        missing_mods = sorted(REQUIRED_MODULES - seen_mods)
+        if missing_mods:
+            raise ValueError(f"modules.yaml missing coverage for modules: {missing_mods}")
+        return self
+
+
+def load_modules(path: Path = MODULES_PATH) -> dict[str, Any]:
+    """Load raw YAML dict from laws/modules.yaml."""
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must parse to a YAML mapping")
+    return data
+
+
+def validate_modules_doc(doc: dict[str, Any]) -> list[str]:
+    """Validate an in-memory modules.yaml dict and return formatted error strings."""
+    try:
+        _ModulesDoc.model_validate(doc)
+    except ValidationError as exc:
+        return [
+            f"modules.yaml: {'.'.join(str(x) for x in e['loc']) or 'root'}: {e['msg']}"
+            for e in exc.errors()
+        ]
+    return []
+
+
+def validate_modules_file(path: Path = MODULES_PATH) -> list[str]:
+    """Validate laws/modules.yaml from disk."""
+    try:
+        doc = load_modules(path)
+    except (OSError, yaml.YAMLError, ValueError) as exc:
+        return [f"{path.name}: {exc}"]
+    return validate_modules_doc(doc)
+
+
+def compute_stratum_poset(modules_doc: dict[str, Any]) -> dict[str, set[str]]:
+    """Return {unit_id: {other_unit_id | stratum(other) <= stratum(unit_id)}}."""
+    strata = modules_doc.get("strata") or {}
+    g = nx.DiGraph()
+    g.add_nodes_from(strata.keys())
+    for sid, sdef in strata.items():
+        for below_id in sdef.get("below") or ():
+            if below_id in strata:
+                g.add_edge(below_id, sid)
+    if not nx.is_directed_acyclic_graph(g):
+        raise ValueError("stratum poset must be acyclic")
+    units = modules_doc.get("units") or []
+    by_stratum: dict[str, list[str]] = {}
+    for u in units:
+        by_stratum.setdefault(str(u["stratum"]), []).append(str(u["id"]))
+    out: dict[str, set[str]] = {}
+    for u in units:
+        uid = str(u["id"])
+        st = str(u["stratum"])
+        below_or_eq_strata = {st} | nx.ancestors(g, st)
+        out[uid] = {
+            peer for b_st in below_or_eq_strata for peer in by_stratum.get(b_st, ())
+        }
+    return out
+
+
+def resolve_path_owner(rel_posix: str, modules_doc: dict[str, Any]) -> tuple[str | None, list[str]]:
+    """Resolve the single owning unit via longest-prefix matching (trailing '/' = dir prefix)."""
+    matches: list[tuple[int, str, str]] = []
+    for u in modules_doc.get("units") or ():
+        uid = str(u["id"])
+        for pat in u.get("owned_paths") or ():
+            if pat.endswith("/"):
+                if rel_posix.startswith(pat):
+                    matches.append((len(pat), uid, pat))
+            elif rel_posix == pat:
+                matches.append((len(pat) + 10000, uid, pat))
+    if not matches:
+        return None, []
+    best_len = max(m[0] for m in matches)
+    winners = sorted({m[1] for m in matches if m[0] == best_len})
+    if len(winners) > 1:
+        return None, winners
+    return winners[0], winners

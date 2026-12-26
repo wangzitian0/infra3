@@ -113,7 +113,7 @@ Sources: https://tailscale.com/pricing, https://developers.cloudflare.com/cloudf
 
 Depends on: R-004 · Enforced by: MOD-02, MOD-03
 Verification: predicate `r005_rescue_outside_iac` · Repo check: unified Z3 spec
-Omission witness (without `R-005`): `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=0`, `iac_token_scoped_to_pool=False`, `rescue_managed_by_iac=False` (+1 more)
+Omission witness (without `R-005`): `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=11`, `iac_token_scoped_to_pool=False`, `rescue_managed_by_iac=False` (+1 more)
 Sources: https://pve.proxmox.com/wiki/User_Management, https://pve.proxmox.com/wiki/Firewall, https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html
 
 1. `$HOST_NODE_NAME` networking (`host.fw`), dual rescue channels, and out-of-pool `ops00` at `$OPS_LAN_IP` (`<ops00-vmid>.fw` allowing inbound `$HOST_LAN_IP` `TCP 22/8443` and `ICMP` only) stay excluded from automated IaC management.
@@ -175,7 +175,7 @@ Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
 Depends on: R-001 · Enforced by: MOD-03, MOD-04, MOD-05
 Verification: predicate `r011_isolation` · Repo check: unified Z3 spec
-Omission witness (without `R-011`): `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=False`, `bot_reaches_prod_multihop=False`, `bot_reaches_prod_s3_multihop=False`, `gw_inner_ipfilter_enabled=False` (+13 more)
+Omission witness (without `R-011`): `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=False`, `bot_reaches_prod_multihop=True`, `bot_reaches_prod_s3_multihop=True`, `gw_inner_ipfilter_enabled=False` (+13 more)
 Sources: https://pve.proxmox.com/wiki/Firewall, https://tailscale.com/kb/1337/policy-syntax
 
 1. Pool VMs inside `$INTERNAL_LAN_CIDR` (single-hop, multi-hop pivot, or spoofed IP) are blocked from initiating connections to any `$HOME_LAN_CIDR` address, and household LAN devices are blocked from directly reaching `$OPS_LAN_IP`.
@@ -199,7 +199,7 @@ Omission witness (without `R-012`): `derived_files_parity_checked=False`, `inter
 
 Depends on: R-001 · Enforced by: MOD-01, MOD-04
 Verification: predicate `r013_secrets_and_op_quota` · Repo check: unified Z3 spec
-Omission witness (without `R-013`): `connect_server_deployed=False`, `daily_op_cli_calls=201`, `op_account_daily_http_limit=1000`, `op_cli_http_fanout=3`, `op_host_unseal_max_per_hr=10` (+5 more)
+Omission witness (without `R-013`): `connect_server_deployed=False`, `daily_op_cli_calls=0`, `op_account_daily_http_limit=1000`, `op_cli_http_fanout=3`, `op_host_unseal_max_per_hr=10` (+5 more)
 Priors: onepassword_individual_quota
 Sources: https://developer.1password.com/docs/service-accounts/rate-limits/, https://openbao.org/docs/agent-and-proxy/agent/
 
@@ -232,7 +232,7 @@ Sources: https://12factor.net/config, https://developers.cloudflare.com/cloudfla
 
 Depends on: R-012, R-013 · Enforced by: MOD-04
 Verification: predicate `r016_replaceability_and_rebuild` · Repo check: unified Z3 spec
-Omission witness (without `R-016`): `component_swap_touch_points=3`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1`, `irreplaceable_local_only_state=False`, `max_external_rebuild_sources=3` (+4 more)
+Omission witness (without `R-016`): `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1`, `irreplaceable_local_only_state=False`, `max_external_rebuild_sources=3` (+5 more)
 Sources: https://docs.docker.com/reference/compose-file/configs/, https://opentofu.org/docs/language/modules/develop/
 
 1. Outside at most `3` declared platform exceptions (OpenBao, Traefik, OpenPanel), replacing any service component edits at most `2` locations (`services/<component>/` and one `facts.yaml` entry).
@@ -240,12 +240,13 @@ Sources: https://docs.docker.com/reference/compose-file/configs/, https://opento
 3. Sidecar configuration files are inlined into Compose `configs:` blocks by `modules/stack` (escaping literal `$` as `$$`) so services stay single-file declarative artifacts.
 4. The entire infrastructure must be rebuildable from bare metal using at most `3` external authorities: GitHub (`$INFRA_REPO`), 1Password (`4` vaults), and Google Drive cold backups (plus immutable R2 backups).
 5. No persistent server stores irreplaceable state solely on local VM disks outside declarative IaC and the `3` external rebuild sources.
+6. Every operational repository file belongs to exactly one single-stratum unit in `laws/modules.yaml` and satisfies stratified downward fault immunity (`upper/parallel crash + fault => lower Healthy and Convergeable`) across `unit_run_dep`, `unit_converge_dep`, and `unit_can_damage`.
 
 ### `R-017` Public-Repository Anti-Poisoning, Hygiene, and 10-Path Engine Trust Root (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
 Depends on: R-001 · Enforced by: MOD-01
 Verification: predicate `r017_public_repo_trust_root` · Repo check: unified Z3 spec
-Omission witness (without `R-017`): `actions_sha_pinned=False`, `ai_can_weaken_own_gate=False`, `collaborators_only_pr=False`, `external_wf_approval_required=False`, `gh_prod_env_requires_owner_on_main=True` (+3 more)
+Omission witness (without `R-017`): `actions_sha_pinned=False`, `ai_can_weaken_own_gate=True`, `collaborators_only_pr=False`, `external_wf_approval_required=False`, `gh_prod_env_requires_owner_on_main=True` (+3 more)
 Priors: github_public_repo_governance
 Sources: https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment, https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners, https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository
 
@@ -270,7 +271,7 @@ Sources: https://docs.ansible.com/ansible/latest/cli/ansible-pull.html, https://
 
 Depends on: R-013 · Enforced by: MOD-02, MOD-04
 Verification: predicate `r019_cold_boot_self_healing` · Repo check: unified Z3 spec
-Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=16` (+1 more)
+Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=1353` (+1 more)
 Priors: measured_baselines, component_capabilities
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
@@ -294,7 +295,7 @@ Sources: https://docs.github.com/en/actions/using-jobs/using-concurrency, https:
 
 Depends on: R-003, R-013 · Enforced by: MOD-05, MOD-08
 Verification: predicate `r021_worm_backup_protection` · Repo check: unified Z3 spec
-Omission witness (without `R-021`): `alert_daily_backup_stale_hours=1`, `alert_weekly_backup_stale_hours=1`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
+Omission witness (without `R-021`): `alert_daily_backup_stale_hours=3`, `alert_weekly_backup_stale_hours=341`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
 Priors: replication_topologies, component_capabilities, measured_baselines
 Sources: https://developers.cloudflare.com/r2/buckets/object-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
 
@@ -318,7 +319,7 @@ Sources: https://developers.cloudflare.com/workers/configuration/cron-triggers/,
 
 Depends on: R-002 · Enforced by: MOD-07, MOD-08
 Verification: predicate `r023_circuit_breakers` · Repo check: unified Z3 spec
-Omission witness (without `R-023`): `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1`, `code_egress_recall_delay_sec=600`, `code_same_error_retry_max=1` (+9 more)
+Omission witness (without `R-023`): `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1`, `code_egress_recall_delay_sec=600`, `code_same_error_retry_max=2` (+9 more)
 Priors: measured_baselines, proxmox_memory_and_lvm_thin
 Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html
 
@@ -451,10 +452,11 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `F-R013-COLD-BOOT-OUTAGE-QUOTA` | enforced | SAT | PROVEN (UNSAT) | `R-013` | drop `R-013`: `connect_server_deployed=False`, `daily_op_cli_calls=334`, `op_account_daily_http_limit=1000` (+8 more) |
 | `F-R003-PRIORS-SHOCK-AND-PRUNING` | enforced | SAT | PROVEN (UNSAT) | `R-003` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=1655`, `black_swan_fiber_c_hr=2000` (+5 more) |
 | `F-R026-CONCURRENT-BURST-NO-DOUBLE-PAGING` | enforced | SAT | PROVEN (UNSAT) | `R-026` | drop `R-026`: `all_disks_discard_enabled=False`, `burst_balloon=True`, `burst_container_dynamic_overcommit=False` (+20 more) |
+| `F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED` | enforced | SAT | PROVEN (UNSAT) | `R-016` | drop `R-016`: `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1` (+7 more) |
 | `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_up=True`, `gw_up=False` (+7 more) |
 | `F-R004-EDGE-ACCESS-DELETED` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_rescue_unauthed_exposed=True`, `cf_up=False` (+7 more) |
 | `F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN` | enforced | SAT | PROVEN (UNSAT) | `R-004`, `R-008` | drop `R-004`: `access_browser_app_count=5`, `browser_rescue_locally_verified=False`, `cf_local_audtag_enforced=False` (+12 more); drop `R-008`: `access_browser_app_count=0`, `access_bypass_outside_vnc_ws=False`, `browser_rescue_locally_verified=True` (+5 more) |
-| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=True`, `total_expected_downtime_c_hr=3000` (+3 more) |
+| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=False`, `total_expected_downtime_c_hr=0` (+3 more) |
 
 ## Three-Hop Impact Closure
 
@@ -490,3 +492,22 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `R-028` | R-028 | MOD-03, MOD-04, MOD-06 | V-M4-01 |
 | `R-029` | R-029 | MOD-05, MOD-06 | V-M4-03 |
 | `R-030` | R-030 | MOD-03, MOD-04 | V-M4-04 |
+
+## Architectural Modules & Stratified Poset (`laws/modules.yaml`)
+
+| Unit | Module | Stratum | Plane | Provides | Owned Paths |
+| --- | --- | --- | --- | --- | --- |
+| `MOD-01` | `MOD-01` | `L0_Cloud` | `cloud` | `codeowners_trust_root`, `production_pin_manifest`, `formal_verification_engine` | `.github/`, `laws/`, `lib/__init__.py`, `lib/engine/`, `lib/hygiene.py`, `production.json` |
+| `MOD-02` | `MOD-02` | `L1_Rescue` | `rescue` | `pve_pool_api`, `dual_out_of_band_rescue` | `RUNBOOK.md`, `lib/remote_dev.py` |
+| `MOD-03` | `MOD-03` | `L2_HomeNet` | `home` | `pool_vms`, `internal_dns_in_domain`, `zero_trust_firewall_flows` | `stacks/00-foundation/`, `hosts/gateway00/`, `hosts/common/tasks.yml`, `facts.yaml` |
+| `MOD-04.edge` | `MOD-04` | `L2_CloudEdge` | `cloud` | `cloudflare_edge_routing`, `access_service_auth_apps` | `stacks/10-base/` |
+| `MOD-04.ctrl` | `MOD-04` | `L3_HomeCtrl` | `home` | `modules_stack_interface`, `openbao_kv_and_approles`, `bijective_name_codec`, `pinned_ansible_pull` | `stacks/README.md`, `stacks/backend.tf.example`, `stacks/10-base/nodes/`, `stacks/15-secrets/`, `stacks/20-platform/`, `stacks/30-apps/`, `modules/stack/`, `hosts/README.md`, `hosts/dokploy00/`, `hosts/common/docker.yml`, `hosts/common/dokploy_worker.yml`, `lib/formal/`, `lib/names.py`, `lib/ssot.py`, `names.json`, `scripts/ansible_pull_run.sh`, `scripts/openbao_unseal.sh`, `scripts/staging_reset.sh`, `scripts/check.sh` |
+| `MOD-05.store` | `MOD-05` | `L4_ProdStore` | `home` | `prod_s3_endpoint` | `services/rustfs/`, `hosts/data00/` |
+| `MOD-05.obs` | `MOD-05` | `L4_Observer` | `home` | `soft_otlp_ingest`, `soft_analytics_ingest` | `services/analytics/`, `services/otlp/` |
+| `MOD-06.prod` | `MOD-06` | `L5_ProdApp` | `home` | `prod_app_endpoints` | `services/README.md`, `services/canary/`, `hosts/prod00/` |
+| `MOD-06.nonprod` | `MOD-06` | `L5_NonProd` | `home` | `staging_and_preview_runtime` | `hosts/ubuntu100/` |
+| `MOD-06.vps` | `MOD-06` | `Ext_VPS` | `external_vps` | `external_vps_edge_runtime` | `hosts/vps00/` |
+| `MOD-07` | `MOD-07` | `L5_Bot` | `home` | `bot_os_sandbox` | `hosts/ubuntu102/`, `scripts/bootstrap_bot_os.sh`, `scripts/bot_os_guardian.py` |
+| `MOD-08.worm` | `MOD-08` | `L0_Cloud` | `cloud` | `worm_backup_assurance`, `live_governance_readings` | `scripts/backup_and_verify.sh`, `scripts/probe_live_facts.py` |
+| `MOD-08.watchdog` | `MOD-08` | `L2_CloudEdge` | `cloud` | `oob_blackout_alerting` | `services/watchdog/`, `scripts/watchdog_report.py` |
+| `MOD-08.homer` | `MOD-08` | `L4_Observer` | `home` | `single_page_status_board`, `local_alert_evaluation` | `services/homer/`, `hosts/common/runtime_guards.yml`, `scripts/availability_ledger.py`, `scripts/homer_alert_evaluator.py`, `scripts/runtime_guards.sh` |

@@ -40,10 +40,11 @@ def test_batch4_laws_prove_consistent_and_theorems_non_vacuous() -> None:
     pr = prove_laws(laws, facts=facts, priors=priors)
     assert pr.consistent is True and pr.errors == []
     tp = prove_theorems(laws, facts=facts, priors=priors)
-    assert len(tp) == 7
+    assert len(tp) == 8
     for tid in (
         "F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN",
         "F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY",
+        "F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED",
     ):
         assert tp[tid]["proven"] is True
         assert tp[tid]["vacuous"] is False

@@ -375,3 +375,55 @@ def operations_and_causal_axioms(
         w.max_glue_to_compose_ratio == max_glue_ratio,
         # Causal fault -> physical consequence axioms (non-tautological).
     ]
+
+
+@register_axioms
+def module_stratified_survival_axioms(
+    w: World,
+    facts: dict[str, Any],
+    priors: dict[str, Any],
+    laws: list[dict[str, Any]],
+) -> list[z3.BoolRef]:
+    del facts, priors, laws
+    ctx = w.unit_sort.ctx
+    out: list[z3.BoolRef] = []
+    # One-step inductive causal propagation is mathematically equivalent to full
+    # transitive closure over finite graphs (and strictly faster than eager Z3 TC).
+    for d_name in w.unit_names:
+        d = w.units[d_name]
+        out.append(
+            z3.Implies(
+                w.unit_self_fault(d),
+                z3.And(z3.Not(w.unit_up(d)), z3.Not(w.unit_healthy(d))),
+            )
+        )
+        out.append(z3.Implies(z3.Not(w.unit_healthy(d)), z3.Not(w.unit_up(d))))
+        run_blockers: list[z3.BoolRef] = []
+        conv_blockers: list[z3.BoolRef] = []
+        dmg_blockers: list[z3.BoolRef] = []
+        for u_name in w.unit_names:
+            if u_name == d_name:
+                continue
+            u = w.units[u_name]
+            rb = z3.And(w.unit_run_dep(d, u), z3.Not(w.unit_up(u)))
+            cb = z3.And(w.unit_converge_dep(d, u), z3.Not(w.unit_up(u)))
+            db = z3.And(w.unit_can_damage(u, d), z3.Not(w.unit_healthy(u)))
+            out.append(z3.Implies(rb, z3.Not(w.unit_healthy(d))))
+            out.append(z3.Implies(cb, z3.Not(w.unit_convergeable(d))))
+            out.append(z3.Implies(db, z3.Not(w.unit_healthy(d))))
+            run_blockers.append(z3.Not(rb))
+            conv_blockers.append(z3.Not(cb))
+            dmg_blockers.append(z3.Not(db))
+        out.append(
+            z3.Implies(
+                z3.And(z3.Not(w.unit_self_fault(d)), *run_blockers, *dmg_blockers),
+                z3.And(w.unit_healthy(d), w.unit_up(d)),
+            )
+        )
+        out.append(
+            z3.Implies(
+                z3.And(*conv_blockers) if conv_blockers else z3.BoolVal(True, ctx=ctx),
+                w.unit_convergeable(d),
+            )
+        )
+    return out
