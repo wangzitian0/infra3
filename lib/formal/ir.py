@@ -19,11 +19,12 @@ from lib.engine.paths import CODEOWNERS_PATH, EXPECTED_OWNER_HANDLE, PRODUCTION_
 from lib.engine.priors import validate_priors
 from lib.formal.ci_gate_ir import extract_ci_gate_facts
 from lib.formal.config_extract import extract_code_and_alert_facts
-from lib.formal.domains.monitoring import (
+from lib.formal.extractors.breakers import extract_circuit_breaker_facts
+from lib.formal.extractors.monitoring import (
     bind_r022_monitoring_ir,
     extract_monitoring_and_watchdog_facts,
 )
-from lib.formal.domains.release_train import (
+from lib.formal.extractors.release_train import (
     RELEASE_TASKS,
     extract_release_train_facts,
     extract_staging_reset_sla_sec,
@@ -65,7 +66,6 @@ from lib.formal.ir_inventory import (
 )
 from lib.formal.m3_ir import extract_m3_gate_facts
 from lib.formal.modules_ir import extract_module_contracts
-from lib.formal.monitoring_ir import extract_circuit_breaker_facts
 from lib.names import VALID_ENVS, validate_names_parity
 from lib.ssot import (
     FOLLOW_MAIN_TIERS,

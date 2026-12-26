@@ -14,8 +14,8 @@ import z3
 from lib.engine import load_laws, load_priors, load_ratchet, verify_repo
 from lib.engine import verify as verify_mod
 from lib.engine.live import LIVE_FACTS_REL, MAX_VALID_DAYS, apply_live_facts
-from lib.formal.domains.monitoring import probe_python_monitoring_modules
 from lib.formal.ir import build_repo_ir
+from lib.formal.probes.monitoring_probes import probe_python_monitoring_modules
 from lib.ssot import FACTS_PATH, REPO_ROOT, load_facts
 from scripts.probe_live_facts import main_requires_codeowner, production_locked_to_owner_on_main
 
