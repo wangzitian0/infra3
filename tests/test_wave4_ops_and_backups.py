@@ -1396,7 +1396,12 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
     }
 
     def make_fake(
-        *, checks: tuple[str, ...] = ("ci", "iac_gate"), cf_status: int = 200, lock_on: bool = True
+        *,
+        checks: tuple[str, ...] = ("ci", "iac_gate"),
+        bypass_on: bool = True,
+        cf_status: int = 200,
+        lock_on: bool = True,
+        env_secrets: dict[str, list[str]] | None = None,
     ):
         def fake_http(url, method="GET", headers=None, body=None, timeout=15.0):
             del method, headers, body, timeout
@@ -1404,6 +1409,12 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
                 return 200, [{"id": 1, "enforcement": "active"}]
             if url.endswith("/rulesets/1"):
                 return 200, {
+                    "enforcement": "active",
+                    "bypass_actors": (
+                        [{"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"}]
+                        if bypass_on
+                        else None
+                    ),
                     "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
                     "rules": [
                         {
@@ -1418,6 +1429,14 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
                         },
                     ],
                 }
+            if url.endswith("/interaction-limits"):
+                return 200, {"limit": "collaborators_only"}
+            if url.endswith("/actions/permissions/fork-pr-contributor-approval"):
+                return 200, {"approval_policy": "all_external_contributors"}
+            if "/environments/" in url and "/secrets?" in url:
+                ename = url.split("/environments/", 1)[1].split("/secrets?", 1)[0]
+                names = (env_secrets or {}).get(ename, [])
+                return 200, {"secrets": [{"name": n} for n in names]}
             if url.endswith("/deployment-branch-policies"):
                 return 200, {"branch_policies": [{"type": "branch", "name": "main"}]}
             if url.endswith("/access/apps"):
@@ -1482,7 +1501,7 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
 
         return fake_http
 
-    # 1. All healthy -> green card with 6/6 OK chapter.
+    # 1. All healthy -> green card with 7/7 OK chapter.
     monkeypatch.setattr(wr, "_http_json", make_fake())
     glines, gprobs = wr.assess_governance(gov_cfg, repo="wangzitian0/infra3", gh_token="t")
     assert gprobs == []
@@ -1490,7 +1509,7 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
     assert card_ok["header"]["template"] == "green"
     body_ok = card_ok["elements"][0]["text"]["content"]
     assert "**Governance & Permissions:**" in body_ok
-    assert "6/6 OK" in body_ok
+    assert "7/7 OK" in body_ok
 
     # 2. Cloudflare HTTP 403 -> cannot tell -> red card + sanitized closed enum code.
     monkeypatch.setattr(wr, "_http_json", make_fake(cf_status=403))
@@ -1501,12 +1520,32 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
     assert safe_403 == ["governance_probe_unreachable_or_denied"]
     assert all("b-backups" not in c and "tok_test_ro" not in c for c in safe_403)
 
-    # 3. Missing iac_gate & disabled WORM lock -> drift -> red card.
-    monkeypatch.setattr(wr, "_http_json", make_fake(checks=("ci",), lock_on=False))
+    # 3. Missing iac_gate, missing owner bypass & disabled WORM lock -> drift -> red card.
+    monkeypatch.setattr(
+        wr, "_http_json", make_fake(checks=("ci",), bypass_on=False, lock_on=False)
+    )
     _, gprobs_drift = wr.assess_governance(gov_cfg, repo="wangzitian0/infra3", gh_token="t")
     assert any(p.startswith("governance_drift(gh_main_ruleset:") for p in gprobs_drift)
+    assert any(
+        p.startswith("governance_drift(gh_owner_bypass:missing_bypass") for p in gprobs_drift
+    )
     assert any(p.startswith("governance_drift(cf_r2_backups_worm:") for p in gprobs_drift)
     assert wr.sanitize_public_problems(gprobs_drift) == ["governance_policy_drift"]
+
+    # 3b. With gh_admin_ro_token, environment secret key drift is audited in sync vs missing.
+    from lib.formal.env_ir import extract_wf_secret_refs
+    from scripts.probe_live_facts import GH_ENVS
+
+    wf_refs, _ = extract_wf_secret_refs(ROOT / ".github" / "workflows")
+    synced_env = {k: sorted(v) for k, v in wf_refs.items() if k in GH_ENVS}
+    adm_cfg = {"governance": {**gov_cfg["governance"], "gh_admin_ro_token": "tok_adm"}}
+    monkeypatch.setattr(wr, "_http_json", make_fake(env_secrets=synced_env))
+    _, gprobs_adm_ok = wr.assess_governance(adm_cfg, repo="wangzitian0/infra3", gh_token="t")
+    assert gprobs_adm_ok == []
+    drifted_env = {**synced_env, "staging": []}
+    monkeypatch.setattr(wr, "_http_json", make_fake(env_secrets=drifted_env))
+    _, gprobs_env_drift = wr.assess_governance(adm_cfg, repo="wangzitian0/infra3", gh_token="t")
+    assert any(p.startswith("governance_drift(gh_env_secrets_drift:") for p in gprobs_env_drift)
 
     # 4. Production repo missing governance block -> fail closed.
     _, gprobs_missing = wr.assess_governance({}, repo="wangzitian0/infra3", gh_token="t")

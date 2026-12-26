@@ -3,18 +3,23 @@
   "facts": {
     "gh_prod_env_requires_owner_on_main": {
       "value": true,
-      "observed_on": "2026-12-25",
-      "source": "GitHub API: environments/production and its branch policies"
+      "observed_on": "2026-12-26",
+      "source": "GitHub API: environments/production branch policy + main ruleset CODEOWNERS"
     },
     "repo_secrets_hold_prod_creds": {
       "value": false,
-      "observed_on": "2026-12-25",
+      "observed_on": "2026-12-26",
       "source": "GitHub API: actions/secrets; any repository-level secret counts"
     },
     "ruleset_requires_codeowner": {
       "value": true,
-      "observed_on": "2026-12-25",
+      "observed_on": "2026-12-26",
       "source": "GitHub API: rulesets"
+    },
+    "gh_ruleset_requires_ci_and_iac_gate": {
+      "value": true,
+      "observed_on": "2026-12-26",
+      "source": "GitHub API: rulesets required_status_checks (ci, iac_gate)"
     }
   }
 }

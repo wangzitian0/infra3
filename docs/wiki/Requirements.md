@@ -10,7 +10,7 @@ Active ratcheted gates: V-M1-01.
 
 proved: 26 · assumed: 20 · not built: 0 · broken: 0
 
-Assumed literals: 45 (limit 45), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
+Assumed literals: 45 (limit 45), of which 4 have a live reading. Judged as of 2026-12-26; `python3 -m lib.engine check` uses today's date.
 
 | Law | Gate | Status | Rests on |
 | --- | --- | --- | --- |
@@ -39,7 +39,7 @@ Assumed literals: 45 (limit 45), of which 3 have a live reading. Judged as of 20
 | `R-015` | `V-M3-02` | proved | - |
 | `R-016` | `V-M2-04` | assumed | `component_swap_touch_points`, `external_rebuild_source_count`, `irreplaceable_local_only_state`, `platform_swap_exceptions` |
 | `R-016` | `V-M2-07` | proved | - |
-| `R-017` | `V-M1-01` | assumed | `collaborators_only_pr`, `external_wf_approval_required`, `gh_ruleset_requires_ci_and_iac_gate` |
+| `R-017` | `V-M1-01` | assumed | `collaborators_only_pr`, `external_wf_approval_required` |
 | `R-017` | `V-M2-05` | assumed | `R-017:pre_merge_zero_write_creds` |
 | `R-018` | `V-M1-01` | proved | `gh_prod_env_requires_owner_on_main`, `repo_secrets_hold_prod_creds`, `ruleset_requires_codeowner` |
 | `R-018` | `V-M3-05` | proved | - |
@@ -63,9 +63,10 @@ Assumed literals: 45 (limit 45), of which 3 have a live reading. Judged as of 20
 
 | Live reading | Observed on |
 | --- | --- |
-| `gh_prod_env_requires_owner_on_main` | 2026-12-25 |
-| `repo_secrets_hold_prod_creds` | 2026-12-25 |
-| `ruleset_requires_codeowner` | 2026-12-25 |
+| `gh_prod_env_requires_owner_on_main` | 2026-12-26 |
+| `gh_ruleset_requires_ci_and_iac_gate` | 2026-12-26 |
+| `repo_secrets_hold_prod_creds` | 2026-12-26 |
+| `ruleset_requires_codeowner` | 2026-12-26 |
 
 ## Confirmed & Deprecated Laws (`laws/confirmed.yaml`)
 
