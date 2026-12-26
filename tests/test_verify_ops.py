@@ -5,13 +5,13 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
+from lib.engine import load_laws, load_priors, load_ratchet, validate_priors, verify_repo
 from lib.engine.derivation import (
     derive_retry_breaker_k,
     derived_min_backup_disk_gib,
     derived_operation_bound_sec,
 )
 from lib.engine.priors import parse_strict_semver
-from lib.formal import load_laws, load_priors, load_ratchet, validate_priors, verify_repo
 from lib.formal.config_extract import extract_code_and_alert_facts
 from lib.formal.parsers import (
     extract_hcl_providers,

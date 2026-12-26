@@ -19,7 +19,7 @@ from lib.engine import (
     validate_priors,
     verify_repo,
 )
-from lib.formal.ir_artifacts import SDK_REQUIRED_ENV_TOKENS
+from lib.formal.extractors.compose_and_stack import SDK_REQUIRED_ENV_TOKENS
 from lib.formal.specs.rescue_net import zero_client_browser_rescue_ok
 from lib.formal.world import build_world
 from lib.ssot import FACTS_PATH, load_facts
