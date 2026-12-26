@@ -68,9 +68,9 @@ def test_four_arg_encode_and_two_arg_decode_across_envs_and_versions() -> None:
         encode("canary", "preview", "1.2.3", "domain", facts=facts)
 
     cases = [
-        ("canary", "preview", "v1.2.3", "domain", "todo-preview-v1-2-3.zitian.party"),
-        ("canary", "staging", "v1.2.3", "domain", "todo-staging-v1-2-3.zitian.party"),
-        ("canary", "production", "v1.2.3", "domain", "todo-v1-2-3.zitian.party"),
+        ("canary", "preview", "v1.2.3", "domain", "infra3-preview-v1-2-3.zitian.party"),
+        ("canary", "staging", "v1.2.3", "domain", "infra3-staging-v1-2-3.zitian.party"),
+        ("canary", "production", "v1.2.3", "domain", "infra3-v1-2-3.zitian.party"),
         ("truealpha", "production", None, "domain", "truealpha.club"),
         ("truealpha", "production", "v2.0.1", "domain", "truealpha-v2-0-1.truealpha.club"),
         ("rustfs", "preview", "v1.0.7", "internal_host", "s3-preview-v1-0-7.in.zitian.party"),
@@ -130,7 +130,7 @@ def test_four_arg_encode_and_two_arg_decode_across_envs_and_versions() -> None:
 
     # Wrong kind grammar fails closed instead of guessing across separators.
     with pytest.raises(KeyError):
-        decode("todo-preview-v1-2-3.zitian.party", "container", facts=facts)
+        decode("infra3-preview-v1-2-3.zitian.party", "container", facts=facts)
 
 
 def test_canary_todo_and_resident_table_contract() -> None:
@@ -140,17 +140,17 @@ def test_canary_todo_and_resident_table_contract() -> None:
         encode_instance("canary", "preview", facts)
 
     canary_staging = encode_instance("canary", "staging", facts)
-    assert canary_staging["domain"] == "todo-staging.zitian.party"
+    assert canary_staging["domain"] == "infra3-staging.zitian.party"
     assert canary_staging["container"] == "canary-app-staging"
     assert canary_staging["s3_target"] == "s3-staging.in.zitian.party/canary-todo"
 
     canary_prod = encode_instance("canary", "production", facts)
-    assert canary_prod["domain"] == "todo.zitian.party"
+    assert canary_prod["domain"] == "infra3.zitian.party"
     assert canary_prod["container"] == "canary-app"
     assert canary_prod["s3_target"] == "s3.in.zitian.party/canary-todo"
 
     canary_vps = encode_instance("canary_vps", "production", facts)
-    assert canary_vps["domain"] == "todo-vps.zitian.party"
+    assert canary_vps["domain"] == "infra3-vps.zitian.party"
     assert canary_vps["container"] == "canary_vps-app"
     assert canary_vps["s3_target"] == "s3.in.zitian.party/canary-vps"
 
@@ -164,7 +164,7 @@ def test_collision_is_rejected() -> None:
     # Preview-suffix and volume-vs-part cross-kind collisions caught by validate_codec_bijectivity.
     assert validate_codec_bijectivity(load_facts(FACTS_PATH)) == []
     facts_prev = copy.deepcopy(load_facts(FACTS_PATH))
-    facts_prev["apps"]["portal"]["label"] = "todo-preview"
+    facts_prev["apps"]["portal"]["label"] = "infra3-preview"
     facts_prev["apps"]["portal"]["envs"] = ["production"]
     assert any("codec collision" in e for e in validate_codec_bijectivity(facts_prev))
 
