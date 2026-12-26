@@ -88,7 +88,7 @@ def probe_gh_env_key_names() -> dict[str, list[str]]:
 def write_env_keys(today: str, root: Path = ROOT, out: Path = ENV_KEYS_OUT) -> dict[str, list[str]]:
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from lib.formal.env_ir import compute_gh_env_secret_diffs, extract_wf_secret_refs
+    from lib.formal.env_ir import compute_gh_env_key_diffs, extract_wf_secret_refs
 
     env_key_names = probe_gh_env_key_names()
     env_lines = ",\n".join(
@@ -107,7 +107,7 @@ def write_env_keys(today: str, root: Path = ROOT, out: Path = ENV_KEYS_OUT) -> d
         "utf-8",
     )
     refs, _fallbacks = extract_wf_secret_refs(root / ".github" / "workflows")
-    orphan_keys, missing_keys = compute_gh_env_secret_diffs(env_key_names, refs)
+    orphan_keys, missing_keys = compute_gh_env_key_diffs(env_key_names, refs)
     print(f"env_keys_out = {out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}")
     print(f"gh_env_orphans ({len(orphan_keys)}) = {orphan_keys}")
     print(f"wf_unpopulated_secrets ({len(missing_keys)}) = {missing_keys}")
