@@ -1098,14 +1098,15 @@ if args[:2] == ["cat", "config"]:
     sys.exit(1)
 if args and args[0] == "snapshots":
     print('[{{"id":"snap123"}}]')
+if args and args[0] == "ls":
+    print({str(bao_dir / "CURRENT")!r})
+    for i in range(20000):
+        print(f"/openbao_data/sst_{{i:05d}}.sst")
 if args and args[0] == "restore":
     tidx = args.index("--target") + 1
     target = pathlib.Path(args[tidx]) / "meta"
-    (target / "openbao").mkdir(parents=True, exist_ok=True)
+    target.mkdir(parents=True, exist_ok=True)
     (target / "created_at_utc.txt").write_text("2026-12-26T00:00:00Z\\n", encoding="utf-8")
-    (target / "openbao" / "openbao_manifest.txt").write_text(
-        "pebbledb_files=2\\n", encoding="utf-8"
-    )
 """,
         encoding="utf-8",
     )
@@ -1123,6 +1124,7 @@ if args and args[0] == "restore":
         "BACKUP_DIRECT_OFFSITE": "1",
         "BACKUP_METADATA_ONLY_RESTORE": "1",
         "BACKUP_OPENBAO_DATA_DIR": str(bao_dir),
+        "BACKUP_S3_SOURCE": "s3:mybucket",
         "BACKUP_R2_DEST": "r2:infra3-backups/dokploy00",
         "BACKUP_DRIVE_DEST": "drive:infra3/dokploy00",
         "BACKUP_STATUS_FILE": str(tmp_path / "bkp-status.json"),
@@ -1135,6 +1137,8 @@ if args and args[0] == "restore":
     lines = log.read_text(encoding="utf-8").splitlines()
     assert any(
         "repo=rclone:r2:infra3-backups/dokploy00/restic-repo args=backup --no-lock" in x
+        and f"--exclude {bao_dir}/LOCK" in x
+        and str(bao_dir) in x
         for x in lines
     )
     assert any(
@@ -1145,13 +1149,25 @@ if args and args[0] == "restore":
         "r2:infra3-backups" in x and ("forget" in x or "prune" in x) for x in lines
     )
     assert any(
-        "repo=rclone:drive:infra3/dokploy00/restic-repo args=backup --quiet" in x for x in lines
+        "repo=rclone:drive:infra3/dokploy00/restic-repo args=backup --quiet" in x
+        and f"--exclude {bao_dir}/LOCK" in x
+        and str(bao_dir) in x
+        for x in lines
     )
     assert any(
         "repo=rclone:drive:infra3/dokploy00/restic-repo args=forget --quiet" in x for x in lines
     )
     assert any("--read-data-subset=10%" in x for x in lines)
-    assert any("--include */openbao_manifest.txt" in x for x in lines)
+    assert any("args=ls --no-lock --quiet snap123" in x for x in lines)
+    assert any(
+        "rclone sync --backup-dir drive:infra3/dokploy00/s3-archive-" in x
+        and "-- s3:mybucket drive:infra3/dokploy00/s3-objects" in x
+        for x in lines
+    )
+    assert any(
+        "rclone copy --immutable -- s3:mybucket r2:infra3-backups/dokploy00/s3-objects" in x
+        for x in lines
+    )
 
     # Identical R2 and Drive destinations must fail closed.
     bad_env = {**env, "BACKUP_DRIVE_DEST": env["BACKUP_R2_DEST"]}

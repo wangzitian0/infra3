@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deduplicated encrypted backup and restore verification via restic (R-021, MOD-08).
+# Deduplicated encrypted backup and restore verification via restic, rclone, and jq (R-021, MOD-08).
 # Verifies mountpoint before writing so unmounted volumes fail closed.
 set -euo pipefail
 
@@ -30,8 +30,7 @@ dump_pg_container() {
     > "$out_dir/postgres_counts.txt"
 }
 
-# A re-created local repository has a new key. Copying it over the old one makes both unreadable,
-# so stop unless the remote is empty or holds the same repository.
+# A re-created local repository has a new key; stop unless remote is empty or identical.
 require_same_repo() {
   local repo="$1" remote="$2" tmp rc=0
   tmp="$(mktemp -d)"
@@ -50,8 +49,7 @@ require_same_repo() {
   rm -rf "$tmp"
 }
 
-# Probe whether an offsite restic repository already exists. Returns 0 if present, 1 if absent;
-# fails closed (exit 2) on auth, permission, or transport errors.
+# Returns 0 if offsite repo exists, 1 if absent (rc 3/4), 2 on auth/transport error.
 offsite_repo_exists() {
   local remote="$1" tmp rc=0
   tmp="$(mktemp -d)"
@@ -66,36 +64,52 @@ offsite_repo_exists() {
   return 2
 }
 
+# Init (if missing), back up, snapshot ID, and optional forget/prune for one restic target.
+LAST_SNAP_ID=""
+run_restic_target() {
+  local repo_uri="$1" allow_prune="$2"
+  export RESTIC_REPOSITORY="$repo_uri"
+  if [[ "$repo_uri" == rclone:* ]]; then
+    local probe_rc=0
+    offsite_repo_exists "${repo_uri#rclone:}" || probe_rc=$?
+    if [ "$probe_rc" -eq 1 ]; then
+      restic init --quiet
+    elif [ "$probe_rc" -ne 0 ]; then
+      exit 1
+    fi
+  elif [ ! -f "$repo_uri/config" ]; then
+    restic init --quiet
+  fi
+
+  local b_flags=(--quiet --tag "infra3,${ts}")
+  if [ -n "${openbao_data_dir:-}" ]; then
+    b_flags+=(--exclude "${openbao_data_dir}/LOCK" --exclude "${openbao_data_dir}/*/LOCK")
+  fi
+  if [ "$allow_prune" = "0" ]; then
+    b_flags=(--no-lock "${b_flags[@]}")
+  fi
+  restic backup "${b_flags[@]}" "${backup_paths[@]}"
+  LAST_SNAP_ID="$(restic snapshots --no-lock --json --tag "infra3,${ts}" | jq -er '.[-1].id | strings')"
+  if [ "$allow_prune" = "1" ]; then
+    restic forget --quiet --keep-daily 7 --keep-weekly 4 --prune
+  fi
+}
+
 cmd="${1:-}"
-if [ -z "$cmd" ]; then
-  usage >&2
-  exit 2
-fi
+[ -n "$cmd" ] || { usage >&2; exit 2; }
 shift
 
 case "$cmd" in
   show-policy)
     printf 'PROD_BACKUP_INTERVAL_HOURS=%s\nPROD_BACKUP_MAX_RUN_HOURS=%s\nNONPROD_BACKUP_INTERVAL_HOURS=%s\nNONPROD_BACKUP_MAX_RUN_HOURS=%s\nAUTO_INTEGRITY_VERIFY_HOURS=%s\n' \
-      "$PROD_BACKUP_INTERVAL_HOURS" \
-      "$PROD_BACKUP_MAX_RUN_HOURS" \
-      "$NONPROD_BACKUP_INTERVAL_HOURS" \
-      "$NONPROD_BACKUP_MAX_RUN_HOURS" \
+      "$PROD_BACKUP_INTERVAL_HOURS" "$PROD_BACKUP_MAX_RUN_HOURS" \
+      "$NONPROD_BACKUP_INTERVAL_HOURS" "$NONPROD_BACKUP_MAX_RUN_HOURS" \
       "$AUTO_INTEGRITY_VERIFY_HOURS"
     ;;
   backup)
-    dest=""
-    require_mp=0
-    auto_pg=0
-    pg_container=""
-    pg_user="todo"
-    pg_db="todo"
-    redis_container=""
-    data_dir=""
-    openbao_data_dir=""
-    s3_source=""
-    direct_offsite=0
-    r2_dest=""
-    drive_dest=""
+    dest="" require_mp=0 auto_pg=0 pg_container="" pg_user="todo" pg_db="todo"
+    redis_container="" data_dir="" openbao_data_dir="" s3_source="" direct_offsite=0
+    r2_dest="" drive_dest=""
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --dest) dest="$2"; shift 2 ;;
@@ -117,19 +131,18 @@ case "$cmd" in
     [ -n "$dest" ] || { echo "ERROR: --dest is required" >&2; exit 2; }
     [ -n "${BACKUP_PASSPHRASE:-}" ] || { echo "ERROR: BACKUP_PASSPHRASE is required" >&2; exit 1; }
     command -v restic >/dev/null 2>&1 || { echo "ERROR: restic binary is required" >&2; exit 1; }
+    command -v jq >/dev/null 2>&1 || { echo "ERROR: jq binary is required" >&2; exit 1; }
     if [ "$require_mp" = "1" ] && ! mountpoint -q "$dest"; then
       echo "ERROR: refusing backup because destination is not a mountpoint: ${dest}" >&2
       exit 1
     fi
     if [ "$direct_offsite" = "1" ]; then
       if [ -z "$r2_dest" ] && [ -z "$drive_dest" ]; then
-        echo "ERROR: --direct-offsite requires --r2-dest or --drive-dest" >&2
-        exit 1
+        echo "ERROR: --direct-offsite requires --r2-dest or --drive-dest" >&2; exit 1
       fi
       command -v rclone >/dev/null 2>&1 || { echo "ERROR: rclone is required for --direct-offsite" >&2; exit 1; }
       if [ -n "$r2_dest" ] && [ -n "$drive_dest" ] && [ "${r2_dest%/}" = "${drive_dest%/}" ]; then
-        echo "ERROR: --r2-dest and --drive-dest must be distinct remotes/paths" >&2
-        exit 1
+        echo "ERROR: --r2-dest and --drive-dest must be distinct remotes/paths" >&2; exit 1
       fi
     fi
     mkdir -p "$dest"
@@ -146,10 +159,8 @@ case "$cmd" in
     fi
     if [ "$auto_pg" = "1" ] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
       while IFS= read -r cname; do
-        if [ -z "$cname" ] || [ "$cname" = "$pg_container" ]; then
-          continue
-        fi
-        # shellcheck disable=SC2016 # variables expand inside container after sourcing /secrets/app.env
+        { [ -z "$cname" ] || [ "$cname" = "$pg_container" ]; } && continue
+        # shellcheck disable=SC2016
         c_user="$(docker exec "$cname" sh -c 'if [ -f /secrets/app.env ]; then . /secrets/app.env; fi; printf "%s" "${POSTGRES_USER:-postgres}"')"
         # shellcheck disable=SC2016
         c_db="$(docker exec "$cname" sh -c 'if [ -f /secrets/app.env ]; then . /secrets/app.env; fi; printf "%s" "${POSTGRES_DB:-${POSTGRES_USER:-postgres}}"')"
@@ -157,140 +168,79 @@ case "$cmd" in
       done < <(docker ps --format '{{.Names}}' | grep -E 'postgres' | grep -v 'vault-agent' || true)
     fi
     if [ -n "$redis_container" ]; then
-      # shellcheck disable=SC2016 # REDIS_PASSWORD expands inside container after sourcing /secrets/app.env
+      # shellcheck disable=SC2016
       docker exec "$redis_container" sh -c 'if [ -f /secrets/app.env ]; then . /secrets/app.env; fi; redis-cli ${REDIS_PASSWORD:+-a "$REDIS_PASSWORD"} --no-auth-warning --rdb /tmp/infra3-dump.rdb >/dev/null'
       docker cp "${redis_container}:/tmp/infra3-dump.rdb" "$meta_dir/redis.rdb"
       docker exec "$redis_container" rm -f /tmp/infra3-dump.rdb >/dev/null || true
     fi
-    has_openbao="false"
-    if [ -n "$openbao_data_dir" ]; then
-      [ -d "$openbao_data_dir" ] || { echo "ERROR: --openbao-data-dir does not exist: ${openbao_data_dir}" >&2; exit 1; }
-      bao_out="$meta_dir/openbao"
-      mkdir -p "$bao_out"
-      # Copy PebbleDB files excluding transient LOCK (best-effort; stop OpenBao or snapshot LVM for strict atomicity).
-      find -- "$openbao_data_dir" -maxdepth 2 -type f ! -name 'LOCK' \
-        \( -name 'CURRENT' -o -name 'MANIFEST-*' -o -name 'OPTIONS-*' -o -name '*.sst' -o -name '*.log' \) \
-        -exec cp -p --parents -- {} "$bao_out" \;
-      bao_count="$(find -- "$bao_out" -type f | wc -l | tr -d ' ')"
-      [ "$bao_count" -gt 0 ] || { echo "ERROR: --openbao-data-dir contains no PebbleDB files: ${openbao_data_dir}" >&2; exit 1; }
-      printf 'pebbledb_files=%s\n' "$bao_count" > "$bao_out/openbao_manifest.txt"
-      has_openbao="true"
-    fi
 
     backup_paths=("$meta_dir")
-    if [ -n "$s3_source" ]; then
-      command -v rclone >/dev/null 2>&1 || { echo "ERROR: rclone required for --s3-source" >&2; exit 1; }
-      mkdir -p "$work/s3-export"
-      rclone copy -- "$s3_source" "$work/s3-export"
-      backup_paths+=("$work/s3-export")
+    has_openbao="false"
+    bao_check_path=""
+    if [ -n "$openbao_data_dir" ]; then
+      openbao_data_dir="${openbao_data_dir%/}"
+      [ -d "$openbao_data_dir" ] || { echo "ERROR: --openbao-data-dir does not exist: ${openbao_data_dir}" >&2; exit 1; }
+      bao_check_path="$(find -- "$openbao_data_dir" -maxdepth 2 -type f -name 'CURRENT' -print -quit)"
+      [ -n "$bao_check_path" ] || { echo "ERROR: --openbao-data-dir contains no PebbleDB CURRENT file: ${openbao_data_dir}" >&2; exit 1; }
+      # Stream PebbleDB directly (stop OpenBao or use LVM snapshot for strict atomicity); zero /tmp copy.
+      backup_paths+=("$openbao_data_dir")
+      has_openbao="true"
     fi
     if [ -n "$data_dir" ]; then
       [ -d "$data_dir" ] || { echo "ERROR: --data-dir does not exist: ${data_dir}" >&2; exit 1; }
       backup_paths+=("$data_dir")
     fi
-
     ts="$(date -u +%Y%m%dT%H%M%SZ)"
+    if [ -n "$s3_source" ]; then
+      command -v rclone >/dev/null 2>&1 || { echo "ERROR: rclone required for --s3-source" >&2; exit 1; }
+      if [ "$direct_offsite" = "1" ]; then
+        # Direct remote-to-remote sync (zero /tmp copy). Use rclone crypt remotes for E2E encryption;
+        # prefer BACKUP_DATA_DIR=/srv/rustfs for native restic client-side encryption + restore verification.
+        if [ -n "$drive_dest" ]; then
+          rclone sync --backup-dir "${drive_dest}/s3-archive-${ts}" -- "$s3_source" "${drive_dest}/s3-objects"
+        fi
+        if [ -n "$r2_dest" ]; then
+          rclone copy --immutable -- "$s3_source" "${r2_dest}/s3-objects"
+        fi
+      else
+        mkdir -p "${dest}/s3-objects"
+        rclone sync -- "$s3_source" "${dest}/s3-objects"
+        backup_paths+=("${dest}/s3-objects")
+      fi
+    fi
+
     manifest="${dest}/infra3-backup-${ts}.restic.json"
     if [ "$direct_offsite" = "1" ]; then
-      primary_repo=""
-      snap_id=""
-      drive_repo=""
-      drive_snap=""
-      r2_repo=""
-      r2_snap=""
-      # Stream directly to offsite remotes via restic rclone backend (zero local repo copy).
+      repos_json="[]" primary_repo="" primary_snap=""
       if [ -n "$drive_dest" ]; then
-        drive_repo="rclone:${drive_dest}/restic-repo"
-        export RESTIC_REPOSITORY="$drive_repo"
-        probe_rc=0
-        offsite_repo_exists "${drive_dest}/restic-repo" || probe_rc=$?
-        if [ "$probe_rc" -eq 1 ]; then
-          restic init --quiet
-        elif [ "$probe_rc" -ne 0 ]; then
-          exit 1
-        fi
-        restic backup --quiet --tag "infra3,${ts}" "${backup_paths[@]}"
-        drive_snap="$(restic snapshots --no-lock --json --tag "infra3,${ts}" | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s[-1]["id"])')"
-        restic forget --quiet --keep-daily 7 --keep-weekly 4 --prune
-        primary_repo="$drive_repo"
-        snap_id="$drive_snap"
+        run_restic_target "rclone:${drive_dest}/restic-repo" 1
+        primary_repo="rclone:${drive_dest}/restic-repo" primary_snap="$LAST_SNAP_ID"
+        repos_json="$(jq -c --arg r "$primary_repo" --arg s "$LAST_SNAP_ID" '. + [{repository: $r, snapshot_id: $s}]' <<<"$repos_json")"
       fi
       if [ -n "$r2_dest" ]; then
-        # R2 bucket is append-only WORM: never run forget/prune against it; --no-lock avoids DELETE of lock files.
-        r2_repo="rclone:${r2_dest}/restic-repo"
-        export RESTIC_REPOSITORY="$r2_repo"
-        probe_rc=0
-        offsite_repo_exists "${r2_dest}/restic-repo" || probe_rc=$?
-        if [ "$probe_rc" -eq 1 ]; then
-          restic init --quiet
-        elif [ "$probe_rc" -ne 0 ]; then
-          exit 1
-        fi
-        restic backup --no-lock --quiet --tag "infra3,${ts}" "${backup_paths[@]}"
-        r2_snap="$(restic snapshots --no-lock --json --tag "infra3,${ts}" | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s[-1]["id"])')"
+        # R2 bucket is append-only WORM: allow_prune=0 avoids lock DELETE and forget/prune.
+        run_restic_target "rclone:${r2_dest}/restic-repo" 0
         if [ -z "$primary_repo" ]; then
-          primary_repo="$r2_repo"
-          snap_id="$r2_snap"
+          primary_repo="rclone:${r2_dest}/restic-repo"
+          primary_snap="$LAST_SNAP_ID"
         fi
+        repos_json="$(jq -c --arg r "rclone:${r2_dest}/restic-repo" --arg s "$LAST_SNAP_ID" '. + [{repository: $r, snapshot_id: $s}]' <<<"$repos_json")"
       fi
-      python3 - "$manifest" "$primary_repo" "$snap_id" "$ts" "${data_dir:-}" "$has_openbao" "$drive_repo" "$drive_snap" "$r2_repo" "$r2_snap" <<'PY'
-import json, sys
-from pathlib import Path
-
-payload = {
-    "direct_offsite": True,
-    "engine": "restic",
-    "has_openbao": sys.argv[6] == "true",
-    "repository": sys.argv[2],
-    "snapshot_id": sys.argv[3],
-    "timestamp_utc": sys.argv[4],
-    "data_dir": sys.argv[5],
-}
-repos = []
-if sys.argv[7]:
-    repos.append({"repository": sys.argv[7], "snapshot_id": sys.argv[8]})
-if sys.argv[9]:
-    repos.append({"repository": sys.argv[9], "snapshot_id": sys.argv[10]})
-payload["repositories"] = repos
-Path(sys.argv[1]).write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
-PY
+      jq -nS --arg r "$primary_repo" --arg s "$primary_snap" --arg ts "$ts" \
+        --arg d "${data_dir:-}" --argjson b "$has_openbao" --arg bp "$bao_check_path" --argjson rs "$repos_json" \
+        '{direct_offsite:true,engine:"restic",has_openbao:$b,openbao_current_path:$bp,repository:$r,snapshot_id:$s,timestamp_utc:$ts,data_dir:$d,repositories:$rs}' \
+        > "$manifest"
       [ -n "$r2_dest" ] && rclone copy -- "$manifest" "$r2_dest"
       [ -n "$drive_dest" ] && rclone copy -- "$manifest" "$drive_dest"
     else
       repo="${dest}/restic-repo"
-      export RESTIC_REPOSITORY="$repo"
-      if [ ! -f "$repo/config" ]; then
-        restic init --quiet
-      fi
-      restic backup --quiet --tag "infra3,${ts}" "${backup_paths[@]}"
-      snap_id="$(restic snapshots --no-lock --json --tag "infra3,${ts}" | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s[-1]["id"])')"
-      restic forget --quiet --keep-daily 7 --keep-weekly 4 --prune
-
-      python3 - "$manifest" "$repo" "$snap_id" "$ts" "${data_dir:-}" "false" <<'PY'
-import json, sys
-from pathlib import Path
-
-Path(sys.argv[1]).write_text(
-    json.dumps(
-        {
-            "direct_offsite": sys.argv[6] == "true",
-            "engine": "restic",
-            "repository": sys.argv[2],
-            "snapshot_id": sys.argv[3],
-            "timestamp_utc": sys.argv[4],
-            "data_dir": sys.argv[5],
-        },
-        sort_keys=True,
-    )
-    + "\n",
-    encoding="utf-8",
-)
-PY
-
+      run_restic_target "$repo" 1
+      jq -nS --arg r "$repo" --arg s "$LAST_SNAP_ID" --arg ts "$ts" \
+        --arg d "${data_dir:-}" --argjson b "$has_openbao" --arg bp "$bao_check_path" \
+        '{direct_offsite:false,engine:"restic",has_openbao:$b,openbao_current_path:$bp,repository:$r,snapshot_id:$s,timestamp_utc:$ts,data_dir:$d}' \
+        > "$manifest"
       if [ -n "$r2_dest" ]; then
         command -v rclone >/dev/null 2>&1 || { echo "ERROR: rclone required for --r2-dest" >&2; exit 1; }
-        # The bucket is object-locked: "sync" fails as soon as a prune drops a locked pack, so only add.
-        # --checksum: a restored local repository has new file times but the same content.
         require_same_repo "$repo" "${r2_dest}/restic-repo"
         rclone copy --immutable --checksum --exclude "locks/**" "$repo" "${r2_dest}/restic-repo"
         rclone copy "$manifest" "$r2_dest"
@@ -305,13 +255,8 @@ PY
     echo "BACKUP_OK file=${manifest}"
     ;;
   restore-verify)
-    archive=""
-    pg_verify=""
-    ephemeral_pg=0
-    pg_user="todo"
-    pg_db="todo"
-    meta_only=0
-    check_subset=""
+    archive="" pg_verify="" ephemeral_pg=0 pg_user="todo" pg_db="todo"
+    meta_only=0 check_subset=""
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --archive) archive="$2"; shift 2 ;;
@@ -325,31 +270,22 @@ PY
       esac
     done
     if [ -z "$archive" ] || [ ! -f "$archive" ]; then
-      echo "ERROR: valid --archive manifest is required" >&2
-      exit 2
+      echo "ERROR: valid --archive manifest is required" >&2; exit 2
     fi
     [ -n "${BACKUP_PASSPHRASE:-}" ] || { echo "ERROR: BACKUP_PASSPHRASE is required" >&2; exit 1; }
     command -v restic >/dev/null 2>&1 || { echo "ERROR: restic binary is required" >&2; exit 1; }
+    command -v jq >/dev/null 2>&1 || { echo "ERROR: jq binary is required" >&2; exit 1; }
 
-    mapfile -t repo_entries < <(python3 - "$archive" <<'PY'
-import json, sys
-from pathlib import Path
-m = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-is_dir = "1" if m.get("direct_offsite") else "0"
-has_bao = "1" if m.get("has_openbao") else "0"
-repos = m.get("repositories")
-if isinstance(repos, list) and repos:
-    for r in repos:
-        print(json.dumps([r["repository"], r["snapshot_id"], is_dir, has_bao]))
-else:
-    print(json.dumps([m["repository"], m["snapshot_id"], is_dir, has_bao]))
-PY
-    )
+    mapfile -t repo_entries < <(jq -c '
+      (if .direct_offsite then "1" else "0" end) as $d |
+      (if .has_openbao then "1" else "0" end) as $b |
+      (.openbao_current_path // "") as $bp |
+      (if (.repositories // []) | length > 0 then .repositories else [{repository, snapshot_id}] end)[] |
+      {repository, snapshot_id, is_direct: $d, has_bao: $b, bao_path: $bp}' "$archive")
     [ "${#repo_entries[@]}" -gt 0 ] || { echo "ERROR: manifest contains zero repositories" >&2; exit 1; }
     export RESTIC_PASSWORD="$BACKUP_PASSPHRASE"
 
-    work="$(mktemp -d)"
-    eph_name=""
+    work="$(mktemp -d)" eph_name=""
     cleanup_verify() {
       if [ -n "$eph_name" ]; then
         docker rm -f "$eph_name" >/dev/null 2>&1 || true
@@ -359,15 +295,15 @@ PY
     trap cleanup_verify EXIT
 
     entry_idx=0
-    for entry_json in "${repo_entries[@]}"; do
+    for row in "${repo_entries[@]}"; do
       entry_idx=$((entry_idx + 1))
-      repo="$(printf '%s' "$entry_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0])')"
-      snap_id="$(printf '%s' "$entry_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)[1])')"
-      is_direct="$(printf '%s' "$entry_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)[2])')"
-      has_bao="$(printf '%s' "$entry_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)[3])')"
+      repo="$(jq -er '.repository | strings' <<<"$row")"
+      snap_id="$(jq -er '.snapshot_id | strings' <<<"$row")"
+      is_direct="$(jq -r '.is_direct' <<<"$row")"
+      has_bao="$(jq -r '.has_bao' <<<"$row")"
+      bao_path="$(jq -r '.bao_path // ""' <<<"$row")"
       export RESTIC_REPOSITORY="$repo"
-      eff_subset="$check_subset"
-      [ -z "$eff_subset" ] && eff_subset="${BACKUP_CHECK_SUBSET:-}"
+      eff_subset="${check_subset:-${BACKUP_CHECK_SUBSET:-}}"
       if [ -z "$eff_subset" ]; then
         if [ "$is_direct" = "1" ]; then eff_subset="10%"; else eff_subset="100%"; fi
       fi
@@ -376,35 +312,31 @@ PY
       else
         restic check --no-lock --read-data-subset="$eff_subset" --quiet
       fi
+      if [ "$has_bao" = "1" ]; then
+        restic ls --no-lock --quiet "$snap_id" > "$work/ls-${entry_idx}.txt"
+        if [ -n "$bao_path" ]; then
+          if ! grep -Fxq -- "$bao_path" "$work/ls-${entry_idx}.txt"; then
+            echo "ERROR: snapshot missing OpenBao PebbleDB file ${bao_path} (${repo})" >&2
+            exit 1
+          fi
+        elif ! grep -q '/CURRENT$' "$work/ls-${entry_idx}.txt"; then
+          echo "ERROR: snapshot missing OpenBao PebbleDB CURRENT file (${repo})" >&2
+          exit 1
+        fi
+      fi
 
       stage="$work/restore-${entry_idx}"
       mkdir -p "$stage"
       restore_args=(restore --no-lock --quiet "$snap_id" --target "$stage")
       if [ "$meta_only" = "1" ]; then
-        restore_args+=(
-          --include '*/created_at_utc.txt'
-          --include '*/postgres.sql'
-          --include '*/postgres_counts.txt'
-          --include '*/openbao_manifest.txt'
-        )
+        restore_args+=(--include '*/created_at_utc.txt' --include '*/postgres.sql' --include '*/postgres_counts.txt')
       fi
       restic "${restore_args[@]}"
 
-      created_file="$(find -- "$stage" -name 'created_at_utc.txt' | head -n1)"
+      created_file="$(find -- "$stage" -name 'created_at_utc.txt' -print -quit)"
       if [ -z "$created_file" ] || [ ! -s "$created_file" ]; then
-        echo "ERROR: restored snapshot missing created_at_utc.txt (${repo})" >&2
-        exit 1
+        echo "ERROR: restored snapshot missing created_at_utc.txt (${repo})" >&2; exit 1
       fi
-      bao_manifest="$(find -- "$stage" -name 'openbao_manifest.txt' | head -n1 || true)"
-      if [ "$has_bao" = "1" ] && { [ -z "$bao_manifest" ] || [ ! -s "$bao_manifest" ]; }; then
-        echo "ERROR: restored snapshot missing non-empty openbao_manifest.txt (${repo})" >&2
-        exit 1
-      fi
-      if [ -n "$bao_manifest" ] && [ ! -s "$bao_manifest" ]; then
-        echo "ERROR: restored openbao_manifest.txt is empty (${repo})" >&2
-        exit 1
-      fi
-
       if [ "$entry_idx" -eq 1 ]; then
         while IFS= read -r sql_file; do
           [ -n "$sql_file" ] || continue
@@ -424,9 +356,7 @@ PY
             docker exec "$verify_target" psql -U "$pg_user" -d "$pg_db" -Atc \
               "SELECT table_name || ':' || (xpath('/row/cnt/text()', query_to_xml(format('SELECT count(*) AS cnt FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_schema='public' ORDER BY table_name;" \
               > "$work/restored_counts.txt"
-            if [ -f "$counts_file" ]; then
-              diff -u "$counts_file" "$work/restored_counts.txt"
-            fi
+            [ -f "$counts_file" ] && diff -u "$counts_file" "$work/restored_counts.txt"
           fi
           if [ -n "$eph_name" ]; then
             docker rm -f "$eph_name" >/dev/null 2>&1 || true
@@ -438,16 +368,12 @@ PY
     echo "RESTORE_VERIFY_OK archive=${archive}"
     ;;
   scheduled-run)
-    dest="${BACKUP_DEST:-/srv/backups}"
-    req_mp="${BACKUP_REQUIRE_MOUNTPOINT:-1}"
-    auto_pg="${BACKUP_AUTO_DISCOVER_PG:-1}"
-    eph_pg="${BACKUP_EPHEMERAL_PG_VERIFY:-1}"
+    dest="${BACKUP_DEST:-/srv/backups}" req_mp="${BACKUP_REQUIRE_MOUNTPOINT:-1}"
+    auto_pg="${BACKUP_AUTO_DISCOVER_PG:-1}" eph_pg="${BACKUP_EPHEMERAL_PG_VERIFY:-1}"
     status_file="${BACKUP_STATUS_FILE:-/var/lib/infra3/backup-status.json}"
     [ -n "${BACKUP_PASSPHRASE:-}" ] || { echo "ERROR: BACKUP_PASSPHRASE is required for scheduled-run" >&2; exit 1; }
-
     if [ "${BACKUP_REQUIRE_OFFSITE:-0}" = "1" ] && { [ -z "${BACKUP_R2_DEST:-}" ] || [ -z "${BACKUP_DRIVE_DEST:-}" ]; }; then
-      echo "ERROR: BACKUP_R2_DEST and BACKUP_DRIVE_DEST are both required on this host" >&2
-      exit 1
+      echo "ERROR: BACKUP_R2_DEST and BACKUP_DRIVE_DEST are both required on this host" >&2; exit 1
     fi
 
     b_args=(backup --dest "$dest")
@@ -468,8 +394,7 @@ PY
     printf '%s\n' "$run_out"
     archive_path="$(printf '%s\n' "$run_out" | sed -n 's/^BACKUP_OK file=//p' | tail -n1)"
     if [ -z "$archive_path" ] || [ ! -f "$archive_path" ]; then
-      echo "ERROR: scheduled-run did not produce a valid backup manifest" >&2
-      exit 1
+      echo "ERROR: scheduled-run did not produce a valid backup manifest" >&2; exit 1
     fi
 
     v_args=(restore-verify --archive "$archive_path")
@@ -482,23 +407,12 @@ PY
     "$0" "${v_args[@]}"
 
     mkdir -p "$(dirname "$status_file")"
-    python3 - "$status_file" "$archive_path" <<'PY'
-import json, os, sys, time
-from pathlib import Path
-
-target = Path(sys.argv[1])
-archive = sys.argv[2]
-tmp = target.with_suffix(".tmp")
-tmp.write_text(
-    json.dumps({"last_success_unix": int(time.time()), "archive": archive}, sort_keys=True) + "\n",
-    encoding="utf-8",
-)
-os.replace(tmp, target)
-PY
+    tmp_status="${status_file}.tmp"
+    jq -nS --argjson ts "$(date +%s)" --arg a "$archive_path" '{last_success_unix:$ts,archive:$a}' > "$tmp_status"
+    mv -f "$tmp_status" "$status_file"
     echo "SCHEDULED_BACKUP_OK archive=${archive_path} status=${status_file}"
     ;;
   *)
-    usage >&2
-    exit 2
+    usage >&2; exit 2
     ;;
 esac
