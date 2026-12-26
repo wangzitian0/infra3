@@ -589,31 +589,15 @@ def _check_monitor_write_creds(root: Path) -> bool:
     return False
 
 
-def extract_monitoring_and_watchdog_facts(
+def _count_topology_gaps(
     root: Path,
     facts: dict[str, Any],
-    *,
     production_path: Path,
-) -> dict[str, Any]:
-    """Extract vendor-neutral R-022 monitoring IR from ASTs, configs, and isolated probes."""
-    worker_js = root / "services" / "watchdog" / "worker.js"
-    runner_py = root / "services" / "otlp" / "alert_runner.py"
-    watchdog_tf = root / "stacks" / "10-base" / "watchdog.tf"
-    report_py = root / "scripts" / "watchdog_report.py"
-    alerts_yaml = root / "services" / "homer" / "alerts.yaml"
-    targets = (worker_js, runner_py, watchdog_tf, report_py)
-    if not any(p.is_file() for p in targets):
-        return {"present": False}
-
-    errs: list[str] = []
-    tf = _parse_watchdog_tf(watchdog_tf, errs)
-    py = probe_python_monitoring_modules(runner_py, report_py, alerts_yaml)
-    if not py.get("ok"):
-        errs.append(str(py.get("error") or "python monitoring probe failed"))
-    js = probe_watchdog_worker(worker_js, max_age_sec=tf["prod_hb_max_age_sec"] or 900)
-    if not js.get("ok"):
-        errs.append(str(js.get("error") or "worker.js probe failed"))
-
+    tf: dict[str, Any],
+    py: dict[str, Any],
+    errs: list[str],
+) -> tuple[int, int, int, bool]:
+    """Compute DAG root/terminal/module gaps and VPS isolation flag."""
     probe_names = set(py.get("probe_names") or ())
     expected_hosts = set(py.get("expected_hosts") or ())
     optional_hosts = set(py.get("optional_hosts") or ())
@@ -699,15 +683,14 @@ def extract_monitoring_and_watchdog_facts(
         ),
     }
     unmonitored_modules = len(_EXPECTED_MODULES - {m for m, ok in mod_signals.items() if ok})
+    return missing_roots, missing_terminals, unmonitored_modules, vps_triggers_home
 
-    # 5. In-domain monitors guarded by external heartbeat chain
-    unguarded_monitors = 0
-    if not py.get("runner_emits_hb") or tf["prod_hb_max_age_sec"] <= 0:
-        unguarded_monitors += 1
-    if tf["sched_hb_min_write_sec"] <= 0:
-        unguarded_monitors += 1
 
-    # 6. Derived worst-case P0 detection latency & daily platform quotas
+def _derive_latency_and_quotas(
+    tf: dict[str, Any],
+    py: dict[str, Any],
+) -> tuple[int, int, int, int]:
+    """Derive debounce count, worst-case P0 detection latency, and daily platform usage."""
     cron_sec = int(tf["cron_sec"])
     prod_hb_max_age_sec = int(tf["prod_hb_max_age_sec"])
     loop_sec = int(py.get("loop_sec") or 60)
@@ -737,61 +720,103 @@ def extract_monitoring_and_watchdog_facts(
         + int(tf["sched_hb_changes"] or 2)
         + 48
     )
-    daily_invocations = (
-        (86400 // max(1, cron_sec))
-        + (86400 // max(1, loop_sec))
-        + 24
-    )
+    daily_invocations = (86400 // max(1, cron_sec)) + (86400 // max(1, loop_sec)) + 24
+    return debounce_k, p0_detect_sec, daily_writes, daily_invocations
 
-    missing_or_stale_green = not (
-        bool(py.get("healthy_clean"))
-        and bool(py.get("missing_or_stale_ok"))
-        and js.get("emptyTriState") == "UNKNOWN"
-        and js.get("missingHbTriState") == "UNKNOWN"
-        and js.get("okTriState") == "OK"
-        and bool(js.get("faultOverUnknown"))
-    )
-    single_status_ok = (
-        js.get("unauthStatus") == 401
-        and js.get("emptyTriState") == "UNKNOWN"
-        and js.get("okTriState") == "OK"
-        and bool(js.get("faultOverUnknown"))
-    )
-    im_fault_only_ok = (
-        js.get("whWhileHealthy") == 0
-        and js.get("imWhileHealthy") == 0
-        and js.get("whAfterFault") == 1
-        and js.get("imAfterFault") == 1
-    )
-    fallback_ok = int(js.get("resendCalls") or 0) >= 1
-    backdates = bool(js.get("backdated", True))
-    channels_isolated = bool(py.get("runner_channels_ok")) and bool(py.get("report_channels_ok"))
-    public_leaks = bool(py.get("public_leaks", True))
-    holds_prod_write = _check_monitor_write_creds(root)
 
+def _missing_or_stale_evaluates_green(py: dict[str, Any], js: dict[str, Any]) -> bool:
+    checks = (
+        bool(py.get("healthy_clean")),
+        bool(py.get("missing_or_stale_ok")),
+        js.get("emptyTriState") == "UNKNOWN",
+        js.get("missingHbTriState") == "UNKNOWN",
+        js.get("okTriState") == "OK",
+        bool(js.get("faultOverUnknown")),
+    )
+    return not all(checks)
+
+
+def _single_status_ok(js: dict[str, Any]) -> bool:
+    checks = (
+        js.get("unauthStatus") == 401,
+        js.get("emptyTriState") == "UNKNOWN",
+        js.get("okTriState") == "OK",
+        bool(js.get("faultOverUnknown")),
+    )
+    return all(checks)
+
+
+def _im_fault_only_ok(js: dict[str, Any]) -> bool:
+    checks = (
+        js.get("whWhileHealthy") == 0,
+        js.get("imWhileHealthy") == 0,
+        js.get("whAfterFault") == 1,
+        js.get("imAfterFault") == 1,
+    )
+    return all(checks)
+
+
+def _watchdog_workflow_scheduled(root: Path) -> bool:
     wd_yml_path = root / ".github" / "workflows" / "watchdog.yml"
-    wd_wf_ok = False
-    if wd_yml_path.is_file():
-        wd_errs: list[str] = []
-        wd_raw = wd_yml_path.read_text(encoding="utf-8")
-        wd_data = strict_yaml_load(wd_raw, "watchdog.yml", wd_errs)
-        on_blk = (
-            (wd_data.get("on") if "on" in wd_data else wd_data.get(True))
-            if isinstance(wd_data, dict)
-            else None
+    if not wd_yml_path.is_file():
+        return False
+    wd_errs: list[str] = []
+    wd_raw = wd_yml_path.read_text(encoding="utf-8")
+    wd_data = strict_yaml_load(wd_raw, "watchdog.yml", wd_errs)
+    on_blk = (
+        (wd_data.get("on") if "on" in wd_data else wd_data.get(True))
+        if isinstance(wd_data, dict)
+        else None
+    )
+    return all(
+        (
+            isinstance(on_blk, dict),
+            bool(on_blk.get("schedule")) if isinstance(on_blk, dict) else False,
+            "scripts/watchdog_report.py" in wd_raw,
         )
-        wd_wf_ok = (
-            isinstance(on_blk, dict)
-            and bool(on_blk.get("schedule"))
-            and "scripts/watchdog_report.py" in wd_raw
-        )
+    )
 
-    static_chain_wired = (
-        tf["cron_sec"] > 0
-        and tf["prod_hb_max_age_sec"] > 0
-        and unguarded_monitors == 0
-        and bool(js.get("coalesceOk"))
-        and wd_wf_ok
+
+def extract_monitoring_and_watchdog_facts(
+    root: Path,
+    facts: dict[str, Any],
+    *,
+    production_path: Path,
+) -> dict[str, Any]:
+    """Extract vendor-neutral R-022 monitoring IR from ASTs, configs, and isolated probes."""
+    worker_js = root / "services" / "watchdog" / "worker.js"
+    runner_py = root / "services" / "otlp" / "alert_runner.py"
+    watchdog_tf = root / "stacks" / "10-base" / "watchdog.tf"
+    report_py = root / "scripts" / "watchdog_report.py"
+    alerts_yaml = root / "services" / "homer" / "alerts.yaml"
+    targets = (worker_js, runner_py, watchdog_tf, report_py)
+    if not any(p.is_file() for p in targets):
+        return {"present": False}
+
+    errs: list[str] = []
+    tf = _parse_watchdog_tf(watchdog_tf, errs)
+    py = probe_python_monitoring_modules(runner_py, report_py, alerts_yaml)
+    if not py.get("ok"):
+        errs.append(str(py.get("error") or "python monitoring probe failed"))
+    js = probe_watchdog_worker(worker_js, max_age_sec=tf["prod_hb_max_age_sec"] or 900)
+    if not js.get("ok"):
+        errs.append(str(js.get("error") or "worker.js probe failed"))
+
+    missing_roots, missing_terminals, unmonitored_modules, vps_triggers_home = (
+        _count_topology_gaps(root, facts, production_path, tf, py, errs)
+    )
+    unguarded_monitors = int(not py.get("runner_emits_hb") or tf["prod_hb_max_age_sec"] <= 0) + int(
+        tf["sched_hb_min_write_sec"] <= 0
+    )
+    debounce_k, p0_detect_sec, daily_writes, daily_invocations = _derive_latency_and_quotas(tf, py)
+    static_chain_wired = all(
+        (
+            tf["cron_sec"] > 0,
+            tf["prod_hb_max_age_sec"] > 0,
+            unguarded_monitors == 0,
+            bool(js.get("coalesceOk")),
+            _watchdog_workflow_scheduled(root),
+        )
     )
 
     return {
@@ -803,18 +828,19 @@ def extract_monitoring_and_watchdog_facts(
         "in_domain_monitor_unguarded_count": unguarded_monitors,
         "static_chain_wired": static_chain_wired,
         "p0_worst_case_detect_sec": p0_detect_sec,
-        "missing_or_stale_signal_evaluates_green": missing_or_stale_green,
-        "single_status_surface_present": single_status_ok,
-        "sla_ledger_backdates_coalesce_window": backdates,
-        "alert_channels_isolated_by_env_and_kind": channels_isolated,
+        "missing_or_stale_signal_evaluates_green": _missing_or_stale_evaluates_green(py, js),
+        "single_status_surface_present": _single_status_ok(js),
+        "sla_ledger_backdates_coalesce_window": bool(js.get("backdated", True)),
+        "alert_channels_isolated_by_env_and_kind": bool(py.get("runner_channels_ok"))
+        and bool(py.get("report_channels_ok")),
         "monitor_probe_debounce_count": debounce_k,
-        "im_channel_alerts_only_on_real_fault": im_fault_only_ok,
+        "im_channel_alerts_only_on_real_fault": _im_fault_only_ok(js),
         "monitor_suppresses_dag_child_cascades": bool(py.get("cascade_ok")),
-        "alert_fallback_channel_independent": fallback_ok,
-        "monitor_holds_prod_write_creds": holds_prod_write,
+        "alert_fallback_channel_independent": int(js.get("resendCalls") or 0) >= 1,
+        "monitor_holds_prod_write_creds": _check_monitor_write_creds(root),
         "monitor_uses_d1_backend": bool(tf["uses_d1"]),
         "monitor_daily_writes": daily_writes,
         "monitor_daily_invocations": daily_invocations,
-        "monitor_public_surface_leaks_raw_detail": public_leaks,
+        "monitor_public_surface_leaks_raw_detail": bool(py.get("public_leaks", True)),
         "errors": errs,
     }
