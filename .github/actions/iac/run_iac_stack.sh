@@ -189,6 +189,400 @@ destroy_targets_csv() {
   jq -r '[ (.resource_changes // [])[] | select((.change.actions // []) | (. == ["delete"] or . == ["forget"] or . == ["delete","create"] or . == ["create","delete"])) | .address ] | unique | sort | if length == 0 then "none" else join(",") end' "$1"
 }
 
+plan_changeset_sha256() {
+  # Hash every mutating resource change, including no-op imports and moves (addresses/actions only, zero attribute values).
+  jq -c '[ (.resource_changes // [])[] | ((.change.importing // null) != null) as $imp | ((.previous_address // "") != "" and .previous_address != .address) as $mv | select(((.change.actions // []) != ["no-op"] and (.change.actions // []) != ["read"]) or $imp or $mv) | {address, previous_address: (.previous_address // ""), actions: (.change.actions // []), importing: $imp} ] | sort_by([.address, .previous_address, (.actions | join(","))])' "$1" | sha256sum | awk '{print $1}'
+}
+
+verify_pr_changeset() {
+  local stack_rel="$1" plan_json="$2" actual_cs expected_cs bind_sha
+  actual_cs="$(plan_changeset_sha256 "$plan_json")"
+  bind_sha="${PLAN_BIND_SHA:-$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)}"
+  if [ -n "${EXPECTED_CHANGESET_SHA256:-}" ]; then
+    expected_cs="$EXPECTED_CHANGESET_SHA256"
+  else
+    [[ "$bind_sha" =~ ^[0-9a-f]{40}$ ]] || {
+      echo "ERROR: verify-pr-changeset requires 40-char lowercase hex PLAN_BIND_SHA (got ${bind_sha})" >&2
+      exit 1
+    }
+    if [ -z "${GITHUB_TOKEN:-}" ] || [ -z "${REPO:-${TFCMT_REPO_OWNER:-}}" ]; then
+      echo "ERROR: verify-pr-changeset requires EXPECTED_CHANGESET_SHA256 or GITHUB_TOKEN+REPO" >&2
+      exit 1
+    fi
+    command -v gh >/dev/null 2>&1 || { echo "ERROR: gh CLI is required for verify-pr-changeset" >&2; exit 1; }
+    command -v jq >/dev/null 2>&1 || { echo "ERROR: jq is required for verify-pr-changeset" >&2; exit 1; }
+    local repo_slug="${REPO:-${TFCMT_REPO_OWNER}/${TFCMT_REPO_NAME}}"
+    local commit_sha="${GITHUB_COMMIT_SHA:-${TFCMT_SHA:-${SHA:-}}}"
+    [ -n "$commit_sha" ] || { echo "ERROR: verify-pr-changeset requires commit SHA" >&2; exit 1; }
+    local pr_num
+    pr_num="$(GH_TOKEN="$GITHUB_TOKEN" gh api "repos/${repo_slug}/commits/${commit_sha}/pulls" | jq -r --arg sha "$commit_sha" '
+      [.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] |
+      if length == 1 then (.[0].number | tostring) else "" end')"
+    if [ -z "$pr_num" ]; then
+      echo "ERROR: expected exactly 1 merged PR to main for commit ${commit_sha}" >&2
+      exit 1
+    fi
+    expected_cs="$(GH_TOKEN="$GITHUB_TOKEN" gh api --paginate "repos/${repo_slug}/issues/${pr_num}/comments?per_page=100" | jq -rs \
+      --arg stack "$stack_rel" --arg iac "$bind_sha" '
+      ("- Plan changeset (`" + $stack + "` iac=`" + $iac + "`): `") as $p |
+      add |
+      map(select((.user.login // "") == "github-actions[bot]" or (.performed_via_github_app.slug // "") == "github-actions") | (.body // "")) |
+      map(
+        split("\n")[] | gsub("^\\s+|\\s+$"; "") |
+        select(startswith($p) and endswith("`")) |
+        .[($p | length):-1] | select(test("^[0-9a-f]{64}$"))
+      ) | if length > 0 then .[-1] else "" end')"
+    if [ -z "$expected_cs" ]; then
+      echo "ERROR: PR #${pr_num} has no verified github-actions[bot] plan changeset marker for target=${stack_rel} iac=${bind_sha}" >&2
+      exit 1
+    fi
+  fi
+  if [ "$expected_cs" != "$actual_cs" ]; then
+    echo "ERROR: plan changeset drift detected on ${stack_rel} (approved ${expected_cs}, actual ${actual_cs}); re-run PR plan before merging" >&2
+    exit 1
+  fi
+  echo "PASS: PR plan changeset verified on ${stack_rel} (${actual_cs})"
+}
+
+preview_teardown() {
+  local run_id="$1" pdir="$2" cid net
+  if command -v docker >/dev/null 2>&1; then
+    while IFS= read -r cid; do
+      if [ -n "$cid" ]; then
+        docker rm -fv "$cid" >/dev/null 2>&1 || true
+      fi
+    done < <(docker ps -a --format '{{.ID}} {{.Names}}' 2>/dev/null | awk -v p="infra3-preview-${run_id}-" 'index($2, p) == 1 {print $1}')
+    while IFS= read -r net; do
+      if [ -n "$net" ]; then
+        docker network rm "$net" >/dev/null 2>&1 || true
+      fi
+    done < <(docker network ls --format '{{.Name}}' 2>/dev/null | awk -v p="infra3-preview-${run_id}-" 'index($0, p) == 1 {print $0}')
+  fi
+  case "$pdir" in
+    ""|"/") ;;
+    *)
+      if [ -e "$pdir" ]; then
+        if [ -f "$pdir/.created-dokploy-network" ] || [ "${CI:-}" = "true" ]; then
+          if command -v docker >/dev/null 2>&1; then
+            docker network rm dokploy-network >/dev/null 2>&1 || true
+          fi
+        fi
+        case "$(basename -- "$pdir")" in
+          infra3-preview-*)
+            rm -rf -- "$pdir" 2>/dev/null || sudo rm -rf -- "$pdir" 2>/dev/null || true
+            ;;
+          *)
+            rm -rf -- "$pdir"
+            ;;
+        esac
+      fi
+      ;;
+  esac
+}
+
+preview_run_train() {
+  python3 - "$REPO_ROOT" "$1" "$2" <<'PY'
+import json, os, re, secrets, subprocess, sys
+from pathlib import Path
+import yaml
+
+repo_root, pdir, run_id = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+prod_pin = json.loads((repo_root / "production.json").read_text(encoding="utf-8"))
+prev_apps = prod_pin.get("apps") or {}
+dry_run = os.environ.get("PREVIEW_DRY_RUN") == "1"
+
+def parse_compose_img(app: str) -> tuple[str, str, str, dict]:
+    cpath = repo_root / "services" / app / "compose.yaml"
+    if not cpath.is_file():
+        sys.exit(f"ERROR: missing services/{app}/compose.yaml for preview train")
+    data = yaml.safe_load(cpath.read_text(encoding="utf-8"))
+    svcs = data.get("services") if isinstance(data, dict) else None
+    if not isinstance(svcs, dict) or not isinstance(svcs.get("app"), dict):
+        sys.exit(f"ERROR: services/{app}/compose.yaml missing services.app")
+    img = str(svcs["app"].get("image") or "").strip()
+    m = re.fullmatch(r"(.+):(v\d+\.\d+\.\d+)@(sha256:[0-9a-f]{64})", img)
+    if not m:
+        sys.exit(f"ERROR: services/{app}/compose.yaml image must pin :vX.Y.Z@sha256 (got {img!r})")
+    return m.group(1), m.group(2), m.group(3), svcs
+
+def semver_tuple(ver: str) -> tuple[int, int, int]:
+    m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", ver.strip())
+    if not m:
+        raise ValueError(f"invalid strict semver (expected vX.Y.Z): {ver!r}")
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+def next_patch_train(prev_train: str) -> str:
+    m = re.fullmatch(r"train-(\d+)\.(\d+)\.(\d+)", prev_train.strip())
+    return f"train-{m.group(1)}.{m.group(2)}.{int(m.group(3)) + 1}" if m else "train-0.0.1"
+
+def mk_writable_dir(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    os.chmod(path, 0o777)
+
+def write_private_yaml(path: Path, doc: dict) -> None:
+    path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    os.chmod(path, 0o600)
+
+def compose_run(project: str, files: list[Path], env: dict[str, str], args: list[str]) -> subprocess.CompletedProcess:
+    cmd = ["docker", "compose", "-p", project]
+    for f in files:
+        cmd.extend(["-f", str(f)])
+    cmd.extend(args)
+    return subprocess.run(cmd, env=env, text=True, check=False)
+
+def dump_and_down(project: str, files: list[Path], env: dict[str, str]) -> None:
+    compose_run(project, files, env, ["ps", "-a"])
+    compose_run(project, files, env, ["logs", "--no-color", "--tail", "60"])
+    compose_run(project, files, env, ["down", "-v", "--remove-orphans"])
+
+failed_apps = {x.strip() for x in (os.environ.get("PREVIEW_SIMULATED_FAIL_APPS") or "").split(",") if x.strip()}
+lg_raw = (os.environ.get("PREVIEW_LAST_GREEN_JSON") or "").strip()
+last_green = json.loads(lg_raw) if lg_raw else prev_apps
+
+head_sha = (os.environ.get("PREVIEW_HEAD_SHA") or "").strip() or subprocess.check_output(
+    ["git", "-C", str(repo_root), "rev-parse", "HEAD"], text=True
+).strip()
+cand_train = (os.environ.get("CANDIDATE_TRAIN") or "").strip() or next_patch_train(str(prod_pin.get("train") or "train-0.0.0"))
+if not re.fullmatch(r"train-\d+\.\d+\.\d+", cand_train):
+    sys.exit(f"ERROR: invalid candidate train tag: {cand_train!r}")
+
+iac_diff = head_sha != str(prod_pin.get("iac") or "")
+meta_by_app: dict[str, tuple[str, dict]] = {}
+resolved_apps: dict[str, dict] = {}
+pinned_back: list[str] = []
+
+for app, p_spec in sorted(prev_apps.items()):
+    repo_prefix, ver, digest, svcs = parse_compose_img(app)
+    meta_by_app[app] = (repo_prefix, svcs)
+    if dry_run and app in failed_apps:
+        fb = last_green.get(app)
+        if not fb or semver_tuple(fb["version"]) < semver_tuple(p_spec["version"]):
+            sys.exit(f"ERROR: red app {app} has no last_green >= prod_pin ({p_spec['version']})")
+        resolved_apps[app] = fb
+        pinned_back.append(app)
+    else:
+        resolved_apps[app] = {"version": ver, "images": {"app": digest}}
+
+diff_apps = sorted(a for a in resolved_apps if resolved_apps[a] != prev_apps.get(a))
+if dry_run and failed_apps and len(pinned_back) == len(prev_apps) and not iac_diff:
+    print("PREVIEW_ALL_APPS_RED_NO_TAG", file=sys.stderr)
+    sys.exit(1)
+if not diff_apps and not iac_diff:
+    print("PREVIEW_NO_DIFF: candidate train matches production.json; no tag minted")
+    sys.exit(0)
+
+pdir.mkdir(parents=True, exist_ok=True)
+os.chmod(pdir, 0o700)
+pg_pw = secrets.token_hex(12)
+redis_pw = secrets.token_hex(12)
+s3_ak = secrets.token_hex(12)
+s3_sk = secrets.token_hex(12)
+
+rustfs_override = pdir / "rustfs.override.yaml"
+rustfs_env_script = (
+    f"printf 'export RUSTFS_ACCESS_KEY={s3_ak}\\nexport RUSTFS_SECRET_KEY={s3_sk}\\n' "
+    "> /secrets/app.env && chmod 0444 /secrets/app.env && echo ok > /tmp/.token && exec tail -f /dev/null"
+)
+write_private_yaml(
+    rustfs_override,
+    {
+        "services": {
+            "vault-agent": {
+                "entrypoint": ["sh", "-c", rustfs_env_script],
+                "healthcheck": {
+                    "test": ["CMD-SHELL", "test -s /secrets/app.env && test -s /tmp/.token || exit 1"],
+                    "interval": "2s",
+                    "timeout": "2s",
+                    "retries": 10,
+                    "start_period": "1s",
+                },
+            },
+            "s3": {
+                "healthcheck": {
+                    "interval": "3s",
+                    "timeout": "3s",
+                    "retries": 25,
+                    "start_period": "2s",
+                },
+            },
+        }
+    },
+)
+
+def build_app_override(app: str, ver: str, digest: str) -> Path:
+    repo_prefix, svcs = meta_by_app[app]
+    app_env_lines = [
+        "export POSTGRES_USER='todo'",
+        f"export POSTGRES_PASSWORD='{pg_pw}'",
+        "export POSTGRES_DB='todo'",
+        f"export DATABASE_URL='postgresql://todo:{pg_pw}@postgres:5432/todo'",
+        f"export REDIS_PASSWORD='{redis_pw}'",
+        f"export REDIS_URL='redis://:{redis_pw}@redis:6379/0'",
+        f"export S3_ACCESS_KEY='{s3_ak}'",
+        f"export S3_SECRET_KEY='{s3_sk}'",
+    ]
+    app_env_script = (
+        "printf '%s\\n' "
+        + " ".join(f'"{line}"' for line in app_env_lines)
+        + " > /secrets/app.env && chmod 0444 /secrets/app.env && echo ok > /tmp/.token && exec tail -f /dev/null"
+    )
+    ov_svcs: dict[str, dict] = {
+        "vault-agent": {
+            "entrypoint": ["sh", "-c", app_env_script],
+            "healthcheck": {
+                "test": ["CMD-SHELL", "test -s /secrets/app.env && test -s /tmp/.token || exit 1"],
+                "interval": "2s",
+                "timeout": "2s",
+                "retries": 10,
+                "start_period": "1s",
+            },
+        }
+    }
+    for sname, sbody in svcs.items():
+        if isinstance(sbody, dict) and str(sbody.get("image") or "").startswith(f"{repo_prefix}:"):
+            ov_svcs.setdefault(sname, {})["image"] = f"{repo_prefix}:{ver}@{digest}"
+    if "s3-init" in svcs:
+        ov_svcs.setdefault("s3-init", {})["networks"] = ["egress", "dokploy-network"]
+    if "postgres" in svcs:
+        ov_svcs.setdefault("postgres", {})["healthcheck"] = {
+            "interval": "2s", "timeout": "3s", "retries": 25, "start_period": "2s"
+        }
+    if "redis" in svcs:
+        ov_svcs.setdefault("redis", {})["healthcheck"] = {
+            "interval": "2s", "timeout": "3s", "retries": 25, "start_period": "1s"
+        }
+    if "app" in svcs:
+        ov_svcs.setdefault("app", {})["healthcheck"] = {
+            "interval": "3s", "timeout": "5s", "retries": 30, "start_period": "5s"
+        }
+    ov_path = pdir / f"{app}.override.yaml"
+    write_private_yaml(ov_path, {"services": ov_svcs})
+    return ov_path
+
+for app, spec in sorted(resolved_apps.items()):
+    build_app_override(app, spec["version"], spec["images"]["app"])
+
+summary = {
+    "train_prev": prod_pin.get("train"),
+    "train_next": cand_train,
+    "iac_sha": head_sha,
+    "diff_apps": diff_apps,
+    "pinned_back": pinned_back,
+    "apps": resolved_apps,
+    "environment": "preview",
+    "work_dir": str(pdir),
+}
+
+if dry_run:
+    print(f"PREVIEW_DRY_RUN {json.dumps(summary, sort_keys=True)}")
+    sys.exit(0)
+
+base_env = {k: v for k, v in os.environ.items() if k in {"PATH", "HOME", "TMPDIR", "LANG", "DOCKER_HOST", "DOCKER_CONFIG"}}
+net_chk = subprocess.run(["docker", "network", "inspect", "dokploy-network"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+if net_chk.returncode != 0:
+    subprocess.run(["docker", "network", "create", "dokploy-network"], stdout=subprocess.DEVNULL, check=True)
+    (pdir / ".created-dokploy-network").write_text("1\n", encoding="utf-8")
+
+rustfs_data = pdir / "data" / "rustfs"
+mk_writable_dir(rustfs_data)
+rustfs_proj = f"infra3-preview-{run_id}-rustfs"
+rustfs_files = [repo_root / "services" / "rustfs" / "compose.yaml", rustfs_override]
+rustfs_env = {
+    **base_env,
+    "ENVIRONMENT": "preview",
+    "PUBLIC_DOMAIN": f"preview-{run_id}-rustfs.invalid",
+    "APP_CONTAINER": rustfs_proj,
+    "VAULT_AGENT_CONTAINER": f"{rustfs_proj}-vault",
+    "VAULT_ADDR": "http://127.0.0.1:8200",
+    "SECRET_PATH": "preview/rustfs",
+    "DATA_PATH": str(rustfs_data),
+}
+print(f"==> preview booting blank-store {rustfs_proj}", flush=True)
+up_s3 = compose_run(rustfs_proj, rustfs_files, rustfs_env, ["up", "-d", "--wait", "--wait-timeout", "120"])
+if up_s3.returncode != 0:
+    dump_and_down(rustfs_proj, rustfs_files, rustfs_env)
+    sys.exit(1)
+
+def run_app_smoke(app: str, ver: str, digest: str, data_subdir: str) -> bool:
+    ov_path = build_app_override(app, ver, digest)
+    data_root = pdir / "data" / data_subdir
+    mk_writable_dir(data_root / "postgres")
+    mk_writable_dir(data_root / "redis")
+    proj = f"infra3-preview-{run_id}-{app}"
+    app_container = proj
+    files = [repo_root / "services" / app / "compose.yaml", ov_path]
+    env = {
+        **base_env,
+        "ENVIRONMENT": "preview",
+        "SERVICE_VERSION": ver,
+        "IMAGE_DIGEST": digest,
+        "INFRA_SERVICE_ID": f"{app}/preview",
+        "PUBLIC_DOMAIN": f"preview-{run_id}-{app}.invalid",
+        "APP_CONTAINER": app_container,
+        "VAULT_AGENT_CONTAINER": f"{proj}-vault",
+        "POSTGRES_CONTAINER": f"{proj}-postgres",
+        "REDIS_CONTAINER": f"{proj}-redis",
+        "VAULT_ADDR": "http://127.0.0.1:8200",
+        "SECRET_PATH": f"preview/{app}",
+        "DATA_ROOT": str(data_root),
+        "PORT": "8000",
+        "S3_ENDPOINT": f"http://{rustfs_proj}:9000",
+        "S3_BUCKET": f"{app}-preview",
+        "S3_REGION": "us-east-1",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:14318",
+        "OTEL_SERVICE_NAME": f"infra3-{app}-preview",
+    }
+    print(f"==> preview booting blank-store {proj} ({ver})", flush=True)
+    up = compose_run(proj, files, env, ["up", "-d", "--wait", "--wait-timeout", "180"])
+    if up.returncode != 0:
+        dump_and_down(proj, files, env)
+        return False
+    gate_cmd = (
+        f"if [ -f /app/gate.py ]; then "
+        f"exec python /app/gate.py http://127.0.0.1:8000 --service '{app}/preview' --expected-version '{ver}'; "
+        f"else python -c \"import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).status == 200\"; fi"
+    )
+    gate = subprocess.run(["docker", "exec", app_container, "sh", "-c", gate_cmd], text=True, check=False)
+    if gate.returncode != 0:
+        dump_and_down(proj, files, env)
+        return False
+    print(f"PASS: gate: http://127.0.0.1:8000 passed ({app}/preview {ver})", flush=True)
+    compose_run(proj, files, env, ["down", "-v", "--remove-orphans"])
+    return True
+
+try:
+    for app in sorted(resolved_apps):
+        spec = resolved_apps[app]
+        ver, digest = spec["version"], spec["images"]["app"]
+        if run_app_smoke(app, ver, digest, app):
+            continue
+        fb = last_green.get(app)
+        p_spec = prev_apps[app]
+        if not fb or semver_tuple(fb["version"]) < semver_tuple(p_spec["version"]):
+            sys.exit(f"ERROR: preview failed for {app} and no last_green >= prod_pin ({p_spec['version']})")
+        fb_ver, fb_digest = fb["version"], fb["images"]["app"]
+        if (fb_ver, fb_digest) == (ver, digest):
+            sys.exit(f"ERROR: preview failed for {app} ({ver}) with no distinct rollback candidate")
+        if not run_app_smoke(app, fb_ver, fb_digest, f"{app}-fb"):
+            sys.exit(f"ERROR: preview rollback candidate failed for {app} ({fb_ver})")
+        resolved_apps[app] = fb
+        pinned_back.append(app)
+finally:
+    compose_run(rustfs_proj, rustfs_files, rustfs_env, ["down", "-v", "--remove-orphans"])
+diff_apps = sorted(a for a in resolved_apps if resolved_apps[a] != prev_apps.get(a))
+if pinned_back and len(pinned_back) == len(prev_apps) and not iac_diff:
+    print("PREVIEW_ALL_APPS_RED_NO_TAG", file=sys.stderr)
+    sys.exit(1)
+if not diff_apps and not iac_diff:
+    print("PREVIEW_NO_DIFF: candidate train matches production.json; no tag minted")
+    sys.exit(0)
+summary["diff_apps"] = diff_apps
+summary["pinned_back"] = pinned_back
+summary["apps"] = resolved_apps
+print(f"PREVIEW_OK {json.dumps(summary, sort_keys=True)}")
+PY
+}
+
 case "$CMD" in
   print-tf-encryption)
     configure_plan_encryption "${ARG2:?stack_dir required}"
@@ -218,6 +612,32 @@ case "$CMD" in
   verify-destroy-targets)
     [ -s "$ARG2" ] || { echo "ERROR: verify-destroy-targets requires <plan_json>" >&2; exit 2; }
     verify_destroy_targets "$ARG2"
+    ;;
+  plan-changeset-sha256)
+    [ -s "$ARG2" ] || { echo "ERROR: plan-changeset-sha256 requires <plan_json>" >&2; exit 2; }
+    plan_changeset_sha256 "$ARG2"
+    ;;
+  verify-pr-changeset)
+    if [ -z "$ARG2" ] || [ ! -s "$ARG3" ]; then
+      echo "ERROR: verify-pr-changeset requires <stack_dir> <plan_json>" >&2
+      exit 2
+    fi
+    verify_pr_changeset "$ARG2" "$ARG3"
+    ;;
+  preview-train)
+    umask 077
+    run_id="$(printf '%s' "${GITHUB_RUN_ID:-local}" | tr -cd 'a-zA-Z0-9-')"
+    [ -n "$run_id" ] || run_id="local"
+    pdir="${PREVIEW_WORK_DIR:-${RUNNER_TEMP:-/tmp}/infra3-preview-${run_id}}"
+    preview_run_train "$pdir" "$run_id"
+    ;;
+  preview-teardown)
+    umask 077
+    run_id="$(printf '%s' "${GITHUB_RUN_ID:-local}" | tr -cd 'a-zA-Z0-9-')"
+    [ -n "$run_id" ] || run_id="local"
+    pdir="${PREVIEW_WORK_DIR:-${RUNNER_TEMP:-/tmp}/infra3-preview-${run_id}}"
+    preview_teardown "$run_id" "$pdir"
+    echo "PREVIEW_TEARDOWN_COMPLETE prefix=infra3-preview-${run_id}-"
     ;;
   verify-formal-plan)
     if [ -z "$ARG2" ] || [ ! -s "$ARG3" ]; then
@@ -269,6 +689,7 @@ case "$CMD" in
       exit "$formal_rc"
     fi
     if command -v tfcmt >/dev/null 2>&1 && [ -n "${GITHUB_TOKEN:-}" ] && [ -n "${TFCMT_PR_NUMBER:-}" ]; then
+      cs_sha="$(plan_changeset_sha256 "$tmp_dir/plan.json")"
       tfcmt \
         -owner "${TFCMT_REPO_OWNER:?TFCMT_REPO_OWNER required}" \
         -repo "${TFCMT_REPO_NAME:?TFCMT_REPO_NAME required}" \
@@ -277,6 +698,8 @@ case "$CMD" in
         -var "target:${ARG2}" \
         -var "formal_status:${LAST_FORMAL_STATUS}" \
         -var "destroy_targets:${d_targets:-none}" \
+        -var "changeset_sha256:${cs_sha}" \
+        -var "bind_sha:${PLAN_BIND_SHA:-unknown}" \
         plan --patch --disable-label -- tofu -chdir="$REPO_ROOT/$ARG2" show -no-color "$plan_out" >/dev/null
     fi
     ;;
@@ -302,6 +725,9 @@ case "$CMD" in
     tofu -chdir="$REPO_ROOT/$ARG2" show -json "$ARG3" > "$tmp_dir/plan.json"
     verify_formal_plan "$ARG2" "$tmp_dir/plan.json"
     verify_destroy_targets "$tmp_dir/plan.json"
+    if [ "${REQUIRE_PR_CHANGESET_MATCH:-0}" = "1" ]; then
+      verify_pr_changeset "$ARG2" "$tmp_dir/plan.json"
+    fi
     apply_ok=1
     if command -v tfcmt >/dev/null 2>&1 && [ -n "${GITHUB_TOKEN:-}" ] && [ -n "${TFCMT_SHA:-}" ]; then
       tfcmt \

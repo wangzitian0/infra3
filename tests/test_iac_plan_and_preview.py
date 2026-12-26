@@ -1,0 +1,294 @@
+"""Behavioral tests for PR plan changeset guard (#79) and zero-secret compose preview (R-020)."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+from lib.formal.domains.release_train import extract_release_train_facts
+
+ROOT = Path(__file__).resolve().parents[1]
+WRAPPER = ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"
+
+
+def _write_plan(path: Path, resource_changes: list[dict]) -> Path:
+    path.write_text(json.dumps({"resource_changes": resource_changes}), encoding="utf-8")
+    return path
+
+
+def test_plan_changeset_sha256_ignores_noop_and_detects_drift(tmp_path: Path) -> None:
+    base_changes = [
+        {"address": "cloudflare_dns_record.a", "change": {"actions": ["update"]}},
+        {"address": "cloudflare_dns_record.noop", "change": {"actions": ["no-op"]}},
+    ]
+    p1 = _write_plan(tmp_path / "p1.json", base_changes)
+    p2 = _write_plan(
+        tmp_path / "p2.json",
+        [*base_changes, {"address": "data.cloudflare_zone.z", "change": {"actions": ["read"]}}],
+    )
+    p3 = _write_plan(
+        tmp_path / "p3.json",
+        [
+            *base_changes,
+            {"address": "cloudflare_dns_record.extra", "change": {"actions": ["create"]}},
+        ],
+    )
+    p4 = _write_plan(
+        tmp_path / "p4.json",
+        [
+            *base_changes,
+            {
+                "address": "cloudflare_dns_record.imp",
+                "change": {"actions": ["no-op"], "importing": {"id": "abc"}},
+            },
+        ],
+    )
+
+    def _hash(p: Path) -> str:
+        return subprocess.run(
+            ["bash", str(WRAPPER), "plan-changeset-sha256", str(p)],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    h1, h2, h4 = _hash(p1), _hash(p2), _hash(p4)
+    assert len(h1) == 64
+    assert h1 == h2
+    assert h4 != h1
+
+    ok = subprocess.run(
+        ["bash", str(WRAPPER), "verify-pr-changeset", "stacks/10-base", str(p2)],
+        env={**os.environ, "EXPECTED_CHANGESET_SHA256": h1},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok.returncode == 0
+    assert "PASS: PR plan changeset verified" in ok.stdout
+
+    drift = subprocess.run(
+        ["bash", str(WRAPPER), "verify-pr-changeset", "stacks/10-base", str(p3)],
+        env={**os.environ, "EXPECTED_CHANGESET_SHA256": h1},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert drift.returncode != 0
+    assert "plan changeset drift detected" in drift.stderr
+
+
+def test_verify_pr_changeset_via_gh_paginate_ignores_spoofed_comments(tmp_path: Path) -> None:
+    p1 = _write_plan(
+        tmp_path / "p.json",
+        [{"address": "cloudflare_dns_record.a", "change": {"actions": ["update"]}}],
+    )
+    real_hash = subprocess.run(
+        ["bash", str(WRAPPER), "plan-changeset-sha256", str(p1)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    merge_sha, iac_sha = "b" * 40, "c" * 40
+    m_real = f"- Plan changeset (`stacks/10-base` iac=`{iac_sha}`): `{real_hash}`"
+    m_spoof = f"- Plan changeset (`stacks/10-base` iac=`{iac_sha}`): `{'0' * 64}`"
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh_stub = bin_dir / "gh"
+    gh_stub.write_text(
+        f"""#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+mode = os.environ.get("STUB_PR_MODE", "single")
+if any("/commits/" in a and a.endswith("/pulls") for a in args):
+    if mode == "none":
+        print("[]")
+    elif mode == "two":
+        pr = {{
+            "merged_at": "2026-12-26T00:00:00Z",
+            "base": {{"ref": "main"}},
+            "merge_commit_sha": {merge_sha!r},
+        }}
+        print(json.dumps([{{**pr, "number": 1}}, {{**pr, "number": 2}}]))
+    else:
+        pr = {{
+            "number": 99,
+            "merged_at": "2026-12-26T00:00:00Z",
+            "base": {{"ref": "main"}},
+            "merge_commit_sha": {merge_sha!r},
+        }}
+        print(json.dumps([pr]))
+elif any("/issues/99/comments" in a for a in args):
+    assert "--paginate" in args
+    print(json.dumps([{{"user": {{"login": "github-actions[bot]"}}, "body": {m_real!r}}}]))
+    print(json.dumps([{{"user": {{"login": "attacker"}}, "body": {m_spoof!r}}}]))
+""",
+        encoding="utf-8",
+    )
+    gh_stub.chmod(0o755)
+    base_env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "GITHUB_TOKEN": "stub-token",
+        "REPO": "wangzitian0/infra3",
+        "GITHUB_COMMIT_SHA": merge_sha,
+        "PLAN_BIND_SHA": iac_sha,
+    }
+    res = subprocess.run(
+        ["bash", str(WRAPPER), "verify-pr-changeset", "stacks/10-base", str(p1)],
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    assert "PASS: PR plan changeset verified" in res.stdout
+
+    for bad_mode in ("none", "two"):
+        bad = subprocess.run(
+            ["bash", str(WRAPPER), "verify-pr-changeset", "stacks/10-base", str(p1)],
+            env={**base_env, "STUB_PR_MODE": bad_mode},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert bad.returncode != 0
+        assert "expected exactly 1 merged PR" in bad.stderr
+
+    tfcmt_text = (ROOT / ".github" / "actions" / "iac" / "tfcmt.yaml").read_text(encoding="utf-8")
+    assert "<!--" not in tfcmt_text
+    assert (
+        "- Plan changeset (`{{.Vars.target}}` iac=`{{.Vars.bind_sha}}`): "
+        "`{{.Vars.changeset_sha256}}`"
+    ) in tfcmt_text
+
+
+def test_preview_train_generates_zero_secret_compose_overrides_and_pinback(
+    tmp_path: Path,
+) -> None:
+    prod_pin = json.loads((ROOT / "production.json").read_text(encoding="utf-8"))
+    work_dir = tmp_path / "infra3-preview-42"
+    base_env = {
+        **os.environ,
+        "GITHUB_RUN_ID": "42",
+        "PREVIEW_DRY_RUN": "1",
+        "PREVIEW_WORK_DIR": str(work_dir),
+    }
+    no_diff = subprocess.run(
+        ["bash", str(WRAPPER), "preview-train"],
+        env={**base_env, "PREVIEW_HEAD_SHA": prod_pin["iac"]},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "PREVIEW_NO_DIFF" in no_diff.stdout
+
+    all_red = subprocess.run(
+        ["bash", str(WRAPPER), "preview-train"],
+        env={
+            **base_env,
+            "PREVIEW_HEAD_SHA": prod_pin["iac"],
+            "PREVIEW_SIMULATED_FAIL_APPS": "canary",
+            "PREVIEW_LAST_GREEN_JSON": json.dumps(prod_pin["apps"]),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert all_red.returncode != 0
+    assert "PREVIEW_ALL_APPS_RED_NO_TAG" in all_red.stderr
+
+    fake_sha = "a" * 40
+    pinback = subprocess.run(
+        ["bash", str(WRAPPER), "preview-train"],
+        env={
+            **base_env,
+            "PREVIEW_HEAD_SHA": fake_sha,
+            "PREVIEW_SIMULATED_FAIL_APPS": "canary",
+            "PREVIEW_LAST_GREEN_JSON": json.dumps(prod_pin["apps"]),
+            "CANDIDATE_TRAIN": "train-0.2.4",
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    ready_line = next(
+        x for x in pinback.stdout.splitlines() if x.startswith("PREVIEW_DRY_RUN ")
+    )
+    payload = json.loads(ready_line.split("PREVIEW_DRY_RUN ", 1)[1])
+    assert payload["pinned_back"] == ["canary"]
+    assert payload["apps"]["canary"] == prod_pin["apps"]["canary"]
+    assert payload["environment"] == "preview"
+
+    rustfs_ov = work_dir / "rustfs.override.yaml"
+    canary_ov = work_dir / "canary.override.yaml"
+    assert rustfs_ov.is_file()
+    assert canary_ov.is_file()
+    assert (rustfs_ov.stat().st_mode & 0o777) == 0o600
+    assert (canary_ov.stat().st_mode & 0o777) == 0o600
+
+    rustfs_text = rustfs_ov.read_text(encoding="utf-8")
+    assert "chmod 0444 /secrets/app.env" in rustfs_text
+    assert "RUSTFS_ACCESS_KEY=" in rustfs_text
+    assert "RUSTFS_SECRET_KEY=" in rustfs_text
+
+    canary_text = canary_ov.read_text(encoding="utf-8")
+    assert "chmod 0444 /secrets/app.env" in canary_text
+    assert "S3_ACCESS_KEY=" in canary_text
+    assert "S3_SECRET_KEY=" in canary_text
+    assert "S3_ACCESS_KEY_ID" not in canary_text
+    assert "dokploy-network" in canary_text
+    assert "egress" in canary_text
+    assert "preview-42" not in canary_text
+
+    bad_green = {"canary": {"version": "v0.0.1", "images": {"app": "sha256:" + "0" * 64}}}
+    bad = subprocess.run(
+        ["bash", str(WRAPPER), "preview-train"],
+        env={
+            **base_env,
+            "PREVIEW_HEAD_SHA": fake_sha,
+            "PREVIEW_SIMULATED_FAIL_APPS": "canary",
+            "PREVIEW_LAST_GREEN_JSON": json.dumps(bad_green),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad.returncode != 0
+    assert "no last_green >= prod_pin" in bad.stderr
+
+    teardown = subprocess.run(
+        ["bash", str(WRAPPER), "preview-teardown"],
+        env=base_env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "PREVIEW_TEARDOWN_COMPLETE" in teardown.stdout
+    assert not work_dir.exists()
+
+
+def test_preview_workflow_uses_zero_secrets_and_no_tunnel() -> None:
+    import yaml
+
+    rt = extract_release_train_facts(ROOT, ROOT / "production.json")
+    assert rt["preview_workflow_present"] is True
+    assert rt["dual_mode_triggers_all_envs"] is True
+    assert rt["errors"] == []
+
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8"))
+    preview_job = wf["jobs"]["preview"]
+    preview_blob = json.dumps(preview_job)
+    assert "secrets." not in preview_blob
+    assert "cloudflared" not in preview_blob
+    assert "opentofu" not in preview_blob
+    assert "preview-train" in preview_blob
+    assert "preview-teardown" in preview_blob
+
+    validate_blob = json.dumps(wf["jobs"]["validate"])
+    assert "preview-train" in validate_blob
+    assert "preview-teardown" in validate_blob
+    assert "pr-smoke-" in validate_blob
