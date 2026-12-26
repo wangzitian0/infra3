@@ -77,13 +77,14 @@ units:
     title: "Sovereign identities, trust root, and CI/CD governance"
     owned_paths:
       - .github/
+      - .agents/skills/infra3-formal/
       - .agents/skills/infra3-promote/
+      - .claude/skills/infra3-formal/
       - .claude/skills/infra3-promote/
       - AGENTS.md
       - laws/
       - lib/__init__.py
       - lib/engine/
-      - lib/hygiene.py
       - production.json
       - pyproject.toml
     provides:
