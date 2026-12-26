@@ -180,10 +180,28 @@ def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
                         "values": {"name": "dokploy.zitian.party"},
                     },
                     {
+                        "address": "cloudflare_workers_kv_namespace.watchdog",
+                        "type": "cloudflare_workers_kv_namespace",
+                        "name": "watchdog",
+                        "values": {"title": "infra3-watchdog-state"},
+                    },
+                    {
+                        "address": "cloudflare_workers_script.watchdog[0]",
+                        "type": "cloudflare_workers_script",
+                        "name": "watchdog",
+                        "values": {"script_name": "infra3-watchdog"},
+                    },
+                    {
                         "address": "cloudflare_workers_script_subdomain.watchdog[0]",
                         "type": "cloudflare_workers_script_subdomain",
                         "name": "watchdog",
                         "values": {"script_name": "infra3-watchdog"},
+                    },
+                    {
+                        "address": "cloudflare_workers_cron_trigger.watchdog[0]",
+                        "type": "cloudflare_workers_cron_trigger",
+                        "name": "watchdog",
+                        "values": {"schedules": [{"cron": "*/30 * * * *"}]},
                     },
                 ]
             }
@@ -191,6 +209,15 @@ def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
         "resource_changes": [],
     }
     assert verify_stack_plan("stacks/10-base", base_ok).status == "PASS"
+    base_no_cron = copy.deepcopy(base_ok)
+    base_no_cron["planned_values"]["root_module"]["resources"] = [
+        r
+        for r in base_no_cron["planned_values"]["root_module"]["resources"]
+        if r["type"] != "cloudflare_workers_cron_trigger"
+    ]
+    res_no_cron = verify_stack_plan("stacks/10-base", base_no_cron)
+    assert res_no_cron.status == "FAIL"
+    assert any("R-022 [V-M2-09]:" in e for e in res_no_cron.errors)
     base_bad = copy.deepcopy(base_ok)
     base_bad["planned_values"]["root_module"]["resources"].append(
         {"address": "dokploy_compose.leak", "type": "dokploy_compose", "name": "leak", "values": {}}
@@ -304,3 +331,61 @@ def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
         "resource_changes": [],
     }
     assert verify_stack_plan("stacks/30-apps/staging", stg_compose_bad).status == "FAIL"
+
+
+def test_verify_10_base_plan_in_slim_formal_root(monkeypatch, tmp_path: Path) -> None:
+    """Matches iac.yml $RUNNER_TEMP/formal_root (no services/ directory)."""
+    from lib.formal import plan_verify
+
+    slim_root = tmp_path / "formal_root"
+    slim_root.mkdir()
+    for name in ("facts.yaml", "names.json"):
+        shutil.copy2(REPO_ROOT / name, slim_root / name)
+    for dname in ("laws", "lib"):
+        shutil.copytree(REPO_ROOT / dname, slim_root / dname)
+    monkeypatch.setattr(plan_verify, "REPO_ROOT", slim_root)
+
+    base_ok = {
+        "planned_values": {
+            "root_module": {
+                "resources": [
+                    {
+                        "address": 'cloudflare_dns_record.tunnel_cnames["dokploy_ui"]',
+                        "type": "cloudflare_dns_record",
+                        "name": "tunnel_cnames",
+                        "values": {"name": "dokploy.zitian.party"},
+                    },
+                    {
+                        "address": "cloudflare_workers_kv_namespace.watchdog",
+                        "type": "cloudflare_workers_kv_namespace",
+                        "name": "watchdog",
+                        "values": {"title": "infra3-watchdog-state"},
+                    },
+                    {
+                        "address": "cloudflare_workers_script.watchdog[0]",
+                        "type": "cloudflare_workers_script",
+                        "name": "watchdog",
+                        "values": {"script_name": "infra3-watchdog"},
+                    },
+                    {
+                        "address": "cloudflare_workers_cron_trigger.watchdog[0]",
+                        "type": "cloudflare_workers_cron_trigger",
+                        "name": "watchdog",
+                        "values": {"schedules": [{"cron": "*/30 * * * *"}]},
+                    },
+                ]
+            }
+        },
+        "resource_changes": [],
+    }
+    res_ok = verify_stack_plan("stacks/10-base", base_ok)
+    assert res_ok.status == "PASS", res_ok.errors
+    assert res_ok.errors == []
+
+    base_no_wd_cron = copy.deepcopy(base_ok)
+    base_no_wd_cron["planned_values"]["root_module"]["resources"][-1]["values"]["schedules"] = [
+        {"cron": "0 0 * * *"}
+    ]
+    res_bad = verify_stack_plan("stacks/10-base", base_no_wd_cron)
+    assert res_bad.status == "FAIL"
+    assert any("R-022 [V-M2-09]:" in e for e in res_bad.errors)

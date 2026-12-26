@@ -30,7 +30,6 @@ from lib.formal.ir_artifacts import (
     extract_dokploy_unseal_timers,
     extract_foundation_facts,
     extract_glue_to_compose_ratio_facts,
-    extract_homer_and_watchdog_facts,
     extract_host_backup_timer_errors,
     extract_module_stack_facts,
     extract_non_gw_tailscale_hits,
@@ -51,6 +50,10 @@ from lib.formal.ir_inventory import (
 )
 from lib.formal.m3_ir import extract_m3_gate_facts
 from lib.formal.modules_ir import extract_module_contracts
+from lib.formal.monitoring_ir import (
+    extract_circuit_breaker_facts,
+    extract_homer_and_watchdog_facts,
+)
 from lib.names import VALID_ENVS, validate_names_parity
 from lib.ssot import (
     FOLLOW_MAIN_TIERS,
@@ -678,25 +681,23 @@ def build_repo_ir(
         "cloudflared access tcp compensation exercised at CI deploy runtime (R-021)",
     )
     ir.assume(
-        "storage_watchdog_auto_halt",
-        True,
-        "crawler storage-watermark halt behavior verified by pytest/runtime (R-023)",
-    )
-    ir.assume(
-        "container_autostart_and_arp_check",
-        True,
-        "host container autostart and ARP sweep timers verified by pytest/runtime (R-023)",
-    )
-    ir.assume(
         "l4_upstream_hard_quota_enforced",
         True,
         "upstream LLM/API provider spend caps configured in vendor consoles (R-023)",
     )
-    ir.assume(
-        "alert_pages_on_breaker_open",
-        True,
-        "breaker-open paging delivery verified by V-M2-09 fault-injection probe (R-023)",
-    )
+    cb = extract_circuit_breaker_facts(root)
+    if not cb["present"]:
+        ir.pending_gates[("R-023", "V-M2-09")] = (
+            "runtime guard / alert runner artifacts not yet present"
+        )
+    else:
+        b["storage_watchdog_auto_halt"] = cb["storage_halt_ok"]
+        b["container_autostart_and_arp_check"] = cb["autostart_arp_ok"]
+        b["alert_pages_on_breaker_open"] = cb["breaker_paging_ok"]
+        if cb["errors"]:
+            ir.fail_context[("R-023", "V-M2-09")] = (
+                f"R-023 runtime guard violations: {cb['errors']}"
+            )
 
     code_f, alert_f, ext_errs = extract_code_and_alert_facts(root)
     if ext_errs:
@@ -822,11 +823,7 @@ def build_repo_ir(
         b["homer_evaluator_alert_code_count"] = hw["alert_code_count"]
         b["homer_snapshot_max_age_sec"] = hw["max_age_sec"]
         b["homer_stale_renders_unknown"] = hw["stale_renders_unknown"]
-        ir.proxy(
-            "oob_watchdog_independent_of_home",
-            hw["oob_watchdog_ok"],
-            "only the Worker source text is checked, not that it is deployed (#117, R-022)",
-        )
+        b["oob_watchdog_independent_of_home"] = hw["oob_watchdog_ok"]
         b["im_channel_alerts_only_on_real_fault"] = hw["im_fault_only_ok"]
         if hw["errors"]:
             ir.fail_context[("R-022", "V-M2-09")] = f"R-022 violations: {hw['errors']}"

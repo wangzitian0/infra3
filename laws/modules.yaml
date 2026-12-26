@@ -257,7 +257,7 @@ units:
       storage: "15-day ClickHouse TTL with system logs disabled"
       compute: "Bounded ClickHouse/Postgres container limits with locked DB swap"
       secrets: "vault-agent tmpfs injection from portal/production/app"
-      telemetry: "Self-contained observability sink; outage never breaks app /health"
+      telemetry: "Self-contained observability sink and central alert-bridge (alert_runner.py); outage never breaks app /health"
       ci: "Deployed via modules/stack from stacks/20-platform"
 
   - id: MOD-06.prod
@@ -389,10 +389,10 @@ units:
     facets:
       network: "Executes on Cloudflare edge independently of home WAN and power"
       storage: "Workers KV outage-transition state with prevent_destroy"
-      compute: "Cloudflare Worker scheduled Cron every 2 minutes"
+      compute: "Cloudflare Worker scheduled Cron every 30 minutes (*/30 * * * *) plus scheduled watchdog_report.py"
       secrets: "Access probe token and alert webhook bound outside git"
       telemetry: "Dispatches IM webhook strictly on active fault transitions"
-      ci: "Deployed via stacks/10-base/watchdog.tf when alert webhook is set"
+      ci: "Deployed via stacks/10-base/watchdog.tf (plan-gated by R-022) and .github/workflows/watchdog.yml"
 
   - id: MOD-08.homer
     module: MOD-08
@@ -402,7 +402,6 @@ units:
       - services/homer/
       - hosts/common/runtime_guards.yml
       - scripts/availability_ledger.py
-      - scripts/homer_alert_evaluator.py
       - scripts/runtime_guards.sh
     provides:
       - single_page_status_board
@@ -417,5 +416,5 @@ units:
       storage: "Read-only /run/infra3 snapshot export and alert state files"
       compute: "Lightweight dashboard container and periodic systemd guard timers"
       secrets: "Zero production mutation secrets in dashboard or evaluators"
-      telemetry: "Stale snapshots render UNKNOWN (never stale green)"
+      telemetry: "Central alert-bridge evaluates ClickHouse OTLP host snapshots; stale or incomplete metrics evaluate to UNKNOWN"
       ci: "Deployed via stacks/20-platform and host ansible-pull playbooks"
