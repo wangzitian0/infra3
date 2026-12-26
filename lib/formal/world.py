@@ -111,6 +111,13 @@ class World:
     single_iac_pointer: z3.BoolRef
     unapproved_main_facts_read: z3.BoolRef
     prod_uses_train_tag_and_dual_approval: z3.BoolRef
+    ci_holds_rescue_or_pve_creds: z3.BoolRef
+    plan_deps_covered_by_pr_trigger: z3.BoolRef
+    gh_ruleset_requires_ci_and_iac_gate: z3.BoolRef
+    iac_gate_fails_unless_plan_succeeds: z3.BoolRef
+    pr_plan_gate_blocks_broken_plan: z3.BoolRef
+    push_without_pin_runs_prod_job: z3.BoolRef
+    apply_rechecks_approved_pr_head_plan: z3.BoolRef
 
     # 2. L1-L2 Nodes, Quotas & Unified Capacity (R-003, R-019, R-024, R-026)
     host_usable_ram_gb: z3.ArithRef

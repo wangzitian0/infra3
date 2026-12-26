@@ -8,9 +8,9 @@ Active ratcheted gates: V-M1-01.
 
 ## Status Board
 
-proved: 22 · assumed: 24 · not built: 0 · broken: 0
+proved: 23 · assumed: 23 · not built: 0 · broken: 0
 
-Assumed literals: 52 (limit 52), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
+Assumed literals: 51 (limit 51), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
 
 | Law | Gate | Status | Rests on |
 | --- | --- | --- | --- |
@@ -39,9 +39,9 @@ Assumed literals: 52 (limit 52), of which 3 have a live reading. Judged as of 20
 | `R-015` | `V-M3-02` | proved | - |
 | `R-016` | `V-M2-04` | assumed | `component_swap_touch_points`, `external_rebuild_source_count`, `irreplaceable_local_only_state`, `platform_swap_exceptions` |
 | `R-016` | `V-M2-07` | proved | - |
-| `R-017` | `V-M1-01` | assumed | `actions_sha_pinned`, `collaborators_only_pr`, `external_wf_approval_required`, `public_hygiene_clean` |
+| `R-017` | `V-M1-01` | assumed | `collaborators_only_pr`, `external_wf_approval_required`, `gh_ruleset_requires_ci_and_iac_gate`, `public_hygiene_clean` |
 | `R-017` | `V-M2-05` | assumed | `R-017:pre_merge_zero_write_creds` |
-| `R-018` | `V-M1-01` | assumed | `prod_uses_train_tag_and_dual_approval` |
+| `R-018` | `V-M1-01` | proved | `gh_prod_env_requires_owner_on_main`, `repo_secrets_hold_prod_creds`, `ruleset_requires_codeowner` |
 | `R-018` | `V-M3-05` | proved | - |
 | `R-019` | `V-M2-01` | assumed | `openbao_boot_retries_until_wan` |
 | `R-019` | `V-M2-03` | proved | - |
@@ -99,7 +99,7 @@ Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
 Depends on: - · Enforced by: MOD-08
 Verification: predicate `r003_downtime_budget` · Repo check: unified Z3 spec
-Omission witness (without `R-003`): `annual_downtime_budget_c_hr=1`, `baseline_expected_downtime_c_hr=2`, `black_swan_fiber_c_hr=2000`, `mitigation_downtime_only=False`, `mitigation_has_cost=False` (+3 more)
+Omission witness (without `R-003`): `annual_downtime_budget_c_hr=1`, `baseline_expected_downtime_c_hr=0`, `black_swan_fiber_c_hr=2000`, `mitigation_downtime_only=True`, `mitigation_has_cost=True` (+3 more)
 Priors: sla, outage_priors, rejected_mitigations
 Sources: https://controlplane.com/blog/post/cloud-outage-tracker, https://www.tomshardware.com/news/backblaze-ssd-annual-stats-for-2022
 
@@ -185,7 +185,7 @@ Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
 Depends on: R-001 · Enforced by: MOD-03, MOD-04, MOD-05
 Verification: predicate `r011_isolation` · Repo check: unified Z3 spec
-Omission witness (without `R-011`): `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=False`, `bot_reaches_prod_multihop=False`, `bot_reaches_prod_s3_multihop=False`, `gw_inner_ipfilter_enabled=False` (+14 more)
+Omission witness (without `R-011`): `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=True`, `bot_reaches_prod_multihop=False`, `bot_reaches_prod_s3_multihop=False`, `gw_inner_ipfilter_enabled=False` (+14 more)
 Sources: https://pve.proxmox.com/wiki/Firewall, https://tailscale.com/kb/1337/policy-syntax
 
 1. Pool VMs inside `$INTERNAL_LAN_CIDR` (single-hop, multi-hop pivot, or spoofed IP) are blocked from initiating connections to any `$HOME_LAN_CIDR` address, and household LAN devices are blocked from directly reaching `$OPS_LAN_IP`.
@@ -198,7 +198,7 @@ Sources: https://pve.proxmox.com/wiki/Firewall, https://tailscale.com/kb/1337/po
 
 Depends on: - · Enforced by: MOD-03, MOD-04, MOD-05, MOD-06, MOD-07
 Verification: predicate `r012_ssot_and_private_dns` · Repo check: unified Z3 spec
-Omission witness (without `R-012`): `compose_hardcoded_internal_ip_count=0`, `derived_files_parity_checked=False`, `internal_dns_public_records=1`, `names_bijective=False`, `single_editable_facts_source=False`
+Omission witness (without `R-012`): `compose_hardcoded_internal_ip_count=41`, `derived_files_parity_checked=False`, `internal_dns_public_records=1`, `names_bijective=False`, `single_editable_facts_source=False`
 
 1. `facts.yaml` is the sole human-edited inventory for machines, subnets, environments, apps, shared ports, and flows, prohibiting parallel hardcoded address or port constant tables in code or playbooks.
 2. Derived multi-copy artifacts (`names.json`, `.claude/skills/*` mirrors, and `docs/wiki/Requirements.md`) are generated one-way and verified for exact parity in CI.
@@ -257,12 +257,12 @@ Sources: https://docs.docker.com/reference/compose-file/configs/, https://opento
 
 Depends on: R-001 · Enforced by: MOD-01
 Verification: predicate `r017_public_repo_trust_root` · Repo check: unified Z3 spec
-Omission witness (without `R-017`): `actions_sha_pinned=False`, `ai_can_weaken_own_gate=True`, `collaborators_only_pr=False`, `external_wf_approval_required=False`, `gh_prod_env_requires_owner_on_main=True` (+6 more)
+Omission witness (without `R-017`): `actions_sha_pinned=False`, `ai_can_weaken_own_gate=False`, `collaborators_only_pr=False`, `external_wf_approval_required=False`, `gh_prod_env_requires_owner_on_main=True` (+7 more)
 Priors: github_public_repo_governance
 Sources: https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment, https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners, https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository
 
 1. `$INFRA_REPO` stays public with mandatory workflow approval for outside contributors and 6-month-renewed collaborator-only interaction limits.
-2. The GitHub `production` environment locks deployments to `main` with `$OWNER_GITHUB` required reviewer approval, and repository-level Secrets hold zero `production` credentials.
+2. The GitHub `production` environment locks deployments to `main` under Single-Approval Merge-to-Apply (`main` ruleset requiring `@wangzitian0` `CODEOWNERS` review and required status checks `ci` and `iac_gate`, where `iac_gate` fails closed whenever stack or formal plan dependencies change without a green `plan_production_pr` run), and repository-level Secrets hold zero `production` credentials.
 3. Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts.
 4. Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs.
 5. `.github/CODEOWNERS` locks the exact 10-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/`, `/lib/__init__.py`, `/lib/engine/`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`.
@@ -277,13 +277,13 @@ Sources: https://docs.ansible.com/ansible/latest/cli/ansible-pull.html, https://
 
 1. Merging code, Compose files, flow tables, or playbooks to `$INFRA_REPO` `main` must never automatically mutate `production`-pinned nodes (`gateway00`, `dokploy00`, `data00`, `prod00`, `vps00`).
 2. `production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/production.json`'s 40-char `.iac` commit SHA (an ancestor of `main`) and `sha256` image digests via `ansible-pull --full --clean` (without `-o` or `--verify-commit`).
-3. Promoting or rolling back (via `git revert` into `train-X.Y.Z+1`) requires `$OWNER_GITHUB` approval of both the `/production.json` PR (tagged `train-X.Y.Z` on `main`) and the GitHub `production` environment deployment.
+3. Promoting or rolling back (via `git revert` into `train-X.Y.Z+1`) uses Single-Approval Merge-to-Apply: `$OWNER_GITHUB` `CODEOWNERS` approval on the `/production.json` PR `head` SHA is the sole human approval that advances production host `ansible-pull` timers to `.iac` and triggers single-lane `jobs.production` (`environment: production` locked to `main`), which re-plans live state before `apply` and aborts unless every stack matches the `github-actions[bot]` changeset digest recorded on that exact PR `head` SHA (`train-X.Y.Z` minted after apply).
 
 ### `R-019` Unattended Cold-Boot Self-Healing (`Confirmed`, P1, `V-M2-10`: pending)
 
 Depends on: R-013 · Enforced by: MOD-02, MOD-04
 Verification: predicate `r019_cold_boot_self_healing` · Repo check: unified Z3 spec
-Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=16` (+1 more)
+Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=362` (+1 more)
 Priors: measured_baselines, component_capabilities
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
@@ -335,7 +335,7 @@ Sources: https://developers.cloudflare.com/workers/configuration/cron-triggers/,
 
 Depends on: R-002 · Enforced by: MOD-07, MOD-08
 Verification: predicate `r023_circuit_breakers` · Repo check: unified Z3 spec
-Omission witness (without `R-023`): `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1`, `code_egress_recall_delay_sec=600`, `code_same_error_retry_max=2` (+9 more)
+Omission witness (without `R-023`): `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1`, `code_egress_recall_delay_sec=600`, `code_same_error_retry_max=1` (+9 more)
 Priors: measured_baselines, proxmox_memory_and_lvm_thin
 Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html
 

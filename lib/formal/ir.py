@@ -14,8 +14,10 @@ from lib.engine.derivation import (
     derive_l1_thresholds,
 )
 from lib.engine.hygiene import validate_skill_mirrors
+from lib.engine.modules import load_modules
 from lib.engine.paths import CODEOWNERS_PATH, EXPECTED_OWNER_HANDLE
 from lib.engine.priors import validate_priors
+from lib.formal.ci_gate_ir import extract_ci_gate_facts
 from lib.formal.config_extract import extract_code_and_alert_facts
 from lib.formal.domains.monitoring import (
     bind_r022_monitoring_ir,
@@ -231,11 +233,7 @@ def build_repo_ir(
         True,
         "Stage 0 static guard enforced by python -m lib.engine.hygiene in CI (R-017)",
     )
-    ir.assume(
-        "actions_sha_pinned",
-        True,
-        "Stage 0 workflow SHA pinning enforced by python -m lib.engine.hygiene in CI (R-017)",
-    )
+    extract_ci_gate_facts(ir, root, facts, load_modules())
     if not co_ok or runners:
         ir.fail_context[("R-017", "V-M1-01")] = (
             f"trust-root errors: missing={missing_co} extra={extra_co} "
@@ -259,11 +257,6 @@ def build_repo_ir(
     r18_errs = [*prod_errs, *script_errs, *pin_errs]
     b["single_iac_pointer"] = not r18_errs
     b["unapproved_main_facts_read"] = bool(script_errs or pin_errs)
-    ir.proxy(
-        "prod_uses_train_tag_and_dual_approval",
-        not prod_errs,
-        "only the production.json format is checked, not the two approvals (#114, R-018)",
-    )
     if r18_errs:
         ir.fail_context[("R-018", "V-M1-01")] = f"R-018 violations: {r18_errs}"
 

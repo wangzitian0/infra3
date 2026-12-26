@@ -5,15 +5,6 @@ run-name: >-
 
 on:
   pull_request:
-    paths:
-      - "facts.yaml"
-      - "names.json"
-      - "production.json"
-      - "modules/**"
-      - "stacks/**"
-      - "services/**"
-      - ".github/actions/**"
-      - ".github/workflows/iac.yml"
   push:
     branches: [main]
     paths:
@@ -97,6 +88,7 @@ jobs:
       nonprod_changed: ${{ steps.changes.outputs.nonprod_changed }}
       prod_pin_changed: ${{ steps.changes.outputs.prod_pin_changed }}
       prod_pr_plan: ${{ steps.changes.outputs.prod_pr_plan }}
+      iac_syntax_changed: ${{ steps.changes.outputs.iac_syntax_changed }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -115,6 +107,7 @@ jobs:
           nonprod_changed="false"
           prod_pin_changed="false"
           prod_pr_plan="false"
+          iac_syntax_changed="true"
           changed_files=""
           if [ "$EVENT_NAME" = "push" ]; then
             base="$BEFORE_SHA"
@@ -139,7 +132,12 @@ jobs:
             if printf '%s\n' "$changed_files" | grep -qE '^production\.json$'; then
               prod_pin_changed="true"
             fi
-            if printf '%s\n' "$changed_files" | grep -qE '^(production\.json$|stacks/|modules/|services/|facts\.yaml$|names\.json$|\.github/actions/iac/tfcmt\.yaml$|\.github/actions/iac/run_iac_stack\.sh$|\.github/workflows/iac\.yml$)'; then
+            if printf '%s\n' "$changed_files" | grep -qE '^(stacks/|modules/|\.github/actions/iac/|\.github/workflows/iac\.yml$)'; then
+              iac_syntax_changed="true"
+            else
+              iac_syntax_changed="false"
+            fi
+            if printf '%s\n' "$changed_files" | grep -qE '^(production\.json$|stacks/|modules/|services/|facts\.yaml$|names\.json$|laws/|lib/|pyproject\.toml$|\.github/actions/iac/|\.github/workflows/iac\.yml$)'; then
               prod_pr_plan="true"
             fi
           fi
@@ -147,15 +145,18 @@ jobs:
             echo "nonprod_changed=${nonprod_changed}"
             echo "prod_pin_changed=${prod_pin_changed}"
             echo "prod_pr_plan=${prod_pr_plan}"
+            echo "iac_syntax_changed=${iac_syntax_changed}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up OpenTofu
+        if: steps.changes.outputs.iac_syntax_changed == 'true'
         uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
         with:
           tofu_version: "1.13.13"
           tofu_wrapper: false
 
       - name: Check formatting and validate stacks
+        if: steps.changes.outputs.iac_syntax_changed == 'true'
         run: |
           set -euo pipefail
           bash .github/actions/iac/run_iac_stack.sh fmt-check
@@ -233,6 +234,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           CURRENT_SHA: ${{ github.sha }}
+          PR_BRANCH_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           cp production.json "$RUNNER_TEMP/production.json"
@@ -251,8 +253,10 @@ jobs:
           else
             echo "PASS: planning PR head commit ${CURRENT_SHA}"
           fi
+          [[ "$PR_BRANCH_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "FAIL: invalid pull_request.head.sha (${PR_BRANCH_HEAD_SHA})" >&2; exit 1; }
           {
             echo "PLAN_BIND_SHA=${plan_bind_sha}"
+            echo "PR_HEAD_SHA=${PR_BRANCH_HEAD_SHA}"
             echo "TFCMT_REPO_OWNER=${REPO%/*}"
             echo "TFCMT_REPO_NAME=${REPO#*/}"
             echo "TFCMT_PR_NUMBER=${PR_NUMBER}"
@@ -274,20 +278,13 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: Check production-plan secret availability
-        id: secrets_check
         env:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
         run: |
           set -euo pipefail
-          if [ -z "${R2_ACCESS_KEY_ID:-}" ]; then
-            echo "SKIP: production-plan secrets not yet populated"
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "ready=true" >> "$GITHUB_OUTPUT"
+          [ -n "${R2_ACCESS_KEY_ID:-}" ] || { echo "FAIL: missing required R2_ACCESS_KEY_ID in production-plan environment" >&2; exit 1; }
 
       - name: PR plan stacks/10-base (Cloudflare Tunnel, DNS, and Access)
-        if: steps.secrets_check.outputs.ready == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -315,7 +312,6 @@ jobs:
           bash "$RUNNER_TEMP/run_iac_stack.sh" pr-plan stacks/10-base
 
       - name: PR plan stacks/15-secrets/prod (OpenBao KV, policies, and AppRoles)
-        if: steps.secrets_check.outputs.ready == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -336,7 +332,6 @@ jobs:
           bash "$RUNNER_TEMP/run_iac_stack.sh" pr-plan stacks/15-secrets/prod
 
       - name: PR plan stacks/10-base/nodes (Dokploy remote Swarm worker registration)
-        if: steps.secrets_check.outputs.ready == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -358,7 +353,6 @@ jobs:
 
       - name: Resolve Dokploy remote server IDs for PR plans
         id: nodes
-        if: steps.secrets_check.outputs.ready == 'true'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -383,7 +377,6 @@ jobs:
           echo "prod00_id=${prod00_id}" >> "$GITHUB_OUTPUT"
 
       - name: PR plan stacks/20-platform (SigNoz, OpenPanel, and Homer on data00)
-        if: steps.secrets_check.outputs.ready == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -409,7 +402,6 @@ jobs:
           bash "$RUNNER_TEMP/run_iac_stack.sh" pr-plan stacks/20-platform
 
       - name: PR plan stacks/30-apps/production (apps pinned by production.json)
-        if: steps.secrets_check.outputs.ready == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -468,6 +460,32 @@ jobs:
           export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
           export TF_VAR_openbao_addr="http://bao.in.${domain}:8200"
           bash "$RUNNER_TEMP/run_iac_stack.sh" pr-plan stacks/30-apps/production
+
+  iac_gate:
+    name: iac_gate
+    needs: [validate, plan_production_pr]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Enforce validate and conditional production PR plan gate
+        env:
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          PROD_PR_PLAN: ${{ needs.validate.outputs.prod_pr_plan }}
+          PLAN_RESULT: ${{ needs.plan_production_pr.result }}
+        run: |
+          set -euo pipefail
+          if [ "$VALIDATE_RESULT" != "success" ]; then
+            echo "FAIL: IaC validate job did not succeed (result=${VALIDATE_RESULT})" >&2
+            exit 1
+          fi
+          if [ "$PROD_PR_PLAN" = "true" ] && [ "$PLAN_RESULT" != "success" ]; then
+            echo "FAIL: PR modifies stack or formal plan inputs (prod_pr_plan=true) and plan_production_pr=${PLAN_RESULT}" >&2
+            exit 1
+          fi
+          echo "PASS: iac_gate verified (validate=${VALIDATE_RESULT}, prod_pr_plan=${PROD_PR_PLAN}, plan_production_pr=${PLAN_RESULT})"
 
   preview:
     name: preview

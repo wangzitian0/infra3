@@ -47,12 +47,29 @@ def sovereignty_and_causal_axioms(
         w.owner_can_self_merge
         == z3.Or(z3.Not(w.ruleset_requires_codeowner), w.owner_in_bypass_actors),
         w.ai_can_weaken_own_gate == z3.Not(w.codeowners_locks_trust_root),
+        w.pr_plan_gate_blocks_broken_plan
+        == z3.And(
+            w.plan_deps_covered_by_pr_trigger,
+            w.gh_ruleset_requires_ci_and_iac_gate,
+            w.iac_gate_fails_unless_plan_succeeds,
+        ),
         w.main_merge_mutates_prod
         == z3.Or(
+            w.ci_holds_rescue_or_pve_creds,
+            w.push_without_pin_runs_prod_job,
             z3.Not(w.single_iac_pointer),
             w.unapproved_main_facts_read,
             z3.Not(w.gh_prod_env_requires_owner_on_main),
             w.repo_secrets_hold_prod_creds,
+        ),
+        w.prod_uses_train_tag_and_dual_approval
+        == z3.And(
+            w.ruleset_requires_codeowner,
+            w.gh_prod_env_requires_owner_on_main,
+            w.single_iac_pointer,
+            w.release_train_max_active_runs <= 1,
+            z3.Not(w.release_train_cancel_in_progress),
+            w.apply_rechecks_approved_pr_head_plan,
         ),
         w.owner_identity_count >= 0,
         w.judicial_identity_count >= 0,

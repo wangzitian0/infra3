@@ -80,7 +80,16 @@ def test_priors_derivations_and_cross_field_guards() -> None:
 
 def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
     root = _copy_base_tree(tmp_path)
-    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
+    facts, laws, base_ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
+    # Minimal partial root omits .github/workflows/iac.yml and stacks/ (tests R-021/R-023 only).
+    ratchet = {
+        **base_ratchet,
+        "max_assumed_facts": 60,
+        "undecided_clauses": [
+            *base_ratchet["undecided_clauses"],
+            "R-018:prod_train_tag_dual_approval",
+        ],
+    }
     code_cfg = root / "scripts" / "backup_and_crawl.sh"
     alert_dir = root / "services" / "homer"
     alert_dir.mkdir(parents=True)
