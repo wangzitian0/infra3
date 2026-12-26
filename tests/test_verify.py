@@ -72,6 +72,7 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         "R-018 [V-M1-01]:",
         "R-018 [V-M3-05]:",
         "R-019 [V-M2-10]:",
+        "R-020 [V-M2-07]:",
         "R-020 [V-M3-04]:",
         "R-021 [V-M2-02]:",
         "R-022 [V-M2-09]:",
@@ -91,7 +92,6 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         "R-011 [V-M2-01]:",
         "R-013 [V-M2-01]:",
         "R-017 [V-M1-01]:",
-        "R-020 [V-M2-07]:",
         "R-021 [V-M2-01]:",
         "R-021 [V-M3-03]:",
         "R-022 [V-M1-01]:",
@@ -768,7 +768,8 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
 
     assert RELEASE_TASKS["stack_converge"].writes is True
     assert "dual_mode_triggers_all_envs" not in vr_base.assumed_facts
-    assert "preview_ephemeral_destroyed_after_run" in vr_base.assumed_facts
+    assert "preview_ephemeral_destroyed_after_run" not in vr_base.assumed_facts
+    assert "red_or_empty_preview_mints_train" not in vr_base.assumed_facts
 
     two_op_writers = dict(RELEASE_TRAIN_HOOKS)
     two_op_writers[("production", "deploy", "op")] = ("stack_converge", "app_verify")
@@ -1327,3 +1328,21 @@ def test_per_stack_plan_verifier_15_secrets_foundation_and_uncovered(
         == 2
     )
     assert "NOT_COVERED:" in capsys.readouterr().out
+
+
+def test_r020_preview_timeout_over_2h_rejected(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    assert extract_release_train_facts(repo_root, repo_root / "production.json")[
+        "preview_teardown_wired"
+    ] is True
+    shutil.copytree(repo_root / ".github", tmp_path / ".github")
+    shutil.copytree(repo_root / "scripts", tmp_path / "scripts")
+    iac = tmp_path / ".github" / "workflows" / "iac.yml"
+    orig = iac.read_text(encoding="utf-8")
+    iac.write_text(
+        orig.replace("    timeout-minutes: 15\n", "    timeout-minutes: 180\n", 2),
+        encoding="utf-8",
+    )
+    assert extract_release_train_facts(tmp_path, repo_root / "production.json")[
+        "preview_teardown_wired"
+    ] is False

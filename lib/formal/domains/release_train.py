@@ -516,6 +516,44 @@ def extract_release_train_facts(
     errs.extend(parity_errs)
     preview_ephemeral_ok = deploy_phases_ok and hook_meta_ok and not preview_bad_tasks
 
+    def _job_has_always_teardown(job_cfg: Any) -> bool:
+        if not isinstance(job_cfg, dict):
+            return False
+        if job_cfg.get("runs-on") != "ubuntu-latest":
+            return False
+        tmo = job_cfg.get("timeout-minutes")
+        if not isinstance(tmo, int) or isinstance(tmo, bool) or not (0 < tmo <= 120):
+            return False
+        for step in job_cfg.get("steps") or ():
+            if (
+                isinstance(step, dict)
+                and "always()" in str(step.get("if") or "")
+                and "preview-teardown" in str(step.get("run") or "")
+            ):
+                return True
+        return False
+
+    jobs_map = wf_data.get("jobs") if isinstance(wf_data, dict) else {}
+    run_sh_path = root / ".github" / "actions" / "iac" / "run_iac_stack.sh"
+    run_sh_txt = run_sh_path.read_text(encoding="utf-8") if run_sh_path.is_file() else ""
+    preview_teardown_wired = (
+        isinstance(jobs_map, dict)
+        and _job_has_always_teardown(jobs_map.get("validate"))
+        and _job_has_always_teardown(jobs_map.get("preview"))
+        and "preview_teardown()" in run_sh_txt
+        and "docker rm -fv" in run_sh_txt
+        and '"down", "-v", "--remove-orphans"' in run_sh_txt
+    )
+    no_red_empty_mint = (
+        "PREVIEW_NO_DIFF" in run_sh_txt
+        and "PREVIEW_ALL_APPS_RED_NO_TAG" in run_sh_txt
+        and "if not diff_apps and not iac_diff:" in run_sh_txt
+    )
+    prev_job_cfg = jobs_map.get("preview") if isinstance(jobs_map, dict) else None
+    prev_perms = prev_job_cfg.get("permissions") if isinstance(prev_job_cfg, dict) else {}
+    prev_writes_tags = isinstance(prev_perms, dict) and prev_perms.get("contents") == "write"
+    red_or_empty_mints_train = (not no_red_empty_mint) or prev_writes_tags
+
     return {
         "present": True,
         "max_active_runs": max_active_runs,
@@ -523,6 +561,8 @@ def extract_release_train_facts(
         "dual_mode_triggers_all_envs": dual_triggers_ok and deploy_phases_ok and hook_meta_ok,
         "preview_workflow_present": preview_workflow_present,
         "preview_ephemeral_destroyed_after_run": preview_ephemeral_ok,
+        "preview_teardown_wired": preview_teardown_wired,
+        "red_or_empty_preview_mints_train": red_or_empty_mints_train,
         "red_candidate_rollback_ge_prod": rollback_ge_prod,
         "train_manifest_digest_identical_across_envs": manifest_ok,
         "staging_holds_full_prod_dump": staging_full_dump,

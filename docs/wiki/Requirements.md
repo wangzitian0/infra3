@@ -8,9 +8,9 @@ Active ratcheted gates: V-M1-01.
 
 ## Status Board
 
-proved: 23 · assumed: 23 · not built: 0 · broken: 0
+proved: 24 · assumed: 22 · not built: 0 · broken: 0
 
-Assumed literals: 50 (limit 50), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
+Assumed literals: 48 (limit 48), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
 
 | Law | Gate | Status | Rests on |
 | --- | --- | --- | --- |
@@ -46,7 +46,7 @@ Assumed literals: 50 (limit 50), of which 3 have a live reading. Judged as of 20
 | `R-019` | `V-M2-01` | assumed | `openbao_boot_retries_until_wan` |
 | `R-019` | `V-M2-03` | proved | - |
 | `R-019` | `V-M2-10` | proved | - |
-| `R-020` | `V-M2-07` | assumed | `preview_ephemeral_destroyed_after_run`, `red_or_empty_preview_mints_train` |
+| `R-020` | `V-M2-07` | proved | - |
 | `R-020` | `V-M3-04` | proved | - |
 | `R-021` | `V-M2-01` | assumed | `backup_mount_verified_before_write`, `deploy_uses_cf_tcp_tunnel_forwarder`, `reject_wan_write_coupling`, `worm_lock_enabled`, `worm_machine_token_can_delete` |
 | `R-021` | `V-M2-02` | proved | - |
