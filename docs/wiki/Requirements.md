@@ -8,9 +8,9 @@ Active ratcheted gates: V-M1-01.
 
 ## Status Board
 
-proved: 21 · assumed: 24 · not built: 0 · broken: 0
+proved: 22 · assumed: 23 · not built: 0 · broken: 0
 
-Assumed literals: 57 (limit 57), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
+Assumed literals: 53 (limit 53), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
 
 | Law | Gate | Status | Rests on |
 | --- | --- | --- | --- |
@@ -51,8 +51,8 @@ Assumed literals: 57 (limit 57), of which 3 have a live reading. Judged as of 20
 | `R-021` | `V-M2-01` | assumed | `backup_mount_verified_before_write`, `deploy_uses_cf_tcp_tunnel_forwarder`, `reject_wan_write_coupling`, `worm_lock_enabled`, `worm_machine_token_can_delete` |
 | `R-021` | `V-M2-02` | proved | - |
 | `R-021` | `V-M3-03` | assumed | `prod_data_reproducible_in_diurnal_cycle`, `reject_wan_write_coupling` |
-| `R-022` | `V-M2-09` | assumed | `oob_watchdog_independent_of_home` |
-| `R-023` | `V-M2-09` | assumed | `alert_pages_on_breaker_open`, `container_autostart_and_arp_check`, `l4_upstream_hard_quota_enforced`, `storage_watchdog_auto_halt` |
+| `R-022` | `V-M2-09` | proved | - |
+| `R-023` | `V-M2-09` | assumed | `l4_upstream_hard_quota_enforced` |
 | `R-024` | `V-M2-02` | assumed | `new_internal_vm_modifies_public_dns` |
 | `R-025` | `V-M3-07` | proved | - |
 | `R-026` | `V-M2-01` | assumed | `burst_container_dynamic_overcommit`, `vps_restore_drills_before_wipe` |
@@ -523,7 +523,7 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `MOD-07` | `MOD-07` | `L5_Bot` | `home` | `bot_os_sandbox` | `codeowners_trust_root`, `pool_vms`, `internal_dns_in_domain`, `zero_trust_firewall_flows` | `R-001`, `R-002`, `R-012`, `R-023`, `R-024` | `hosts/ubuntu102/`, `scripts/bootstrap_bot_os.sh`, `scripts/bot_os_guardian.py` |
 | `MOD-08.worm` | `MOD-08` | `L0_Cloud` | `cloud` | `worm_backup_assurance`, `live_governance_readings` | `codeowners_trust_root` | `R-002`, `R-003`, `R-021`, `R-022`, `R-023`, `R-024` | `scripts/backup_and_verify.sh`, `scripts/probe_live_facts.py` |
 | `MOD-08.watchdog` | `MOD-08` | `L2_CloudEdge` | `cloud` | `oob_blackout_alerting` | `codeowners_trust_root`, `cloudflare_edge_routing` | `R-002`, `R-003`, `R-021`, `R-022`, `R-023`, `R-024` | `services/watchdog/`, `scripts/watchdog_report.py` |
-| `MOD-08.homer` | `MOD-08` | `L4_Observer` | `home` | `single_page_status_board`, `local_alert_evaluation` | `cloudflare_edge_routing`, `internal_dns_in_domain`, `modules_stack_interface`, `pinned_ansible_pull` | `R-002`, `R-003`, `R-021`, `R-022`, `R-023`, `R-024` | `services/homer/`, `hosts/common/runtime_guards.yml`, `scripts/availability_ledger.py`, `scripts/homer_alert_evaluator.py`, `scripts/runtime_guards.sh` |
+| `MOD-08.homer` | `MOD-08` | `L4_Observer` | `home` | `single_page_status_board`, `local_alert_evaluation` | `cloudflare_edge_routing`, `internal_dns_in_domain`, `modules_stack_interface`, `pinned_ansible_pull` | `R-002`, `R-003`, `R-021`, `R-022`, `R-023`, `R-024` | `services/homer/`, `hosts/common/runtime_guards.yml`, `scripts/availability_ledger.py`, `scripts/runtime_guards.sh` |
 
 ## Execution Milestones & Verification DAG (`laws/milestones.yaml`)
 

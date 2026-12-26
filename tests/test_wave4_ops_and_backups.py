@@ -196,15 +196,17 @@ def test_runtime_guards_snapshot_export_and_no_container_lifecycle_interference(
     for unmeasured in ("weekly_backup_age_hours", "open_breakers", "cf_rescue_ok", "ts_rescue_ok"):
         assert snap[unmeasured] is None
 
-    # Evaluator consumes the exported snapshot directly and flags DISK_WARN.
-    r_eval = subprocess.run(
-        [sys.executable, str(SCRIPTS / "homer_alert_evaluator.py"), "--snapshot", str(snap_file)],
-        capture_output=True,
-        text=True,
-        check=False,
+    # Central alert_runner consumes the exported snapshot directly and flags DISK_WARN.
+    sys.path.insert(0, str(ROOT / "services" / "otlp"))
+    import alert_runner
+
+    faults = alert_runner.evaluate_host_faults(
+        {"prod00": snap},
+        alert_runner.DEFAULT_THRESHOLDS,
+        now_ts=int(snap["generated_at_unix"]),
+        expected_hosts=("prod00",),
     )
-    assert r_eval.returncode == 2
-    assert any(a["code"] == "DISK_WARN" for a in json.loads(r_eval.stdout)["alerts"])
+    assert any(f["id"] == "host:prod00:disk" for f in faults)
 
 
 def test_bot_os_guardian_breaker_quota_and_recall(tmp_path: Path) -> None:
@@ -287,57 +289,96 @@ def test_bot_os_guardian_breaker_quota_and_recall(tmp_path: Path) -> None:
     assert json.loads(r_cancel.stdout)["status"] == "RECALLED"
 
 
-def test_homer_alert_evaluator_six_red_conditions_and_stale_unknown(tmp_path: Path) -> None:
+def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
     alerts_cfg = yaml.safe_load((ROOT / "services/homer/alerts.yaml").read_text(encoding="utf-8"))
-    eval_script = SCRIPTS / "homer_alert_evaluator.py"
+    sys.path.insert(0, str(ROOT / "services" / "otlp"))
+    import alert_runner
+
     now = int(time.time())
-
-    # Stale snapshot must return UNKNOWN (exit 3).
-    stale_snap = tmp_path / "stale.json"
-    stale_snap.write_text(json.dumps({"generated_at_unix": now - 999}), encoding="utf-8")
-    r_stale = subprocess.run(
-        [sys.executable, str(eval_script), "--snapshot", str(stale_snap)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert r_stale.returncode == 3
-    assert json.loads(r_stale.stdout)["status"] == "UNKNOWN"
-
-    # Healthy fresh snapshot returns GREEN (exit 0).
-    base_snap = {
+    prod_base = {
         "generated_at_unix": now,
         "disk_pct": 40,
         "oom_count": 0,
         "daily_backup_age_hours": 10,
+        "arp_conflicts": 0,
+        "unhealthy_containers": [],
+    }
+    u100_base = {
+        "generated_at_unix": now,
+        "disk_pct": 40,
+        "oom_count": 0,
         "weekly_backup_age_hours": 24,
         "arp_conflicts": 0,
-        "open_breakers": 0,
-        "retry_errors": 0,
-        "cf_rescue_ok": True,
-        "ts_rescue_ok": True,
+        "unhealthy_containers": [],
     }
-    cases = [
-        ("DISK_WARN", {"disk_pct": alerts_cfg["STORAGE_WARN_PCT"]}),
-        ("CONTAINER_OOM", {"oom_count": 2}),
-        ("DAILY_BACKUP_STALE", {"daily_backup_age_hours": 49}),
-        ("WEEKLY_BACKUP_STALE", {"weekly_backup_age_hours": 193}),
-        ("ARP_CONFLICT", {"arp_conflicts": 1}),
-        ("L4_BREAKER_OPEN", {"open_breakers": 1}),
-        ("RESCUE_DOOR_DOWN", {"cf_rescue_ok": False}),
-    ]
-    for expected_code, override in cases:
-        snap = tmp_path / f"{expected_code}.json"
-        snap.write_text(json.dumps({**base_snap, **override}), encoding="utf-8")
-        r = subprocess.run(
-            [sys.executable, str(eval_script), "--snapshot", str(snap)],
-            capture_output=True,
-            text=True,
-            check=False,
+    # Stale snapshot emits stale fault.
+    stale_faults = alert_runner.evaluate_host_faults(
+        {"prod00": {**prod_base, "generated_at_unix": now - 999}},
+        alerts_cfg,
+        now_ts=now,
+        expected_hosts=("prod00",),
+    )
+    assert any(f["id"] == "host:prod00:stale" for f in stale_faults)
+
+    # Omitting ANY required metric must evaluate to UNKNOWN (never silent GREEN, #117).
+    for key in (
+        "disk_pct",
+        "oom_count",
+        "daily_backup_age_hours",
+        "arp_conflicts",
+        "unhealthy_containers",
+    ):
+        partial = dict(prod_base)
+        partial.pop(key)
+        f_list = alert_runner.evaluate_host_faults(
+            {"prod00": partial}, alerts_cfg, now_ts=now, expected_hosts=("prod00",)
         )
-        assert r.returncode == 2
-        codes = {a["code"] for a in json.loads(r.stdout)["alerts"]}
-        assert expected_code in codes
+        assert any(
+            f["id"] == "host:prod00:incomplete" and f.get("status") == "UNKNOWN" for f in f_list
+        ), key
+    u100_partial = dict(u100_base)
+    u100_partial.pop("weekly_backup_age_hours")
+    u100_faults = alert_runner.evaluate_host_faults(
+        {"ubuntu100": u100_partial}, alerts_cfg, now_ts=now, expected_hosts=("ubuntu100",)
+    )
+    assert any(
+        f["id"] == "host:ubuntu100:incomplete" and f.get("status") == "UNKNOWN"
+        for f in u100_faults
+    )
+
+    # Healthy complete snapshots emit zero faults.
+    assert (
+        alert_runner.evaluate_host_faults(
+            {"prod00": prod_base, "ubuntu100": u100_base},
+            alerts_cfg,
+            now_ts=now,
+            expected_hosts=("prod00", "ubuntu100"),
+        )
+        == []
+    )
+    # Malformed non-int/non-list fields stay cleanly UNKNOWN without crashing or false alerts.
+    malformed = {**prod_base, "disk_pct": "bad", "unhealthy_containers": "abc"}
+    mal_faults = alert_runner.evaluate_host_faults(
+        {"prod00": malformed}, alerts_cfg, now_ts=now, expected_hosts=("prod00",)
+    )
+    assert [f["id"] for f in mal_faults] == ["host:prod00:incomplete"]
+    assert mal_faults[0]["status"] == "UNKNOWN"
+    # Each fault condition maps to its expected alert ID.
+    cases = [
+        ("host:prod00:disk", {"disk_pct": alerts_cfg["STORAGE_WARN_PCT"]}),
+        ("host:prod00:oom", {"oom_count": 2}),
+        ("host:prod00:backup", {"daily_backup_age_hours": 49}),
+        ("host:prod00:arp", {"arp_conflicts": 1}),
+        ("host:prod00:containers", {"unhealthy_containers": ["bad-c"]}),
+    ]
+    for fid, override in cases:
+        res = alert_runner.evaluate_host_faults(
+            {"prod00": {**prod_base, **override}},
+            alerts_cfg,
+            now_ts=now,
+            expected_hosts=("prod00",),
+        )
+        assert any(f["id"] == fid for f in res), fid
 
 
 def test_availability_ledger_and_backup_roundtrip(tmp_path: Path) -> None:

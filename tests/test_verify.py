@@ -73,6 +73,7 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         "R-019 [V-M2-10]:",
         "R-020 [V-M3-04]:",
         "R-021 [V-M2-02]:",
+        "R-022 [V-M2-09]:",
         "R-025 [V-M3-07]:",
         "R-026 [V-M2-02]:",
         "R-026 [V-M2-06]:",
@@ -84,7 +85,6 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         "R-001 [V-M1-01]:",
         "R-003 [V-M2-09]:",
         "R-019 [V-M2-01]:",
-        "R-022 [V-M2-09]:",
         "R-004 [V-M1-01]:",
         "R-010 [V-M1-01]:",
         "R-011 [V-M2-01]:",
@@ -903,11 +903,11 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     canary_compose.write_text(orig_canary, encoding="utf-8")
     stg_vars.write_text(orig_stg_vars, encoding="utf-8")
 
-    # 4. R-022: stale snapshot returning GREEN or DEFAULT_MAX_AGE_SEC > 900s or unguarded webhook.
-    eval_py = mutated / "scripts" / "homer_alert_evaluator.py"
+    # 4. R-022: stale/incomplete host snapshot or HOST_STALE_SEC > 900s or unguarded webhook.
+    eval_py = mutated / "services" / "otlp" / "alert_runner.py"
     orig_eval = eval_py.read_text(encoding="utf-8")
     eval_py.write_text(
-        orig_eval.replace("DEFAULT_MAX_AGE_SEC = 300", "DEFAULT_MAX_AGE_SEC = 1800", 1),
+        orig_eval.replace("HOST_STALE_SEC = 300", "HOST_STALE_SEC = 1800", 1),
         encoding="utf-8",
     )
     vr_age = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
@@ -916,7 +916,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         for e in vr_age.hard_errors
     )
     eval_py.write_text(
-        orig_eval.replace('"status": "UNKNOWN"', '"status": "GREEN"', 1),
+        orig_eval.replace('if missing:', "if False and missing:", 1),
         encoding="utf-8",
     )
     vr_stale = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
@@ -925,7 +925,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         for e in vr_stale.hard_errors
     )
     eval_py.write_text(
-        orig_eval + "\nDEFAULT_MAX_AGE_SEC = 300 * 100\n",
+        orig_eval + "\nHOST_STALE_SEC = 300 * 100\n",
         encoding="utf-8",
     )
     vr_overwrite = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
@@ -933,10 +933,10 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         e.startswith("R-022 [V-M2-09]:") and "homer_max_age_le_900s" in e
         for e in vr_overwrite.hard_errors
     )
-    # The check runs the evaluator, so a rule that is in the text but not in effect fails.
+    # The check runs alert_runner.py, so a rule in text that is disabled at runtime fails.
     for old, new, clause in (
-        ('"UNKNOWN" if missing else "GREEN"', '"GREEN"', "homer_stale_renders_unknown"),
-        ('"oom_count", 0)) >= 2', '"oom_count", 0)) >= 200', "homer_seven_alert_codes"),
+        ('"status": "UNKNOWN"', '"status": "GREEN"', "homer_stale_renders_unknown"),
+        ('int(snap["oom_count"]) >= 2', 'int(snap["oom_count"]) >= 200', "homer_seven_alert_codes"),
     ):
         assert orig_eval.count(old) == 1
         eval_py.write_text(orig_eval.replace(old, new), encoding="utf-8")

@@ -60,6 +60,7 @@ COVERED_PLAN_STACKS: dict[str, tuple[tuple[str, str], ...]] = {
         ("R-008", "V-M2-05"),
         ("R-016", "V-M2-07"),
         ("R-021", "V-M2-02"),
+        ("R-022", "V-M2-09"),
     ),
     "stacks/10-base/nodes": (
         ("R-016", "V-M2-07"),

@@ -384,6 +384,10 @@ def fetch_host_snapshots(
     return latest
 
 
+def _is_strict_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
 def evaluate_host_faults(
     snapshots: dict[str, dict[str, Any]],
     thresholds: dict[str, int],
@@ -423,7 +427,31 @@ def evaluate_host_faults(
                     "symptom": f"Host guard snapshot stale ({age}s > {HOST_STALE_SEC}s)",
                 }
             )
-        if int(snap.get("disk_pct") or 0) >= thresholds["STORAGE_WARN_PCT"]:
+        req_int_keys: list[str] = ["disk_pct", "oom_count", "arp_conflicts"]
+        if host == "ubuntu100":
+            req_int_keys.append("weekly_backup_age_hours")
+        elif not is_optional and host not in STAGING_HOSTS:
+            req_int_keys.append("daily_backup_age_hours")
+        missing = [k for k in req_int_keys if not _is_strict_int(snap.get(k))]
+        if not isinstance(snap.get("unhealthy_containers"), list):
+            missing.append("unhealthy_containers")
+        if missing:
+            faults.append(
+                {
+                    "id": f"host:{host}:incomplete",
+                    "env": env_name,
+                    "severity": "P0" if env_name == "production" else "P2",
+                    "target": f"host/{host}",
+                    "symptom": (
+                        f"Host guard snapshot missing required metrics ({missing}) -> UNKNOWN"
+                    ),
+                    "status": "UNKNOWN",
+                }
+            )
+        if (
+            _is_strict_int(snap.get("disk_pct"))
+            and int(snap["disk_pct"]) >= thresholds["STORAGE_WARN_PCT"]
+        ):
             faults.append(
                 {
                     "id": f"host:{host}:disk",
@@ -435,7 +463,7 @@ def evaluate_host_faults(
                     ),
                 }
             )
-        if int(snap.get("oom_count") or 0) >= 2:
+        if _is_strict_int(snap.get("oom_count")) and int(snap["oom_count"]) >= 2:
             faults.append(
                 {
                     "id": f"host:{host}:oom",
@@ -445,7 +473,7 @@ def evaluate_host_faults(
                     "symptom": f"OOMKilled container count={snap.get('oom_count')}",
                 }
             )
-        if int(snap.get("arp_conflicts") or 0) > 0:
+        if _is_strict_int(snap.get("arp_conflicts")) and int(snap["arp_conflicts"]) > 0:
             faults.append(
                 {
                     "id": f"host:{host}:arp",
@@ -456,7 +484,10 @@ def evaluate_host_faults(
                 }
             )
         d_age = snap.get("daily_backup_age_hours")
-        if d_age is not None and int(d_age) > thresholds["DAILY_BACKUP_STALE_ALERT_HOURS"]:
+        if (
+            _is_strict_int(d_age)
+            and int(d_age) > thresholds["DAILY_BACKUP_STALE_ALERT_HOURS"]
+        ):
             faults.append(
                 {
                     "id": f"host:{host}:backup",
@@ -470,7 +501,10 @@ def evaluate_host_faults(
                 }
             )
         w_age = snap.get("weekly_backup_age_hours")
-        if w_age is not None and int(w_age) > thresholds["WEEKLY_BACKUP_STALE_ALERT_HOURS"]:
+        if (
+            _is_strict_int(w_age)
+            and int(w_age) > thresholds["WEEKLY_BACKUP_STALE_ALERT_HOURS"]
+        ):
             faults.append(
                 {
                     "id": f"host:{host}:backup",
@@ -483,21 +517,24 @@ def evaluate_host_faults(
                     ),
                 }
             )
-        unhealthy = snap.get("unhealthy_containers") or []
-        if unhealthy:
+        unhealthy = snap.get("unhealthy_containers")
+        if isinstance(unhealthy, list) and unhealthy:
             faults.append(
                 {
                     "id": f"host:{host}:containers",
                     "env": env_name,
                     "severity": "P1",
                     "target": f"host/{host}",
-                    "symptom": f"Unhealthy/restarting containers: {','.join(unhealthy[:5])}",
+                    "symptom": (
+                        "Unhealthy/restarting containers: "
+                        f"{','.join(str(x) for x in unhealthy[:5])}"
+                    ),
                 }
             )
         open_br = snap.get("open_breakers")
         retry_err = snap.get("retry_errors")
-        if (open_br is not None and int(open_br) > 0) or (
-            retry_err is not None and int(retry_err) >= thresholds["ERROR_PAGE_THRESHOLD"]
+        if (_is_strict_int(open_br) and int(open_br) > 0) or (
+            _is_strict_int(retry_err) and int(retry_err) >= thresholds["ERROR_PAGE_THRESHOLD"]
         ):
             # Route sandbox breaker alerts to staging channel so untrusted ubuntu102
             # cannot spam production paging or skew production availability SLA.

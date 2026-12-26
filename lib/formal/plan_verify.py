@@ -12,7 +12,8 @@ from lib.formal.ir_artifacts import (
     validate_openbao_policy_least_privilege,
 )
 from lib.formal.ir_inventory import RepoIR, extract_flows
-from lib.ssot import OUT_OF_POOL_HOSTS, get_internal_domain
+from lib.formal.monitoring_ir import extract_homer_and_watchdog_facts
+from lib.ssot import OUT_OF_POOL_HOSTS, REPO_ROOT, get_internal_domain
 
 __all__ = ["extract_stack_plan_ir"]
 
@@ -362,7 +363,50 @@ def _extract_10_base_plan_ir(ir: RepoIR, plan_json: dict[str, Any]) -> None:
     b["access_bypass_outside_vnc_ws"] = bool(bad_access)
     b["keep_vms_dual_delete_protected"] = not bad_locks
     b["dokploy_provider_outside_stack_module"] = dokploy_outside
+    has_wd_kv = any(
+        r["type"] == "cloudflare_workers_kv_namespace" and r["name"] == "watchdog"
+        for r in active
+    )
+    has_wd_script = any(
+        r["type"] == "cloudflare_workers_script"
+        and r["name"] == "watchdog"
+        and str((r["values"] or {}).get("script_name") or "") == "infra3-watchdog"
+        for r in active
+    )
+    has_wd_cron = any(
+        r["type"] == "cloudflare_workers_cron_trigger"
+        and r["name"] == "watchdog"
+        and any(
+            isinstance(s, dict) and str(s.get("cron") or "") == "*/30 * * * *"
+            for s in ((r["values"] or {}).get("schedules") or ())
+        )
+        for r in active
+    )
+    wd_plan_ok = has_wd_kv and has_wd_script and has_wd_cron
+    if (REPO_ROOT / "services" / "homer" / "config.yml").is_file():
+        hw = extract_homer_and_watchdog_facts(REPO_ROOT)
+        b["homer_dashboard_sections_count"] = int(hw.get("sections_count", 0))
+        b["homer_evaluator_alert_code_count"] = int(hw.get("alert_code_count", 0))
+        b["homer_snapshot_max_age_sec"] = int(hw.get("max_age_sec", 0))
+        b["homer_stale_renders_unknown"] = bool(hw.get("stale_renders_unknown", False))
+        b["im_channel_alerts_only_on_real_fault"] = bool(hw.get("im_fault_only_ok", False))
+        b["oob_watchdog_independent_of_home"] = bool(
+            wd_plan_ok and hw.get("oob_watchdog_ok", False)
+        )
+    else:
+        reason = "out-of-plan R-022 repo artifact omitted from formal snapshot"
+        ir.assume("homer_dashboard_sections_count", 8, reason)
+        ir.assume("homer_evaluator_alert_code_count", 7, reason)
+        ir.assume("homer_snapshot_max_age_sec", 300, reason)
+        ir.assume("homer_stale_renders_unknown", True, reason)
+        ir.assume("im_channel_alerts_only_on_real_fault", True, reason)
+        b["oob_watchdog_independent_of_home"] = wd_plan_ok
     _seed_plan_module_facts(ir, "stacks/10-base", active, encap_errs)
+    if not wd_plan_ok:
+        ir.fail_context[("R-022", "V-M2-09")] = (
+            "10-base plan disables or omits watchdog KV, Worker script "
+            "(infra3-watchdog), or */30 * * * * Cron trigger"
+        )
     if bad_refs:
         ir.fail_context[("R-005", "V-M2-02")] = f"10-base rescue/host refs: {bad_refs}"
     if bad_access:
