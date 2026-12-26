@@ -299,7 +299,7 @@ laws:
       - /stacks/00-foundation/
     clauses:
       - "`$INFRA_REPO` stays public with mandatory workflow approval for outside contributors and 6-month-renewed collaborator-only interaction limits."
-      - "The GitHub `production` environment locks deployments to `main` with `$OWNER_GITHUB` required reviewer approval, and repository-level Secrets hold zero `production` credentials."
+      - "The GitHub `production` environment locks deployments to `main` under Single-Approval Merge-to-Apply (`main` ruleset requiring `@wangzitian0` `CODEOWNERS` review and required status checks `ci` and `iac_gate`, where `iac_gate` fails closed whenever stack or formal plan dependencies change without a green `plan_production_pr` run), and repository-level Secrets hold zero `production` credentials."
       - "Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts."
       - "Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs."
       - "`.github/CODEOWNERS` locks the exact 10-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/laws/`, `/lib/__init__.py`, `/lib/engine/`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`."
@@ -319,7 +319,7 @@ laws:
     clauses:
       - "Merging code, Compose files, flow tables, or playbooks to `$INFRA_REPO` `main` must never automatically mutate `production`-pinned nodes (`gateway00`, `dokploy00`, `data00`, `prod00`, `vps00`)."
       - "`production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/production.json`'s 40-char `.iac` commit SHA (an ancestor of `main`) and `sha256` image digests via `ansible-pull --full --clean` (without `-o` or `--verify-commit`)."
-      - "Promoting or rolling back (via `git revert` into `train-X.Y.Z+1`) requires `$OWNER_GITHUB` approval of both the `/production.json` PR (tagged `train-X.Y.Z` on `main`) and the GitHub `production` environment deployment."
+      - "Promoting or rolling back (via `git revert` into `train-X.Y.Z+1`) uses Single-Approval Merge-to-Apply: `$OWNER_GITHUB` `CODEOWNERS` approval on the `/production.json` PR `head` SHA is the sole human approval that advances production host `ansible-pull` timers to `.iac` and triggers single-lane `jobs.production` (`environment: production` locked to `main`), which re-plans live state before `apply` and aborts unless every stack matches the `github-actions[bot]` changeset digest recorded on that exact PR `head` SHA (`train-X.Y.Z` minted after apply)."
 
   - id: R-019
     title: Unattended Cold-Boot Self-Healing

@@ -114,26 +114,34 @@ def test_expired_readings_do_not_break_unrelated_changes() -> None:
 
 
 def test_probe_reads_github_settings_strictly() -> None:
-    def env(*logins: str) -> dict[str, Any]:
-        reviewers = [{"reviewer": {"login": x}} for x in logins]
-        return {"protection_rules": [{"type": "required_reviewers", "reviewers": reviewers}]}
+    from scripts.probe_live_facts import main_requires_checks
 
     def branches(*names: str) -> dict[str, Any]:
         return {"branch_policies": [{"type": "branch", "name": n} for n in names]}
 
-    locked = production_locked_to_owner_on_main
-    assert locked(env("wangzitian0"), branches("main")) is True
-    assert locked(env("wangzitian0", "other"), branches("main")) is False
-    assert locked(env(), branches("main")) is False
-    assert locked(env("wangzitian0"), branches("main", "*")) is False
-
-    def ruleset(enforcement: str, review: bool) -> dict[str, Any]:
-        rule = {"type": "pull_request", "parameters": {"require_code_owner_review": review}}
+    def ruleset(
+        enforcement: str, review: bool, checks: tuple[str, ...] = ("ci",)
+    ) -> dict[str, Any]:
+        rules: list[dict[str, Any]] = [
+            {"type": "pull_request", "parameters": {"require_code_owner_review": review}},
+            {
+                "type": "required_status_checks",
+                "parameters": {"required_status_checks": [{"context": c} for c in checks]},
+            },
+        ]
         include = {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}
-        return {"enforcement": enforcement, "conditions": include, "rules": [rule]}
+        return {"enforcement": enforcement, "conditions": include, "rules": rules}
+
+    locked = production_locked_to_owner_on_main
+    assert locked({}, branches("main"), [ruleset("active", True)]) is True
+    assert locked({}, branches("main"), [ruleset("active", False)]) is False
+    assert locked({}, branches("main", "*"), [ruleset("active", True)]) is False
+    assert locked({}, branches("main")) is False
 
     assert main_requires_codeowner([ruleset("active", True)]) is True
     assert main_requires_codeowner([ruleset("disabled", True), ruleset("active", False)]) is False
+    assert main_requires_checks([ruleset("active", True, ("ci",))]) is False
+    assert main_requires_checks([ruleset("active", True, ("ci", "iac_gate"))]) is True
 
 
 def test_recorded_live_facts_apply_today() -> None:

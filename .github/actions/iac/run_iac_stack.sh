@@ -214,17 +214,25 @@ verify_pr_changeset() {
     local repo_slug="${REPO:-${TFCMT_REPO_OWNER}/${TFCMT_REPO_NAME}}"
     local commit_sha="${GITHUB_COMMIT_SHA:-${TFCMT_SHA:-${SHA:-}}}"
     [ -n "$commit_sha" ] || { echo "ERROR: verify-pr-changeset requires commit SHA" >&2; exit 1; }
-    local pr_num
-    pr_num="$(GH_TOKEN="$GITHUB_TOKEN" gh api "repos/${repo_slug}/commits/${commit_sha}/pulls" | jq -r --arg sha "$commit_sha" '
+    local pr_meta pr_num pr_head
+    pr_meta="$(GH_TOKEN="$GITHUB_TOKEN" gh api "repos/${repo_slug}/commits/${commit_sha}/pulls")"
+    pr_num="$(printf '%s' "$pr_meta" | jq -r --arg sha "$commit_sha" '
       [.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] |
       if length == 1 then (.[0].number | tostring) else "" end')"
     if [ -z "$pr_num" ]; then
       echo "ERROR: expected exactly 1 merged PR to main for commit ${commit_sha}" >&2
       exit 1
     fi
+    pr_head="${EXPECTED_PR_HEAD_SHA:-$(printf '%s' "$pr_meta" | jq -r --arg sha "$commit_sha" '
+      [.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] |
+      if length == 1 then (.[0].head.sha // "") else "" end')}"
+    [[ "$pr_head" =~ ^[0-9a-f]{40}$ ]] || {
+      echo "ERROR: verify-pr-changeset requires 40-char lowercase hex PR head SHA for PR #${pr_num} (got ${pr_head})" >&2
+      exit 1
+    }
     expected_cs="$(GH_TOKEN="$GITHUB_TOKEN" gh api --paginate "repos/${repo_slug}/issues/${pr_num}/comments?per_page=100" | jq -rs \
-      --arg stack "$stack_rel" --arg iac "$bind_sha" '
-      ("- Plan changeset (`" + $stack + "` iac=`" + $iac + "`): `") as $p |
+      --arg stack "$stack_rel" --arg head "$pr_head" --arg iac "$bind_sha" '
+      ("- Plan changeset (`" + $stack + "` head=`" + $head + "` iac=`" + $iac + "`): `") as $p |
       add |
       map(select((.user.login // "") == "github-actions[bot]" or (.performed_via_github_app.slug // "") == "github-actions") | (.body // "")) |
       map(
@@ -233,7 +241,7 @@ verify_pr_changeset() {
         .[($p | length):-1] | select(test("^[0-9a-f]{64}$"))
       ) | if length > 0 then .[-1] else "" end')"
     if [ -z "$expected_cs" ]; then
-      echo "ERROR: PR #${pr_num} has no verified github-actions[bot] plan changeset marker for target=${stack_rel} iac=${bind_sha}" >&2
+      echo "ERROR: PR #${pr_num} has no verified github-actions[bot] plan changeset marker for target=${stack_rel} head=${pr_head} iac=${bind_sha}" >&2
       exit 1
     fi
   fi
@@ -699,6 +707,7 @@ case "$CMD" in
         -var "formal_status:${LAST_FORMAL_STATUS}" \
         -var "destroy_targets:${d_targets:-none}" \
         -var "changeset_sha256:${cs_sha}" \
+        -var "pr_head_sha:${PR_HEAD_SHA:-${PLAN_BIND_SHA:-unknown}}" \
         -var "bind_sha:${PLAN_BIND_SHA:-unknown}" \
         plan --patch --disable-label -- tofu -chdir="$REPO_ROOT/$ARG2" show -no-color "$plan_out" >/dev/null
     fi

@@ -131,20 +131,55 @@ def test_extra_ci_secret_and_clean_o1_convergence(tmp_path: Path) -> None:
             ),
             encoding="utf-8",
         )
-    header = orig.split("jobs:", 1)[0]
+    header = orig.split("jobs:", 1)[0].replace(
+        "  pull_request:\n", "  pull_request:\n", 1
+    )
     iac.write_text(
         header
         + "jobs:\n"
-        + "  validate:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"
+        + "  validate:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n"
+        + "          if true; then\n"
+        + "            prod_pin_changed=\"true\"\n"
+        + "          fi\n"
+        + "          if printf '%s\\n' \"$f\" | grep -qE '^production\\.json$'; then\n"
+        + "            prod_pin_changed=\"true\"\n"
+        + "          fi\n"
+        + "          if printf '%s\\n' \"$f\" | grep -qE '^(production\\.json$|stacks/|"
+        + "modules/|services/|facts\\.yaml$|names\\.json$|laws/|lib/|pyproject\\.toml$|"
+        + "\\.github/actions/iac/|\\.github/workflows/iac\\.yml$)'; then\n"
+        + "            prod_pr_plan=\"true\"\n"
+        + "          fi\n"
+        + "  plan_production_pr:\n    needs: [validate]\n    runs-on: ubuntu-latest\n"
+        + "    env:\n      PR_BRANCH_HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n"
+        + "    steps:\n      - run: echo PR_HEAD_SHA=x pyproject.toml facts.yaml names.json "
+        + "laws lib\n"
+        + "  iac_gate:\n    needs: [validate, plan_production_pr]\n"
+        + "    if: always() && github.event_name == 'pull_request'\n"
+        + "    runs-on: ubuntu-latest\n    steps:\n      - run: |\n"
+        + "          [ \"$VALIDATE_RESULT\" != \"success\" ] && exit 1\n"
+        + "          [ \"$PROD_PR_PLAN\" = \"true\" ] && [ \"$PLAN_RESULT\" != \"success\" ]"
+        + " && exit 1\n"
         + "  preview:\n    if: github.ref == 'refs/heads/main'\n"
         + "    environment: preview\n"
         + "    runs-on: ubuntu-latest\n"
         + "    steps:\n      - run: echo ok\n"
-        + "  production:\n    if: github.ref == 'refs/heads/main'\n"
+        + "  production:\n"
+        + "    if: github.ref == 'refs/heads/main' && "
+        + "needs.validate.outputs.prod_pin_changed == 'true'\n"
         + "    environment: production\n"
         + "    runs-on: ubuntu-latest\n"
         + "    env:\n      OP_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}\n"
-        + "    steps:\n      - run: echo ok\n",
+        + "    steps:\n"
+        + "      - run: REQUIRE_PR_CHANGESET_MATCH=\"1\" GITHUB_COMMIT_SHA=\"$SHA\" "
+        + "apply stacks/10-base x\n"
+        + "      - run: REQUIRE_PR_CHANGESET_MATCH=\"1\" GITHUB_COMMIT_SHA=\"$SHA\" "
+        + "apply stacks/10-base/nodes x\n"
+        + "      - run: REQUIRE_PR_CHANGESET_MATCH=\"1\" GITHUB_COMMIT_SHA=\"$SHA\" "
+        + "apply stacks/15-secrets/prod x\n"
+        + "      - run: REQUIRE_PR_CHANGESET_MATCH=\"1\" GITHUB_COMMIT_SHA=\"$SHA\" "
+        + "apply stacks/20-platform x\n"
+        + "      - run: REQUIRE_PR_CHANGESET_MATCH=\"1\" GITHUB_COMMIT_SHA=\"$SHA\" "
+        + "apply stacks/30-apps/production x\n",
         encoding="utf-8",
     )
     ratchet_clean = copy.deepcopy(load_ratchet())
@@ -394,4 +429,85 @@ def test_verify_10_base_plan_in_slim_formal_root(monkeypatch, tmp_path: Path) ->
         ]
         res_bad = verify_stack_plan("stacks/10-base", base_bad_cron)
         assert res_bad.status == "FAIL", bad_cron
-        assert any("R-022 [V-M2-09]:" in e for e in res_bad.errors), bad_cron
+        assert any("R-022 [V-M2-09]:" in e for e in res_bad.errors)
+
+
+def test_ci_plan_gate_and_dependency_closure_breakages_fail_closed(tmp_path: Path) -> None:
+    """Deliberate breakages in dep closure, iac_gate, and PR-head binding fail closed."""
+    from scripts.probe_live_facts import (
+        main_requires_checks,
+        production_locked_to_owner_on_main,
+    )
+
+    _copy_minimal_repo(tmp_path)
+    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
+    iac = tmp_path / ".github" / "workflows" / "iac.yml"
+    orig_iac = iac.read_text(encoding="utf-8")
+
+    # 1. New .tf file reference outside prod_pr_plan trigger set fails R-017.
+    ext_dir = tmp_path / "custom_dir"
+    ext_dir.mkdir()
+    (ext_dir / "foo.txt").write_text("x\n", encoding="utf-8")
+    tf_10 = tmp_path / "stacks" / "10-base" / "extra.tf"
+    tf_10.write_text('locals { x = file("${path.module}/../../custom_dir/foo.txt") }\n', "utf-8")
+    vr_dep = verify_repo(facts, laws, ratchet, root=tmp_path)
+    assert any(
+        e.startswith("R-017 [V-M1-01]:")
+        and "prod_pr_plan regex misses dependency 'custom_dir/foo.txt'" in e
+        and "pr_plan_gate_blocks_broken_plan" in e
+        for e in vr_dep.hard_errors
+    )
+    tf_10.unlink()
+
+    # 2. Weakening iac_gate (dropping PLAN_RESULT check) fails R-017.
+    iac.write_text(orig_iac.replace('PLAN_RESULT" != "success"', 'PLAN_RESULT" = "never"'), "utf-8")
+    vr_gate = verify_repo(facts, laws, ratchet, root=tmp_path)
+    assert any(
+        e.startswith("R-017 [V-M1-01]:")
+        and "iac_gate missing fail-closed checks" in e
+        and "pr_plan_gate_blocks_broken_plan" in e
+        for e in vr_gate.hard_errors
+    )
+
+    # 3. Re-adding pull_request.paths filter fails R-017.
+    iac.write_text(
+        orig_iac.replace("  pull_request:\n", '  pull_request:\n    paths: ["stacks/**"]\n', 1),
+        "utf-8",
+    )
+    vr_paths = verify_repo(facts, laws, ratchet, root=tmp_path)
+    assert any(
+        e.startswith("R-017 [V-M1-01]:")
+        and "on.pull_request must not use paths filter" in e
+        and "pr_plan_gate_blocks_broken_plan" in e
+        for e in vr_paths.hard_errors
+    )
+
+    # 4. Dropping REQUIRE_PR_CHANGESET_MATCH from a production stack fails R-018.
+    iac.write_text(orig_iac.replace('REQUIRE_PR_CHANGESET_MATCH="1"', "", 1), "utf-8")
+    vr_cs = verify_repo(facts, laws, ratchet, root=tmp_path)
+    assert any(
+        e.startswith("R-018 [V-M1-01]:")
+        and "missing PR changeset check" in e
+        and "prod_train_tag_dual_approval" in e
+        for e in vr_cs.hard_errors
+    )
+
+    # 5. Live probe helpers enforce Single-Approval Merge-to-Apply and {ci, iac_gate}.
+    rs = [
+        {
+            "enforcement": "active",
+            "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+            "rules": [
+                {"type": "pull_request", "parameters": {"require_code_owner_review": True}},
+                {
+                    "type": "required_status_checks",
+                    "parameters": {"required_status_checks": [{"context": "ci"}]},
+                },
+            ],
+        }
+    ]
+    pol = {"branch_policies": [{"type": "branch", "name": "main"}]}
+    assert production_locked_to_owner_on_main({}, pol, rs) is True
+    assert main_requires_checks(rs) is False
+    rs[0]["rules"][1]["parameters"]["required_status_checks"].append({"context": "iac_gate"})
+    assert main_requires_checks(rs) is True

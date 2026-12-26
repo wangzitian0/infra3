@@ -91,9 +91,13 @@ def test_verify_pr_changeset_via_gh_paginate_ignores_spoofed_comments(tmp_path: 
         text=True,
         check=True,
     ).stdout.strip()
-    merge_sha, iac_sha = "b" * 40, "c" * 40
-    m_real = f"- Plan changeset (`stacks/10-base` iac=`{iac_sha}`): `{real_hash}`"
-    m_spoof = f"- Plan changeset (`stacks/10-base` iac=`{iac_sha}`): `{'0' * 64}`"
+    merge_sha, iac_sha, pr_head_sha, old_head_sha = "b" * 40, "c" * 40, "d" * 40, "e" * 40
+    m_real = (
+        f"- Plan changeset (`stacks/10-base` head=`{pr_head_sha}` iac=`{iac_sha}`): `{real_hash}`"
+    )
+    m_spoof = (
+        f"- Plan changeset (`stacks/10-base` head=`{pr_head_sha}` iac=`{iac_sha}`): `{'0' * 64}`"
+    )
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -110,14 +114,17 @@ if any("/commits/" in a and a.endswith("/pulls") for a in args):
         pr = {{
             "merged_at": "2026-12-26T00:00:00Z",
             "base": {{"ref": "main"}},
+            "head": {{"sha": {pr_head_sha!r}}},
             "merge_commit_sha": {merge_sha!r},
         }}
         print(json.dumps([{{**pr, "number": 1}}, {{**pr, "number": 2}}]))
     else:
+        head_sha = {old_head_sha!r} if mode == "stale_head" else {pr_head_sha!r}
         pr = {{
             "number": 99,
             "merged_at": "2026-12-26T00:00:00Z",
             "base": {{"ref": "main"}},
+            "head": {{"sha": head_sha}},
             "merge_commit_sha": {merge_sha!r},
         }}
         print(json.dumps([pr]))
@@ -147,6 +154,17 @@ elif any("/issues/99/comments" in a for a in args):
     assert res.returncode == 0, res.stderr
     assert "PASS: PR plan changeset verified" in res.stdout
 
+    # Pushing a second commit to the same PR changes head.sha and invalidates the old comment.
+    stale_head = subprocess.run(
+        ["bash", str(WRAPPER), "verify-pr-changeset", "stacks/10-base", str(p1)],
+        env={**base_env, "STUB_PR_MODE": "stale_head"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert stale_head.returncode != 0
+    assert f"head={old_head_sha}" in stale_head.stderr
+
     for bad_mode in ("none", "two"):
         bad = subprocess.run(
             ["bash", str(WRAPPER), "verify-pr-changeset", "stacks/10-base", str(p1)],
@@ -161,8 +179,8 @@ elif any("/issues/99/comments" in a for a in args):
     tfcmt_text = (ROOT / ".github" / "actions" / "iac" / "tfcmt.yaml").read_text(encoding="utf-8")
     assert "<!--" not in tfcmt_text
     assert (
-        "- Plan changeset (`{{.Vars.target}}` iac=`{{.Vars.bind_sha}}`): "
-        "`{{.Vars.changeset_sha256}}`"
+        "- Plan changeset (`{{.Vars.target}}` head=`{{.Vars.pr_head_sha}}` "
+        "iac=`{{.Vars.bind_sha}}`): `{{.Vars.changeset_sha256}}`"
     ) in tfcmt_text
 
 
