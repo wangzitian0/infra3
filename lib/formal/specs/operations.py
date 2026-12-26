@@ -206,16 +206,86 @@ def r021_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     ]
 
 
-@register_spec("R-022", "r022_single_page_status_and_watchdog")
+@register_spec("R-022", "r022_topological_monitoring_and_watchdog")
 def r022_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     return [
-        ("V-M2-09", "homer_eight_summary_sections", w.homer_dashboard_sections_count >= 8),
-        ("V-M2-09", "homer_seven_alert_codes", w.homer_evaluator_alert_code_count >= 7),
-        ("V-M2-09", "homer_max_age_positive", w.homer_snapshot_max_age_sec >= 1),
-        ("V-M2-09", "homer_max_age_le_900s", w.homer_snapshot_max_age_sec <= 900),
-        ("V-M2-09", "homer_stale_renders_unknown", w.homer_stale_renders_unknown),
-        ("V-M2-09", "oob_watchdog_independent_of_home", w.oob_watchdog_independent_of_home),
+        (
+            "V-M1-01",
+            "l1_rescue_roots_monitored_out_of_band",
+            z3.And(w.host_outbound_cf, w.host_outbound_ts),
+        ),
+        ("V-M2-09", "dag_roots_monitored", w.unmonitored_dag_root_count == 0),
+        ("V-M2-09", "dag_terminals_monitored", w.unmonitored_dag_terminal_count == 0),
+        (
+            "V-M2-09",
+            "inactive_vps_no_false_prod_alert",
+            z3.Implies(
+                z3.Not(w.vps_federation_enabled_in_facts),
+                z3.Not(w.vps_offline_triggers_home_prod_alert),
+            ),
+        ),
+        ("V-M2-09", "all_eight_modules_monitored", w.unmonitored_module_count == 0),
+        (
+            "V-M2-09",
+            "in_domain_monitors_heartbeat_guarded",
+            w.in_domain_monitor_unguarded_count == 0,
+        ),
+        ("V-M2-09", "oob_deadman_chain_verified", w.oob_deadman_chain_live_verified),
+        ("V-M2-09", "p0_detect_positive", w.p0_worst_case_detect_sec >= 1),
+        (
+            "V-M2-09",
+            "p0_detect_plus_human_le_recovery",
+            w.p0_worst_case_detect_sec + w.derived_human_intercept_sec
+            <= w.derived_operator_recovery_budget_sec,
+        ),
+        (
+            "V-M2-09",
+            "tri_state_missing_or_stale_never_green",
+            z3.Not(w.missing_or_stale_signal_evaluates_green),
+        ),
+        ("V-M2-09", "single_status_surface_aggregated", w.single_status_surface_present),
+        (
+            "V-M2-09",
+            "sla_ledger_no_coalesce_backdating",
+            z3.Not(w.sla_ledger_backdates_coalesce_window),
+        ),
+        (
+            "V-M2-09",
+            "channels_isolated_by_env_and_kind",
+            w.alert_channels_isolated_by_env_and_kind,
+        ),
+        (
+            "V-M2-09",
+            "probe_debounce_ge_derived_k",
+            w.monitor_probe_debounce_count >= w.derived_retry_breaker_k,
+        ),
         ("V-M2-09", "im_alerts_only_on_real_fault", w.im_channel_alerts_only_on_real_fault),
+        (
+            "V-M2-09",
+            "dag_root_cause_suppresses_cascades",
+            w.monitor_suppresses_dag_child_cascades,
+        ),
+        ("V-M2-09", "heterogeneous_delivery_fallback", w.alert_fallback_channel_independent),
+        (
+            "V-M2-09",
+            "monitor_zero_prod_write_creds",
+            z3.Not(w.monitor_holds_prod_write_creds),
+        ),
+        (
+            "V-M2-09",
+            "monitor_daily_writes_within_quota",
+            w.monitor_daily_writes <= w.monitor_platform_daily_write_quota,
+        ),
+        (
+            "V-M2-09",
+            "monitor_daily_invocations_within_quota",
+            w.monitor_daily_invocations <= w.monitor_platform_daily_invocation_quota,
+        ),
+        (
+            "V-M2-09",
+            "public_fallback_enum_sanitized",
+            z3.Not(w.monitor_public_surface_leaks_raw_detail),
+        ),
     ]
 
 
@@ -300,13 +370,29 @@ def operations_theorems(
             for d in protected
         ]
     )
+    w_mon = build_world("t_mon_", facts=facts, ctx=ctx)
+    ax_mon = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w_mon, facts, priors, laws))]
+    mon_survival = z3.And(
+        z3.Not(w_mon.p0_fault_silently_missed),
+        z3.Not(w_mon.vps_offline_triggers_home_prod_alert),
+    )
     return {
         "F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED": prove_non_vacuous(
             [*ax, *law_assertions(w, confirmed, {"R-016"}), *fault_assertions],
             ("neg_lower_survival", z3.Not(survival)),
             required_laws={"R-016"},
             world=w,
-        )
+        ),
+        "F-MONITOR-UPPER-CRASH-NO-SILENT-FAILURE": prove_non_vacuous(
+            [
+                *ax_mon,
+                *law_assertions(w_mon, confirmed, {"R-009", "R-022"}),
+                ("home_inband_down", w_mon.home_inband_monitor_down),
+            ],
+            ("neg_no_silent_or_vps_false_alarm", z3.Not(mon_survival)),
+            required_laws={"R-009", "R-022"},
+            world=w_mon,
+        ),
     }
 
 

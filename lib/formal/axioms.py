@@ -6,7 +6,7 @@ from typing import Any
 
 import z3
 
-from lib.engine.derivation import derive_l1_thresholds
+from lib.engine.derivation import derive_l1_thresholds, derived_operation_bound_sec
 from lib.engine.registry import register_axioms
 from lib.formal.world import World, reaches_via_ssh_pivots, z3_backoff_elapsed
 from lib.ssot import (
@@ -305,6 +305,10 @@ def operations_and_causal_axioms(
     caps = priors["component_capabilities"]
     d = derive_l1_thresholds(priors)
     provider_supports_cf = bool(caps["dokploy_provider_native_cf_headers"]["supported"])
+    ops = priors["measured_baselines"]["operations"]
+    cf_q = priors["vendor_and_platform_priors"]["cloudflare_free_monitoring_quotas"]
+    human_intercept_sec = derived_operation_bound_sec(ops["human_async_interception"])
+    op_recovery_sec = derived_operation_bound_sec(ops["operator_config_error_recovery"])
     return [
         w.bot_snapshot_rollback_sec >= 0,
         w.derived_rollback_sla_sec == d.rollback_sla_sec,
@@ -367,9 +371,41 @@ def operations_and_causal_axioms(
         w.dokploy_provider_outside_stack_module >= 0,
         w.external_rebuild_source_count >= 1,
         w.max_external_rebuild_sources == max_src,
-        w.homer_dashboard_sections_count >= 0,
-        w.homer_evaluator_alert_code_count >= 0,
-        w.homer_snapshot_max_age_sec >= 0,
+        w.unmonitored_dag_root_count >= 0,
+        w.unmonitored_dag_terminal_count >= 0,
+        w.unmonitored_module_count >= 0,
+        w.in_domain_monitor_unguarded_count >= 0,
+        w.p0_worst_case_detect_sec >= 0,
+        w.monitor_probe_debounce_count >= 0,
+        w.monitor_daily_writes >= 0,
+        w.monitor_daily_invocations >= 0,
+        w.derived_human_intercept_sec == human_intercept_sec,
+        w.derived_operator_recovery_budget_sec == op_recovery_sec,
+        w.monitor_platform_daily_invocation_quota == int(cf_q["workers_daily_invocations"]),
+        w.monitor_platform_daily_write_quota
+        == z3.If(
+            w.monitor_uses_d1_backend,
+            int(cf_q["d1_daily_rows_written"]),
+            int(cf_q["kv_daily_writes"]),
+        ),
+        w.p0_fault_silently_missed
+        == z3.Or(
+            w.unmonitored_dag_root_count > 0,
+            w.unmonitored_dag_terminal_count > 0,
+            w.unmonitored_module_count > 0,
+            w.missing_or_stale_signal_evaluates_green,
+            w.p0_worst_case_detect_sec < 1,
+            w.p0_worst_case_detect_sec + w.derived_human_intercept_sec
+            > w.derived_operator_recovery_budget_sec,
+            z3.And(
+                w.home_inband_monitor_down,
+                z3.Or(
+                    w.in_domain_monitor_unguarded_count > 0,
+                    z3.Not(w.oob_deadman_chain_live_verified),
+                    z3.Not(w.alert_fallback_channel_independent),
+                ),
+            ),
+        ),
         w.control_plane_glue_lines >= 0,
         w.declarative_compose_lines >= 1,
         w.max_glue_to_compose_ratio == max_glue_ratio,

@@ -201,12 +201,12 @@ def test_runtime_guards_snapshot_export_and_no_container_lifecycle_interference(
     import alert_runner
 
     faults = alert_runner.evaluate_host_faults(
-        {"prod00": snap},
+        {"data00": snap},
         alert_runner.DEFAULT_THRESHOLDS,
         now_ts=int(snap["generated_at_unix"]),
-        expected_hosts=("prod00",),
+        expected_hosts=("data00",),
     )
-    assert any(f["id"] == "host:prod00:disk" for f in faults)
+    assert any(f["id"] == "host:data00:disk" for f in faults)
 
 
 def test_bot_os_guardian_breaker_quota_and_recall(tmp_path: Path) -> None:
@@ -302,6 +302,11 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         "daily_backup_age_hours": 10,
         "arp_conflicts": 0,
         "unhealthy_containers": [],
+        "running_containers": ["canary-app"],
+        "open_breakers": 0,
+        "retry_errors": 0,
+        "cf_rescue_ok": True,
+        "ts_rescue_ok": True,
     }
     u100_base = {
         "generated_at_unix": now,
@@ -318,8 +323,11 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         now_ts=now,
         expected_hosts=("prod00",),
     )
-    assert any(f["id"] == "host:prod00:stale" for f in stale_faults)
+    assert any(
+        f["id"] == "host:prod00:stale" and f.get("status") == "UNKNOWN" for f in stale_faults
+    )
 
+    expected_apps = ("canary-app",)
     # Omitting ANY required metric must evaluate to UNKNOWN (never silent GREEN, #117).
     for key in (
         "disk_pct",
@@ -327,11 +335,16 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         "daily_backup_age_hours",
         "arp_conflicts",
         "unhealthy_containers",
+        "running_containers",
     ):
         partial = dict(prod_base)
         partial.pop(key)
         f_list = alert_runner.evaluate_host_faults(
-            {"prod00": partial}, alerts_cfg, now_ts=now, expected_hosts=("prod00",)
+            {"prod00": partial},
+            alerts_cfg,
+            now_ts=now,
+            expected_hosts=("prod00",),
+            expected_prod_app_containers=expected_apps,
         )
         assert any(
             f["id"] == "host:prod00:incomplete" and f.get("status") == "UNKNOWN" for f in f_list
@@ -356,20 +369,64 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         )
         == []
     )
-    # Malformed non-int/non-list fields stay cleanly UNKNOWN without crashing or false alerts.
-    malformed = {**prod_base, "disk_pct": "bad", "unhealthy_containers": "abc"}
-    mal_faults = alert_runner.evaluate_host_faults(
-        {"prod00": malformed}, alerts_cfg, now_ts=now, expected_hosts=("prod00",)
+    # Malformed non-int/non-list/non-bool fields stay cleanly UNKNOWN without false green.
+    for mal_over in (
+        {"disk_pct": "bad", "unhealthy_containers": "abc"},
+        {"cf_rescue_ok": "bad"},
+        {"ts_rescue_ok": "bad"},
+        {"open_breakers": "bad"},
+        {"retry_errors": "bad"},
+    ):
+        mal_faults = alert_runner.evaluate_host_faults(
+            {"prod00": {**prod_base, **mal_over}},
+            alerts_cfg,
+            now_ts=now,
+            expected_hosts=("prod00",),
+        )
+        assert [f["id"] for f in mal_faults] == ["host:prod00:incomplete"]
+        assert mal_faults[0]["status"] == "UNKNOWN"
+
+    # pve_host requires rescue-door booleans; ubuntu102 requires breaker ints.
+    pve_null = alert_runner.evaluate_host_faults(
+        {"pve_host": {**prod_base, "cf_rescue_ok": None, "ts_rescue_ok": None}},
+        alerts_cfg,
+        now_ts=now,
+        expected_hosts=("pve_host",),
     )
-    assert [f["id"] for f in mal_faults] == ["host:prod00:incomplete"]
-    assert mal_faults[0]["status"] == "UNKNOWN"
+    assert any(f["id"] == "host:pve_host:incomplete" for f in pve_null)
+    u102_null = alert_runner.evaluate_host_faults(
+        {"ubuntu102": {**u100_base, "open_breakers": None, "retry_errors": None}},
+        alerts_cfg,
+        now_ts=now,
+        expected_hosts=(),
+        optional_hosts=("ubuntu102",),
+    )
+    assert any(f["id"] == "host:ubuntu102:incomplete" for f in u102_null)
+
+    # Rescue door down on staging host routes to staging (no cross-env leak).
+    u100_rescue = alert_runner.evaluate_host_faults(
+        {"ubuntu100": {**u100_base, "cf_rescue_ok": False}},
+        alerts_cfg,
+        now_ts=now,
+        expected_hosts=("ubuntu100",),
+    )
+    assert any(
+        f["id"] == "host:ubuntu100:rescue_door" and f["env"] == "staging" for f in u100_rescue
+    )
+
     # Each fault condition maps to its expected alert ID.
     cases = [
         ("host:prod00:disk", {"disk_pct": alerts_cfg["STORAGE_WARN_PCT"]}),
         ("host:prod00:oom", {"oom_count": 2}),
         ("host:prod00:backup", {"daily_backup_age_hours": 49}),
+        ("host:prod00:backup", {"weekly_backup_age_hours": 193}),
         ("host:prod00:arp", {"arp_conflicts": 1}),
         ("host:prod00:containers", {"unhealthy_containers": ["bad-c"]}),
+        ("host:prod00:breaker", {"open_breakers": 1}),
+        ("host:prod00:breaker", {"retry_errors": alerts_cfg["ERROR_PAGE_THRESHOLD"]}),
+        ("host:prod00:rescue_door", {"cf_rescue_ok": False}),
+        ("host:prod00:rescue_door", {"ts_rescue_ok": False}),
+        ("app:canary-app:down", {"running_containers": []}),
     ]
     for fid, override in cases:
         res = alert_runner.evaluate_host_faults(
@@ -377,6 +434,7 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
             alerts_cfg,
             now_ts=now,
             expected_hosts=("prod00",),
+            expected_prod_app_containers=expected_apps,
         )
         assert any(f["id"] == fid for f in res), fid
 
@@ -664,7 +722,9 @@ const env = {{
     {{
       environment: "production",
       name: "platform-alerting-probes",
-      maxAgeSeconds: 5400,
+      maxAgeSeconds: 900,
+      minWriteIntervalSeconds: 300,
+      statusChangeWritesPerDay: 24,
       severity: "P0",
     }},
     {{
@@ -754,8 +814,13 @@ await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
 await Promise.all(waited);
 const resendCount = calls.filter((c) => c.url === "https://api.resend.com/emails").length;
 
-// /outages returns the recorded edge list.
+// /outages returns the recorded edge list without backdating to an older heartbeat ts_ms.
 const outagesBody = await (await worker.fetch(new Request("https://w.example/outages", {{
+  headers: {{ Authorization: "Bearer st-secret" }},
+}}), env)).json();
+
+// Check tri_state is exposed on /status.
+const finalStatus = await (await worker.fetch(new Request("https://w.example/status", {{
   headers: {{ Authorization: "Bearer st-secret" }},
 }}), env)).json();
 
@@ -769,6 +834,7 @@ console.log(JSON.stringify({{
   imAfterPipeline,
   resendCount,
   outagesCount: outagesBody.outages.length,
+  hasTriState: ["OK", "FAULT", "UNKNOWN"].includes(finalStatus.tri_state),
 }}));
 """
     proc = subprocess.run(
@@ -787,6 +853,7 @@ console.log(JSON.stringify({{
         "imAfterPipeline": 2,
         "resendCount": 1,
         "outagesCount": 1,
+        "hasTriState": True,
     }
 
 
@@ -995,6 +1062,14 @@ def test_watchdog_report_offline_merge_and_sla(tmp_path: Path) -> None:
     assert parsed["card"]["header"]["template"] == "green"
     assert "999/1000" in parsed["card"]["elements"][0]["text"]["content"]
     assert watchdog_report.assess_watchdog_health({"ok": False, "age_sec": 9999})
+    sanitized = watchdog_report.sanitize_public_problems(
+        [
+            "prod_alert_pipeline_unhealthy(http://bao.example.invalid:8200 secret_xyz)",
+            "active_alerts=['production:platform-alerting-probes:heartbeat-stale']",
+        ]
+    )
+    assert sanitized == ["prod_alert_pipeline_unhealthy", "active_watchdog_alerts_present"]
+    assert all("secret_xyz" not in s and "bao.example.invalid" not in s for s in sanitized)
 
 
 def test_production_backup_needs_offsite_targets_and_never_deletes_in_r2(tmp_path: Path) -> None:

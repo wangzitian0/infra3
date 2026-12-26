@@ -17,6 +17,10 @@ from lib.engine.hygiene import validate_skill_mirrors
 from lib.engine.paths import CODEOWNERS_PATH, EXPECTED_OWNER_HANDLE
 from lib.engine.priors import validate_priors
 from lib.formal.config_extract import extract_code_and_alert_facts
+from lib.formal.domains.monitoring import (
+    bind_r022_monitoring_ir,
+    extract_monitoring_and_watchdog_facts,
+)
 from lib.formal.domains.release_train import (
     RELEASE_TASKS,
     extract_release_train_facts,
@@ -50,10 +54,7 @@ from lib.formal.ir_inventory import (
 )
 from lib.formal.m3_ir import extract_m3_gate_facts
 from lib.formal.modules_ir import extract_module_contracts
-from lib.formal.monitoring_ir import (
-    extract_circuit_breaker_facts,
-    extract_homer_and_watchdog_facts,
-)
+from lib.formal.monitoring_ir import extract_circuit_breaker_facts
 from lib.names import VALID_ENVS, validate_names_parity
 from lib.ssot import (
     FOLLOW_MAIN_TIERS,
@@ -813,20 +814,15 @@ def build_repo_ir(
             ir.pending_gates[("R-020", "V-M2-07")] = "scripts/staging_reset.sh not yet present"
             ir.pending_gates[("R-020", "V-M3-04")] = "scripts/staging_reset.sh not yet present"
 
-    hw = extract_homer_and_watchdog_facts(root)
-    if not hw["present"]:
+    mon = extract_monitoring_and_watchdog_facts(root, facts, production_path=production_path)
+    if not mon["present"]:
         ir.pending_gates[("R-022", "V-M2-09")] = (
-            "Homer dashboard and Cloudflare watchdog artifacts not yet present"
+            "Monitoring and Cloudflare watchdog artifacts not yet present"
         )
     else:
-        b["homer_dashboard_sections_count"] = hw["sections_count"]
-        b["homer_evaluator_alert_code_count"] = hw["alert_code_count"]
-        b["homer_snapshot_max_age_sec"] = hw["max_age_sec"]
-        b["homer_stale_renders_unknown"] = hw["stale_renders_unknown"]
-        b["oob_watchdog_independent_of_home"] = hw["oob_watchdog_ok"]
-        b["im_channel_alerts_only_on_real_fault"] = hw["im_fault_only_ok"]
-        if hw["errors"]:
-            ir.fail_context[("R-022", "V-M2-09")] = f"R-022 violations: {hw['errors']}"
+        bind_r022_monitoring_ir(ir, mon)
+        if mon["errors"]:
+            ir.fail_context[("R-022", "V-M2-09")] = f"R-022 violations: {mon['errors']}"
 
     app_owners_ok = all(
         RELEASE_TASKS[k].owner == "MOD-06" for k in ("app_verify", "app_benchmark")

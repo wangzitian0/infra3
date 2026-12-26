@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
+from lib.formal.domains.monitoring import (
+    bind_r022_monitoring_ir,
+    bind_r022_slim_plan_ir,
+    derive_watchdog_budget,
+    extract_monitoring_and_watchdog_facts,
+    parse_cron_interval_sec,
+)
 from lib.formal.ir_artifacts import (
     STATEFUL_PROTECTED_RESOURCE_TYPES,
     STATELESS_RESOURCE_TYPES,
@@ -12,7 +20,6 @@ from lib.formal.ir_artifacts import (
     validate_openbao_policy_least_privilege,
 )
 from lib.formal.ir_inventory import RepoIR, extract_flows
-from lib.formal.monitoring_ir import extract_homer_and_watchdog_facts
 from lib.ssot import OUT_OF_POOL_HOSTS, REPO_ROOT, get_internal_domain
 
 __all__ = ["extract_stack_plan_ir"]
@@ -367,45 +374,100 @@ def _extract_10_base_plan_ir(ir: RepoIR, plan_json: dict[str, Any]) -> None:
         r["type"] == "cloudflare_workers_kv_namespace" and r["name"] == "watchdog"
         for r in active
     )
-    has_wd_script = any(
-        r["type"] == "cloudflare_workers_script"
-        and r["name"] == "watchdog"
-        and str((r["values"] or {}).get("script_name") or "") == "infra3-watchdog"
-        for r in active
+    uses_d1 = any(r["type"] == "cloudflare_d1_database" for r in active)
+    wd_script = next(
+        (
+            r
+            for r in active
+            if r["type"] == "cloudflare_workers_script"
+            and r["name"] == "watchdog"
+            and str((r["values"] or {}).get("script_name") or "") == "infra3-watchdog"
+        ),
+        None,
     )
-    has_wd_cron = any(
-        r["type"] == "cloudflare_workers_cron_trigger"
-        and r["name"] == "watchdog"
-        and any(
-            isinstance(s, dict) and str(s.get("cron") or "") == "*/30 * * * *"
-            for s in ((r["values"] or {}).get("schedules") or ())
-        )
+    has_wd_script = wd_script is not None
+    cron_secs = [
+        parse_cron_interval_sec(str(s.get("cron") or ""))
         for r in active
-    )
-    wd_plan_ok = has_wd_kv and has_wd_script and has_wd_cron
-    if (REPO_ROOT / "services" / "homer" / "config.yml").is_file():
-        hw = extract_homer_and_watchdog_facts(REPO_ROOT)
-        b["homer_dashboard_sections_count"] = int(hw.get("sections_count", 0))
-        b["homer_evaluator_alert_code_count"] = int(hw.get("alert_code_count", 0))
-        b["homer_snapshot_max_age_sec"] = int(hw.get("max_age_sec", 0))
-        b["homer_stale_renders_unknown"] = bool(hw.get("stale_renders_unknown", False))
-        b["im_channel_alerts_only_on_real_fault"] = bool(hw.get("im_fault_only_ok", False))
-        b["oob_watchdog_independent_of_home"] = bool(
-            wd_plan_ok and hw.get("oob_watchdog_ok", False)
+        if r["type"] == "cloudflare_workers_cron_trigger" and r["name"] == "watchdog"
+        for s in ((r["values"] or {}).get("schedules") or ())
+        if isinstance(s, dict)
+    ]
+    cron_secs = [s for s in cron_secs if s > 0]
+    cron_sec = max(cron_secs) if cron_secs else 0
+
+    prod_hb_max_age_sec = 900
+    prod_hb_min_write_sec = 300
+    prod_hb_changes = 24
+    sched_hb_min_write_sec = 43200
+    sched_hb_changes = 2
+    if wd_script is not None:
+        for bind in (wd_script["values"] or {}).get("bindings") or ():
+            if isinstance(bind, dict) and bind.get("name") == "WATCHDOG_HEARTBEATS_JSON":
+                try:
+                    hb_list = json.loads(str(bind.get("text") or "[]"))
+                except (TypeError, ValueError):
+                    hb_list = []
+                for hb in hb_list if isinstance(hb_list, list) else ():
+                    if not isinstance(hb, dict):
+                        continue
+                    if hb.get("name") == "platform-alerting-probes":
+                        prod_hb_max_age_sec = int(hb.get("maxAgeSeconds", prod_hb_max_age_sec))
+                        prod_hb_min_write_sec = int(
+                            hb.get("minWriteIntervalSeconds", prod_hb_min_write_sec)
+                        )
+                        prod_hb_changes = int(
+                            hb.get("statusChangeWritesPerDay", prod_hb_changes)
+                        )
+                    elif hb.get("name") == "ops-checks-scheduler":
+                        sched_hb_min_write_sec = int(
+                            hb.get("minWriteIntervalSeconds", sched_hb_min_write_sec)
+                        )
+                        sched_hb_changes = int(
+                            hb.get("statusChangeWritesPerDay", sched_hb_changes)
+                        )
+
+    wd_plan_ok = (has_wd_kv or uses_d1) and has_wd_script and cron_sec > 0
+    if wd_plan_ok:
+        plan_detect_sec, plan_daily_writes, plan_daily_invocations = derive_watchdog_budget(
+            cron_sec=cron_sec,
+            prod_hb_max_age_sec=prod_hb_max_age_sec,
+            prod_hb_min_write_sec=prod_hb_min_write_sec,
+            prod_hb_changes=prod_hb_changes,
+            sched_hb_min_write_sec=sched_hb_min_write_sec,
+            sched_hb_changes=sched_hb_changes,
         )
     else:
-        reason = "out-of-plan R-022 repo artifact omitted from formal snapshot"
-        ir.assume("homer_dashboard_sections_count", 8, reason)
-        ir.assume("homer_evaluator_alert_code_count", 7, reason)
-        ir.assume("homer_snapshot_max_age_sec", 300, reason)
-        ir.assume("homer_stale_renders_unknown", True, reason)
-        ir.assume("im_channel_alerts_only_on_real_fault", True, reason)
-        b["oob_watchdog_independent_of_home"] = wd_plan_ok
+        plan_detect_sec, plan_daily_writes, plan_daily_invocations = 0, 0, 0
+
+    if (REPO_ROOT / "services" / "watchdog" / "worker.js").is_file():
+        mon = extract_monitoring_and_watchdog_facts(
+            REPO_ROOT, ir.facts, production_path=REPO_ROOT / "production.json"
+        )
+        bind_r022_monitoring_ir(ir, mon)
+        b["oob_deadman_chain_live_verified"] = bool(wd_plan_ok and mon["static_chain_wired"])
+        b["p0_worst_case_detect_sec"] = (
+            max(plan_detect_sec, mon["p0_worst_case_detect_sec"]) if wd_plan_ok else 0
+        )
+        b["monitor_uses_d1_backend"] = uses_d1 or mon["monitor_uses_d1_backend"]
+        b["monitor_daily_writes"] = max(plan_daily_writes, mon["monitor_daily_writes"])
+        b["monitor_daily_invocations"] = max(
+            plan_daily_invocations, mon["monitor_daily_invocations"]
+        )
+    else:
+        bind_r022_slim_plan_ir(
+            ir,
+            wd_plan_ok=wd_plan_ok,
+            uses_d1=uses_d1,
+            plan_detect_sec=plan_detect_sec,
+            plan_daily_writes=plan_daily_writes,
+            plan_daily_invocations=plan_daily_invocations,
+        )
     _seed_plan_module_facts(ir, "stacks/10-base", active, encap_errs)
     if not wd_plan_ok:
         ir.fail_context[("R-022", "V-M2-09")] = (
-            "10-base plan disables or omits watchdog KV, Worker script "
-            "(infra3-watchdog), or */30 * * * * Cron trigger"
+            "10-base plan disables or omits watchdog state backend, Worker script "
+            "(infra3-watchdog), or valid Cron trigger"
         )
     if bad_refs:
         ir.fail_context[("R-005", "V-M2-02")] = f"10-base rescue/host refs: {bad_refs}"

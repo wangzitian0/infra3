@@ -389,7 +389,7 @@ units:
     facets:
       network: "Executes on Cloudflare edge independently of home WAN and power"
       storage: "Workers KV outage-transition state with prevent_destroy"
-      compute: "Cloudflare Worker scheduled Cron every 30 minutes (*/30 * * * *) plus scheduled watchdog_report.py"
+      compute: "Cloudflare Worker scheduled Cron bounded by derived MTTD and platform write quota plus scheduled watchdog_report.py"
       secrets: "Access probe token and alert webhook bound outside git"
       telemetry: "Dispatches IM webhook strictly on active fault transitions"
       ci: "Deployed via stacks/10-base/watchdog.tf (plan-gated by R-022) and .github/workflows/watchdog.yml"
@@ -397,7 +397,7 @@ units:
   - id: MOD-08.homer
     module: MOD-08
     stratum: L4_Observer
-    title: "Homer operational dashboard, alert evaluator, and runtime guards"
+    title: "Operational portal, availability ledger, and host runtime guards"
     owned_paths:
       - services/homer/
       - hosts/common/runtime_guards.yml

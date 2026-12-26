@@ -14,8 +14,8 @@ import z3
 from lib.engine import verify as verify_mod
 from lib.engine.live import LIVE_FACTS_REL, MAX_VALID_DAYS, apply_live_facts
 from lib.formal import load_laws, load_priors, load_ratchet, verify_repo
+from lib.formal.domains.monitoring import probe_python_monitoring_modules
 from lib.formal.ir import build_repo_ir
-from lib.formal.monitoring_ir import _run_alert_evaluator
 from lib.ssot import FACTS_PATH, REPO_ROOT, load_facts
 from scripts.probe_live_facts import main_requires_codeowner, production_locked_to_owner_on_main
 
@@ -190,9 +190,11 @@ def test_verify_repo_enforces_the_pins() -> None:
 )
 def test_evaluator_cannot_change_the_judge(tmp_path: Path, body: str) -> None:
     judge = verify_mod.undecided_clauses
-    script = tmp_path / "evaluator.py"
+    script = tmp_path / "alert_runner.py"
     script.write_text(body, encoding="utf-8")
+    report = tmp_path / "watchdog_report.py"
+    report.write_text("pass\n", encoding="utf-8")
     alerts = REPO_ROOT / "services" / "homer" / "alerts.yaml"
-    _age, codes, status_ok, errs = _run_alert_evaluator(script, alerts)
-    assert codes == set() and status_ok is False and errs
+    res = probe_python_monitoring_modules(script, report, alerts)
+    assert res["ok"] is False and res["error"]
     assert verify_mod.undecided_clauses is judge

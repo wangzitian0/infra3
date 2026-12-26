@@ -75,7 +75,7 @@ gates:
 
   - id: V-M2-09
     phase: M2
-    title: "Homer status board, out-of-band watchdog, and runtime breakers"
+    title: "Single-page status summary, out-of-band watchdog, and runtime breakers"
     exec_after: [V-M2-06, V-M2-07, V-M2-08]
     delivers_modules: [MOD-07, MOD-08]
 

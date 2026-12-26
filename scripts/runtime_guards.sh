@@ -137,12 +137,14 @@ fi
 if [ -n "$snapshot_out" ]; then
   oom_count=""
   unhealthy_raw=""
+  running_raw=""
   if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     oom_count="$(docker ps -a --format '{{.ID}}' | xargs -r docker inspect --format '{{.State.OOMKilled}}' | grep -c '^true$' || true)"
     unhealthy_raw="$(docker ps -a --format '{{.Names}}\t{{.State}}\t{{.Status}}' | awk -F'\t' '$2 == "restarting" || $3 ~ /\(unhealthy\)/ {print $1}' | sort -u || true)"
+    running_raw="$(docker ps --format '{{.Names}}' | sort -u || true)"
   fi
   mkdir -p "$(dirname "$snapshot_out")"
-  python3 - "$snapshot_out" "$pct" "$oom_count" "$conflicts" "$backup_status_file" "$guardian_state_file" "$weekly_backup" "$no_backup" "$host_name" "$unhealthy_raw" "$otlp_url" <<'PY'
+  python3 - "$snapshot_out" "$pct" "$oom_count" "$conflicts" "$backup_status_file" "$guardian_state_file" "$weekly_backup" "$no_backup" "$host_name" "$unhealthy_raw" "$running_raw" "$otlp_url" <<'PY'
 import json
 import os
 import sys
@@ -159,7 +161,8 @@ is_weekly = sys.argv[7] == "1"
 skip_backup = sys.argv[8] == "1"
 host_name = sys.argv[9]
 unhealthy = [line.strip() for line in sys.argv[10].splitlines() if line.strip()]
-otlp_url = sys.argv[11].strip()
+running = [line.strip() for line in sys.argv[11].splitlines() if line.strip()]
+otlp_url = sys.argv[12].strip()
 
 now = int(time.time())
 backup_age_h: int | None = None
@@ -204,6 +207,7 @@ payload = {
     "weekly_backup_age_hours": backup_age_h if (is_weekly and not skip_backup) else None,
     "arp_conflicts": arp_conflicts,
     "unhealthy_containers": unhealthy,
+    "running_containers": running,
     "open_breakers": open_breakers,
     "retry_errors": retry_errors,
     "cf_rescue_ok": None,
