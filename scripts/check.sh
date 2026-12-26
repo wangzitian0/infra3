@@ -28,12 +28,12 @@ done
 require_tool_or_skip() {
   local name="$1"
   local bin="$2"
-  if [ -n "$bin" ]; then
-    return 0
-  fi
   if [ "$PYTHON_ONLY" -eq 1 ]; then
     echo "SKIPPED (--python-only): ${name}"
     return 1
+  fi
+  if [ -n "$bin" ]; then
+    return 0
   fi
   echo "ERROR: cannot tell — missing required tool '${name}' (pass --python-only for local Python-only checks)" >&2
   exit 1
