@@ -236,7 +236,7 @@ def test_r012_single_point_perturbation() -> None:
     assert get_internal_domain(facts) == "in.perturbed.example"
     table = build_names_table(facts)
     assert table["shared"]["bao"]["internal_host"] == "bao.in.perturbed.example"
-    assert table["instances"]["canary:production"]["domain"] == "todo.perturbed.example"
+    assert table["instances"]["canary:production"]["domain"] == "infra3.perturbed.example"
     assert 18200 in vps_canary_allowlist(facts)["dokploy00"]
     assert 19000 in vps_canary_allowlist(facts)["data00"]
     assert "19000" in build_probe_script(facts)

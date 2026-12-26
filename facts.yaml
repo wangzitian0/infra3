@@ -175,14 +175,14 @@ apps:
     access: public
   canary:
     repo: infra2-sdk
-    label: todo
+    label: infra3
     bucket: canary-todo
     stores: [postgres, redis]
     envs: [staging, production]
     access: human
   canary_vps:
     repo: infra2-sdk
-    label: todo-vps
+    label: infra3-vps
     bucket: canary-vps
     stores: [postgres, redis]
     envs: [production]

@@ -138,7 +138,7 @@
       "app": "canary",
       "env": "staging",
       "machine": "ubuntu100",
-      "domain": "todo-staging.zitian.party",
+      "domain": "infra3-staging.zitian.party",
       "internal_host": null,
       "container": "canary-app-staging",
       "store_containers": {
@@ -163,7 +163,7 @@
       "app": "canary",
       "env": "production",
       "machine": "prod00",
-      "domain": "todo.zitian.party",
+      "domain": "infra3.zitian.party",
       "internal_host": null,
       "container": "canary-app",
       "store_containers": {
@@ -188,7 +188,7 @@
       "app": "canary_vps",
       "env": "production",
       "machine": "vps00",
-      "domain": "todo-vps.zitian.party",
+      "domain": "infra3-vps.zitian.party",
       "internal_host": null,
       "container": "canary_vps-app",
       "store_containers": {
@@ -636,6 +636,21 @@
       "env": "production",
       "kind": "secret_path:app"
     },
+    "infra3-staging.zitian.party": {
+      "app": "canary",
+      "env": "staging",
+      "kind": "domain"
+    },
+    "infra3-vps.zitian.party": {
+      "app": "canary_vps",
+      "env": "production",
+      "kind": "domain"
+    },
+    "infra3.zitian.party": {
+      "app": "canary",
+      "env": "production",
+      "kind": "domain"
+    },
     "portal-app": {
       "app": "portal",
       "env": "production",
@@ -768,21 +783,6 @@
     },
     "s3.zitian.party": {
       "app": "rustfs",
-      "env": "production",
-      "kind": "domain"
-    },
-    "todo-staging.zitian.party": {
-      "app": "canary",
-      "env": "staging",
-      "kind": "domain"
-    },
-    "todo-vps.zitian.party": {
-      "app": "canary_vps",
-      "env": "production",
-      "kind": "domain"
-    },
-    "todo.zitian.party": {
-      "app": "canary",
       "env": "production",
       "kind": "domain"
     },
