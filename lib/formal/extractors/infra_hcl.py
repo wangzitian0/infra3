@@ -13,13 +13,12 @@ from lib.formal.parsers import (
     extract_hcl_disks,
     extract_hcl_resources,
     extract_hcl_vm_resources,
-    extract_tofu_plan_vms,
     hcl_unquote,
     load_hcl_file,
     walk_hcl_tokens,
 )
 
-_HCL_FORBIDDEN_TOKENS = (*sorted(OUT_OF_POOL_HOSTS), "Sys.Modify", "Perm.Modify")
+FORBIDDEN_FOUNDATION_TOKENS = (*sorted(OUT_OF_POOL_HOSTS), "Sys.Modify", "Perm.Modify")
 _ACCESS_RESOURCE_TYPES = frozenset(
     {
         "cloudflare_zero_trust_access_application",
@@ -29,7 +28,6 @@ _ACCESS_RESOURCE_TYPES = frozenset(
     }
 )
 _PVE_VNC_REGEX = "^/api2/json/nodes/[^/]+/(qemu|lxc)/[0-9]+/vncwebsocket$"
-_ACCESS_PATH_KEYS = ("path", "domain", "destinations", "self_hosted_domains")
 
 def _scan_bad_discard(obj: Any) -> bool:
     if isinstance(obj, dict):
@@ -110,35 +108,10 @@ def extract_stack_deletion_protection_errors(root: Path) -> list[str]:
     return errs
 
 
-def extract_foundation_facts(
-    root: Path, *, tofu_plan_json: dict[str, Any] | None = None
-) -> dict[str, Any]:
+def extract_foundation_facts(root: Path) -> dict[str, Any]:
     """Extract host-ref, on_boot, protection/prevent_destroy, and disk discard facts."""
     fdir = root / "stacks" / "00-foundation"
     tf_files = sorted(fdir.rglob("*.tf")) if fdir.is_dir() else []
-    if tofu_plan_json is not None:
-        vms = extract_tofu_plan_vms(tofu_plan_json)
-        bad_discard = [
-            f"plan:{lbl}:discard={d.get('discard')!r}"
-            for lbl, body in vms
-            for d in (body.get("disk") or ())
-            if isinstance(d, dict) and str(d.get("discard", "")).lower() not in {"on", "true"}
-        ]
-        bad_onboot = [
-            f"plan:{lbl}:invalid_on_boot" for lbl, body in vms if body.get("on_boot") is not True
-        ]
-        bad_locks = [
-            f"plan:{lbl}:invalid_protection"
-            for lbl, body in vms
-            if lbl != "disposable" and body.get("protection") is not True
-        ]
-        return {
-            "present": True,
-            "bad_refs": [],
-            "bad_discard": bad_discard,
-            "bad_onboot": bad_onboot if vms else ["no proxmox_virtual_environment_vm resource"],
-            "bad_locks": bad_locks if any(lbl != "disposable" for lbl, _ in vms) else [],
-        }
     if not tf_files:
         return {
             "present": False,
@@ -164,7 +137,9 @@ def extract_foundation_facts(
             bad_locks.append(f"{tf.name}:{exc}")
             continue
         tok_text = "\n".join(walk_hcl_tokens(ast))
-        hits = [t for t in _HCL_FORBIDDEN_TOKENS if re.search(rf"\b{re.escape(t)}\b", tok_text)]
+        hits = [
+            t for t in FORBIDDEN_FOUNDATION_TOKENS if re.search(rf"\b{re.escape(t)}\b", tok_text)
+        ]
         if hits:
             bad_refs.append(f"{rel}:{hits}")
         vms, dups, perr = extract_hcl_vm_resources(tf)
@@ -370,17 +345,30 @@ def validate_access_policies(
     return errs
 
 
-def _extract_access_targets(body: dict[str, Any]) -> list[str]:
+def extract_access_targets(body: dict[str, Any]) -> list[str]:
+    """Extract Access app target strings from HCL AST or `tofu show -json`, failing closed."""
     targets: list[str] = []
-    for k in _ACCESS_PATH_KEYS:
+    for k in ("domain", "path"):
         val = body.get(k)
         if isinstance(val, str):
             targets.append(str(hcl_unquote(val)))
-        elif isinstance(val, list):
-            for item in val:
+        elif val is not None:
+            targets.append("<non_uri_destination>")
+    shd = body.get("self_hosted_domains")
+    if shd is not None:
+        if isinstance(shd, (list, tuple)):
+            for item in shd:
                 if isinstance(item, str):
                     targets.append(str(hcl_unquote(item)))
-                elif (
+                else:
+                    targets.append("<non_uri_destination>")
+        else:
+            targets.append("<non_uri_destination>")
+    dests = body.get("destinations")
+    if dests is not None:
+        if isinstance(dests, (list, tuple)):
+            for item in dests:
+                if (
                     isinstance(item, dict)
                     and isinstance(item.get("uri"), str)
                     and item["uri"].strip()
@@ -389,6 +377,8 @@ def _extract_access_targets(body: dict[str, Any]) -> list[str]:
                     targets.append(str(hcl_unquote(item["uri"])))
                 else:
                     targets.append("<non_uri_destination>")
+        else:
+            targets.append("<non_uri_destination>")
     return targets
 
 
@@ -412,7 +402,7 @@ def extract_access_facts(root: Path) -> tuple[int, list[str]]:
                 validate_access_policies(
                     f"{rel}:{rt}.{lbl}",
                     is_standalone_policy=standalone,
-                    app_targets=[] if standalone else _extract_access_targets(body),
+                    app_targets=[] if standalone else extract_access_targets(body),
                     raw_policies=body if standalone else body.get("policies"),
                     allow_hcl_expr=True,
                 )

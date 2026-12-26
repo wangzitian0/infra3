@@ -340,7 +340,6 @@ def verify_repo(
     root: Path = REPO_ROOT,
     priors: dict[str, Any] | None = None,
     *,
-    tofu_plan_json: dict[str, Any] | None = None,
     as_of: date | None = None,
 ) -> VerifyResult:
     """Bind Stage 1 RepoIR onto the single Stage 2b Z3 specs and solve every law gate."""
@@ -355,7 +354,6 @@ def verify_repo(
         codeowners_path=codeowners_path,
         production_path=production_path,
         root=root,
-        tofu_plan_json=tofu_plan_json,
     )
     live_errs = apply_live_facts(ir, root / LIVE_FACTS_REL, as_of or datetime.now(UTC).date())
     open_assumptions = {k: v for k, v in ir.assumed_facts.items() if k not in ir.live_facts}

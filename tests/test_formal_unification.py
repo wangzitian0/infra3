@@ -16,6 +16,7 @@ from lib.engine import (
     prove_laws,
     render_wiki,
     verify_repo,
+    verify_stack_plan,
 )
 from lib.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
 from lib.formal.ir import build_repo_ir
@@ -87,15 +88,17 @@ def test_all_survival_theorems_emit_deterministic_drop_witnesses() -> None:
 
 
 def test_tofu_show_json_plan_hook_catches_violations_via_z3() -> None:
-    facts, laws = load_facts(FACTS_PATH), load_laws()
     bad_plan = {
         "planned_values": {
             "root_module": {
                 "resources": [
                     {
+                        "address": 'proxmox_virtual_environment_vm.persistent["prod00"]',
                         "type": "proxmox_virtual_environment_vm",
-                        "name": "prod00",
+                        "name": "persistent",
+                        "index": "prod00",
                         "values": {
+                            "name": "prod00",
                             "on_boot": False,
                             "protection": False,
                             "disk": [{"discard": "ignore"}],
@@ -103,12 +106,14 @@ def test_tofu_show_json_plan_hook_catches_violations_via_z3() -> None:
                     }
                 ]
             }
-        }
+        },
+        "resource_changes": [],
     }
-    vr = verify_repo(facts, laws, load_ratchet(), tofu_plan_json=bad_plan)
-    assert any(e.startswith("R-019 [V-M2-10]:") for e in vr.hard_errors)
-    assert any(e.startswith("R-021 [V-M2-02]:") for e in vr.hard_errors)
-    assert any(e.startswith("R-026 [V-M2-02]:") for e in vr.hard_errors)
+    res = verify_stack_plan("stacks/00-foundation", bad_plan)
+    assert res.status == "FAIL"
+    assert any(e.startswith("R-019 [V-M2-10]:") for e in res.errors)
+    assert any(e.startswith("R-021 [V-M2-02]:") for e in res.errors)
+    assert any(e.startswith("R-026 [V-M2-02]:") for e in res.errors)
 
 
 def test_stage0_hygiene_has_zero_formal_imports() -> None:
