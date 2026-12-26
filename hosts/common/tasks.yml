@@ -6,6 +6,7 @@
     name:
       - ansible
       - git
+      - jq
       - python3
       - python3-yaml
     state: present

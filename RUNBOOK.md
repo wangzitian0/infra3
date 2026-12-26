@@ -53,8 +53,8 @@ Create this file by hand **before** a release first brings the timers to the hos
 |---|---|
 | `BACKUP_PASSPHRASE` | restic password, a different one per environment |
 | `BACKUP_DEST`, `BACKUP_REQUIRE_MOUNTPOINT` | `/srv/backups`, and `0` while that path is not a separate disk |
-| `BACKUP_DATA_DIR`, `BACKUP_PG_*`, `BACKUP_REDIS_CONTAINER`, `BACKUP_OPENBAO_DATA_DIR`, `BACKUP_S3_SOURCE` | what this host stores (use `BACKUP_OPENBAO_DATA_DIR` on `dokploy00` for PebbleDB and `BACKUP_S3_SOURCE` on `data00` for RustFS S3-protocol bucket export) |
-| `BACKUP_DIRECT_OFFSITE`, `BACKUP_METADATA_ONLY_RESTORE`, `BACKUP_CHECK_SUBSET` | set `1` / `1` / `10%` on large hosts (`data00`) to stream `restic` directly to `rclone:` remotes without a full local `restic-repo` copy or full `/tmp` restore |
+| `BACKUP_DATA_DIR`, `BACKUP_PG_*`, `BACKUP_REDIS_CONTAINER`, `BACKUP_OPENBAO_DATA_DIR`, `BACKUP_S3_SOURCE` | what this host stores (`BACKUP_OPENBAO_DATA_DIR` streams PebbleDB directly excluding only its `LOCK`; prefer `BACKUP_DATA_DIR=/srv/rustfs` for client-side `restic` encryption, while `BACKUP_S3_SOURCE` in direct mode syncs via `rclone` with `--backup-dir` and requires `rclone crypt` remotes for E2E encryption) |
+| `BACKUP_DIRECT_OFFSITE`, `BACKUP_METADATA_ONLY_RESTORE`, `BACKUP_CHECK_SUBSET` | set `1` / `1` / `10%` on large hosts (`data00`) to stream `restic` directly to `rclone:` remotes without a local `restic-repo` copy or full `/tmp` restore |
 | `BACKUP_R2_DEST`, `BACKUP_DRIVE_DEST` | rclone targets. Both are mandatory on the three production hosts (R2 is append-only; no `forget`/`prune`) |
 | `RCLONE_CONFIG_*` | credentials of the two rclone remotes |
 
