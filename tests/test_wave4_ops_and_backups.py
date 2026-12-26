@@ -1309,3 +1309,59 @@ if args and args[0] == "restore":
     ):
         tags = extract_rustfs_image_tags(bad_img)
         assert [version_in_capability_interval(t, cap) for t in tags] == [False]
+
+
+def test_watchdog_cold_start_scheduler_stale_clears_and_closes_issue(
+    monkeypatch,
+) -> None:
+    import scripts.watchdog_report as wr
+
+    status = {
+        "ok": True,
+        "age_sec": 60,
+        "active_alerts": {"production:ops-checks-scheduler:heartbeat-stale": {"severity": "P0"}},
+        "heartbeats": {
+            "production:platform-alerting-probes": {"age_sec": 60, "ok": True, "summary": {}}
+        },
+    }
+    assert wr.assess_watchdog_health(status) == [
+        "active_alerts=['production:ops-checks-scheduler:heartbeat-stale']"
+    ]
+    assert (
+        wr.assess_watchdog_health(
+            status,
+            ignore_alert_ids=frozenset({"production:ops-checks-scheduler:heartbeat-stale"}),
+        )
+        == []
+    )
+    monkeypatch.setenv(
+        "WATCHDOG_REPORT_CONFIG_JSON",
+        json.dumps(
+            {"worker_base_url": "https://wd.invalid", "status_token": "s", "heartbeat_token": "h"}
+        ),
+    )
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    calls: list[tuple[str, str, dict | None]] = []
+    sent_cards: list[dict] = []
+
+    def fake_http(url, method="GET", headers=None, body=None, timeout=15.0):
+        calls.append((method, url, body))
+        if url.endswith("/status"):
+            return 200, status
+        if url.endswith("/outages"):
+            return 200, {"outages": []}
+        if url.endswith("/heartbeat"):
+            return 200, {"ok": True, "stored": True}
+        if "issues?state=open" in url:
+            return 200, [{"number": 141, "title": wr.ISSUE_TITLE}]
+        return 200, {}
+
+    monkeypatch.setattr(wr, "_http_json", fake_http)
+    monkeypatch.setattr(wr, "send_feishu_report", lambda _c, card: sent_cards.append(card))
+    assert wr.main(["--mode", "daily"]) == 0
+    assert sent_cards[0]["header"]["template"] == "red"
+    assert any(
+        m == "PATCH" and u.endswith("/issues/141") and b == {"state": "closed"}
+        for m, u, b in calls
+    )

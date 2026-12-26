@@ -216,6 +216,34 @@ async function handleHeartbeat(request, env) {
   };
   try {
     await env.WATCHDOG_STATE.put(key, JSON.stringify(record));
+    const effectiveOk = isLiveness ? prevVerdictOk : incomingOk;
+    const hbMaxAge = Number(hbDef.maxAgeSeconds || DEFAULT_PROD_HB_MAX_AGE_SEC);
+    // Best-effort clear on recovery; next cron tick converges if KV RMW races.
+    if (effectiveOk !== false && (!prev || ageSec > hbMaxAge || (prev.ok === false && incomingOk === true))) {
+      const st = parseJson(await env.WATCHDOG_STATE.get("watchdog:state"), null);
+      if (st && st.active_alerts && typeof st.active_alerts === "object") {
+        const nextAlerts = { ...st.active_alerts };
+        let changed = false;
+        const staleKey = `${environment}:${name}:heartbeat-stale`;
+        if (staleKey in nextAlerts) {
+          delete nextAlerts[staleKey];
+          changed = true;
+        }
+        if (incomingOk === true) {
+          const badKey = `${environment}:${name}:heartbeat-unhealthy`;
+          if (badKey in nextAlerts) {
+            delete nextAlerts[badKey];
+            changed = true;
+          }
+        }
+        if (changed) {
+          await env.WATCHDOG_STATE.put(
+            "watchdog:state",
+            JSON.stringify({ ...st, active_alerts: nextAlerts }),
+          );
+        }
+      }
+    }
     return jsonResp(200, { ok: true, stored: true });
   } catch (err) {
     console.error(
