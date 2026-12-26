@@ -1,4 +1,4 @@
-"""Release-train Hook(env, event, phase) -> Task[] contract, IR extractor, and R-020 Z3 spec."""
+"""Stage 1 release-train Hook(env, event, phase) -> Task[] contract and IR extractor."""
 
 from __future__ import annotations
 
@@ -10,12 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-import z3
-
 from lib.engine.priors import parse_strict_semver
-from lib.engine.registry import register_axioms, register_spec
 from lib.formal.parsers import hcl_unquote, load_hcl_file, strict_yaml_load, walk_hcl_tokens
-from lib.formal.world import World
 
 TrainEnv = Literal["preview", "staging", "production"]
 TrainEvent = Literal["deploy", "benchmark", "audit", "reset"]
@@ -570,57 +566,4 @@ def extract_release_train_facts(
         "max_reset_task_timeout": max_reset_task_timeout,
         "errors": errs,
     }
-
-
-@register_axioms
-def release_train_axioms(
-    w: World,
-    facts: dict[str, Any],
-    priors: dict[str, Any],
-    laws: list[dict[str, Any]],
-) -> list[z3.BoolRef]:
-    del facts, priors, laws
-    return [
-        w.release_train_max_active_runs >= 1,
-        w.prod_hook_mutating_task_count >= 0,
-    ]
-
-
-@register_spec("R-020", "r020_declarative_release_train")
-def r020_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
-    return [
-        (
-            "V-M2-07",
-            "one_service_one_stack_module",
-            w.dokploy_provider_outside_stack_module == 0,
-        ),
-        ("V-M2-07", "dual_mode_triggers_all_envs", w.dual_mode_triggers_all_envs),
-        ("V-M2-07", "serial_single_lane_runs", w.release_train_max_active_runs <= 1),
-        ("V-M2-07", "no_cancel_in_progress", z3.Not(w.release_train_cancel_in_progress)),
-        ("V-M2-07", "preview_destroyed_after_run", w.preview_ephemeral_destroyed_after_run),
-        ("V-M2-07", "no_red_or_empty_train_minted", z3.Not(w.red_or_empty_preview_mints_train)),
-        ("V-M2-07", "red_rollback_ge_prod_pin", w.red_candidate_rollback_ge_prod),
-        (
-            "V-M2-07",
-            "same_manifest_and_digest_across_envs",
-            w.train_manifest_digest_identical_across_envs,
-        ),
-        ("V-M2-07", "staging_no_full_prod_dump", z3.Not(w.staging_holds_full_prod_dump)),
-        (
-            "V-M2-07",
-            "staging_reset_le_derived_sla",
-            w.staging_reset_sec <= w.derived_staging_reset_sla_sec,
-        ),
-        ("V-M2-07", "prod_hooks_strictly_readonly", w.prod_hook_mutating_task_count == 0),
-        (
-            "V-M3-04",
-            "staging_seed_benchmark_and_reset_ready",
-            z3.And(
-                w.staging_benchmark_hook_wired,
-                z3.Not(w.staging_holds_full_prod_dump),
-                w.staging_reset_sec <= w.derived_staging_reset_sla_sec,
-            ),
-        ),
-    ]
-
 

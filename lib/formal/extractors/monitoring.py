@@ -1,19 +1,17 @@
-"""Stage 1 behavioral and AST extractor for decoupled R-022 topological monitoring."""
+"""Stage 1 declarative extractor for decoupled R-022 topological monitoring."""
 
 from __future__ import annotations
 
 import json
 import re
-import shutil
-import subprocess
-import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from lib.formal.parsers import hcl_unquote, load_hcl_file, strict_yaml_load
+from lib.formal.probes.monitoring_probes import (
+    probe_python_monitoring_modules,
+    probe_watchdog_worker,
+)
 from lib.names import build_names_table, encode
 
 __all__ = [
@@ -66,7 +64,6 @@ _SLIM_PLAN_ASSUMPTIONS: tuple[tuple[str, Any], ...] = (
     ("monitor_holds_prod_write_creds", False),
     ("monitor_public_surface_leaks_raw_detail", False),
 )
-
 _PY_PROBE_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 _JS_PROBE_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 _FORBIDDEN_WRITE_SECRET_TOKENS = (
@@ -87,152 +84,6 @@ _LIVE_FACT_KEYS = (
     "repo_secrets_hold_prod_creds",
     "ruleset_requires_codeowner",
 )
-
-_PY_ISOLATED_HARNESS = r"""
-import json, pathlib, sys, tempfile, types
-
-sp = types.ModuleType("scripts")
-lm = types.ModuleType("scripts.availability_ledger")
-lm.compute_ledger = lambda *_a, **_k: {
-    "trailing_365d_availability_pct": 100.0,
-    "trailing_365d_downtime_hours": 0.0,
-    "annual_budget_hours": 43.8,
-}
-sp.availability_ledger = lm
-sys.modules["scripts"], sys.modules["scripts.availability_ledger"] = sp, lm
-
-job = json.load(sys.stdin)
-alerts, now = job["alerts"], job["now"]
-ar = {"__name__": "alert_runner", "__file__": "/nonexistent/services/otlp/alert_runner.py"}
-exec(compile(job["alert_runner_src"], "alert_runner.py", "exec"), ar)
-ev, th = ar["evaluate_host_faults"], ar["DEFAULT_THRESHOLDS"]
-eh, oh = tuple(ar["DEFAULT_EXPECTED_HOSTS"]), tuple(ar["DEFAULT_OPTIONAL_HOSTS"])
-apps = ("canary-app",)
-
-def snap(h, **kw):
-    d = {"generated_at_unix": now - 10, "disk_pct": 25, "oom_count": 0, "arp_conflicts": 0,
-         "unhealthy_containers": [], "running_containers": list(apps) if h == "prod00" else [],
-         "daily_backup_age_hours": None if h in ("ubuntu100", "gateway00") else 4,
-         "weekly_backup_age_hours": 24 if h == "ubuntu100" else None,
-         "open_breakers": 0, "retry_errors": 0, "cf_rescue_ok": True, "ts_rescue_ok": True}
-    d.update(kw)
-    return d
-
-base = {h: snap(h) for h in eh}
-chk = lambda s, e=eh, o=oh: ev(
-    s, th, now_ts=now, expected_hosts=e, optional_hosts=o, expected_prod_app_containers=apps
-)
-miss_cases = [
-    {**base, "prod00": snap("prod00", generated_at_unix=now - 901)},
-    {**base, "prod00": {"generated_at_unix": now}},
-    {**base, "prod00": snap("prod00", daily_backup_age_hours=None, weekly_backup_age_hours=None)},
-    *[{**base, "prod00": {k: v for k, v in snap("prod00").items() if k != f}} for f in (
-        "disk_pct", "oom_count", "arp_conflicts", "unhealthy_containers", "running_containers")],
-    *[{**base, "prod00": snap("prod00", **{f: "bad"})} for f in (
-        "cf_rescue_ok", "ts_rescue_ok", "open_breakers", "retry_errors")],
-]
-missing_ok = (
-    all(bool(chk(c)) for c in miss_cases)
-    and bool(chk({"pve_host": snap("pve_host", cf_rescue_ok=None, ts_rescue_ok=None)},
-                 ("pve_host",), ()))
-    and bool(chk({"ubuntu102": snap("ubuntu102", open_breakers=None, retry_errors=None)},
-                 (), ("ubuntu102",)))
-)
-hf = lambda h, fid, **kw: any(f.get("id") == fid for f in chk({**base, h: snap(h, **kw)}))
-fault_checks = {
-    "daily_bkp": hf("prod00", "host:prod00:backup",
-                    daily_backup_age_hours=int(alerts["DAILY_BACKUP_STALE_ALERT_HOURS"]) + 1),
-    "weekly_bkp": hf("ubuntu100", "host:ubuntu100:backup",
-                     weekly_backup_age_hours=int(alerts["WEEKLY_BACKUP_STALE_ALERT_HOURS"]) + 1),
-    "breaker": hf("ubuntu100", "host:ubuntu100:breaker", open_breakers=1),
-    "retry_err": hf("ubuntu100", "host:ubuntu100:breaker",
-                    retry_errors=int(alerts["ERROR_PAGE_THRESHOLD"])),
-    "app_down": hf("prod00", "app:canary-app:down", running_containers=[]),
-}
-
-specs = ar["build_probe_specs"](
-    {"INTERNAL_DOMAIN": "in.example.invalid", "OTLP_CLICKHOUSE_PASSWORD": "x"}
-)
-rg, fg = ar["evaluate_probes_with_deps"](
-    specs, runner=lambda s: (s["name"] != "gateway-dns", "down")
-)
-bg = {r["name"]: r for r in rg}
-rc, fc = ar["evaluate_probes_with_deps"](
-    specs, runner=lambda s: (s["name"] != "clickhouse-otlp", "down")
-)
-bc = {r["name"]: r for r in rc}
-cascade_ok = (
-    "gateway-dns" in fg and bg.get("openbao", {}).get("suppressed") is True
-    and bg.get("rustfs", {}).get("suppressed") is True
-    and "clickhouse-otlp" in fc and bc.get("signoz", {}).get("suppressed") is True
-)
-
-chats, hb_posts = set(), []
-ar["_get_tenant_token"] = lambda _c: "tok"
-ar["_http_req"] = lambda _u, method="GET", headers=None, body=None, timeout=8.0: (
-    chats.add(json.loads(body.decode())["receive_id"]), (200, '{"code":0}'))[1]
-fcfg = {"FEISHU_APP_ID": "a", "FEISHU_APP_SECRET": "b",
-        "FEISHU_PUSH_CHAT_ID": "chat_prod", "FEISHU_STAGING_CHAT_ID": "chat_staging"}
-ar["deliver_card"](fcfg, {"msg": "p"}, env_name="production")
-ar["deliver_card"](fcfg, {"msg": "s"}, env_name="staging")
-with tempfile.TemporaryDirectory() as td:
-    ar["load_env_file"] = lambda _p: {
-        "HEARTBEAT_URL": "https://wd.example.invalid/hb", "HEARTBEAT_TOKEN": "t"
-    }
-    ar["build_probe_specs"] = lambda _c: []
-    ar["fetch_host_snapshots"] = lambda *_a, **_k: base
-    ar["_http_req"] = lambda u, method="GET", headers=None, body=None, timeout=8.0: (
-        hb_posts.append((headers or {}, json.loads(body.decode()))) if method == "POST" else None,
-        (200, '{"ok":true}'))[1]
-    ar["run_cycle"](state_file=pathlib.Path(td) / "s.json", ledger_file=pathlib.Path(td) / "l.json")
-hb_ok = (len(hb_posts) == 1 and hb_posts[0][0].get("Authorization") == "Bearer t"
-         and hb_posts[0][1].get("schema") == 2 and hb_posts[0][1].get("environment") == "production"
-         and hb_posts[0][1].get("name") == "platform-alerting-probes")
-
-wr = {"__name__": "watchdog_report", "__file__": "/nonexistent/scripts/watchdog_report.py"}
-exec(compile(job["watchdog_report_src"], "watchdog_report.py", "exec"), wr)
-issues, rchats = [], set()
-def wr_http(url, method="GET", headers=None, body=None, timeout=15.0):
-    if method == "POST" and "/issues" in url:
-        issues.append(str((body or {}).get("body", ""))); return 201, {"number": 1}
-    if "/issues" in url: return 200, []
-    if "tenant_access_token" in url: return 200, {"code": 0, "tenant_access_token": "tok"}
-    if "/im/v1/messages" in url:
-        rchats.add(str((body or {}).get("receive_id"))); return 200, {"code": 0}
-    return 200, {}
-wr["_http_json"] = wr_http
-wr["sync_fallback_issue"](
-    ["prod_alert_pipeline_unhealthy(http://bao.in.example.invalid:8200 tok_x)"],
-    repo="o/r", token="t",
-)
-wr["send_feishu_report"](
-    {"feishu_app_id": "a", "feishu_app_secret": "b", "feishu_reports_chat_id": "chat_rep"},
-    {"ok": True},
-)
-pub_leaks = (not issues) or any(
-    t in b for b in issues for t in ("bao.in.example.invalid", "tok_x", "http://")
-)
-
-print(json.dumps({
-    "healthy_clean": len(chk(base)) == 0, "missing_or_stale_ok": missing_ok,
-    "fault_checks": fault_checks, "probe_names": [s["name"] for s in specs],
-    "expected_hosts": list(eh), "optional_hosts": list(oh),
-    "cascade_ok": cascade_ok, "runner_channels_ok": chats == {"chat_prod", "chat_staging"},
-    "report_channels_ok": rchats == {"chat_rep"}, "runner_emits_hb": hb_ok,
-    "public_leaks": pub_leaks, "debounce_k": int(ar["FAILURE_THRESHOLD"]),
-    "loop_sec": int(ar["LOOP_INTERVAL_SEC"]), "host_stale_sec": int(ar["HOST_STALE_SEC"]),
-    "wr_max_worker_age_sec": int(wr["MAX_WORKER_AGE_SEC"]),
-    "wr_max_prod_hb_age_sec": int(wr["MAX_PROD_HB_AGE_SEC"]),
-}))
-"""
-
-
-def _file_sig(path: Path) -> tuple[str, int, int]:
-    if not path.is_file():
-        return (str(path), -1, -1)
-    st = path.stat()
-    return (str(path), st.st_mtime_ns, st.st_size)
-
 
 def parse_cron_interval_sec(cron_expr: str) -> int:
     expr = cron_expr.strip()
@@ -307,153 +158,6 @@ def bind_r022_slim_plan_ir(
     ir.scalar_bindings["p0_worst_case_detect_sec"] = plan_detect_sec
     ir.scalar_bindings["monitor_daily_writes"] = plan_daily_writes
     ir.scalar_bindings["monitor_daily_invocations"] = plan_daily_invocations
-
-
-def probe_python_monitoring_modules(
-    alert_runner_py: Path, watchdog_report_py: Path, alerts_yaml: Path
-) -> dict[str, Any]:
-    """Run alert_runner.py and watchdog_report.py in an isolated Python -I subprocess."""
-    key = (_file_sig(alert_runner_py), _file_sig(watchdog_report_py), _file_sig(alerts_yaml))
-    if key in _PY_PROBE_CACHE:
-        return _PY_PROBE_CACHE[key]
-    try:
-        job = {
-            "alert_runner_src": alert_runner_py.read_text(encoding="utf-8"),
-            "watchdog_report_src": watchdog_report_py.read_text(encoding="utf-8"),
-            "alerts": yaml.safe_load(alerts_yaml.read_text(encoding="utf-8")),
-            "now": 1_700_000_000,
-        }
-        with tempfile.TemporaryDirectory() as empty:
-            done = subprocess.run(
-                [sys.executable, "-I", "-c", _PY_ISOLATED_HARNESS],
-                input=json.dumps(job),
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=20,
-                cwd=empty,
-            )
-        out = json.loads(done.stdout)
-        if not isinstance(out, dict):
-            raise ValueError("probe did not return dict")
-    except Exception as exc:
-        return {"ok": False, "error": f"monitoring python probe failed: {exc!r}"}
-    out["ok"] = True
-    _PY_PROBE_CACHE[key] = out
-    return out
-
-
-def probe_watchdog_worker(worker_js: Path, *, max_age_sec: int = 900) -> dict[str, Any]:
-    """Run services/watchdog/worker.js in an isolated Node ESM subprocess."""
-    node_bin = shutil.which("node")
-    if node_bin is None:
-        return {"ok": False, "error": "node runtime missing for worker.js behavioral probe"}
-    key = (_file_sig(worker_js), max_age_sec)
-    if key in _JS_PROBE_CACHE:
-        return _JS_PROBE_CACHE[key]
-    url = json.dumps(worker_js.resolve().as_uri())
-    harness = f"""
-import worker from {url};
-const kv = new Map(), calls = [];
-let st = 200, fCode = 0;
-globalThis.fetch = async (u) => {{
-  const s = String(u); calls.push(s);
-  if (s.includes("health.example.invalid")) return new Response("ok", {{ status: st }});
-  if (s.includes("hooks.example.invalid")) return new Response('{{"code":0}}', {{ status: 200 }});
-  if (s.includes("tenant_access_token"))
-    return new Response('{{"code":0,"tenant_access_token":"t"}}', {{ status: 200 }});
-  if (s.includes("/im/v1/messages"))
-    return new Response(JSON.stringify({{ code: fCode }}), {{ status: 200 }});
-  if (s.includes("api.resend.com/emails")) return new Response('{{"id":"e1"}}', {{ status: 200 }});
-  return new Response("no", {{ status: 500 }});
-}};
-const env = {{
-  WATCHDOG_TARGETS: "https://health.example.invalid/",
-  WATCHDOG_HEARTBEATS_JSON: JSON.stringify([{{
-    environment: "production", name: "platform-alerting-probes", maxAgeSeconds: {int(max_age_sec)},
-    minWriteIntervalSeconds: 300, statusChangeWritesPerDay: 24, severity: "P0",
-  }}]),
-  HEARTBEAT_TOKEN: "hb", WATCHDOG_STATUS_TOKEN: "st",
-  ALERT_WEBHOOK_URL: "https://hooks.example.invalid/alert",
-  FEISHU_APP_ID: "a", FEISHU_APP_SECRET: "s", FEISHU_CHAT_ID: "c",
-  RESEND_API_KEY: "re",
-  ALERT_EMAIL_TO: ["a", "example.invalid"].join("@"),
-  ALERT_EMAIL_FROM: ["b", "example.invalid"].join("@"),
-  WATCHDOG_STATE: {{
-    async get(k) {{ return kv.get(k) ?? null; }},
-    async put(k, v) {{ kv.set(k, v); }}, async delete(k) {{ kv.delete(k); }},
-  }},
-}};
-const cron = async () => {{
-  const w = [];
-  await worker.scheduled({{}}, env, {{ waitUntil: (p) => w.push(p) }});
-  await Promise.all(w);
-}};
-const gs = async (t = "st") => {{
-  const req = new Request("https://w.example/status", {{
-    headers: {{ Authorization: `Bearer ${{t}}` }},
-  }});
-  const r = await worker.fetch(req, env);
-  return {{ status: r.status, body: await r.json() }};
-}};
-const unauthStatus = (await gs("bad")).status, emptyTriState = (await gs()).body?.tri_state ?? null;
-const hbReq = () => worker.fetch(new Request("https://w.example/heartbeat", {{
-  method: "POST", headers: {{ Authorization: "Bearer hb", "Content-Type": "application/json" }},
-  body: JSON.stringify({{ schema: 2, environment: "production", name: "platform-alerting-probes",
-    ok: true, failing_public_routes: [], last_delivery_ok_at: Math.floor(Date.now() / 1000) }}),
-}}), env).then((r) => r.json());
-const hb1 = await hbReq(), hb2 = await hbReq();
-await cron();
-const whWhileHealthy = calls.filter((u) => u.includes("hooks.example.invalid")).length;
-const imWhileHealthy = calls.filter((u) => u.includes("/im/v1/messages")).length;
-const okTriState = (await gs()).body?.tri_state ?? null;
-kv.delete("hb:production:platform-alerting-probes");
-const missingHbTriState = (await gs()).body?.tri_state ?? null;
-const sv = JSON.parse(kv.get("watchdog:state") || "{{}}");
-kv.set("watchdog:state", JSON.stringify({{
-  ...sv, active_alerts: {{ "x:down": {{ severity: "P0" }} }},
-}}));
-const faultOverUnknown = (await gs()).body?.tri_state === "FAULT";
-kv.set("watchdog:state", JSON.stringify(sv));
-const oldTs = Date.now() - 240000;
-kv.set("hb:production:platform-alerting-probes", JSON.stringify({{
-  schema: 2, environment: "production", name: "platform-alerting-probes", ok: true,
-  failing_public_routes: [], last_delivery_ok_at: Math.floor(oldTs / 1000),
-  ts_ms: oldTs, write_day: new Date().toISOString().slice(0, 10), change_writes: 0,
-}}));
-st = 503; const t0 = Date.now(); await cron();
-const whAfterFault = calls.filter((u) => u.includes("hooks.example.invalid")).length;
-const imAfterFault = calls.filter((u) => u.includes("/im/v1/messages")).length;
-const outReq = new Request("https://w.example/outages", {{
-  headers: {{ Authorization: "Bearer st" }},
-}});
-const out = await (await worker.fetch(outReq, env)).json();
-const fs0 = out.outages?.[0]?.start ?? 0;
-fCode = 19001; kv.delete("watchdog:state"); kv.delete("failing_urls"); await cron();
-console.log(JSON.stringify({{
-  unauthStatus, emptyTriState, okTriState, missingHbTriState, faultOverUnknown,
-  coalesceOk: hb1.stored === true && hb2.stored === false && hb2.reason === "budget_coalesced",
-  whWhileHealthy, imWhileHealthy, whAfterFault, imAfterFault,
-  backdated: fs0 > 0 && fs0 < t0 - 5000,
-  resendCalls: calls.filter((u) => u.includes("api.resend.com/emails")).length,
-}}));
-"""
-    try:
-        done = subprocess.run(
-            [node_bin, "--input-type=module", "-e", harness],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=20,
-        )
-        out = json.loads(done.stdout.strip())
-        if not isinstance(out, dict):
-            raise ValueError("worker probe did not return dict")
-    except Exception as exc:
-        return {"ok": False, "error": f"worker.js behavioral probe failed: {exc!r}"}
-    out["ok"] = True
-    _JS_PROBE_CACHE[key] = out
-    return out
 
 
 def _parse_watchdog_tf(tf_path: Path, errs: list[str]) -> dict[str, Any]:

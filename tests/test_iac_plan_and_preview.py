@@ -7,7 +7,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from lib.formal.domains.release_train import extract_release_train_facts
+from lib.formal.extractors.release_train import extract_release_train_facts
 
 ROOT = Path(__file__).resolve().parents[1]
 WRAPPER = ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"

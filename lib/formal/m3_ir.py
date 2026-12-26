@@ -9,7 +9,7 @@ from pathlib import Path
 
 from lib.engine.paths import NAMES_PATH, PRODUCTION_PATH, REPO_ROOT
 from lib.engine.registry import RepoIR
-from lib.formal.domains.release_train import RELEASE_TASKS, RELEASE_TRAIN_HOOKS
+from lib.formal.extractors.release_train import RELEASE_TASKS, RELEASE_TRAIN_HOOKS
 
 __all__ = ["extract_m3_gate_facts"]
 

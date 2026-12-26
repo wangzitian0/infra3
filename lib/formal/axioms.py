@@ -32,6 +32,20 @@ def _any_or_false(terms: list[z3.BoolRef], ctx: z3.Context) -> z3.BoolRef:
 
 
 @register_axioms
+def release_train_axioms(
+    w: World,
+    facts: dict[str, Any],
+    priors: dict[str, Any],
+    laws: list[dict[str, Any]],
+) -> list[z3.BoolRef]:
+    del facts, priors, laws
+    return [
+        w.release_train_max_active_runs >= 1,
+        w.prod_hook_mutating_task_count >= 0,
+    ]
+
+
+@register_axioms
 def sovereignty_and_causal_axioms(
     w: World,
     facts: dict[str, Any],

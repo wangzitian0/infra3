@@ -20,7 +20,7 @@ from lib.engine import (
 from lib.engine import main as formal_cli_main
 from lib.engine.hygiene import validate_public_hygiene, validate_workflows
 from lib.engine.paths import FACTS_PATH, load_facts
-from lib.formal.domains.release_train import (
+from lib.formal.extractors.release_train import (
     RELEASE_TRAIN_HOOKS,
     extract_release_train_facts,
 )
@@ -764,7 +764,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
 
     # 2. R-020: stack_converge is honestly writes=True (allowed once on deploy.op);
     # mounting a second writer, empty deploy.op, or any post/audit writer fails closed (#115).
-    from lib.formal.domains.release_train import RELEASE_TASKS
+    from lib.formal.extractors.release_train import RELEASE_TASKS
 
     assert RELEASE_TASKS["stack_converge"].writes is True
     assert "dual_mode_triggers_all_envs" not in vr_base.assumed_facts

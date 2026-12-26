@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any
 
-from lib.formal.domains.monitoring import (
+from lib.formal.extractors.monitoring import (
     bind_r022_monitoring_ir,
     bind_r022_slim_plan_ir,
     derive_watchdog_budget,
