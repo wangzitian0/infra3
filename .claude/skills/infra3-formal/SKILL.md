@@ -21,15 +21,15 @@ This skill fuses universal formal-verification practices (distilled from `tlaplu
 
 | Role | Path(s) | Lock | Contract |
 |---|---|---|---|
-| Verification engine | `lib/engine/`, `laws/ratchet.yaml` | `CODEOWNERS` | `lib.engine.hygiene` (Stage 0 `gitleaks`, IP/CJK `<= 5%`, `yamllint`/`actionlint`/`zizmor`, playbooks, `--sync-skills`); `lib.engine check` (`registry.py:detect_untracked_ir_literals` blocks hardcoded `b["k"] = True`, `prove.py:prove_non_vacuous`, `verify.py` clause pins / 4-ratchet / `COVERED_PLAN_STACKS`, plus `R-012` skill-mirror parity and `R-016` `modules.yaml` partition); `lib.engine --check-wiki` (`Requirements.md` parity incl. `AXIOMS[0]` counterexamples & `owned_paths`). |
+| Verification engine | `lib/engine/`, `lib/__init__.py`, `laws/ratchet.yaml` | `CODEOWNERS` | • `lib.engine.hygiene`: Stage 0 `gitleaks`, IP/CJK `<= 5%`, `yamllint`/`actionlint`/`zizmor`, playbooks, and `--sync-skills` one-way generator (`.agents/skills/` -> `.claude/skills/`; does **not** run AST anti-cheat or mirror-parity checks).<br>• `lib.engine check`: `registry.py:detect_untracked_ir_literals` (blocks hardcoded `b["k"] = True`), `prove.py` (`prove_laws` non-redundancy + `prove_non_vacuous`), `verify.py` (`pinned_clauses` + 4-ratchet), **`R-012` skill-mirror parity**, and **`R-016` `modules.yaml` partition**.<br>• `lib.engine verify-plan`: per-stack `tofu show -json` plan gate over `COVERED_PLAN_STACKS` (checks mapped gates directly without `ratcheted_gates` exemptions).<br>• `lib.engine --check-wiki`: `Requirements.md` parity (incl. `AXIOMS[0]` counterexamples & `owned_paths`). |
 | 1. Priors (`c`) | `laws/priors.yaml` | `CODEOWNERS` | External vendor caps, outage rates, and measured baselines with primary sources. |
-| 2. Causal axioms (`y = f(x, c)`) | `lib/formal/axioms.py`, `lib/formal/world.py` | Open | Objective physics (`axioms.py`) and Z3 graph `TransitiveClosure` (`world.py`); **no target thresholds**. Keep `release_train_axioms` first (`AXIOMS[0]`) for deterministic `Requirements.md` counterexamples. A threshold (`<= Target`) slipped into `axioms.py` without a `specs/` clause is **not** caught by `pinned_clauses` — reject in blind review (duplicating it in `specs/` fails `prove_non_vacuous`). |
-| 3. Laws & specs (`y <= Target`) | `laws/confirmed.yaml`, `lib/formal/proposals.yaml`, `lib/formal/specs/*.py` | `CODEOWNERS` (`laws/`) | 3-way split: `confirmed.yaml` (or unlocked `proposals.yaml`) holds natural-language clauses & `params:`; `specs/*.py` holds Z3 `(gate, tag, expr)` predicates & `F-R*` theorems; `laws/ratchet.yaml` `pinned_clauses` SHA-256-pins each clause `expr`. |
+| 2. Causal axioms (`y = f(x, c)`) | `lib/formal/axioms.py`, `lib/formal/world.py` | Open | Objective physics (`axioms.py`) and Z3 graph `TransitiveClosure` (`world.py`); **no target thresholds**. Keep `release_train_axioms` first (`AXIOMS[0]`) for deterministic `Requirements.md` counterexamples. A threshold (`<= Target`) slipped into `axioms.py` without a `specs/` clause is **not** caught by `pinned_clauses` — reject in blind review (duplicating it in `specs/` fails `prove_laws` non-redundancy, and `prove_non_vacuous` when in an `F-R*` theorem premise). |
+| 3. Laws & specs (`y <= Target`) | `laws/confirmed.yaml`, `lib/formal/proposals.yaml`, `lib/formal/specs/*.py` | `CODEOWNERS` (`laws/`) | 3-way split: `confirmed.yaml` (or unlocked `proposals.yaml`) holds natural-language clauses & `params:`; `specs/*.py` holds Z3 `(gate, tag, expr)` predicates & `F-R*` theorems; `laws/ratchet.yaml` `pinned_clauses` SHA-256-pins each clause `expr`. Proposal fork: **text-only** drafts in `proposals.yaml` (`predicate` omitted) stay unlocked and non-blocking, whereas registering `@register_spec` for a `Proposal` (e.g. `R-027..R-030`) triggers `clause_pins()` over all `SPECS` and requires locked `laws/ratchet.yaml` (+ `laws/milestones.yaml` for new `V-M4-*` gates). |
 | 4. Modules | `laws/modules.yaml`, `lib/formal/modules_ir.py` | `CODEOWNERS` (`laws/`) | 11-stratum `MOD-01..08` file-ownership partition and downward fault-immunity poset (`unit_run_dep`, `unit_converge_dep`, `unit_can_damage`). |
 | 5. Milestones | `laws/milestones.yaml` | `CODEOWNERS` | `M1 -> M4` (`V-M*`) topological delivery DAG governing `ratcheted_gates`. |
 | Stage 1 sensors | `lib/formal/ir.py`, `lib/formal/plan_verify.py`, `lib/formal/extractors/*.py`, `lib/formal/probes/*.py` | Open | Pure declarative AST/plan binding (`< 600` lines/file, zero policy inequalities, no new `.sh`/`.py` regex scraping). `probes/` wraps SHA-256-cached black-box `show-policy` / `status` and sandbox behavioral probes (retiring legacy script checks like `release_train.py` `RESET_SLA_SECONDS`). |
 
-Note: `lib/formal/domains/` is an empty compatibility package imported by locked `lib/engine/registry.py`. **All files under `laws/`** (including `live_facts.json` and `live_env_keys.json`) are `CODEOWNERS`-locked. Every file under `.agents/` and `.claude/` must match an `owned_paths` prefix in `laws/modules.yaml` (e.g., `MOD-01` for `infra3-formal/` & `infra3-promote/`, `MOD-02` for `remote-dev/`), so adding a new skill triggers a locked `laws/modules.yaml` edit + `render-wiki`.
+Note: `lib/formal/domains/` is an empty compatibility package imported by locked `lib/engine/registry.py`. **All files under `laws/`** (including `live_facts.json` and `live_env_keys.json`) are `CODEOWNERS`-locked. Neither `.agents/`, `.claude/`, nor `scripts/` has a wildcard directory entry in `laws/modules.yaml`, so adding any new skill or `scripts/*.sh` file requires registering it in locked `laws/modules.yaml` + running `render-wiki` (and **any** edit affecting `laws/*`, `proposals.yaml`, `specs/*`, `facts.yaml`, or Status-Board verdicts requires `render-wiki`).
 
 ### Dimension 2 — Evidence and verdict states
 
@@ -37,10 +37,10 @@ Note: `lib/formal/domains/` is an empty compatibility package imported by locked
 |---|---|---|
 | Input binding | `EXTRACTED` | Parsed directly from declarative repo files or resolved `tofu show -json` plan JSON. |
 | Input binding | `LIVE` | Dated API reading in `laws/live_facts.json` (`CODEOWNERS`), valid for `<= 30` days. On day `> 30`, the recorded value stays bound in `scalar_bindings` (so violations still `FAIL`), while `PASS` reverts to `ASSUMED`. Underlying `ir.assume()` entries always count toward `max_assumed_facts` even while `LIVE`. |
-| Input binding | `ASSUMED` (subset `PROXY`) | Unverified assumption (`ir.assume`) or weaker surface check (`ir.proxy`, never overridden by `LIVE`). |
+| Input binding | `ASSUMED` (subset `PROXY`) | Unverified assumption (`ir.assume()`) or weaker surface check (`ir.proxy()`, never overridden by `LIVE`); **both count toward `max_assumed_facts`** (exceeding it fails `lib.engine check`). |
 | `(Law, Gate)` verdict | `PASS` | Z3 `UNSAT` entailment from `EXTRACTED`/`LIVE` inputs only, zero assumptions or undecided clauses. |
 | `(Law, Gate)` verdict | `ASSUMED` | Transitional yellow: depends on assumed/proxy inputs or an allowlisted `undecided_clauses` entry; never `PASS`, and stays non-blocking even on `ratcheted_gates` (bounded globally by `max_assumed_facts`). |
-| `(Law, Gate)` verdict | `PENDING` / `FAIL` | `PENDING` is non-blocking only on unratcheted gates; once its gate enters `ratcheted_gates`, `PENDING` becomes `FAIL`. Any violation or unallowlisted undecided clause always reports `FAIL` and blocks CI. |
+| `(Law, Gate)` verdict | `PENDING` / `FAIL` | Unratcheted gates exempt **only `PENDING`** (missing unratcheted deliverable); once its gate enters `ratcheted_gates`, `PENDING` becomes `FAIL`. Any actual violation on **any** gate (ratcheted or unratcheted), unallowlisted undecided clause, or `verify-plan` immediately reports `FAIL` and blocks CI. |
 
 ### Dimension 3 — Provenance basis tags (4 tags)
 
@@ -55,17 +55,17 @@ Work strictly in `exec_after` milestone order (`M1 -> M2 -> M3 -> M4`), one `V-M
 
 1. **Blind-review semantics.** Dispatch an isolated read-only subagent to re-derive natural-language intent vs. Z3 formula from source and tag each item `external`, `measured`, `derived`, or `mandate`. Surface ambiguities to the owner before changing ratified intent.
 2. **Eliminate yellow states honestly.** Replace `ASSUMED` / `PROXY` / `UNDECIDED` bindings with real declarative `EXTRACTED` sensors or dated `LIVE` readings (`scripts/probe_live_facts.py`), plus a negative test that fails when the config is deliberately broken.
-3. **Tighten `laws/ratchet.yaml` monotonically.** Pin clause digests in `pinned_clauses`, lower `max_assumed_facts`, remove cleared entries from `undecided_clauses`, and append the verified `V-M*` gate to `ratcheted_gates`. Never weaken a law, delete a test, or edit `ratchet.yaml` to turn red checks green.
-4. **Verify and sync before opening a PR.** Run from the repo (or worktree with `PYTHONPATH="$PWD"`):
+3. **Tighten `laws/ratchet.yaml` monotonically.** Pin clause digests in `pinned_clauses`, lower `max_assumed_facts` **only when replacing `ir.assume()` / `ir.proxy()` with static `EXTRACTED` sensors** (`LIVE` readings in locked `laws/live_facts.json` upgrade `ASSUMED -> PASS` without removing `ir.assume()` or lowering `max_assumed_facts`), remove cleared entries from `undecided_clauses`, and append the verified `V-M*` gate to `ratcheted_gates`. Never weaken a law, delete a test, or edit `ratchet.yaml` to turn red checks green.
+4. **Verify and sync before opening a PR.** Use `.venv/bin/python` (system `python3` lacks `z3`/`networkx`/`hcl2`; in a git worktree prefix with `PYTHONPATH="$PWD"`). Run `bash scripts/check.sh` (`--fix` / `--python-only`) for the full local CI wrapper, or individually:
 
 ```bash
-python3 -m lib.engine.hygiene --sync-skills
-python3 -m lib.engine render-wiki
-ruff check .
-python3 -m lib.engine.hygiene
-python3 -m lib.names --check
-python3 -m lib.engine check
-python3 -m lib.engine --check-wiki
+.venv/bin/python -m lib.engine.hygiene --sync-skills
+.venv/bin/python -m lib.engine render-wiki
+.venv/bin/ruff check .
+.venv/bin/python -m lib.engine.hygiene
+.venv/bin/python -m lib.names --check
+.venv/bin/python -m lib.engine check
+.venv/bin/python -m lib.engine --check-wiki
 bash -n scripts/*.sh
-pytest -q
+.venv/bin/pytest -q
 ```
