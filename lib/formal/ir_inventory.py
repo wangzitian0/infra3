@@ -166,6 +166,10 @@ def extract_flows(ir: RepoIR, *, r028_confirmed: bool = False) -> None:
     bao_host, bao_port = shared_endpoint(facts, "bao")
     s3_host, s3_port = prod_s3_endpoint(facts)
     ctrl_eps = set(all_deploy_ctrl_endpoints(facts))
+    ctrl_ports = {p for _h, p in ctrl_eps}
+    pivot_ctrl_hosts = set(machines_by_tier(facts, "deploy_ctrl")) | set(
+        machines_by_tier(facts, "nonprod_app")
+    )
     net_gws = set(machines_by_tier(facts, "net_gateway"))
     prod_hosts = set(machines_by_tier(facts, "prod_app"))
     data_hosts = set(machines_by_tier(facts, "shared_data"))
@@ -269,9 +273,9 @@ def extract_flows(ir: RepoIR, *, r028_confirmed: bool = False) -> None:
             if s_node == dst:
                 continue
             ir.flow_edges_by_kind["any_flow_edge"][(s_node, dst)] = lbl
-            if 22 in port_set:
+            if 22 in port_set or (dst in pivot_ctrl_hosts and bool(port_set & ctrl_ports)):
                 ir.flow_edges_by_kind["ssh_edge"][(s_node, dst)] = lbl
-                if dst in net_gws:
+                if 22 in port_set and dst in net_gws:
                     r11_bad.append(f"{s_node}->gateway:{dst}:22")
             if dst == s3_host and (s3_port in port_set or 22 in port_set):
                 ir.flow_edges_by_kind["prod_s3_edge"][(s_node, dst)] = lbl

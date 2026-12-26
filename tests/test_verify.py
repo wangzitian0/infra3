@@ -26,6 +26,9 @@ from lib.formal.ir_artifacts import (
     extract_ansible_pull_script_errors,
     extract_compose_db_swap_errors,
     extract_dokploy_unseal_fact,
+    extract_non_tmpfs_secret_mount_errors,
+    extract_openbao_retry_loop_errors,
+    extract_vm_public_dns_coupling_errors,
 )
 from lib.formal.ir_inventory import (
     RepoIR,
@@ -71,10 +74,13 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         "R-016 [V-M2-07]:",
         "R-018 [V-M1-01]:",
         "R-018 [V-M3-05]:",
+        "R-019 [V-M2-01]:",
         "R-019 [V-M2-10]:",
+        "R-020 [V-M2-07]:",
         "R-020 [V-M3-04]:",
         "R-021 [V-M2-02]:",
         "R-022 [V-M2-09]:",
+        "R-024 [V-M2-02]:",
         "R-025 [V-M3-07]:",
         "R-026 [V-M2-02]:",
         "R-026 [V-M2-06]:",
@@ -85,18 +91,15 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
     for assumed_gate in (
         "R-001 [V-M1-01]:",
         "R-003 [V-M2-09]:",
-        "R-019 [V-M2-01]:",
         "R-004 [V-M1-01]:",
         "R-010 [V-M1-01]:",
         "R-011 [V-M2-01]:",
         "R-013 [V-M2-01]:",
         "R-017 [V-M1-01]:",
-        "R-020 [V-M2-07]:",
         "R-021 [V-M2-01]:",
         "R-021 [V-M3-03]:",
         "R-022 [V-M1-01]:",
         "R-023 [V-M2-09]:",
-        "R-024 [V-M2-02]:",
         "R-026 [V-M2-01]:",
     ):
         assert any(
@@ -341,6 +344,18 @@ def test_tristate_ratchet_and_multihop_isolation_checks(tmp_path: Path) -> None:
     assert any(
         e.startswith("R-011 ") and "dokploy00" in e
         for e in verify_repo(ssh_pivot, laws, ratchet, _CO_PATH).hard_errors
+    )
+    dk_pivot = copy.deepcopy(facts)
+    dk_pivot["flows"].append({"from": "ubuntu102", "to": "ubuntu100", "ports": [3000]})
+    assert any(
+        e.startswith("R-011 ") and "bot_no_ctrl_multihop" in e
+        for e in verify_repo(dk_pivot, laws, ratchet, _CO_PATH).hard_errors
+    )
+    dk_ssh_pivot = copy.deepcopy(facts)
+    dk_ssh_pivot["flows"].append({"from": "ubuntu102", "to": "ubuntu100", "ports": [22]})
+    assert any(
+        e.startswith("R-011 ") and "bot_no_ctrl_multihop" in e
+        for e in verify_repo(dk_ssh_pivot, laws, ratchet, _CO_PATH).hard_errors
     )
     all_vms_bad = copy.deepcopy(facts)
     all_vms_bad["flows"].append({"from": "all_vms", "to": "prod00", "ports": [443]})
@@ -756,7 +771,8 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
 
     assert RELEASE_TASKS["stack_converge"].writes is True
     assert "dual_mode_triggers_all_envs" not in vr_base.assumed_facts
-    assert "preview_ephemeral_destroyed_after_run" in vr_base.assumed_facts
+    assert "preview_ephemeral_destroyed_after_run" not in vr_base.assumed_facts
+    assert "red_or_empty_preview_mints_train" not in vr_base.assumed_facts
 
     two_op_writers = dict(RELEASE_TRAIN_HOOKS)
     two_op_writers[("production", "deploy", "op")] = ("stack_converge", "app_verify")
@@ -1014,6 +1030,47 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         for e in vr_bloat.hard_errors
     )
     bloat_sh.unlink()
+
+    # 6. R-017: tag-pinned workflow action and leaked local path fail R-017.
+    ci_yml = mutated / ".github" / "workflows" / "ci.yml"
+    orig_ci = ci_yml.read_text(encoding="utf-8")
+    ci_yml.write_text(
+        orig_ci.replace(
+            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "actions/checkout@v4",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    vr_unpin = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-017 [V-M1-01]:") and "actions_sha_pinned" in e
+        for e in vr_unpin.hard_errors
+    )
+    ci_yml.write_text(
+        orig_ci.replace(
+            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "docker://alpine:3.20",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    vr_docker = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-017 [V-M1-01]:") and "actions_sha_pinned" in e
+        for e in vr_docker.hard_errors
+    )
+    ci_yml.write_text(orig_ci, encoding="utf-8")
+
+    leak_doc = mutated / "docs" / "leak.md"
+    leak_doc.parent.mkdir(parents=True, exist_ok=True)
+    leak_doc.write_text("/" + "home/alice/secret\n", encoding="utf-8")
+    vr_leak = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-017 [V-M1-01]:") and "public_hygiene_clean" in e
+        for e in vr_leak.hard_errors
+    )
+    leak_doc.unlink()
 
     dup_sh = mutated / "scripts" / "app_verify_custom.sh"
     dup_sh.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
@@ -1274,3 +1331,131 @@ def test_per_stack_plan_verifier_15_secrets_foundation_and_uncovered(
         == 2
     )
     assert "NOT_COVERED:" in capsys.readouterr().out
+
+
+def test_r020_preview_timeout_over_2h_rejected(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    assert extract_release_train_facts(repo_root, repo_root / "production.json")[
+        "preview_teardown_wired"
+    ] is True
+    shutil.copytree(repo_root / ".github", tmp_path / ".github")
+    shutil.copytree(repo_root / "scripts", tmp_path / "scripts")
+    iac = tmp_path / ".github" / "workflows" / "iac.yml"
+    orig = iac.read_text(encoding="utf-8")
+    iac.write_text(
+        orig.replace("    timeout-minutes: 15\n", "    timeout-minutes: 180\n", 2),
+        encoding="utf-8",
+    )
+    assert extract_release_train_facts(tmp_path, repo_root / "production.json")[
+        "preview_teardown_wired"
+    ] is False
+
+
+def test_r013_non_tmpfs_secret_mount_rejected(tmp_path: Path) -> None:
+    svc_dir = tmp_path / "services" / "canary"
+    svc_dir.mkdir(parents=True)
+    compose = svc_dir / "compose.yaml"
+    valid_compose = (
+        "services:\n"
+        "  app:\n"
+        "    volumes:\n"
+        "      - sec:/secrets:ro\n"
+        "volumes:\n"
+        "  sec:\n"
+        "    driver: local\n"
+        "    driver_opts:\n"
+        "      type: tmpfs\n"
+        "      device: tmpfs\n"
+    )
+    compose.write_text(valid_compose, encoding="utf-8")
+    assert extract_non_tmpfs_secret_mount_errors(tmp_path) == []
+
+    compose.write_text(valid_compose.replace("type: tmpfs", "type: none"), encoding="utf-8")
+    errs = extract_non_tmpfs_secret_mount_errors(tmp_path)
+    assert errs and "secret_volume_not_tmpfs" in errs[0]
+
+    compose.write_text(valid_compose.replace("device: tmpfs", "device: /tmp"), encoding="utf-8")
+    dev_errs = extract_non_tmpfs_secret_mount_errors(tmp_path)
+    assert dev_errs and "secret_volume_not_tmpfs" in dev_errs[0]
+
+    compose.write_text(
+        "services:\n"
+        "  app:\n"
+        "    volumes:\n"
+        "      - type: bind\n"
+        "        source: sec\n"
+        "        target: /secrets\n"
+        "volumes:\n"
+        "  sec:\n"
+        "    driver_opts:\n"
+        "      type: tmpfs\n"
+        "      device: tmpfs\n",
+        encoding="utf-8",
+    )
+    bind_errs = extract_non_tmpfs_secret_mount_errors(tmp_path)
+    assert bind_errs and "non_named_secret_mount" in bind_errs[0]
+
+
+def test_r019_openbao_retry_loop_guard(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    assert extract_openbao_retry_loop_errors(repo_root) == []
+
+    shutil.copytree(repo_root / "scripts", tmp_path / "scripts")
+    shutil.copytree(repo_root / "hosts", tmp_path / "hosts")
+    unseal = tmp_path / "scripts" / "openbao_unseal.sh"
+    orig = unseal.read_text(encoding="utf-8")
+
+    unseal.write_text(
+        orig.replace(
+            'UNSEAL_MAX_ATTEMPTS="${UNSEAL_MAX_ATTEMPTS:-0}"',
+            'UNSEAL_MAX_ATTEMPTS="${UNSEAL_MAX_ATTEMPTS:-3}"',
+        ),
+        encoding="utf-8",
+    )
+    errs = extract_openbao_retry_loop_errors(tmp_path)
+    assert any("retry_aborted_during_wan_outage" in e for e in errs), errs
+
+    no_probe = orig.replace('if ! curl -fsSI --max-time 5 "$UNSEAL_WAN_PROBE_URL"', "if false")
+    unseal.write_text(no_probe, encoding="utf-8")
+    probe_errs = extract_openbao_retry_loop_errors(tmp_path)
+    assert any("retry_aborted_during_wan_outage" in e for e in probe_errs), probe_errs
+
+
+def test_r024_vm_public_dns_coupling_rejected(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    assert extract_vm_public_dns_coupling_errors(repo_root) == []
+
+    shutil.copytree(repo_root / "stacks", tmp_path / "stacks")
+    cf_tf = tmp_path / "stacks" / "10-base" / "cloudflare.tf"
+    orig_cf = cf_tf.read_text(encoding="utf-8")
+    cf_tf.write_text(
+        orig_cf.replace("for_each = local.managed_routes", "for_each = local.facts.machines"),
+        encoding="utf-8",
+    )
+    errs = extract_vm_public_dns_coupling_errors(tmp_path)
+    assert any("unsafe_dns_for_each" in e for e in errs), errs
+
+    cf_tf.write_text(orig_cf, encoding="utf-8")
+    locals_tf = tmp_path / "stacks" / "10-base" / "locals.tf"
+    orig_loc = locals_tf.read_text(encoding="utf-8")
+    locals_tf.write_text(
+        orig_loc.replace(
+            "for k, inst in local.names.instances :",
+            "for k, inst in local.facts.machines :",
+        ),
+        encoding="utf-8",
+    )
+    loc_errs = extract_vm_public_dns_coupling_errors(tmp_path)
+    assert any("managed_routes_tainted_by_machines" in e for e in loc_errs), loc_errs
+
+    extra_tf = tmp_path / "stacks" / "10-base" / "extra_locals.tf"
+    extra_tf.write_text("locals {\n  m_alias = local.facts.machines\n}\n", encoding="utf-8")
+    locals_tf.write_text(
+        orig_loc.replace(
+            "managed_routes = merge(local.control_plane_routes, local.enabled_opt_in_routes)",
+            "managed_routes = merge(local.control_plane_routes, local.m_alias)",
+        ),
+        encoding="utf-8",
+    )
+    alias_errs = extract_vm_public_dns_coupling_errors(tmp_path)
+    assert any("managed_routes_tainted_by_machines" in e for e in alias_errs), alias_errs

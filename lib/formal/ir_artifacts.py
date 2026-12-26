@@ -4,14 +4,25 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
+import os
 import re
+import subprocess
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
 import hcl2
 from dotenv import dotenv_values
 
-from lib.engine.hygiene import _COPY_MODULES, _SVC_MODULES, iter_ansible_tasks
+from lib.engine.hygiene import (
+    _COPY_MODULES,
+    _SVC_MODULES,
+    iter_ansible_tasks,
+    validate_public_hygiene,
+)
 from lib.engine.priors import version_in_capability_interval
 from lib.formal.parsers import (
     extract_hcl_disks,
@@ -1351,3 +1362,333 @@ def extract_glue_to_compose_ratio_facts(
         "duplicates_app_glue": (not app_task_owners_ok) or bool(dup_files),
         "dup_files": dup_files,
     }
+
+
+_HYGIENE_SKIP_PARTS = frozenset(
+    {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".terraform"}
+)
+_HYGIENE_CACHE: dict[tuple[str, str], list[str]] = {}
+
+
+def check_cached_public_hygiene(root: Path, facts: dict[str, Any]) -> list[str]:
+    """Run lib.engine.hygiene.validate_public_hygiene cached by SHA-256 content digest."""
+    hasher = hashlib.sha256()
+    for p in sorted(root.rglob("*")):
+        if any(part in _HYGIENE_SKIP_PARTS for part in p.parts):
+            continue
+        try:
+            if p.is_symlink() or not p.is_file():
+                continue
+            rel = p.relative_to(root).as_posix()
+            data = p.read_bytes()
+        except OSError:
+            continue
+        hasher.update(rel.encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(str(len(data)).encode("ascii"))
+        hasher.update(b"\0")
+        hasher.update(data)
+        hasher.update(b"\0")
+    key = (str(root.resolve()), hasher.hexdigest())
+    if key not in _HYGIENE_CACHE:
+        _HYGIENE_CACHE[key] = validate_public_hygiene(root, facts=facts)
+    return list(_HYGIENE_CACHE[key])
+
+
+def _volume_targets_secrets(entry: Any) -> tuple[bool, str | None]:
+    if isinstance(entry, str):
+        parts = entry.split(":")
+        if len(parts) < 2:
+            return False, None
+        src, tgt = parts[0].strip(), parts[1].strip()
+        if tgt == "/secrets" or tgt.startswith("/secrets/"):
+            return True, src
+        return False, None
+    if isinstance(entry, dict):
+        tgt = str(entry.get("target") or "").strip()
+        if tgt == "/secrets" or tgt.startswith("/secrets/"):
+            if str(entry.get("type") or "volume").strip() != "volume":
+                return True, ""
+            return True, str(entry.get("source") or "").strip()
+    return False, None
+
+
+def extract_non_tmpfs_secret_mount_errors(root: Path) -> list[str]:
+    """Verify every /secrets mount in services/*/compose.yaml uses a tmpfs named volume."""
+    services_dir = root / "services"
+    files = (
+        sorted([*services_dir.rglob("compose.yaml"), *services_dir.rglob("compose.yml")])
+        if services_dir.is_dir()
+        else []
+    )
+    if not files:
+        return ["missing services/*/compose.yaml for tmpfs secret mount check"]
+    errs: list[str] = []
+    seen_secret_mounts = 0
+    has_vault_agent = False
+    for cf in files:
+        rel = cf.relative_to(root).as_posix()
+        raw_text = cf.read_text(encoding="utf-8")
+        if "vault-agent" in raw_text:
+            has_vault_agent = True
+        yerrs: list[str] = []
+        doc = strict_yaml_load(raw_text, rel, yerrs)
+        if yerrs or not isinstance(doc, dict):
+            errs.extend(yerrs or [f"{rel}: compose must parse to a YAML mapping"])
+            continue
+        top_vols = doc.get("volumes") if isinstance(doc.get("volumes"), dict) else {}
+        svcs = doc.get("services") if isinstance(doc.get("services"), dict) else {}
+        for sname, sbody in svcs.items():
+            if not isinstance(sbody, dict):
+                continue
+            for entry in sbody.get("volumes") or ():
+                is_sec, src = _volume_targets_secrets(entry)
+                if not is_sec:
+                    continue
+                seen_secret_mounts += 1
+                if not src or src.startswith((".", "/", "~")) or src not in top_vols:
+                    errs.append(f"{rel}:{sname}:non_named_secret_mount({src!r})")
+                    continue
+                vdef = top_vols.get(src)
+                drv_opts = vdef.get("driver_opts") if isinstance(vdef, dict) else None
+                vtype = (
+                    str((drv_opts or {}).get("type") or "")
+                    if isinstance(drv_opts, dict)
+                    else ""
+                )
+                vdev = (
+                    str((drv_opts or {}).get("device") or "")
+                    if isinstance(drv_opts, dict)
+                    else ""
+                )
+                if vtype != "tmpfs" or vdev != "tmpfs":
+                    errs.append(
+                        f"{rel}:{sname}:secret_volume_not_tmpfs({src}:type={vtype!r},dev={vdev!r})"
+                    )
+    if seen_secret_mounts == 0 and (root == REPO_ROOT or has_vault_agent):
+        errs.append("no /secrets tmpfs mount found in services/*/compose.yaml")
+    return errs
+
+
+_UNSEAL_PROBE_CACHE: dict[str, list[str]] = {}
+
+
+def _make_unseal_probe_handler(state: dict[str, Any], op_log: Path) -> type[BaseHTTPRequestHandler]:
+    def _count_op() -> int:
+        if not op_log.is_file():
+            return 0
+        return len([ln for ln in op_log.read_text(encoding="utf-8").splitlines() if ln.strip()])
+
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            del format, args
+
+        def _send_json(self, code: int, payload: dict[str, Any]) -> None:
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_HEAD(self) -> None:
+            if self.path != "/wan":
+                self.send_response(404)
+                self.end_headers()
+                return
+            state["wan_calls"] += 1
+            if state["wan_calls"] <= 4:
+                state["op_during_wan_down"] = max(state["op_during_wan_down"], _count_op())
+                self.send_response(503)
+            else:
+                self.send_response(200)
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            if self.path == "/v1/sys/seal-status":
+                self._send_json(200, {"initialized": True, "sealed": not state["unsealed"]})
+                return
+            self.do_HEAD()
+
+        def do_POST(self) -> None:
+            clen = int(self.headers.get("Content-Length") or "0")
+            if clen > 0:
+                self.rfile.read(clen)
+            if self.path == "/v1/sys/unseal":
+                state["unsealed"] = True
+                self._send_json(200, {"initialized": True, "sealed": False})
+                return
+            self._send_json(404, {"error": "not found"})
+
+    return _Handler
+
+
+def _probe_openbao_unseal_behavior(script_path: Path) -> list[str]:
+    """Run scripts/openbao_unseal.sh against a loopback mock simulating 4 WAN outages."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tdir = Path(tmp)
+        token_file = tdir / "op.token"
+        token_file.write_text("test-op-token\n", encoding="utf-8")
+        op_log = tdir / "op.log"
+        fake_op = tdir / "fake_op"
+        fake_op.write_text(
+            f'#!/usr/bin/env bash\necho "$*" >> "{op_log}"\necho "test-unseal-share"\n',
+            encoding="utf-8",
+        )
+        fake_op.chmod(0o755)
+        state: dict[str, Any] = {"unsealed": False, "wan_calls": 0, "op_during_wan_down": 0}
+        server = HTTPServer(("127.0.0.1", 0), _make_unseal_probe_handler(state, op_log))
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            env = {
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "HOME": tmp,
+                "OPENBAO_ADDR": f"http://127.0.0.1:{port}",
+                "UNSEAL_WAN_PROBE_URL": f"http://127.0.0.1:{port}/wan",
+                "OP_SERVICE_ACCOUNT_TOKEN_FILE": str(token_file),
+                "OP_BIN": str(fake_op),
+                "OP_CALL_LOG": str(op_log),
+                "SLEEP_BIN": "true",
+            }
+            proc = subprocess.run(
+                ["bash", str(script_path)],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+        except subprocess.TimeoutExpired:
+            return ["openbao_unseal_probe_timeout"]
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+        total_op = (
+            len([ln for ln in op_log.read_text(encoding="utf-8").splitlines() if ln.strip()])
+            if op_log.is_file()
+            else 0
+        )
+    errs: list[str] = []
+    if proc.returncode != 0 or not state["unsealed"]:
+        errs.append(f"unseal_failed(rc={proc.returncode},unsealed={state['unsealed']})")
+    if state["wan_calls"] < 5:
+        errs.append(f"retry_aborted_during_wan_outage(wan_calls={state['wan_calls']})")
+    if state["op_during_wan_down"] > 0:
+        errs.append(f"op_called_while_wan_down(count={state['op_during_wan_down']})")
+    if total_op != 1:
+        errs.append(f"unexpected_op_call_count(total_op={total_op})")
+    return errs
+
+
+def extract_openbao_retry_loop_errors(root: Path) -> list[str]:
+    """Verify scripts/openbao_unseal.sh retries unboundedly behind a WAN probe before op read."""
+    script_path = root / "scripts" / "openbao_unseal.sh"
+    if not script_path.is_file():
+        return ["missing scripts/openbao_unseal.sh"]
+    errs: list[str] = []
+    dk_status, dk_detail = extract_dokploy_unseal_fact(root)
+    if dk_status != "PASS":
+        errs.append(f"dokploy_unseal_fact={dk_status}:{dk_detail}")
+    digest = hashlib.sha256(script_path.read_bytes()).hexdigest()
+    if digest not in _UNSEAL_PROBE_CACHE:
+        _UNSEAL_PROBE_CACHE[digest] = _probe_openbao_unseal_behavior(script_path)
+    errs.extend(_UNSEAL_PROBE_CACHE[digest])
+    return errs
+
+
+_SCALAR_MACHINE_REF_RE = re.compile(
+    r"local\.(?:facts|names)\.machines(?:\.[A-Za-z0-9_-]+|\[[^\]\n]+\])\.[A-Za-z0-9_-]+"
+)
+_MACHINE_ITER_RE = re.compile(
+    r"\b(?:in|keys\s*\(|values\s*\()\s*local\.(?:facts|names)\.machines\b"
+)
+_LOCAL_REF_RE = re.compile(r"\blocal\.([A-Za-z_][A-Za-z0-9_-]*)\b")
+
+
+def _collect_base_locals(base_dir: Path, root: Path, errs: list[str]) -> dict[str, str]:
+    locals_map: dict[str, str] = {}
+    for tf in sorted(base_dir.glob("*.tf")):
+        rel = tf.relative_to(root).as_posix()
+        try:
+            ast = load_hcl_file(tf)
+        except ValueError as exc:
+            errs.append(f"{rel}:{exc}")
+            continue
+        for blk in ast.get("locals") or ():
+            if not isinstance(blk, dict):
+                continue
+            for key, val in blk.items():
+                if key.startswith("__"):
+                    continue
+                if key in locals_map:
+                    errs.append(f"{rel}:duplicate_local({key})")
+                locals_map[key] = "\n".join(walk_hcl_tokens(val))
+    return locals_map
+
+
+def _check_managed_routes_taint(locals_map: dict[str, str], errs: list[str]) -> None:
+    if "managed_routes" not in locals_map:
+        errs.append("missing managed_routes local in stacks/10-base/*.tf")
+        return
+    refs = {k: set(_LOCAL_REF_RE.findall(v)) for k, v in locals_map.items()}
+    tainted = {
+        k
+        for k, toks in locals_map.items()
+        if ".machines" in _SCALAR_MACHINE_REF_RE.sub("", toks) or _MACHINE_ITER_RE.search(toks)
+    }
+    changed = True
+    while changed:
+        changed = False
+        for k, dep_set in refs.items():
+            if k not in tainted and (dep_set & tainted):
+                tainted.add(k)
+                changed = True
+    reachable: set[str] = set()
+    stack = ["managed_routes"]
+    while stack:
+        cur = stack.pop()
+        if cur in reachable:
+            continue
+        reachable.add(cur)
+        for nxt in refs.get(cur, ()):
+            if nxt not in reachable:
+                stack.append(nxt)
+    bad = sorted(reachable & tainted)
+    if bad:
+        errs.append(f"stacks/10-base:managed_routes_tainted_by_machines({bad})")
+
+
+def extract_vm_public_dns_coupling_errors(root: Path) -> list[str]:
+    """Verify cloudflare_dns_record resources never derive from facts.yaml machines."""
+    base_dir = root / "stacks" / "10-base"
+    if not base_dir.is_dir():
+        return ["missing stacks/10-base directory"]
+    tf_files = sorted((root / "stacks").rglob("*.tf"))
+    errs: list[str] = []
+    dns_count = 0
+    for tf in tf_files:
+        rel = tf.relative_to(root).as_posix()
+        rows, dups, perr = extract_hcl_resources(tf, frozenset({"cloudflare_dns_record"}))
+        if perr or dups:
+            errs.append(f"{rel}:{perr or dups}")
+            continue
+        for _rt, lbl, body in rows:
+            dns_count += 1
+            if not rel.startswith("stacks/10-base/"):
+                errs.append(f"{rel}:{lbl}:cloudflare_dns_record_outside_10_base")
+            fe_raw = str(hcl_unquote(body.get("for_each", ""))).strip()
+            fe_inner = (
+                fe_raw[2:-1].strip()
+                if fe_raw.startswith("${") and fe_raw.endswith("}")
+                else fe_raw
+            )
+            if fe_inner != "local.managed_routes" or "machines" in fe_inner:
+                errs.append(f"{rel}:{lbl}:unsafe_dns_for_each({fe_raw!r})")
+    if dns_count == 0:
+        errs.append("no cloudflare_dns_record resource found under stacks/")
+    locals_map = _collect_base_locals(base_dir, root, errs)
+    _check_managed_routes_taint(locals_map, errs)
+    return errs

@@ -181,8 +181,8 @@ laws:
     clauses:
       - "Pool VMs inside `$INTERNAL_LAN_CIDR` (single-hop, multi-hop pivot, or spoofed IP) are blocked from initiating connections to any `$HOME_LAN_CIDR` address, and household LAN devices are blocked from directly reaching `$OPS_LAN_IP`."
       - "Non-gateway pool VMs enable `ipfilter: true`; `gateway00` keeps `ipfilter: false` on internal `vmbr1` while enforcing `$GATEWAY_LAN_IP` source filtering on `vmbr0`; Tailscale ACLs deny `tag:gateway` access to `tag:pve-host` (`22`/`8006`) and `tag:ops` (`22`)."
-      - "`nonprod_app` (`ubuntu100`) and `bot_sandbox` (`ubuntu102`) have zero single-hop or multi-hop path to `prod_app` (`prod00`) or production object storage (`data00:9000`), allowing one-way egress to `data00` only on declared shared telemetry and analytics ports (`4318`, `3000`)."
-      - "`bot_sandbox` (`ubuntu102`) has zero single-hop or multi-hop path to OpenBao (`dokploy00:8200`) or Dokploy (`dokploy00:3000`)."
+      - "`nonprod_app` (`ubuntu100`) and `bot_sandbox` (`ubuntu102`) have zero single-hop or multi-hop pivot path (via command-execution `TCP 22` SSH or Dokploy control ports on `deploy_ctrl`/`nonprod_app` hosts) to `prod_app` (`prod00`) or production object storage (`data00:9000`); write-only telemetry/analytics egress allows `ubuntu100 -> data00:4318,3000` and `ubuntu102 -> data00:4318` (accepting application-layer receiver risk outside L3/L4 flow rules)."
+      - "`bot_sandbox` (`ubuntu102`) has zero single-hop or multi-hop pivot path (via `TCP 22` SSH or Dokploy control ports) to OpenBao (`dokploy00:8200`) or Dokploy (`dokploy00:3000`)."
       - "`staging` and `.bot` vault, R2, and Access tokens hold zero read, write, or deploy access to `$OP_VAULT_PROD_NAME`, OpenBao `production/*` paths, `dokploy00:3000`, `$R2_STATE_PROD_BUCKET`, `$R2_BACKUPS_BUCKET`, or `$LEGACY_R2_BUCKETS`."
 
   - id: R-012

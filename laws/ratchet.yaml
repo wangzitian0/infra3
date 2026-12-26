@@ -2,7 +2,7 @@ schema_version: 1
 ratcheted_gates:
   - V-M1-01
 # Both limits below may only go down. Raising one is an owner decision.
-max_assumed_facts: 51
+max_assumed_facts: 45
 undecided_clauses:
   - R-002:bot_rollback_le_derived  # no measured rollback time yet
   - R-003:costly_mitigation_saves_floor  # general rule; the repository holds no value for it

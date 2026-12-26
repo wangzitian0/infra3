@@ -29,6 +29,7 @@ from lib.formal.domains.release_train import (
     extract_staging_reset_sla_sec,
 )
 from lib.formal.ir_artifacts import (
+    check_cached_public_hygiene,
     extract_access_facts,
     extract_ansible_pull_script_errors,
     extract_compose_db_swap_errors,
@@ -39,9 +40,12 @@ from lib.formal.ir_artifacts import (
     extract_host_backup_timer_errors,
     extract_module_stack_facts,
     extract_non_gw_tailscale_hits,
+    extract_non_tmpfs_secret_mount_errors,
+    extract_openbao_retry_loop_errors,
     extract_public_internal_dns_records,
     extract_rustfs_and_driver_errors,
     extract_staging_secret_escalation_errors,
+    extract_vm_public_dns_coupling_errors,
     find_authentik_hits,
     find_substring_hits,
     parse_codeowners,
@@ -228,17 +232,17 @@ def build_repo_ir(
         False,
         "GitHub repository-level Secrets inventory managed via GitHub API (R-017)",
     )
-    ir.assume(
-        "public_hygiene_clean",
-        True,
-        "Stage 0 static guard enforced by python -m lib.engine.hygiene in CI (R-017)",
-    )
+    hygiene_errs = check_cached_public_hygiene(root, facts)
+    b["public_hygiene_clean"] = not hygiene_errs
     extract_ci_gate_facts(ir, root, facts, load_modules())
-    if not co_ok or runners:
-        ir.fail_context[("R-017", "V-M1-01")] = (
+    if not co_ok or runners or hygiene_errs:
+        existing_17 = ir.fail_context.get(("R-017", "V-M1-01"))
+        msg = (
             f"trust-root errors: missing={missing_co} extra={extra_co} "
-            + f"dups={co_dups} bad_owners={bad_owners} runners={runners}"
+            + f"dups={co_dups} bad_owners={bad_owners} runners={runners} "
+            + f"hygiene={hygiene_errs}"
         )
+        ir.fail_context[("R-017", "V-M1-01")] = f"{existing_17}; {msg}" if existing_17 else msg
 
     git_root = root if (root / ".git").exists() else None
     prod_errs = validate_production_json(production_path, repo_root=git_root)
@@ -470,13 +474,19 @@ def build_repo_ir(
         200,
         "account-wide 24h 1Password CLI call volume pending runtime telemetry (R-013)",
     )
-    ir.assume(
-        "secrets_tmpfs_only",
-        True,
-        "vault-agent tmpfs secret mount verified by runtime host probe (R-013)",
+    has_sec_compose = (root / "services").is_dir() and any(
+        [*((root / "services").rglob("compose.yaml")), *((root / "services").rglob("compose.yml"))]
     )
-    if connect_hits:
-        ir.fail_context[("R-013", "V-M2-01")] = f"1password/connect reference(s): {connect_hits}"
+    if not has_sec_compose and root != REPO_ROOT:
+        ir.pending_gates[("R-013", "V-M2-01")] = "services/*/compose.yaml not yet present"
+        secret_mount_errs: list[str] = []
+    else:
+        secret_mount_errs = extract_non_tmpfs_secret_mount_errors(root)
+        b["secrets_tmpfs_only"] = not secret_mount_errs
+    if connect_hits or secret_mount_errs:
+        ir.fail_context[("R-013", "V-M2-01")] = (
+            f"1password/connect={connect_hits} secret_mounts={secret_mount_errs}"
+        )
     ir.fail_context.setdefault(("R-013", "V-M2-03"), "R-013 backoff quota breach")
     dk_status, dk_detail = extract_dokploy_unseal_fact(root)
     dk_timers = extract_dokploy_unseal_timers(root) if dk_status == "PASS" else None
@@ -608,13 +618,15 @@ def build_repo_ir(
                     (earlier_t == "prod_app" and bu > bv) or (earlier_t != "prod_app" and bu >= bv)
                 ):
                     bo_errs.append(f"boot_order violation: {u}({bu}) vs {v}({bv})")
-    ir.proxy(
-        "openbao_boot_retries_until_wan",
-        not bo_errs,
-        "only the declared boot order is checked, not the retry itself (R-019)",
-    )
-    if bo_errs:
-        ir.fail_context[("R-019", "V-M2-01")] = f"boot_order violations: {bo_errs}"
+    if not (root / "scripts" / "openbao_unseal.sh").is_file() and root != REPO_ROOT and not bo_errs:
+        ir.pending_gates[("R-019", "V-M2-01")] = "scripts/openbao_unseal.sh not yet present"
+    else:
+        retry_errs = extract_openbao_retry_loop_errors(root)
+        b["openbao_boot_retries_until_wan"] = not (bo_errs or retry_errs)
+        if bo_errs or retry_errs:
+            ir.fail_context[("R-019", "V-M2-01")] = (
+                f"R-019 cold-boot violations: boot_order={bo_errs} retry_loop={retry_errs}"
+            )
 
     keep_errs = (
         [
@@ -750,24 +762,24 @@ def build_repo_ir(
     ts_hits = extract_non_gw_tailscale_hits(root, net_gws)
     b["new_internal_vm_installs_tailscale"] = bool(ts_hits)
     b["bot_sandbox_installs_tailscale"] = bool(ts_hits)
-    ir.assume(
-        "new_internal_vm_modifies_public_dns",
-        False,
-        "internal VM onboarding zero-public-DNS property verified by V-M2-02 (R-024)",
-    )
+    if not (root / "stacks" / "10-base").is_dir() and root != REPO_ROOT:
+        ir.pending_gates[("R-024", "V-M2-02")] = (
+            "stacks/10-base/*.tf DNS resources not yet present"
+        )
+        vm_dns_errs: list[str] = []
+    else:
+        vm_dns_errs = extract_vm_public_dns_coupling_errors(root)
+        b["new_internal_vm_modifies_public_dns"] = bool(vm_dns_errs)
     b["internal_vm_single_control_via_gateway"] = len(net_gws) == 1 and all(
         m.get("lan_ip") is None
         for n, m in machines.items()
         if isinstance(m, dict) and not m.get("external") and n not in net_gws
     )
-    if ts_hits:
-        ir.fail_context[("R-024", "V-M2-02")] = f"R-024 violations: hits={ts_hits}"
+    if ts_hits or vm_dns_errs:
+        ir.fail_context[("R-024", "V-M2-02")] = (
+            f"R-024 violations: tailscale_hits={ts_hits} vm_dns={vm_dns_errs}"
+        )
 
-    ir.assume(
-        "red_or_empty_preview_mints_train",
-        False,
-        "ephemeral preview train-tag minting workflow pending V-M2-07 delivery (R-020)",
-    )
     rt = extract_release_train_facts(root, production_path)
     if not rt["present"]:
         ir.pending_gates[("R-020", "V-M2-07")] = (
@@ -787,12 +799,10 @@ def build_repo_ir(
                 rt["dual_mode_triggers_all_envs"],
                 "preview serial train trigger pending V-M2-07 workflow delivery (R-020)",
             )
-        ir.proxy(
-            "preview_ephemeral_destroyed_after_run",
-            rt["preview_ephemeral_destroyed_after_run"],
-            "ephemeral preview teardown and >2h orphan sweep pending V-M2-07 workflow "
-            "extractor (R-020)",
+        b["preview_ephemeral_destroyed_after_run"] = bool(
+            rt["preview_ephemeral_destroyed_after_run"] and rt["preview_teardown_wired"]
         )
+        b["red_or_empty_preview_mints_train"] = bool(rt["red_or_empty_preview_mints_train"])
         b["red_candidate_rollback_ge_prod"] = rt["red_candidate_rollback_ge_prod"]
         b["train_manifest_digest_identical_across_envs"] = rt[
             "train_manifest_digest_identical_across_envs"

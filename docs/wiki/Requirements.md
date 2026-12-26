@@ -8,9 +8,9 @@ Active ratcheted gates: V-M1-01.
 
 ## Status Board
 
-proved: 23 · assumed: 23 · not built: 0 · broken: 0
+proved: 26 · assumed: 20 · not built: 0 · broken: 0
 
-Assumed literals: 51 (limit 51), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
+Assumed literals: 45 (limit 45), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
 
 | Law | Gate | Status | Rests on |
 | --- | --- | --- | --- |
@@ -31,7 +31,7 @@ Assumed literals: 51 (limit 51), of which 3 have a live reading. Judged as of 20
 | `R-011` | `V-M3-00` | proved | - |
 | `R-012` | `V-M1-01` | proved | - |
 | `R-012` | `V-M3-01` | proved | - |
-| `R-013` | `V-M2-01` | assumed | `daily_op_cli_calls`, `reusable_ts_auth_key_in_op`, `runtime_op_qps`, `secrets_tmpfs_only` |
+| `R-013` | `V-M2-01` | assumed | `daily_op_cli_calls`, `reusable_ts_auth_key_in_op`, `runtime_op_qps` |
 | `R-013` | `V-M2-03` | proved | - |
 | `R-013` | `V-M2-05` | assumed | `R-013:ci_secrets_o1_bounded` |
 | `R-015` | `V-M2-01` | assumed | `app_releases_require_infra_ledger`, `telemetry_outage_breaks_health` |
@@ -39,14 +39,14 @@ Assumed literals: 51 (limit 51), of which 3 have a live reading. Judged as of 20
 | `R-015` | `V-M3-02` | proved | - |
 | `R-016` | `V-M2-04` | assumed | `component_swap_touch_points`, `external_rebuild_source_count`, `irreplaceable_local_only_state`, `platform_swap_exceptions` |
 | `R-016` | `V-M2-07` | proved | - |
-| `R-017` | `V-M1-01` | assumed | `collaborators_only_pr`, `external_wf_approval_required`, `gh_ruleset_requires_ci_and_iac_gate`, `public_hygiene_clean` |
+| `R-017` | `V-M1-01` | assumed | `collaborators_only_pr`, `external_wf_approval_required`, `gh_ruleset_requires_ci_and_iac_gate` |
 | `R-017` | `V-M2-05` | assumed | `R-017:pre_merge_zero_write_creds` |
 | `R-018` | `V-M1-01` | proved | `gh_prod_env_requires_owner_on_main`, `repo_secrets_hold_prod_creds`, `ruleset_requires_codeowner` |
 | `R-018` | `V-M3-05` | proved | - |
-| `R-019` | `V-M2-01` | assumed | `openbao_boot_retries_until_wan` |
+| `R-019` | `V-M2-01` | proved | - |
 | `R-019` | `V-M2-03` | proved | - |
 | `R-019` | `V-M2-10` | proved | - |
-| `R-020` | `V-M2-07` | assumed | `preview_ephemeral_destroyed_after_run`, `red_or_empty_preview_mints_train` |
+| `R-020` | `V-M2-07` | proved | - |
 | `R-020` | `V-M3-04` | proved | - |
 | `R-021` | `V-M2-01` | assumed | `backup_mount_verified_before_write`, `deploy_uses_cf_tcp_tunnel_forwarder`, `reject_wan_write_coupling`, `worm_lock_enabled`, `worm_machine_token_can_delete` |
 | `R-021` | `V-M2-02` | proved | - |
@@ -54,7 +54,7 @@ Assumed literals: 51 (limit 51), of which 3 have a live reading. Judged as of 20
 | `R-022` | `V-M1-01` | assumed | `host_outbound_cf`, `host_outbound_ts` |
 | `R-022` | `V-M2-09` | proved | - |
 | `R-023` | `V-M2-09` | assumed | `l4_upstream_hard_quota_enforced` |
-| `R-024` | `V-M2-02` | assumed | `new_internal_vm_modifies_public_dns` |
+| `R-024` | `V-M2-02` | proved | - |
 | `R-025` | `V-M3-07` | proved | - |
 | `R-026` | `V-M2-01` | assumed | `burst_container_dynamic_overcommit`, `vps_restore_drills_before_wipe` |
 | `R-026` | `V-M2-02` | proved | - |
@@ -190,8 +190,8 @@ Sources: https://pve.proxmox.com/wiki/Firewall, https://tailscale.com/kb/1337/po
 
 1. Pool VMs inside `$INTERNAL_LAN_CIDR` (single-hop, multi-hop pivot, or spoofed IP) are blocked from initiating connections to any `$HOME_LAN_CIDR` address, and household LAN devices are blocked from directly reaching `$OPS_LAN_IP`.
 2. Non-gateway pool VMs enable `ipfilter: true`; `gateway00` keeps `ipfilter: false` on internal `vmbr1` while enforcing `$GATEWAY_LAN_IP` source filtering on `vmbr0`; Tailscale ACLs deny `tag:gateway` access to `tag:pve-host` (`22`/`8006`) and `tag:ops` (`22`).
-3. `nonprod_app` (`ubuntu100`) and `bot_sandbox` (`ubuntu102`) have zero single-hop or multi-hop path to `prod_app` (`prod00`) or production object storage (`data00:9000`), allowing one-way egress to `data00` only on declared shared telemetry and analytics ports (`4318`, `3000`).
-4. `bot_sandbox` (`ubuntu102`) has zero single-hop or multi-hop path to OpenBao (`dokploy00:8200`) or Dokploy (`dokploy00:3000`).
+3. `nonprod_app` (`ubuntu100`) and `bot_sandbox` (`ubuntu102`) have zero single-hop or multi-hop pivot path (via command-execution `TCP 22` SSH or Dokploy control ports on `deploy_ctrl`/`nonprod_app` hosts) to `prod_app` (`prod00`) or production object storage (`data00:9000`); write-only telemetry/analytics egress allows `ubuntu100 -> data00:4318,3000` and `ubuntu102 -> data00:4318` (accepting application-layer receiver risk outside L3/L4 flow rules).
+4. `bot_sandbox` (`ubuntu102`) has zero single-hop or multi-hop pivot path (via `TCP 22` SSH or Dokploy control ports) to OpenBao (`dokploy00:8200`) or Dokploy (`dokploy00:3000`).
 5. `staging` and `.bot` vault, R2, and Access tokens hold zero read, write, or deploy access to `$OP_VAULT_PROD_NAME`, OpenBao `production/*` paths, `dokploy00:3000`, `$R2_STATE_PROD_BUCKET`, `$R2_BACKUPS_BUCKET`, or `$LEGACY_R2_BUCKETS`.
 
 ### `R-012` Single Source of Truth, Private Internal DNS, and Bijective Naming (`Confirmed`, P0, `V-M1-01`: ratcheted)

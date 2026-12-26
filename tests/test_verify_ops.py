@@ -207,7 +207,7 @@ def test_r021_capability_interval_and_pr29_compatibility(tmp_path: Path) -> None
     vr_ok = verify_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
     assert any(m.startswith("R-019 [V-M2-10]:") for m in vr_ok.passed_checks)
     assert any(m.startswith("R-021 [V-M2-02]:") for m in vr_ok.passed_checks)
-    assert any(m.startswith("R-024 [V-M2-02]:") for m in vr_ok.assumed_checks)
+    assert any(m.startswith("R-024 [V-M2-02]:") for m in vr_ok.pending_findings)
     assert not any(m.startswith("R-024 [V-M2-02]:") for m in vr_ok.passed_checks)
 
     vms_tf.write_text(
