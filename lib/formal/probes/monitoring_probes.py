@@ -431,24 +431,23 @@ const d1ThreeTablesOk = (
 const darkRow = tbls.includes("sla_hourly")
   ? db.prepare("SELECT expected, received, healthy FROM sla_hourly LIMIT 1").get()
   : null;
-const darkOk = Boolean(
-  darkRow && darkRow.expected > 0 && darkRow.received === 0 && darkRow.healthy === 0
-);
+const slaDarkExpected = darkRow ? Number(darkRow.expected) : 0;
+const slaDarkReceived = darkRow ? Number(darkRow.received) : -1;
+const slaDarkHealthy = darkRow ? Number(darkRow.healthy) : -1;
 
 await postHb(false);
 const afterBad = tbls.includes("sla_hourly")
   ? db.prepare("SELECT expected, received, healthy FROM sla_hourly LIMIT 1").get()
   : null;
-const badOk = Boolean(afterBad && afterBad.received === 1 && afterBad.healthy === 0);
+const slaBadHealthy = afterBad ? Number(afterBad.healthy) : -1;
 
 for (let i = 0; i < (darkRow ? darkRow.expected + 5 : 65); i++) await postHb(true);
 const afterBurst = tbls.includes("sla_hourly")
   ? db.prepare("SELECT expected, received, healthy FROM sla_hourly LIMIT 1").get()
   : null;
-const burstOk = Boolean(
-  afterBurst && afterBurst.received <= afterBurst.expected && afterBurst.healthy >= 1
-  && afterBurst.healthy <= afterBurst.received
-);
+const slaBurstExpected = afterBurst ? Number(afterBurst.expected) : 0;
+const slaBurstReceived = afterBurst ? Number(afterBurst.received) : 0;
+const slaBurstHealthy = afterBurst ? Number(afterBurst.healthy) : 0;
 const hbRowCount = tbls.includes("heartbeats")
   ? db.prepare("SELECT COUNT(*) AS n FROM heartbeats").get().n
   : 0;
@@ -485,6 +484,29 @@ targetStatus = 200;
 await postHb(true);
 await cron();
 
+let slaRowBytes = 0;
+if (tbls.includes("sla_hourly")) {{
+  const sampleRow = db.prepare("SELECT * FROM sla_hourly LIMIT 1").get();
+  if (sampleRow) {{
+    const cols = Object.keys(sampleRow);
+    const sz = () => (
+      Number(db.prepare("PRAGMA page_count").get().page_count)
+      * Number(db.prepare("PRAGMA page_size").get().page_size)
+    );
+    const b0 = sz();
+    const ph = cols.map(() => "?").join(", ");
+    const ins = db.prepare(
+      `INSERT OR REPLACE INTO sla_hourly (${{cols.join(", ")}}) VALUES (${{ph}})`
+    );
+    db.exec("BEGIN");
+    for (let i = 0; i < 1000; i++) {{
+      ins.run(...cols.map((c) => (c === "hour_bucket" ? -1 - i : sampleRow[c])));
+    }}
+    db.exec("COMMIT");
+    slaRowBytes = Math.ceil((sz() - b0) / 1000);
+    db.prepare("DELETE FROM sla_hourly WHERE hour_bucket < 0").run();
+  }}
+}}
 const countSla = () => (
   tbls.includes("sla_hourly") ? db.prepare("SELECT COUNT(*) AS n FROM sla_hourly").get().n : 0
 );
@@ -532,7 +554,14 @@ const emailDailyCapObserved = resendCalls;
 console.log(JSON.stringify({{
   d1ThreeTablesOk,
   slaBucketSec,
-  hourlyBucketOk: darkOk && badOk && burstOk,
+  slaDarkExpected,
+  slaDarkReceived,
+  slaDarkHealthy,
+  slaBadHealthy,
+  slaBurstExpected,
+  slaBurstReceived,
+  slaBurstHealthy,
+  slaRowBytes,
   schedulesTableOk,
   emailHbPeriodSec,
   emailHbFaultSurfaced,

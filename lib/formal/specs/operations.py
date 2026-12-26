@@ -310,7 +310,13 @@ def r022_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
             "sla_hourly_bucket_accounting",
             z3.And(
                 w.sla_bucket_width_sec == 3600,
-                w.sla_hourly_tracks_expected_received_healthy,
+                w.sla_dark_hour_expected >= 1,
+                w.sla_dark_hour_received == 0,
+                w.sla_dark_hour_healthy == 0,
+                w.sla_bad_hb_healthy_count == 0,
+                w.sla_burst_received <= w.sla_burst_expected,
+                w.sla_burst_healthy >= 1,
+                w.sla_burst_healthy <= w.sla_burst_received,
             ),
         ),
         (
@@ -318,6 +324,8 @@ def r022_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
             "sla_hundred_year_footprint_within_d1",
             z3.And(
                 w.monitored_sla_source_count >= 1,
+                w.d1_sla_hourly_row_bytes >= 1,
+                w.d1_sla_hourly_row_bytes <= w.max_sla_hourly_row_bytes,
                 w.sla_hundred_year_projected_bytes <= w.d1_single_db_byte_quota,
             ),
         ),
@@ -356,7 +364,10 @@ def r022_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         (
             "V-M2-09",
             "schedule_table_governs_ephemeral_reports",
-            w.schedule_table_tracks_report_cadences,
+            z3.And(
+                w.schedule_table_tracks_report_cadences,
+                z3.Not(w.watchdog_workflow_writes_git_contents),
+            ),
         ),
     ]
 

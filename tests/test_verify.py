@@ -1465,6 +1465,7 @@ const EMAIL_PERIOD = __EMAIL_PERIOD__;
 const EMAIL_CAP = __EMAIL_CAP__;
 const BUCKET_SEC = __BUCKET_SEC__;
 const INCLUDE_SCHEDULES = __INCLUDE_SCHEDULES__;
+const CAP_RECEIVED = __CAP_RECEIVED__;
 let emailDay = "";
 let emailsToday = 0;
 let emailFault = false;
@@ -1485,9 +1486,9 @@ async function initSchema(db) {
       hour_bucket INTEGER NOT NULL,
       expected INTEGER NOT NULL,
       received INTEGER NOT NULL,
-      healthy INTEGER NOT NULL,
+      healthy INTEGER NOT NULL,__EXTRA_SLA_COL__
       PRIMARY KEY (source, hour_bucket)
-    );
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS schedules (
       name TEXT PRIMARY KEY,
       period_sec INTEGER NOT NULL,
@@ -1578,8 +1579,11 @@ export default {
         .run();
       await db
         .prepare(
-          "UPDATE sla_hourly SET received = MIN(expected, received + 1), " +
-          "healthy = MIN(expected, healthy + ?) WHERE source = ? AND hour_bucket = ?"
+          CAP_RECEIVED
+            ? "UPDATE sla_hourly SET received = MIN(expected, received + 1), " +
+              "healthy = MIN(expected, healthy + ?) WHERE source = ? AND hour_bucket = ?"
+            : "UPDATE sla_hourly SET received = received + 1, " +
+              "healthy = healthy + ? WHERE source = ? AND hour_bucket = ?"
         )
         .bind(b.ok ? 1 : 0, src, bucket)
         .run();
@@ -1699,6 +1703,8 @@ def _render_d1_worker(
     email_cap: int = 100,
     bucket_sec: int = 3600,
     include_schedules: bool = True,
+    cap_received: bool = True,
+    extra_sla_col_sql: str = "",
 ) -> None:
     src = (
         _SYNTHETIC_D1_WORKER_JS
@@ -1706,6 +1712,8 @@ def _render_d1_worker(
         .replace("__EMAIL_CAP__", str(email_cap))
         .replace("__BUCKET_SEC__", str(bucket_sec))
         .replace("__INCLUDE_SCHEDULES__", "true" if include_schedules else "false")
+        .replace("__CAP_RECEIVED__", "true" if cap_received else "false")
+        .replace("__EXTRA_SLA_COL__", extra_sla_col_sql)
     )
     path.write_text(src, encoding="utf-8")
 
@@ -1767,6 +1775,9 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
     )
     assert any(m.startswith("R-022 [V-M2-09]:") for m in vr_ok.passed_checks)
 
+    wd_yml = tmp_path / ".github" / "workflows" / "watchdog.yml"
+    orig_wd_yml = wd_yml.read_text(encoding="utf-8")
+    bloated_col = "\n      raw_dump TEXT DEFAULT '" + ("x" * 200) + "',"
     cases = [
         (
             "d1_three_table_decouples_kv_pool",
@@ -1784,6 +1795,16 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
             lambda: _render_d1_worker(wd_js, bucket_sec=86400),
         ),
         (
+            "sla_hourly_bucket_accounting",
+            lambda: _write_d1_watchdog_tf(wd_tf),
+            lambda: _render_d1_worker(wd_js, cap_received=False),
+        ),
+        (
+            "sla_hundred_year_footprint_within_d1",
+            lambda: _write_d1_watchdog_tf(wd_tf),
+            lambda: _render_d1_worker(wd_js, extra_sla_col_sql=bloated_col),
+        ),
+        (
             "weekly_email_channel_heartbeat_active",
             lambda: _write_d1_watchdog_tf(wd_tf),
             lambda: _render_d1_worker(wd_js, email_period=14 * 86400),
@@ -1799,12 +1820,23 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
             lambda: _render_d1_worker(wd_js, include_schedules=False),
         ),
         (
+            "schedule_table_governs_ephemeral_reports",
+            lambda: wd_yml.write_text(
+                orig_wd_yml.replace("contents: read", "contents: write", 1), encoding="utf-8"
+            ),
+            lambda: _render_d1_worker(wd_js),
+        ),
+        (
             "sla_hundred_year_footprint_within_d1",
-            lambda: _write_d1_watchdog_tf(wd_tf, extra_hb_sources=8),
+            lambda: (
+                wd_yml.write_text(orig_wd_yml, encoding="utf-8"),
+                _write_d1_watchdog_tf(wd_tf, extra_hb_sources=8),
+            ),
             lambda: _render_d1_worker(wd_js),
         ),
     ]
     for want_tag, mut_tf, mut_js in cases:
+        wd_yml.write_text(orig_wd_yml, encoding="utf-8")
         mut_tf()
         mut_js()
         vr_bad = verify_repo(
@@ -1821,6 +1853,7 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
         ), (want_tag, vr_bad.hard_errors)
 
     # Restore valid D1 artifacts and check plan-level D1 + KV leak rejection.
+    wd_yml.write_text(orig_wd_yml, encoding="utf-8")
     _write_d1_watchdog_tf(wd_tf)
     _render_d1_worker(wd_js)
     d1_plan = {
@@ -1872,11 +1905,11 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
     )
     res_leak = verify_stack_plan("stacks/10-base", kv_leak_plan)
     assert res_leak.status == "FAIL"
-    assert any("d1_three_table_decouples_kv_pool" in e for e in res_leak.errors)
+    assert any("kv_bound=True" in e for e in res_leak.errors), res_leak.errors
     cron_over_plan = deepcopy(d1_plan)
     cron_over_plan["planned_values"]["root_module"]["resources"][2]["values"]["schedules"] = [
         {"cron": "*/5 * * * *"}
     ] * 5
     res_cron = verify_stack_plan("stacks/10-base", cron_over_plan)
     assert res_cron.status == "FAIL"
-    assert any("watchdog_cron_triggers_within_quota" in e for e in res_cron.errors)
+    assert any("cron_triggers=5" in e for e in res_cron.errors), res_cron.errors

@@ -27,71 +27,43 @@ __all__ = [
 ]
 
 R022_DIRECT_SCALAR_KEYS: tuple[str, ...] = (
-    "unmonitored_dag_root_count",
-    "unmonitored_dag_terminal_count",
-    "unmonitored_module_count",
-    "vps_offline_triggers_home_prod_alert",
-    "in_domain_monitor_unguarded_count",
-    "p0_worst_case_detect_sec",
-    "missing_or_stale_signal_evaluates_green",
-    "single_status_surface_present",
-    "sla_ledger_backdates_coalesce_window",
-    "alert_channels_isolated_by_env_and_kind",
-    "monitor_probe_debounce_count",
-    "im_channel_alerts_only_on_real_fault",
-    "monitor_suppresses_dag_child_cascades",
-    "alert_fallback_channel_independent",
-    "monitor_holds_prod_write_creds",
-    "monitor_quota_tier_is_d1",
-    "monitor_daily_writes",
-    "monitor_daily_reads",
-    "monitor_daily_invocations",
-    "watchdog_cron_trigger_count",
-    "watchdog_max_subrequests_per_run",
-    "monitor_public_surface_leaks_raw_detail",
+    "unmonitored_dag_root_count", "unmonitored_dag_terminal_count", "unmonitored_module_count",
+    "vps_offline_triggers_home_prod_alert", "in_domain_monitor_unguarded_count",
+    "p0_worst_case_detect_sec", "missing_or_stale_signal_evaluates_green",
+    "single_status_surface_present", "sla_ledger_backdates_coalesce_window",
+    "alert_channels_isolated_by_env_and_kind", "monitor_probe_debounce_count",
+    "im_channel_alerts_only_on_real_fault", "monitor_suppresses_dag_child_cascades",
+    "alert_fallback_channel_independent", "monitor_holds_prod_write_creds",
+    "monitor_quota_tier_is_d1", "monitor_daily_writes", "monitor_daily_reads",
+    "monitor_daily_invocations", "watchdog_cron_trigger_count", "watchdog_max_subrequests_per_run",
+    "monitor_public_surface_leaks_raw_detail", "watchdog_workflow_writes_git_contents",
 )
 
 R022_D1_SCALAR_KEYS: tuple[str, ...] = (
-    "monitor_uses_d1_backend",
-    "monitor_kv_bound_to_worker",
-    "d1_three_table_schema_complete",
-    "watchdog_cron_interval_sec",
-    "watchdog_hb_interval_sec",
-    "watchdog_hb_miss_multiplier",
-    "watchdog_hb_stale_sec",
-    "sla_bucket_width_sec",
-    "monitored_sla_source_count",
-    "sla_hourly_tracks_expected_received_healthy",
-    "email_heartbeat_period_sec",
-    "email_heartbeat_failure_surfaces_fault",
-    "email_daily_send_cap",
+    "monitor_uses_d1_backend", "monitor_kv_bound_to_worker", "d1_three_table_schema_complete",
+    "watchdog_cron_interval_sec", "watchdog_hb_interval_sec", "watchdog_hb_miss_multiplier",
+    "watchdog_hb_stale_sec", "sla_bucket_width_sec", "monitored_sla_source_count",
+    "sla_dark_hour_expected", "sla_dark_hour_received", "sla_dark_hour_healthy",
+    "sla_bad_hb_healthy_count", "sla_burst_expected", "sla_burst_received", "sla_burst_healthy",
+    "d1_sla_hourly_row_bytes", "email_heartbeat_period_sec",
+    "email_heartbeat_failure_surfaces_fault", "email_daily_send_cap",
     "schedule_table_tracks_report_cadences",
 )
 
 _SLIM_PLAN_ASSUMPTIONS: tuple[tuple[str, Any], ...] = (
-    ("unmonitored_dag_root_count", 0),
-    ("unmonitored_dag_terminal_count", 0),
-    ("unmonitored_module_count", 0),
-    ("vps_offline_triggers_home_prod_alert", False),
-    ("in_domain_monitor_unguarded_count", 0),
-    ("missing_or_stale_signal_evaluates_green", False),
-    ("single_status_surface_present", True),
-    ("sla_ledger_backdates_coalesce_window", False),
-    ("alert_channels_isolated_by_env_and_kind", True),
-    ("monitor_probe_debounce_count", 3),
-    ("im_channel_alerts_only_on_real_fault", True),
-    ("monitor_suppresses_dag_child_cascades", True),
-    ("alert_fallback_channel_independent", True),
-    ("monitor_holds_prod_write_creds", False),
+    ("unmonitored_dag_root_count", 0), ("unmonitored_dag_terminal_count", 0),
+    ("unmonitored_module_count", 0), ("vps_offline_triggers_home_prod_alert", False),
+    ("in_domain_monitor_unguarded_count", 0), ("missing_or_stale_signal_evaluates_green", False),
+    ("single_status_surface_present", True), ("sla_ledger_backdates_coalesce_window", False),
+    ("alert_channels_isolated_by_env_and_kind", True), ("monitor_probe_debounce_count", 3),
+    ("im_channel_alerts_only_on_real_fault", True), ("monitor_suppresses_dag_child_cascades", True),
+    ("alert_fallback_channel_independent", True), ("monitor_holds_prod_write_creds", False),
     ("monitor_public_surface_leaks_raw_detail", False),
+    ("watchdog_workflow_writes_git_contents", False),
 )
 _FORBIDDEN_WRITE_SECRET_TOKENS = (
-    "CLOUDFLARE_API_TOKEN",
-    "PROXMOX_API_TOKEN",
-    "OP_SERVICE_ACCOUNT_TOKEN",
-    "VAULT_ROOT_TOKEN",
-    "DOKPLOY_API_KEY",
-    "PRODUCTION_DEPLOY_KEY",
+    "CLOUDFLARE_API_TOKEN", "PROXMOX_API_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN",
+    "VAULT_ROOT_TOKEN", "DOKPLOY_API_KEY", "PRODUCTION_DEPLOY_KEY",
 )
 _CRON_STEP_MIN_RE = re.compile(r"^\*/(\d+)\s+\*\s+\*\s+\*\s+\*$")
 _CRON_HOURLY_RE = re.compile(r"^\d+\s+\*\s+\*\s+\*\s+\*$")
@@ -99,8 +71,7 @@ _CRON_DAILY_RE = re.compile(r"^\d+\s+\d+\s+\*\s+\*\s+\*$")
 # MOD-02 (L1 out-of-band rescue) is covered by R-022 [V-M1-01] as ASSUMED.
 _IN_REPO_MODULES = frozenset({"MOD-01", "MOD-03", "MOD-04", "MOD-05", "MOD-06", "MOD-07", "MOD-08"})
 _LIVE_FACT_KEYS = (
-    "gh_prod_env_requires_owner_on_main",
-    "repo_secrets_hold_prod_creds",
+    "gh_prod_env_requires_owner_on_main", "repo_secrets_hold_prod_creds",
     "ruleset_requires_codeowner",
 )
 
@@ -299,6 +270,25 @@ def _parse_watchdog_tf(tf_path: Path, errs: list[str]) -> dict[str, Any]:
     return out
 
 
+def _watchdog_workflow_writes_git(root: Path) -> bool:
+    wd_yml_path = root / ".github" / "workflows" / "watchdog.yml"
+    if not wd_yml_path.is_file():
+        return True
+    data = strict_yaml_load(wd_yml_path.read_text(encoding="utf-8"), "watchdog.yml", [])
+    if not isinstance(data, dict):
+        return True
+    perms = data.get("permissions")
+    if not isinstance(perms, dict) or perms.get("contents") != "read":
+        return True
+    for job in (data.get("jobs") or {}).values():
+        if not isinstance(job, dict) or "permissions" not in job:
+            continue
+        jp = job.get("permissions")
+        if jp == "write-all" or (isinstance(jp, dict) and jp.get("contents") == "write"):
+            return True
+    return False
+
+
 def _watchdog_workflow_scheduled(root: Path) -> bool:
     wd_yml_path = root / ".github" / "workflows" / "watchdog.yml"
     if not wd_yml_path.is_file():
@@ -453,37 +443,24 @@ def _count_topology_gaps(
 
 
 def _missing_or_stale_evaluates_green(py: dict[str, Any], js: dict[str, Any]) -> bool:
-    return not all(
-        (
-            bool(py.get("healthy_clean")),
-            bool(py.get("missing_or_stale_ok")),
-            js.get("emptyTriState") == "UNKNOWN",
-            js.get("missingHbTriState") == "UNKNOWN",
-            js.get("okTriState") == "OK",
-            bool(js.get("faultOverUnknown")),
-        )
+    return not (
+        bool(py.get("healthy_clean")) and bool(py.get("missing_or_stale_ok"))
+        and js.get("emptyTriState") == "UNKNOWN" and js.get("missingHbTriState") == "UNKNOWN"
+        and js.get("okTriState") == "OK" and bool(js.get("faultOverUnknown"))
     )
 
 
 def _single_status_ok(js: dict[str, Any]) -> bool:
-    return all(
-        (
-            js.get("unauthStatus") == 401,
-            js.get("emptyTriState") == "UNKNOWN",
-            js.get("okTriState") == "OK",
-            bool(js.get("faultOverUnknown")),
-        )
+    return (
+        js.get("unauthStatus") == 401 and js.get("emptyTriState") == "UNKNOWN"
+        and js.get("okTriState") == "OK" and bool(js.get("faultOverUnknown"))
     )
 
 
 def _im_fault_only_ok(js: dict[str, Any]) -> bool:
-    return all(
-        (
-            js.get("whWhileHealthy") == 0,
-            js.get("imWhileHealthy") == 0,
-            js.get("whAfterFault") == 1,
-            js.get("imAfterFault") == 1,
-        )
+    return (
+        js.get("whWhileHealthy") == 0 and js.get("imWhileHealthy") == 0
+        and js.get("whAfterFault") == 1 and js.get("imAfterFault") == 1
     )
 
 
@@ -590,7 +567,15 @@ def extract_monitoring_and_watchdog_facts(
         "watchdog_hb_stale_sec": int(tf["prod_hb_max_age_sec"]),
         "sla_bucket_width_sec": int(d1.get("slaBucketSec") or 0),
         "monitored_sla_source_count": hb_src_count,
-        "sla_hourly_tracks_expected_received_healthy": bool(d1.get("hourlyBucketOk")),
+        "sla_dark_hour_expected": int(d1.get("slaDarkExpected") or 0),
+        "sla_dark_hour_received": int(d1.get("slaDarkReceived", -1)),
+        "sla_dark_hour_healthy": int(d1.get("slaDarkHealthy", -1)),
+        "sla_bad_hb_healthy_count": int(d1.get("slaBadHealthy", -1)),
+        "sla_burst_expected": int(d1.get("slaBurstExpected") or 0),
+        "sla_burst_received": int(d1.get("slaBurstReceived") or 0),
+        "sla_burst_healthy": int(d1.get("slaBurstHealthy") or 0),
+        "d1_sla_hourly_row_bytes": int(d1.get("slaRowBytes") or 0),
+        "watchdog_workflow_writes_git_contents": _watchdog_workflow_writes_git(root),
         "email_heartbeat_period_sec": int(d1.get("emailHbPeriodSec") or 0),
         "email_heartbeat_failure_surfaces_fault": bool(d1.get("emailHbFaultSurfaced")),
         "email_daily_send_cap": int(d1.get("emailDailyCapObserved") or 0),

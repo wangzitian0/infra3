@@ -100,7 +100,7 @@ Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
 Depends on: - · Enforced by: MOD-08
 Verification: predicate `r003_downtime_budget` · Repo check: unified Z3 spec
-Omission witness (without `R-003`): `annual_downtime_budget_c_hr=1`, `baseline_expected_downtime_c_hr=2`, `black_swan_fiber_c_hr=2000`, `mitigation_downtime_only=False`, `mitigation_has_cost=False` (+3 more)
+Omission witness (without `R-003`): `annual_downtime_budget_c_hr=1`, `baseline_expected_downtime_c_hr=0`, `black_swan_fiber_c_hr=2000`, `mitigation_downtime_only=False`, `mitigation_has_cost=False` (+3 more)
 Priors: sla, outage_priors, rejected_mitigations
 Sources: https://controlplane.com/blog/post/cloud-outage-tracker, https://www.tomshardware.com/news/backblaze-ssd-annual-stats-for-2022
 
@@ -199,7 +199,7 @@ Sources: https://pve.proxmox.com/wiki/Firewall, https://tailscale.com/kb/1337/po
 
 Depends on: - · Enforced by: MOD-03, MOD-04, MOD-05, MOD-06, MOD-07
 Verification: predicate `r012_ssot_and_private_dns` · Repo check: unified Z3 spec
-Omission witness (without `R-012`): `compose_hardcoded_internal_ip_count=0`, `derived_files_parity_checked=False`, `internal_dns_public_records=1`, `names_bijective=False`, `single_editable_facts_source=False`
+Omission witness (without `R-012`): `compose_hardcoded_internal_ip_count=48`, `derived_files_parity_checked=False`, `internal_dns_public_records=1`, `names_bijective=False`, `single_editable_facts_source=False`
 
 1. `facts.yaml` is the sole human-edited inventory for machines, subnets, environments, apps, shared ports, and flows, prohibiting parallel hardcoded address or port constant tables in code or playbooks.
 2. Derived multi-copy artifacts (`names.json`, `.claude/skills/*` mirrors, and `docs/wiki/Requirements.md`) are generated one-way and verified for exact parity in CI.
@@ -210,7 +210,7 @@ Omission witness (without `R-012`): `compose_hardcoded_internal_ip_count=0`, `de
 
 Depends on: R-001 · Enforced by: MOD-01, MOD-04
 Verification: predicate `r013_secrets_and_op_quota` · Repo check: unified Z3 spec
-Omission witness (without `R-013`): `ci_secrets_o1_bounded=False`, `ci_secrets_ratchet_held=False`, `connect_server_deployed=False`, `daily_op_cli_calls=201`, `op_account_daily_http_limit=1000` (+7 more)
+Omission witness (without `R-013`): `ci_secrets_o1_bounded=False`, `ci_secrets_ratchet_held=False`, `connect_server_deployed=False`, `daily_op_cli_calls=334`, `op_account_daily_http_limit=1000` (+7 more)
 Priors: onepassword_individual_quota
 Sources: https://developer.1password.com/docs/service-accounts/rate-limits/, https://openbao.org/docs/agent-and-proxy/agent/
 
@@ -321,15 +321,15 @@ Sources: https://developers.cloudflare.com/r2/buckets/object-locks/, https://ope
 
 Depends on: R-001, R-003, R-004, R-009, R-017 · Enforced by: MOD-08
 Verification: predicate `r022_topological_monitoring_and_watchdog` · Repo check: unified Z3 spec
-Omission witness (without `R-022`): `alert_channels_isolated_by_env_and_kind=False`, `alert_fallback_channel_independent=False`, `d1_single_db_byte_quota=524288000`, `d1_three_table_schema_complete=False`, `derived_human_intercept_sec=600` (+48 more)
-Priors: cloudflare_free_monitoring_quotas, resend_free_email_quotas, measured_baselines, replication_topologies
+Omission witness (without `R-022`): `alert_channels_isolated_by_env_and_kind=False`, `alert_fallback_channel_independent=False`, `d1_single_db_byte_quota=500000000`, `d1_sla_hourly_row_bytes=0`, `d1_three_table_schema_complete=False` (+57 more)
+Priors: sla, cloudflare_free_monitoring_quotas, resend_free_email_quotas, measured_baselines, replication_topologies
 Sources: https://developers.cloudflare.com/workers/configuration/cron-triggers/, https://developers.cloudflare.com/workers/platform/limits/, https://developers.cloudflare.com/d1/platform/limits/, https://resend.com/pricing
 
 1. Active dependency-DAG boundary nodes — foundational roots with no lower runtime dependencies and top-level deployed services (`production.json`, platform endpoints, and `public_routes`) with no upper consumers — must carry active health monitors, while unactivated external nodes (`R-009`) never trigger home production alerts.
 2. Every architecture module (`MOD-01`..`MOD-08`) must expose at least one health or governance signal connected to the monitoring pipeline so no module fails silently in a local-only file.
 3. Monitoring evaluators may run in upper internal strata provided every monitor sharing a fault domain with its targets emits a dead-man's heartbeat at interval `T_hb` to an independent external Cloudflare D1-backed watchdog (terminating in a cross-cloud check) whose cron interval `T_cron` closes the detection loop strictly above the `k`-miss staleness window (`m >= derived_retry_breaker_k`, `T_hb * k <= T_stale < T_cron`), bounding worst-case `P0` fault detection plus derived human interception within the derived single-incident recovery budget.
 4. Every monitored signal evaluates strictly to `OK`, `FAULT`, or `UNKNOWN` — missing fields, unreported signals, and stale snapshots evaluate to non-green `UNKNOWN` — and a single authenticated status view aggregates active tri-state readings without binding to a specific dashboard component.
-5. Out-of-band watchdog state persists exclusively in a dedicated Cloudflare D1 database (zero Worker KV bindings so co-tenant KV quotas remain isolated) partitioned into three indexed tables — per-source liveness (`heartbeats`), 1-hour availability buckets (`sla_hourly`, `3600s` width tracking `expected`, capped `received`, and `healthy` counts with cron pre-initialization of dark hours and 100-year storage `<=` single-DB free cap), and delivery/alert schedules (`schedules`) — accumulating availability downtime (`R-003`) without backdating across normal quiet intervals or storing report files in Git.
+5. Out-of-band watchdog state persists exclusively in a dedicated Cloudflare D1 database (zero Worker KV bindings so co-tenant KV quotas remain isolated) partitioned into three indexed tables — per-source liveness (`heartbeats`), 1-hour availability buckets (`sla_hourly`, `3600s` width tracking `expected`, capped `received`, and `healthy` counts with cron pre-initialization of dark hours, measured SQLite row footprint `<= max_sla_hourly_row_bytes`, and 100-year storage `<= 500 MB` single-DB free cap), and delivery/alert schedules (`schedules`) — accumulating availability downtime (`R-003`) without backdating across normal quiet intervals and keeping the scheduled report workflow strictly read-only on Git contents.
 6. Notification routing physically isolates `production` real-time root-cause fault transitions, non-production alerts, and periodic summary reports by `env` and message kind, proves backup email channel liveness via a scheduled weekly Resend heartbeat (`[1d, 7d]` cadence in `schedules`, surfacing delivery failure immediately and capping daily emails within Resend free quota), and derives probe debounce (`k`), DAG cascade suppression, read-only privilege, D1/Worker daily read-write-invocation-subrequest-cron bounds, and public-surface enum sanitization from priors and parent laws.
 
 ### `R-023` Storage Watermarks and L4 Runaway Circuit Breakers (`Confirmed`, P1, `V-M2-09`: pending)
@@ -360,7 +360,7 @@ Sources: https://tailscale.com/pricing
 
 Depends on: R-003 · Enforced by: MOD-06
 Verification: predicate `r025_control_plane_glue_ratio` · Repo check: unified Z3 spec
-Omission witness (without `R-025`): `control_plane_glue_lines=42`, `declarative_compose_lines=1`, `infra_duplicates_app_test_glue=False`, `max_glue_to_compose_ratio=3`
+Omission witness (without `R-025`): `control_plane_glue_lines=6`, `declarative_compose_lines=1`, `infra_duplicates_app_test_glue=False`, `max_glue_to_compose_ratio=3`
 Sources: https://docs.docker.com/reference/compose-file/, https://opentofu.org/docs/language/modules/
 
 1. Unique imperative control-plane glue across `scripts/`, `.github/actions/`, and `stacks/` (`*.{sh,py}`, deduplicating byte-identical `CODEOWNERS` wrapper mirrors) must remain at most `3:1` in line count relative to declarative service manifests and inlined sidecar configs (`services/**/*.{yaml,yml,xml}`).
@@ -472,7 +472,7 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `F-R003-PRIORS-SHOCK-AND-PRUNING` | enforced | SAT | PROVEN (UNSAT) | `R-003` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=1655`, `black_swan_fiber_c_hr=2000` (+5 more) |
 | `F-R026-CONCURRENT-BURST-NO-DOUBLE-PAGING` | enforced | SAT | PROVEN (UNSAT) | `R-026` | drop `R-026`: `all_disks_discard_enabled=False`, `burst_balloon=True`, `burst_container_dynamic_overcommit=False` (+21 more) |
 | `F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED` | enforced | SAT | PROVEN (UNSAT) | `R-016` | drop `R-016`: `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1` (+8 more) |
-| `F-MONITOR-UPPER-CRASH-NO-SILENT-FAILURE` | enforced | SAT | PROVEN (UNSAT) | `R-009`, `R-022` | drop `R-009`: `home_runtime_depends_on_vps=True`, `p0_fault_silently_missed=False`, `vps_federation_enabled_in_facts=True` (+3 more); drop `R-022`: `alert_channels_isolated_by_env_and_kind=False`, `alert_fallback_channel_independent=False`, `d1_single_db_byte_quota=524288000` (+51 more) |
+| `F-MONITOR-UPPER-CRASH-NO-SILENT-FAILURE` | enforced | SAT | PROVEN (UNSAT) | `R-009`, `R-022` | drop `R-009`: `home_runtime_depends_on_vps=True`, `p0_fault_silently_missed=False`, `vps_federation_enabled_in_facts=True` (+3 more); drop `R-022`: `alert_channels_isolated_by_env_and_kind=False`, `alert_fallback_channel_independent=False`, `d1_single_db_byte_quota=500000000` (+60 more) |
 | `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_up=True`, `gw_up=False` (+7 more) |
 | `F-R004-EDGE-ACCESS-DELETED` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_rescue_unauthed_exposed=True`, `cf_up=False` (+7 more) |
 | `F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN` | enforced | SAT | PROVEN (UNSAT) | `R-004`, `R-008` | drop `R-004`: `access_browser_app_count=5`, `browser_rescue_locally_verified=False`, `cf_local_audtag_enforced=False` (+12 more); drop `R-008`: `access_browser_app_count=0`, `access_bypass_outside_vnc_ws=False`, `browser_rescue_locally_verified=True` (+5 more) |

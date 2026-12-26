@@ -334,7 +334,16 @@ class World:
     min_k_hb_stale_sec: z3.ArithRef
     sla_bucket_width_sec: z3.ArithRef
     monitored_sla_source_count: z3.ArithRef
-    sla_hourly_tracks_expected_received_healthy: z3.BoolRef
+    sla_dark_hour_expected: z3.ArithRef
+    sla_dark_hour_received: z3.ArithRef
+    sla_dark_hour_healthy: z3.ArithRef
+    sla_bad_hb_healthy_count: z3.ArithRef
+    sla_burst_expected: z3.ArithRef
+    sla_burst_received: z3.ArithRef
+    sla_burst_healthy: z3.ArithRef
+    d1_sla_hourly_row_bytes: z3.ArithRef
+    max_sla_hourly_row_bytes: z3.ArithRef
+    watchdog_workflow_writes_git_contents: z3.BoolRef
     sla_hundred_year_projected_bytes: z3.ArithRef
     d1_single_db_byte_quota: z3.ArithRef
     monitor_daily_writes: z3.ArithRef
@@ -410,6 +419,31 @@ def scalar_world_field_names() -> tuple[str, ...]:
     return tuple(f.name for f in fields(World) if f.name not in _NON_SCALAR_FIELDS)
 
 
+def _make_world_graph(
+    uid: str,
+    node_names: tuple[str, ...],
+    unit_names: tuple[str, ...],
+    ctx: z3.Context | None,
+) -> tuple[Any, ...]:
+    bs = z3.BoolSort(ctx=ctx) if ctx is not None else z3.BoolSort()
+    ns, ncs = z3.EnumSort(f"{uid}Node", [f"{uid}{n}" for n in node_names], ctx=ctx)
+    us, ucs = z3.EnumSort(f"{uid}Unit", [f"{uid}u_{n}" for n in unit_names], ctx=ctx)
+    ssh_edge = z3.Function(f"{uid}ssh_edge", ns, ns, bs)
+    return (
+        ns, dict(zip(node_names, ncs, strict=True)), ssh_edge, z3.TransitiveClosure(ssh_edge),
+        *(z3.Function(f"{uid}{n}", ns, ns, bs) for n in (
+            "any_flow_edge", "prod_s3_edge", "bao_edge", "ctrl_edge", "non_telemetry_data_edge",
+        )),
+        us, dict(zip(unit_names, ucs, strict=True)),
+        *(z3.Function(f"{uid}{n}", us, us, bs) for n in (
+            "unit_run_dep", "unit_converge_dep", "unit_can_damage",
+        )),
+        *(z3.Function(f"{uid}{n}", us, bs) for n in (
+            "unit_self_fault", "unit_up", "unit_healthy", "unit_convergeable",
+        )),
+    )
+
+
 def build_world(
     prefix: str = "",
     facts: dict[str, Any] | None = None,
@@ -427,78 +461,11 @@ def build_world(
     ).hexdigest()[:8]
     uid = f"{prefix}g{digest}_"
     if ctx is not None:
-        bool_sort = z3.BoolSort(ctx=ctx)
-        node_sort, consts = z3.EnumSort(f"{uid}Node", [f"{uid}{n}" for n in node_names], ctx=ctx)
-        nodes = dict(zip(node_names, consts, strict=True))
-        ssh_edge = z3.Function(f"{uid}ssh_edge", node_sort, node_sort, bool_sort)
-        tc_ssh = z3.TransitiveClosure(ssh_edge)
-        unit_sort, uconsts = z3.EnumSort(
-            f"{uid}Unit", [f"{uid}u_{n}" for n in unit_names], ctx=ctx
-        )
-        units = dict(zip(unit_names, uconsts, strict=True))
-        unit_run_dep = z3.Function(f"{uid}unit_run_dep", unit_sort, unit_sort, bool_sort)
-        unit_converge_dep = z3.Function(
-            f"{uid}unit_converge_dep", unit_sort, unit_sort, bool_sort
-        )
-        unit_can_damage = z3.Function(f"{uid}unit_can_damage", unit_sort, unit_sort, bool_sort)
-        graph_tuple = (
-            node_sort,
-            nodes,
-            ssh_edge,
-            tc_ssh,
-            z3.Function(f"{uid}any_flow_edge", node_sort, node_sort, bool_sort),
-            z3.Function(f"{uid}prod_s3_edge", node_sort, node_sort, bool_sort),
-            z3.Function(f"{uid}bao_edge", node_sort, node_sort, bool_sort),
-            z3.Function(f"{uid}ctrl_edge", node_sort, node_sort, bool_sort),
-            z3.Function(f"{uid}non_telemetry_data_edge", node_sort, node_sort, bool_sort),
-            unit_sort,
-            units,
-            unit_run_dep,
-            unit_converge_dep,
-            unit_can_damage,
-            z3.Function(f"{uid}unit_self_fault", unit_sort, bool_sort),
-            z3.Function(f"{uid}unit_up", unit_sort, bool_sort),
-            z3.Function(f"{uid}unit_healthy", unit_sort, bool_sort),
-            z3.Function(f"{uid}unit_convergeable", unit_sort, bool_sort),
-        )
+        graph_tuple = _make_world_graph(uid, node_names, unit_names, ctx)
     else:
         cache_key = (prefix, node_names, unit_names)
         if cache_key not in _GRAPH_CACHE:
-            node_sort, consts = z3.EnumSort(f"{uid}Node", [f"{uid}{n}" for n in node_names])
-            nodes = dict(zip(node_names, consts, strict=True))
-            ssh_edge = z3.Function(f"{uid}ssh_edge", node_sort, node_sort, z3.BoolSort())
-            tc_ssh = z3.TransitiveClosure(ssh_edge)
-            unit_sort, uconsts = z3.EnumSort(f"{uid}Unit", [f"{uid}u_{n}" for n in unit_names])
-            units = dict(zip(unit_names, uconsts, strict=True))
-            unit_run_dep = z3.Function(f"{uid}unit_run_dep", unit_sort, unit_sort, z3.BoolSort())
-            unit_converge_dep = z3.Function(
-                f"{uid}unit_converge_dep", unit_sort, unit_sort, z3.BoolSort()
-            )
-            unit_can_damage = z3.Function(
-                f"{uid}unit_can_damage", unit_sort, unit_sort, z3.BoolSort()
-            )
-            _GRAPH_CACHE[cache_key] = (
-                node_sort,
-                nodes,
-                ssh_edge,
-                tc_ssh,
-                z3.Function(f"{uid}any_flow_edge", node_sort, node_sort, z3.BoolSort()),
-                z3.Function(f"{uid}prod_s3_edge", node_sort, node_sort, z3.BoolSort()),
-                z3.Function(f"{uid}bao_edge", node_sort, node_sort, z3.BoolSort()),
-                z3.Function(f"{uid}ctrl_edge", node_sort, node_sort, z3.BoolSort()),
-                z3.Function(
-                    f"{uid}non_telemetry_data_edge", node_sort, node_sort, z3.BoolSort()
-                ),
-                unit_sort,
-                units,
-                unit_run_dep,
-                unit_converge_dep,
-                unit_can_damage,
-                z3.Function(f"{uid}unit_self_fault", unit_sort, z3.BoolSort()),
-                z3.Function(f"{uid}unit_up", unit_sort, z3.BoolSort()),
-                z3.Function(f"{uid}unit_healthy", unit_sort, z3.BoolSort()),
-                z3.Function(f"{uid}unit_convergeable", unit_sort, z3.BoolSort()),
-            )
+            _GRAPH_CACHE[cache_key] = _make_world_graph(uid, node_names, unit_names, None)
         graph_tuple = _GRAPH_CACHE[cache_key]
     (
         node_sort,

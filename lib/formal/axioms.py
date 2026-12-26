@@ -328,6 +328,10 @@ def operations_and_causal_axioms(
     max_exc = _law_param(laws, "R-016", "max_platform_swap_exceptions", 3)
     max_src = _law_param(laws, "R-016", "max_external_rebuild_sources", 3)
     max_glue_ratio = _law_param(laws, "R-025", "max_glue_to_compose_ratio", 3)
+    co_tenant_reserved_crons = _law_param(laws, "R-022", "co_tenant_reserved_cron_triggers", 1)
+    horizon_years = _law_param(laws, "R-022", "sla_projection_horizon_years", 100)
+    max_row_bytes = _law_param(laws, "R-022", "max_sla_hourly_row_bytes", 96)
+    annual_hours = int(priors["sla"]["annual_hours_c_hr"]) // 100
     cycles = priors["replication_topologies"]["workload_cycles"]
     caps = priors["component_capabilities"]
     d = derive_l1_thresholds(priors)
@@ -424,14 +428,14 @@ def operations_and_causal_axioms(
         ),
         w.d1_single_db_byte_quota == int(cf_q["d1_max_single_db_bytes"]),
         w.monitor_platform_cron_quota
-        == int(cf_q["workers_max_cron_triggers"]) - int(cf_q["co_tenant_reserved_cron_triggers"]),
+        == int(cf_q["workers_max_cron_triggers"]) - co_tenant_reserved_crons,
         w.monitor_platform_subrequest_quota == int(cf_q["workers_max_subrequests_per_invocation"]),
         w.resend_daily_email_quota
         == int(priors["vendor_and_platform_priors"]["resend_free_email_quotas"]["daily_emails"]),
         w.min_k_hb_stale_sec == w.watchdog_hb_interval_sec * int(d.retry_breaker_k),
+        w.max_sla_hourly_row_bytes == max_row_bytes,
         w.sla_hundred_year_projected_bytes
-        == w.monitored_sla_source_count
-        * (100 * 365 * 24 * int(cf_q["d1_estimated_hourly_bucket_row_bytes"])),
+        == w.monitored_sla_source_count * (horizon_years * annual_hours * max_row_bytes),
         w.p0_fault_silently_missed
         == z3.Or(
             w.unmonitored_dag_root_count > 0,
