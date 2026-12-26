@@ -183,6 +183,14 @@
         group: "10001"
         mode: "0755"
 
+    - name: Ensure alert-bridge state directory exists
+      ansible.builtin.file:
+        path: /srv/infra3-data/otlp/alert-state
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
     - name: Install backup verification script
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../../scripts/{{ item.src }}"
@@ -207,9 +215,6 @@
         - { path: /etc/infra3, mode: "0700" }
         - { path: /srv/backups, mode: "0700" }
         - { path: /var/lib/infra3, mode: "0755" }
-
-    - name: Evaluate the guard snapshot and send alerts
-      ansible.builtin.import_tasks: ../common/alert_eval.yml
 
     - name: Install infra3-backup-verify systemd service
       ansible.builtin.copy:

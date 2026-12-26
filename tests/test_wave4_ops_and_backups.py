@@ -468,6 +468,7 @@ const kvStore = new Map();
 const env = {{
   WATCHDOG_TARGETS: "https://a.example/health, https://b.example/access",
   ALERT_WEBHOOK_URL: "https://hooks.example/alert",
+  WATCHDOG_AUTH_TOKEN: "auth-tok",
   CF_ACCESS_CLIENT_ID: "cid-watchdog",
   WATCHDOG_RETRY_MS: "0",
   CF_ACCESS_CLIENT_SECRET: "csec-watchdog",
@@ -478,9 +479,15 @@ const env = {{
   }},
 }};
 
+// 0. Unauthenticated "/" and unknown paths fail closed (401 / 404).
+const unauthRoot = await worker.fetch(new Request("https://watchdog.example/"), env);
+const badPath = await worker.fetch(new Request("https://watchdog.example/nope"), env);
+
 // 1. Healthy 200 on all targets returns 200 and sends ZERO webhooks.
 statusMap = {{ "https://a.example/health": 200, "https://b.example/access": 200 }};
-const okResp = await worker.fetch(new Request("https://watchdog.example/"), env);
+const okResp = await worker.fetch(new Request("https://watchdog.example/", {{
+  headers: {{ Authorization: "Bearer auth-tok" }},
+}}), env);
 const okBody = await okResp.json();
 
 // 2. Access 302/403 or network throw via scheduled() Cron is now treated as RED failure!
@@ -495,7 +502,9 @@ await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
 await Promise.all(waited);
 
 // 4. Direct HTTP fetch() still reports 503 with both failing endpoints.
-const failResp = await worker.fetch(new Request("https://watchdog.example/"), env);
+const failResp = await worker.fetch(new Request("https://watchdog.example/", {{
+  headers: {{ Authorization: "Bearer auth-tok" }},
+}}), env);
 const failBody = await failResp.json();
 
 // 5. Recovery writes one finished outage for the availability ledger.
@@ -530,6 +539,8 @@ await Promise.allSettled(waited);
 const sentWithBrokenKv = webhookCalls.length - sentBeforeKvFault;
 
 console.log(JSON.stringify({{
+  unauthRootStatus: unauthRoot.status,
+  badPathStatus: badPath.status,
   okStatus: okResp.status,
   okFailures: okBody.failures.length,
   probeRedirect: seenProbeOpts[0]?.redirect,
@@ -553,6 +564,8 @@ console.log(JSON.stringify({{
     )
     out = json.loads(proc.stdout.strip())
     assert out == {
+        "unauthRootStatus": 401,
+        "badPathStatus": 404,
         "okStatus": 200,
         "okFailures": 0,
         "probeRedirect": "manual",
@@ -569,63 +582,344 @@ console.log(JSON.stringify({{
     }
 
 
-def test_alert_evaluator_sends_each_new_alert_once(tmp_path: Path) -> None:
-    received: list[dict] = []
-    codes = [19001] + [0] * 9  # Feishu rejects the first message with HTTP 200
+def test_cloudflare_watchdog_worker_v2_heartbeat_and_fallbacks() -> None:
+    node_bin = shutil.which("node")
+    assert node_bin is not None, "node runtime required for Watchdog Worker behavioral test"
+    worker_url = (ROOT / "services" / "watchdog" / "worker.js").as_uri()
+    harness = f"""
+import worker from {json.dumps(worker_url)};
 
-    class Hook(BaseHTTPRequestHandler):
+const calls = [];
+let feishuCode = 0;
+globalThis.fetch = async (url, opts = {{}}) => {{
+  const body = opts.body ? JSON.parse(opts.body) : null;
+  calls.push({{ url, body, headers: opts.headers || {{}} }});
+  if (url.includes("/tenant_access_token/internal")) {{
+    return new Response(
+      JSON.stringify({{ code: 0, tenant_access_token: "tok-1" }}),
+      {{ status: 200 }},
+    );
+  }}
+  if (url.includes("/open-apis/im/v1/messages")) {{
+    return new Response(JSON.stringify({{ code: feishuCode }}), {{ status: 200 }});
+  }}
+  if (url === "https://api.resend.com/emails") {{
+    return new Response(JSON.stringify({{ id: "em-1" }}), {{ status: 200 }});
+  }}
+  return new Response("ok", {{ status: 503 }});
+}};
+
+const kv = new Map();
+const env = {{
+  WATCHDOG_TARGETS_JSON: JSON.stringify([
+    {{
+      name: "portal",
+      environment: "production",
+      url: "https://portal.example/",
+      statuses: [200],
+    }},
+  ]),
+  WATCHDOG_HEARTBEATS_JSON: JSON.stringify([
+    {{
+      environment: "production",
+      name: "platform-alerting-probes",
+      maxAgeSeconds: 5400,
+      severity: "P0",
+    }},
+    {{
+      environment: "production",
+      name: "ops-checks-scheduler",
+      maxAgeSeconds: 93600,
+      minWriteIntervalSeconds: 43200,
+      statusChangeWritesPerDay: 2,
+      severity: "P0",
+    }},
+  ]),
+  HEARTBEAT_TOKEN: "hb-secret",
+  WATCHDOG_STATUS_TOKEN: "st-secret",
+  FEISHU_APP_ID: "cli_test",
+  FEISHU_APP_SECRET: "sec_test",
+  FEISHU_CHAT_ID: "oc_push",
+  RESEND_API_KEY: "re_test",
+  ALERT_EMAIL_TO: ["ops", "example.invalid"].join("@"),
+  ALERT_EMAIL_FROM: ["watchdog", "example.invalid"].join("@"),
+  WATCHDOG_STATE: {{
+    async get(k) {{ return kv.get(k) ?? null; }},
+    async put(k, v) {{ kv.set(k, v); }},
+    async delete(k) {{ kv.delete(k); }},
+  }},
+}};
+
+const postHb = (payload, tok = "hb-secret") =>
+  worker.fetch(new Request("https://w.example/heartbeat", {{
+    method: "POST",
+    headers: {{ Authorization: `Bearer ${{tok}}`, "Content-Type": "application/json" }},
+    body: JSON.stringify(payload),
+  }}), env);
+
+// Unknown heartbeat rejected 404 without writing KV; bad auth rejected 401.
+const unauth = await postHb(
+  {{ environment: "production", name: "platform-alerting-probes" }},
+  "wrong",
+);
+const unknown = await postHb({{ environment: "production", name: "rogue" }});
+
+// First v2 heartbeat stores; immediate repeat coalesces; liveness never flips ok=false -> true.
+const nowSec = Math.floor(Date.now() / 1000);
+const hb1 = await (await postHb({{
+  schema: 2, environment: "production", name: "platform-alerting-probes",
+  ok: true, failing_public_routes: ["portal"], last_delivery_ok_at: nowSec, detail: "ok",
+}})).json();
+const hb2 = await (await postHb({{
+  schema: 2, environment: "production", name: "platform-alerting-probes",
+  ok: true, failing_public_routes: ["portal"], last_delivery_ok_at: nowSec, detail: "ok",
+}})).json();
+await postHb({{
+  schema: 2,
+  environment: "production",
+  name: "ops-checks-scheduler",
+  ok: true,
+  detail: "daily_sent",
+}});
+
+// Entrypoint failing but fresh v2 heartbeat proves in-band runner delivered "portal" -> suppressed!
+let waited = [];
+await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
+await Promise.all(waited);
+const suppressedStatus = await (await worker.fetch(new Request("https://w.example/status", {{
+  headers: {{ Authorization: "Bearer st-secret" }},
+}}), env)).json();
+const imAfterSuppressed = calls.filter((c) => c.url.includes("/im/v1/messages")).length;
+
+// Fresh v2 ok=false for 2 consecutive runs triggers P1 pipeline alert via feishu_app card.
+await postHb({{
+  schema: 2, environment: "production", name: "platform-alerting-probes",
+  ok: false, failing_public_routes: [], last_delivery_ok_at: nowSec - 7200, detail: "feishu_down",
+}});
+for (let i = 0; i < 2; i++) {{
+  waited = [];
+  await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
+  await Promise.all(waited);
+}}
+const imAfterPipeline = calls.filter((c) => c.url.includes("/im/v1/messages")).length;
+
+// When Feishu returns code != 0, Resend email fallback fires.
+feishuCode = 19001;
+kv.delete("watchdog:state");
+kv.delete("failing_urls");
+kv.delete("hb:production:platform-alerting-probes");
+waited = [];
+await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
+await Promise.all(waited);
+const resendCount = calls.filter((c) => c.url === "https://api.resend.com/emails").length;
+
+// /outages returns the recorded edge list.
+const outagesBody = await (await worker.fetch(new Request("https://w.example/outages", {{
+  headers: {{ Authorization: "Bearer st-secret" }},
+}}), env)).json();
+
+console.log(JSON.stringify({{
+  unauthStatus: unauth.status,
+  unknownStatus: unknown.status,
+  hb1Stored: hb1.stored,
+  hb2Stored: hb2.stored,
+  suppressedPortal: suppressedStatus.suppressed.includes("portal"),
+  imAfterSuppressed,
+  imAfterPipeline,
+  resendCount,
+  outagesCount: outagesBody.outages.length,
+}}));
+"""
+    proc = subprocess.run(
+        [node_bin, "--input-type=module", "-e", harness],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(proc.stdout.strip()) == {
+        "unauthStatus": 401,
+        "unknownStatus": 404,
+        "hb1Stored": True,
+        "hb2Stored": False,
+        "suppressedPortal": True,
+        "imAfterSuppressed": 0,
+        "imAfterPipeline": 2,
+        "resendCount": 1,
+        "outagesCount": 1,
+    }
+
+
+def test_runtime_guards_weekly_and_otlp_best_effort_push(tmp_path: Path) -> None:
+    received: list[dict] = []
+
+    class Collector(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             received.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(json.dumps({"code": codes[len(received) - 1]}).encode())
 
         def log_message(self, *args: object) -> None:
             pass
 
-    server = HTTPServer(("127.0.0.1", 0), Hook)
+    server = HTTPServer(("127.0.0.1", 0), Collector)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    snap = tmp_path / "snap.json"
-    cmd = [sys.executable, str(SCRIPTS / "homer_alert_evaluator.py"), "--snapshot", str(snap)]
-    cmd += ["--notify-state", str(tmp_path / "state.json")]
-    url = f"http://127.0.0.1:{server.server_port}/hook"
-
-    def run(webhook: str = url, **values: int) -> int:
-        snap.write_text(json.dumps({"generated_at_unix": int(time.time()), **values}))
-        env = {**os.environ, "ALERT_WEBHOOK_URL": webhook}
-        return subprocess.run(cmd, env=env, capture_output=True, check=False).returncode
-
     try:
-        assert run(webhook="", disk_pct=90) == 1  # no channel: fail, do not stay silent
-        assert run(disk_pct=90) == 1  # rejected, so not recorded as sent
-        assert run(disk_pct=90) == 2  # sent
-        assert run(disk_pct=91) == 2  # still red: no repeat
-        assert len(received) == 2
-        assert run(disk_pct=91, oom_count=2) == 2
-        assert "CONTAINER_OOM" in received[-1]["content"]["text"]
-        assert "DISK_WARN" not in received[-1]["content"]["text"]
-        # Unmeasured values keep the host UNKNOWN; a cleared alert must still fire again.
-        assert run(disk_pct=50) == 3
-        assert run(disk_pct=90) == 2
-        assert "DISK_WARN" in received[-1]["content"]["text"]
-        # A dead guard timer is an alert too, sent once, and does not forget the open one.
-        sent = len(received)
-        assert run(generated_at_unix=1) == 3
-        assert run(generated_at_unix=1) == 3
-        assert len(received) == sent + 1
-        assert "GUARD_SNAPSHOT_STALE" in received[-1]["content"]["text"]
-        assert run(disk_pct=90) == 2
-        assert len(received) == sent + 1
-        snap.write_text("{broken", encoding="utf-8")
-        assert subprocess.run(cmd, env=os.environ | {"ALERT_WEBHOOK_URL": url}).returncode == 3
-        # The webhook URL is a secret: it never reaches the log.
-        bad = {**os.environ, "ALERT_WEBHOOK_URL": "open.example/hook/s3cret-token"}
-        snap.write_text(json.dumps({"generated_at_unix": int(time.time()), "oom_count": 5}))
-        leak = subprocess.run(cmd, env=bad, capture_output=True, text=True, check=False)
-        assert leak.returncode == 1
-        assert "s3cret-token" not in leak.stdout + leak.stderr
+        snap = tmp_path / "snap.with.dots.json"
+        bkp = tmp_path / "backup-status.json"
+        bkp.write_text(json.dumps({"last_success_unix": int(time.time()) - 3600}), encoding="utf-8")
+        subprocess.run(
+            [
+                "bash",
+                str(SCRIPTS / "runtime_guards.sh"),
+                "--snapshot-out",
+                str(snap),
+                "--mock-pct",
+                "42",
+                "--backup-status-file",
+                str(bkp),
+                "--weekly-backup",
+                "--host-name",
+                "ubuntu100",
+                "--otlp-url",
+                f"http://127.0.0.1:{server.server_port}/v1/logs",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        data = json.loads(snap.read_text(encoding="utf-8"))
+        assert data["host"] == "ubuntu100"
+        assert data["daily_backup_age_hours"] is None
+        assert data["weekly_backup_age_hours"] == 1
+        assert len(received) == 1
+        body_str = received[0]["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]["body"][
+            "stringValue"
+        ]
+        assert json.loads(body_str)["host"] == "ubuntu100"
+        assert not (tmp_path / "snap.with.dots.json.otlp.json").exists()
     finally:
         server.shutdown()
+
+
+def test_central_alert_runner_deps_hosts_and_heartbeat(tmp_path: Path) -> None:
+    sys.path.insert(0, str(ROOT / "services" / "otlp"))
+    import alert_runner
+
+    specs = [
+        {"name": "clickhouse-otlp", "env": "production", "severity": "P0", "depends_on": None},
+        {
+            "name": "signoz",
+            "env": "production",
+            "severity": "P1",
+            "depends_on": "clickhouse-otlp",
+        },
+        {"name": "openbao", "env": "production", "severity": "P0", "depends_on": None},
+    ]
+    results, failed = alert_runner.evaluate_probes_with_deps(
+        specs, runner=lambda s: (s["name"] != "clickhouse-otlp", "down")
+    )
+    assert failed == {"clickhouse-otlp"}
+    by_name = {r["name"]: r for r in results}
+    assert by_name["signoz"]["suppressed"] is True
+    assert by_name["openbao"]["ok"] is True
+
+    now = int(time.time())
+    faults = alert_runner.evaluate_host_faults(
+        {
+            "data00": {
+                "generated_at_unix": now - 10,
+                "disk_pct": 80,
+                "oom_count": 2,
+                "arp_conflicts": 0,
+                "daily_backup_age_hours": 10,
+                "unhealthy_containers": ["bad-c"],
+            },
+            "ubuntu100": {
+                "generated_at_unix": now - 10,
+                "disk_pct": 20,
+                "oom_count": 0,
+                "arp_conflicts": 0,
+                "weekly_backup_age_hours": 24,
+                "unhealthy_containers": [],
+            },
+        },
+        alert_runner.DEFAULT_THRESHOLDS,
+        now_ts=now,
+        expected_hosts=("data00", "prod00", "dokploy00", "ubuntu100"),
+    )
+    ids = {f["id"] for f in faults}
+    assert {"host:data00:disk", "host:data00:oom", "host:data00:containers"} <= ids
+    assert "host:prod00:stale" in ids
+    assert "host:dokploy00:stale" in ids
+    assert not any(f["id"].startswith("host:ubuntu100:") for f in faults)
+
+    hb = alert_runner.build_heartbeat_payload(
+        ok=True,
+        detail="ok",
+        last_delivery_ok_at=now,
+        failing_public_routes=["portal"],
+        ledger={"days": {}},
+        hosts={},
+    )
+    assert hb["schema"] == 2
+    assert len(json.dumps(hb)) < 4096
+
+
+def test_watchdog_report_offline_merge_and_sla(tmp_path: Path) -> None:
+    sys.path.insert(0, str(ROOT))
+    from scripts import watchdog_report
+
+    now_ms = int(time.time() * 1000)
+    status_file = tmp_path / "status.json"
+    outages_file = tmp_path / "outages.json"
+    status_file.write_text(
+        json.dumps(
+            {
+                "ok": True,
+                "age_sec": 300,
+                "active_alerts": {},
+                "heartbeats": {
+                    "production:platform-alerting-probes": {
+                        "ok": True,
+                        "age_sec": 120,
+                        "detail": "ok",
+                        "summary": {
+                            "days_7d": {"total": 1000, "healthy": 999},
+                            "days_30d": {"total": 4000, "healthy": 3995},
+                            "hosts": {"data00": {"disk": 35, "bkp_h": 4, "age_s": 30}},
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    outages_file.write_text(
+        json.dumps({"outages": [{"start": now_ms - 600_000, "end": now_ms - 300_000}]}),
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPTS / "watchdog_report.py"),
+            "--mode",
+            "daily",
+            "--dry-run",
+            "--status-file",
+            str(status_file),
+            "--outages-file",
+            str(outages_file),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    parsed = json.loads(proc.stdout)
+    assert parsed["problems"] == []
+    assert parsed["ledger"]["incident_count"] == 1
+    assert parsed["card"]["header"]["template"] == "green"
+    assert "999/1000" in parsed["card"]["elements"][0]["text"]["content"]
+    assert watchdog_report.assess_watchdog_health({"ok": False, "age_sec": 9999})
 
 
 def test_production_backup_needs_offsite_targets_and_never_deletes_in_r2(tmp_path: Path) -> None:

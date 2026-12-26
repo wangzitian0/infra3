@@ -1,0 +1,850 @@
+#!/usr/bin/env python3
+"""Central in-band Feishu alert bridge, probe loop, and ledger writer on data00 (R-022, R-023)."""
+
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import shlex
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+DEFAULT_ENV_FILE = Path(os.getenv("ALERTING_ENV_FILE", "/secrets/app.env"))
+DEFAULT_ALERTS_FILE = Path(os.getenv("ALERTS_CONFIG_FILE", "/app/alerts.yaml"))
+STATE_DIR = Path(os.getenv("ALERT_STATE_DIR", "/var/lib/infra3-alert"))
+STATE_FILE = STATE_DIR / "runner_state.json"
+LEDGER_FILE = STATE_DIR / "ledger.json"
+LOOP_INTERVAL_SEC = max(15, int(os.getenv("INFRA_PROBE_INTERVAL_SECONDS", "60")))
+FAILURE_THRESHOLD = max(1, int(os.getenv("INFRA_PROBE_FAILURE_THRESHOLD", "3")))
+RECOVERY_THRESHOLD = max(1, int(os.getenv("INFRA_PROBE_RECOVERY_THRESHOLD", "2")))
+HOST_STALE_SEC = 300
+RETENTION_DAYS = 35
+DEFAULT_EXPECTED_HOSTS = ("data00", "prod00", "ubuntu100")
+EXPECTED_HOSTS = DEFAULT_EXPECTED_HOSTS
+STAGING_HOSTS = frozenset({"ubuntu100"})
+DEFAULT_THRESHOLDS = {
+    "STORAGE_WARN_PCT": 75,
+    "DAILY_BACKUP_STALE_ALERT_HOURS": 48,
+    "WEEKLY_BACKUP_STALE_ALERT_HOURS": 192,
+    "ERROR_PAGE_THRESHOLD": 3,
+}
+
+_TOKEN_CACHE: dict[str, Any] = {"token": "", "expires_at": 0.0, "app_id": ""}
+_STATE_LOCK = threading.Lock()
+
+
+def load_env_file(path: Path) -> dict[str, str]:
+    merged = {k: v for k, v in os.environ.items()}
+    if not path.is_file():
+        return merged
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        if "=" not in line:
+            continue
+        key, val_raw = line.split("=", 1)
+        key = key.strip()
+        try:
+            parts = shlex.split(val_raw)
+            val = parts[0] if len(parts) == 1 else val_raw.strip().strip("'\"")
+        except ValueError:
+            val = val_raw.strip().strip("'\"")
+        merged[key] = val
+    return merged
+
+
+def load_thresholds(path: Path) -> dict[str, int]:
+    cfg = dict(DEFAULT_THRESHOLDS)
+    if not path.is_file():
+        return cfg
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        k, v = k.strip(), v.strip()
+        if k in cfg and v.isdigit():
+            cfg[k] = int(v)
+    return cfg
+
+
+def _http_req(
+    url: str,
+    *,
+    method: str = "GET",
+    headers: dict[str, str] | None = None,
+    body: bytes | None = None,
+    timeout: float = 8.0,
+) -> tuple[int, str]:
+    hdrs = {"User-Agent": "infra3-alert-runner/1.0"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, data=body, headers=hdrs, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", errors="replace")
+
+
+def build_feishu_card(
+    title: str,
+    *,
+    level: str,
+    env: str,
+    target: str,
+    symptom: str,
+    next_step: str,
+    template: str = "red",
+    since_unix: float | None = None,
+) -> dict[str, Any]:
+    since_str = (
+        datetime.fromtimestamp(since_unix, UTC).strftime("%Y-%m-%d %H:%M UTC")
+        if since_unix
+        else datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    )
+    body = (
+        f"**Level:** `{level}`\n"
+        f"**Env:** `{env}`\n"
+        f"**Target:** `{target}`\n"
+        f"**Symptom:** {symptom}\n"
+        f"**Since:** `{since_str}`\n"
+        f"**Next:** {next_step}"
+    )
+    return {
+        "config": {"wide_screen_mode": True},
+        "header": {"title": {"tag": "plain_text", "content": title}, "template": template},
+        "elements": [{"tag": "div", "text": {"tag": "lark_md", "content": body}}],
+    }
+
+
+def _get_tenant_token(cfg: dict[str, str]) -> str:
+    app_id = cfg.get("FEISHU_APP_ID", "").strip()
+    app_secret = cfg.get("FEISHU_APP_SECRET", "").strip()
+    api_base = (cfg.get("FEISHU_API_BASE") or "https://open.feishu.cn").rstrip("/")
+    now = time.time()
+    if (
+        _TOKEN_CACHE["token"]
+        and _TOKEN_CACHE["app_id"] == app_id
+        and _TOKEN_CACHE["expires_at"] > now + 60
+    ):
+        return str(_TOKEN_CACHE["token"])
+    payload = json.dumps({"app_id": app_id, "app_secret": app_secret}).encode("utf-8")
+    status, text = _http_req(
+        f"{api_base}/open-apis/auth/v3/tenant_access_token/internal",
+        method="POST",
+        headers={"Content-Type": "application/json"},
+        body=payload,
+        timeout=10.0,
+    )
+    data = json.loads(text) if text else {}
+    if status != 200 or data.get("code", -1) != 0 or not data.get("tenant_access_token"):
+        raise RuntimeError(f"feishu_token_error status={status} code={data.get('code')}")
+    _TOKEN_CACHE["token"] = data["tenant_access_token"]
+    _TOKEN_CACHE["app_id"] = app_id
+    _TOKEN_CACHE["expires_at"] = now + int(data.get("expire", 3600))
+    return str(_TOKEN_CACHE["token"])
+
+
+def deliver_card(
+    cfg: dict[str, str], card: dict[str, Any], *, env_name: str = "production"
+) -> None:
+    mode = (cfg.get("ALERT_DELIVERY_MODE") or "feishu_app").strip()
+    if mode == "feishu_webhook":
+        url = (cfg.get("FEISHU_WEBHOOK_URL") or cfg.get("ALERT_WEBHOOK_URL") or "").strip()
+        if not url:
+            raise RuntimeError("delivery_unconfigured:webhook_url")
+        body = json.dumps({"msg_type": "interactive", "card": card}).encode("utf-8")
+        status, text = _http_req(
+            url,
+            method="POST",
+            headers={"Content-Type": "application/json"},
+            body=body,
+            timeout=10.0,
+        )
+        reply = json.loads(text) if text else {}
+        if status != 200 or reply.get("code", 0) != 0:
+            raise RuntimeError(f"feishu_webhook_rejected status={status} code={reply.get('code')}")
+        return
+
+    api_base = (cfg.get("FEISHU_API_BASE") or "https://open.feishu.cn").rstrip("/")
+    if env_name == "staging":
+        chat_id = (cfg.get("FEISHU_STAGING_CHAT_ID") or "").strip()
+        chat_key = "FEISHU_STAGING_CHAT_ID"
+    else:
+        chat_id = (cfg.get("FEISHU_PUSH_CHAT_ID") or cfg.get("FEISHU_CHAT_ID") or "").strip()
+        chat_key = "FEISHU_PUSH_CHAT_ID"
+    if not (cfg.get("FEISHU_APP_ID") and cfg.get("FEISHU_APP_SECRET") and chat_id):
+        raise RuntimeError(f"delivery_unconfigured:feishu_app:{chat_key}")
+    token = _get_tenant_token(cfg)
+    payload = json.dumps(
+        {"receive_id": chat_id, "msg_type": "interactive", "content": json.dumps(card)}
+    ).encode("utf-8")
+    status, text = _http_req(
+        f"{api_base}/open-apis/im/v1/messages?receive_id_type=chat_id",
+        method="POST",
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+        body=payload,
+        timeout=10.0,
+    )
+    reply = json.loads(text) if text else {}
+    if status != 200 or reply.get("code", -1) != 0:
+        raise RuntimeError(f"feishu_app_rejected status={status} code={reply.get('code')}")
+
+
+def build_probe_specs(cfg: dict[str, str]) -> list[dict[str, Any]]:
+    int_dom = cfg.get("INTERNAL_DOMAIN", "in.zitian.party").strip()
+    ch_pw = cfg.get("OTLP_CLICKHOUSE_PASSWORD") or cfg.get("CLICKHOUSE_PASSWORD") or ""
+    specs: list[dict[str, Any]] = [
+        {
+            "name": "openbao",
+            "env": "production",
+            "severity": "P0",
+            "kind": "openbao",
+            "url": f"http://bao.{int_dom}:8200/v1/sys/health",
+            "depends_on": None,
+            "is_public": False,
+        },
+        {
+            "name": "clickhouse-otlp",
+            "env": "production",
+            "severity": "P0",
+            "kind": "clickhouse_otlp",
+            "ch_url": "http://otlp-clickhouse:8123/",
+            "ch_pw": ch_pw,
+            "otlp_url": "http://otlp-collector:4318/v1/logs",
+            "depends_on": None,
+            "is_public": False,
+        },
+        {
+            "name": "signoz",
+            "env": "production",
+            "severity": "P1",
+            "kind": "http",
+            "url": "http://otlp-signoz:8080/api/v1/health",
+            "statuses": (200,),
+            "depends_on": "clickhouse-otlp",
+            "is_public": False,
+        },
+        {
+            "name": "openpanel",
+            "env": "production",
+            "severity": "P1",
+            "kind": "http",
+            "url": "http://op-dashboard:3000/",
+            "statuses": (200, 302, 307),
+            "depends_on": None,
+            "is_public": False,
+        },
+        {
+            "name": "rustfs",
+            "env": "production",
+            "severity": "P0",
+            "kind": "http",
+            "url": f"http://s3.{int_dom}:9000/",
+            "statuses": (200, 400, 403),
+            "depends_on": None,
+            "is_public": False,
+        },
+        {
+            "name": "portal",
+            "env": "production",
+            "severity": "P2",
+            "kind": "http",
+            "url": "http://homer-dashboard:8080/",
+            "statuses": (200,),
+            "depends_on": None,
+            "is_public": False,
+        },
+    ]
+    for entry in (cfg.get("PUBLIC_ROUTE_PROBES") or "").split(","):
+        if "|" not in entry:
+            continue
+        pname, purl = (s.strip() for s in entry.split("|", 1))
+        if pname and purl:
+            specs.append(
+                {
+                    "name": pname,
+                    "env": "production",
+                    "severity": "P0",
+                    "kind": "http",
+                    "url": purl,
+                    "statuses": (200, 302, 307, 308),
+                    "depends_on": None,
+                    "is_public": True,
+                }
+            )
+    return specs
+
+
+def run_probe(spec: dict[str, Any]) -> tuple[bool, str]:
+    kind = spec["kind"]
+    try:
+        if kind == "openbao":
+            status, body = _http_req(spec["url"], timeout=6.0)
+            data = json.loads(body) if body else {}
+            if status == 200 and data.get("sealed") is False:
+                return True, "unsealed"
+            return False, f"http={status} sealed={data.get('sealed')}"
+        if kind == "clickhouse_otlp":
+            q = urllib.parse.urlencode({"query": "SELECT 1"})
+            hdr = {"X-ClickHouse-User": "default", "X-ClickHouse-Key": spec["ch_pw"]}
+            st_ch, _ = _http_req(f"{spec['ch_url']}?{q}", headers=hdr, timeout=6.0)
+            if st_ch != 200:
+                return False, f"clickhouse_http={st_ch}"
+            now_ns = str(int(time.time() * 1_000_000_000))
+            canary = {
+                "resourceLogs": [
+                    {
+                        "resource": {
+                            "attributes": [
+                                {"key": "service.name", "value": {"stringValue": "infra3-canary"}}
+                            ]
+                        },
+                        "scopeLogs": [
+                            {
+                                "logRecords": [
+                                    {
+                                        "timeUnixNano": now_ns,
+                                        "severityText": "DEBUG",
+                                        "body": {"stringValue": "otlp-roundtrip"},
+                                    }
+                                ]
+                            }
+                        ],
+                    }
+                ]
+            }
+            st_otlp, _ = _http_req(
+                spec["otlp_url"],
+                method="POST",
+                headers={"Content-Type": "application/json"},
+                body=json.dumps(canary).encode("utf-8"),
+                timeout=6.0,
+            )
+            return (st_otlp == 200, "ok" if st_otlp == 200 else f"otlp_http={st_otlp}")
+        status, _ = _http_req(spec["url"], timeout=6.0)
+        ok = status in spec["statuses"]
+        return ok, f"http={status}"
+    except Exception as exc:
+        return False, f"{type(exc).__name__}"
+
+
+def fetch_host_snapshots(
+    cfg: dict[str, str], expected_hosts: tuple[str, ...] = DEFAULT_EXPECTED_HOSTS
+) -> dict[str, dict[str, Any]]:
+    ch_pw = cfg.get("OTLP_CLICKHOUSE_PASSWORD") or cfg.get("CLICKHOUSE_PASSWORD") or ""
+    if not ch_pw:
+        return {}
+    now_ts = int(time.time())
+    hdr = {"X-ClickHouse-User": "default", "X-ClickHouse-Key": ch_pw}
+    latest: dict[str, dict[str, Any]] = {}
+    for host in expected_hosts:
+        safe_host = host.replace("'", "")
+        query = (
+            "SELECT body FROM signoz_logs.logs_v2 "
+            "WHERE resources_string['service.name'] = 'infra3-host-guard' "
+            f"AND resources_string['host.name'] = '{safe_host}' "
+            "AND timestamp >= toUnixTimestamp64Nano(now64() - INTERVAL 15 MINUTE) "
+            "ORDER BY timestamp DESC LIMIT 1 FORMAT JSONEachRow"
+        )
+        url = f"http://otlp-clickhouse:8123/?{urllib.parse.urlencode({'query': query})}"
+        try:
+            st, text = _http_req(url, headers=hdr, timeout=6.0)
+        except Exception:
+            continue
+        if st != 200 or not text.strip():
+            continue
+        try:
+            row = json.loads(text.splitlines()[0])
+            snap = json.loads(row.get("body") or "{}")
+            ts = int(snap.get("generated_at_unix") or 0)
+            # Reject spoofed body host mismatch or future timestamps.
+            if str(snap.get("host") or "").strip() != host or ts > now_ts + 60:
+                continue
+            latest[host] = snap
+        except (TypeError, ValueError):
+            continue
+    return latest
+
+
+def evaluate_host_faults(
+    snapshots: dict[str, dict[str, Any]],
+    thresholds: dict[str, int],
+    *,
+    now_ts: int,
+    expected_hosts: tuple[str, ...] = EXPECTED_HOSTS,
+) -> list[dict[str, str]]:
+    faults: list[dict[str, str]] = []
+    for host in expected_hosts:
+        env_name = "staging" if host in STAGING_HOSTS else "production"
+        snap = snapshots.get(host)
+        if not snap:
+            faults.append(
+                {
+                    "id": f"host:{host}:stale",
+                    "env": env_name,
+                    "severity": "P0" if env_name == "production" else "P2",
+                    "target": f"host/{host}",
+                    "symptom": "No host guard snapshot received in last 15m",
+                }
+            )
+            continue
+        age = now_ts - int(snap.get("generated_at_unix") or 0)
+        if age > HOST_STALE_SEC:
+            faults.append(
+                {
+                    "id": f"host:{host}:stale",
+                    "env": env_name,
+                    "severity": "P0" if env_name == "production" else "P2",
+                    "target": f"host/{host}",
+                    "symptom": f"Host guard snapshot stale ({age}s > {HOST_STALE_SEC}s)",
+                }
+            )
+        if int(snap.get("disk_pct") or 0) >= thresholds["STORAGE_WARN_PCT"]:
+            faults.append(
+                {
+                    "id": f"host:{host}:disk",
+                    "env": env_name,
+                    "severity": "P1",
+                    "target": f"host/{host}",
+                    "symptom": (
+                        f"Disk usage {snap.get('disk_pct')}% >= {thresholds['STORAGE_WARN_PCT']}%"
+                    ),
+                }
+            )
+        if int(snap.get("oom_count") or 0) >= 2:
+            faults.append(
+                {
+                    "id": f"host:{host}:oom",
+                    "env": env_name,
+                    "severity": "P1",
+                    "target": f"host/{host}",
+                    "symptom": f"OOMKilled container count={snap.get('oom_count')}",
+                }
+            )
+        if int(snap.get("arp_conflicts") or 0) > 0:
+            faults.append(
+                {
+                    "id": f"host:{host}:arp",
+                    "env": env_name,
+                    "severity": "P1",
+                    "target": f"host/{host}",
+                    "symptom": f"ARP conflicts={snap.get('arp_conflicts')}",
+                }
+            )
+        d_age = snap.get("daily_backup_age_hours")
+        if d_age is not None and int(d_age) > thresholds["DAILY_BACKUP_STALE_ALERT_HOURS"]:
+            faults.append(
+                {
+                    "id": f"host:{host}:backup",
+                    "env": env_name,
+                    "severity": "P1",
+                    "target": f"host/{host}",
+                    "symptom": (
+                        f"Daily backup stale ({d_age}h > "
+                        f"{thresholds['DAILY_BACKUP_STALE_ALERT_HOURS']}h)"
+                    ),
+                }
+            )
+        w_age = snap.get("weekly_backup_age_hours")
+        if w_age is not None and int(w_age) > thresholds["WEEKLY_BACKUP_STALE_ALERT_HOURS"]:
+            faults.append(
+                {
+                    "id": f"host:{host}:backup",
+                    "env": env_name,
+                    "severity": "P2",
+                    "target": f"host/{host}",
+                    "symptom": (
+                        f"Weekly backup stale ({w_age}h > "
+                        f"{thresholds['WEEKLY_BACKUP_STALE_ALERT_HOURS']}h)"
+                    ),
+                }
+            )
+        unhealthy = snap.get("unhealthy_containers") or []
+        if unhealthy:
+            faults.append(
+                {
+                    "id": f"host:{host}:containers",
+                    "env": env_name,
+                    "severity": "P1",
+                    "target": f"host/{host}",
+                    "symptom": f"Unhealthy/restarting containers: {','.join(unhealthy[:5])}",
+                }
+            )
+    return faults
+
+
+def evaluate_probes_with_deps(
+    specs: list[dict[str, Any]],
+    runner=run_probe,
+) -> tuple[list[dict[str, Any]], set[str]]:
+    failed_names: set[str] = set()
+    results: list[dict[str, Any]] = []
+    for spec in specs:
+        dep = spec.get("depends_on")
+        if dep and dep in failed_names:
+            results.append(
+                {**spec, "ok": True, "suppressed": True, "detail": f"suppressed_by:{dep}"}
+            )
+            continue
+        ok, detail = runner(spec)
+        if not ok:
+            failed_names.add(spec["name"])
+        results.append({**spec, "ok": ok, "suppressed": False, "detail": detail})
+    return results, failed_names
+
+
+def _read_json(path: Path, default: dict[str, Any]) -> dict[str, Any]:
+    if not path.is_file():
+        return dict(default)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else dict(default)
+    except (OSError, ValueError):
+        return dict(default)
+
+
+def _write_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def build_heartbeat_payload(
+    *,
+    ok: bool,
+    detail: str,
+    last_delivery_ok_at: int | None,
+    failing_public_routes: list[str],
+    ledger: dict[str, Any],
+    hosts: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    now_d = datetime.now(UTC).date()
+    days = ledger.get("days") or {}
+
+    def _window(n: int) -> dict[str, int]:
+        total = healthy = 0
+        for off in range(n):
+            key = (now_d - timedelta(days=off)).isoformat()
+            d = days.get(key) or {}
+            total += int(d.get("total") or 0)
+            healthy += int(d.get("healthy") or 0)
+        return {"total": total, "healthy": healthy}
+
+    host_sum = {
+        h: {
+            "disk": int(s.get("disk_pct") or 0),
+            "bkp_h": s.get("daily_backup_age_hours")
+            if s.get("daily_backup_age_hours") is not None
+            else s.get("weekly_backup_age_hours"),
+            "age_s": max(0, int(time.time()) - int(s.get("generated_at_unix") or 0)),
+        }
+        for h, s in sorted(hosts.items())
+    }
+    payload: dict[str, Any] = {
+        "schema": 2,
+        "environment": "production",
+        "name": "platform-alerting-probes",
+        "ok": ok,
+        "detail": detail[:280],
+        "last_delivery_ok_at": last_delivery_ok_at,
+        "failing_public_routes": sorted(failing_public_routes)[:32],
+        "summary": {
+            "days_7d": _window(7),
+            "days_30d": _window(30),
+            "hosts": host_sum,
+        },
+    }
+    return payload
+
+
+def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) -> None:
+    cfg = load_env_file(DEFAULT_ENV_FILE)
+    thresholds = load_thresholds(DEFAULT_ALERTS_FILE)
+    now_ts = int(time.time())
+    state = _read_json(state_file, {"items": {}, "last_delivery_ok_at": None})
+    items: dict[str, dict[str, Any]] = state.setdefault("items", {})
+    ledger = _read_json(ledger_file, {"days": {}})
+
+    specs = build_probe_specs(cfg)
+    probe_results, _ = evaluate_probes_with_deps(specs)
+    raw_expected = (cfg.get("EXPECTED_GUARD_HOSTS") or "").strip()
+    expected_hosts = (
+        tuple(sorted({h.strip() for h in raw_expected.split(",") if h.strip()}))
+        if raw_expected
+        else DEFAULT_EXPECTED_HOSTS
+    )
+    snapshots = fetch_host_snapshots(cfg, expected_hosts=expected_hosts)
+    host_faults = evaluate_host_faults(
+        snapshots, thresholds, now_ts=now_ts, expected_hosts=expected_hosts
+    )
+
+    signals: dict[str, dict[str, Any]] = {}
+    for res in probe_results:
+        if res["suppressed"]:
+            continue
+        sid = f"probe:{res['name']}"
+        signals[sid] = {
+            "ok": bool(res["ok"]),
+            "env": res["env"],
+            "severity": res["severity"],
+            "target": res["name"],
+            "symptom": res["detail"],
+            "is_public": bool(res["is_public"]),
+            "public_name": res["name"],
+        }
+    fault_map = {f["id"]: f for f in host_faults}
+    for fid, f in fault_map.items():
+        signals[fid] = {
+            "ok": False,
+            "env": f["env"],
+            "severity": f["severity"],
+            "target": f["target"],
+            "symptom": f["symptom"],
+            "is_public": False,
+            "public_name": "",
+        }
+    for prev_id in list(items.keys()):
+        if prev_id.startswith("host:") and prev_id not in signals:
+            parts = prev_id.split(":")
+            host = parts[1] if len(parts) > 1 else "unknown"
+            signals[prev_id] = {
+                "ok": True,
+                "env": "staging" if host in STAGING_HOSTS else "production",
+                "severity": "P1",
+                "target": f"host/{host}",
+                "symptom": "ok",
+                "is_public": False,
+                "public_name": "",
+            }
+
+    delivery_ok = True
+    delivery_err = ""
+    failing_public: list[str] = []
+    for sid, sig in sorted(signals.items()):
+        rec = items.setdefault(
+            sid, {"fails": 0, "passes": 0, "active": False, "since": None, "paged": False}
+        )
+        if sig["ok"]:
+            rec["fails"] = 0
+            rec["passes"] = int(rec["passes"]) + 1
+            if rec["active"] and rec["passes"] >= RECOVERY_THRESHOLD:
+                if rec.get("paged"):
+                    card = build_feishu_card(
+                        f"[infra3] RESOLVED: {sig['target']}",
+                        level="RESOLVED",
+                        env=sig["env"],
+                        target=sig["target"],
+                        symptom="Check recovered",
+                        next_step="No action required.",
+                        template="green",
+                        since_unix=rec.get("since"),
+                    )
+                    try:
+                        deliver_card(cfg, card, env_name=sig["env"])
+                        if sig["env"] == "production":
+                            state["last_delivery_ok_at"] = now_ts
+                    except Exception as exc:
+                        delivery_ok = False
+                        delivery_err = str(exc)
+                        continue
+                rec["active"] = False
+                rec["paged"] = False
+                rec["since"] = None
+        else:
+            rec["passes"] = 0
+            rec["fails"] = int(rec["fails"]) + 1
+            if not rec["active"] and rec["fails"] >= FAILURE_THRESHOLD:
+                rec["active"] = True
+                rec["since"] = now_ts
+            if rec["active"] and not rec.get("paged"):
+                card = build_feishu_card(
+                    f"[infra3] {sig['severity']}: {sig['target']}",
+                    level=sig["severity"],
+                    env=sig["env"],
+                    target=sig["target"],
+                    symptom=sig["symptom"],
+                    next_step="Inspect container/host logs on data00 or target VM.",
+                    template="red" if sig["severity"] == "P0" else "orange",
+                    since_unix=rec.get("since"),
+                )
+                try:
+                    deliver_card(cfg, card, env_name=sig["env"])
+                    rec["paged"] = True
+                    if sig["env"] == "production":
+                        state["last_delivery_ok_at"] = now_ts
+                except Exception as exc:
+                    delivery_ok = False
+                    delivery_err = str(exc)
+        if rec.get("active") and rec.get("paged") and sig.get("is_public"):
+            failing_public.append(sig["public_name"])
+
+    day_key = datetime.now(UTC).date().isoformat()
+    day_entry = ledger.setdefault("days", {}).setdefault(day_key, {"total": 0, "healthy": 0})
+    day_entry["total"] = int(day_entry["total"]) + 1
+    prod_probes_ok = all(
+        r["ok"] or r["suppressed"] for r in probe_results if r["env"] == "production"
+    )
+    prod_hosts_ok = not any(f["env"] == "production" for f in host_faults)
+    if prod_probes_ok and prod_hosts_ok:
+        day_entry["healthy"] = int(day_entry["healthy"]) + 1
+    cutoff = (datetime.now(UTC).date() - timedelta(days=RETENTION_DAYS)).isoformat()
+    ledger["days"] = {k: v for k, v in ledger["days"].items() if k >= cutoff}
+    _write_json(ledger_file, ledger)
+
+    state["updated_at"] = now_ts
+    state["ok"] = delivery_ok
+    state["detail"] = delivery_err or "ok"
+    state["failing_public_routes"] = sorted(failing_public)
+    _write_json(state_file, state)
+
+    hb_url = (cfg.get("HEARTBEAT_URL") or cfg.get("INFRA_PROBE_HEARTBEAT_URL") or "").strip()
+    hb_tok = (cfg.get("HEARTBEAT_TOKEN") or cfg.get("INFRA_PROBE_HEARTBEAT_TOKEN") or "").strip()
+    if hb_url and hb_tok:
+        hb = build_heartbeat_payload(
+            ok=delivery_ok,
+            detail=delivery_err or "ok",
+            last_delivery_ok_at=state.get("last_delivery_ok_at"),
+            failing_public_routes=failing_public,
+            ledger=ledger,
+            hosts=snapshots,
+        )
+        try:
+            st, _ = _http_req(
+                hb_url,
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {hb_tok}",
+                },
+                body=json.dumps(hb).encode("utf-8"),
+                timeout=10.0,
+            )
+            if st >= 300:
+                print(f"heartbeat_post_failed status={st}", file=sys.stderr, flush=True)
+        except Exception as exc:
+            print(f"heartbeat_post_error err={type(exc).__name__}", file=sys.stderr, flush=True)
+
+
+def _loop() -> None:
+    while True:
+        try:
+            with _STATE_LOCK:
+                run_cycle()
+        except Exception as exc:
+            print(f"probe_cycle_error err={type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        time.sleep(LOOP_INTERVAL_SEC)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        if self.path != "/health":
+            self._reply(404, {"error": "not_found"})
+            return
+        st = _read_json(STATE_FILE, {})
+        age = int(time.time()) - int(st.get("updated_at") or 0)
+        ok = bool(st.get("updated_at")) and age <= 180
+        self._reply(
+            200 if ok else 503, {"ok": ok, "state_age_sec": age, "detail": st.get("detail")}
+        )
+
+    def do_POST(self) -> None:
+        if self.path != "/signoz/webhook":
+            self._reply(404, {"error": "not_found"})
+            return
+        cfg = load_env_file(DEFAULT_ENV_FILE)
+        expected_tok = (cfg.get("SIGNOZ_WEBHOOK_TOKEN") or cfg.get("HEARTBEAT_TOKEN") or "").strip()
+        auth_hdr = self.headers.get("Authorization") or ""
+        if not expected_tok or not hmac.compare_digest(auth_hdr, f"Bearer {expected_tok}"):
+            self._reply(401, {"error": "unauthorized"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            self._reply(400, {"error": "invalid_content_length"})
+            return
+        if length <= 0 or length > 512 * 1024:
+            self._reply(400, {"error": "invalid_body_length"})
+            return
+        try:
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+        except ValueError:
+            self._reply(400, {"error": "invalid_json"})
+            return
+        alerts = list(payload.get("alerts") or [payload])[:20]
+        sent = 0
+        for item in alerts:
+            labels = item.get("labels") or payload.get("commonLabels") or {}
+            ann = item.get("annotations") or {}
+            status = str(item.get("status") or payload.get("status") or "firing").lower()
+            env_name = str(
+                labels.get("env") or labels.get("deployment.environment.name") or "production"
+            )
+            env_route = "staging" if "stag" in env_name.lower() else "production"
+            sev = str(labels.get("severity") or ("RESOLVED" if status == "resolved" else "P1"))
+            target = str(labels.get("alertname") or labels.get("service_name") or "signoz")
+            symptom = str(ann.get("summary") or ann.get("description") or status)
+            card = build_feishu_card(
+                f"[infra3] {'RESOLVED' if status == 'resolved' else sev}: {target}",
+                level="RESOLVED" if status == "resolved" else sev,
+                env=env_route,
+                target=target,
+                symptom=symptom,
+                next_step="Inspect SigNoz alerts UI for full context.",
+                template="green" if status == "resolved" else "red",
+            )
+            try:
+                deliver_card(cfg, card, env_name=env_route)
+                sent += 1
+            except Exception as exc:
+                self._reply(502, {"error": str(exc), "sent": sent})
+                return
+        self._reply(200, {"status": "accepted", "sent": sent})
+
+    def _reply(self, code: int, body: dict[str, Any]) -> None:
+        raw = json.dumps(body).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+
+def main() -> int:
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with _STATE_LOCK:
+        try:
+            run_cycle()
+        except Exception as exc:
+            print(
+                f"initial_cycle_error err={type(exc).__name__}: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
+    t = threading.Thread(target=_loop, daemon=True)
+    t.start()
+    port = int(os.getenv("PORT", "8080"))
+    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    server.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

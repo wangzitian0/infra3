@@ -58,8 +58,8 @@ variable "enabled_public_route_keys" {
   default     = []
 }
 
-variable "alert_webhook_url" {
-  description = "Feishu bot webhook for watchdog alerts. Empty: the watchdog is not deployed."
+variable "watchdog_config_json" {
+  description = "JSON object configuring Feishu app delivery, heartbeat/status tokens, and Resend fallback for the out-of-band watchdog. Empty: watchdog script is not deployed."
   type        = string
   sensitive   = true
   default     = ""

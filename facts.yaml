@@ -235,6 +235,10 @@ flows:
     to: data00
     ports: [4318, 3000, 9000]
     purpose: telemetry_analytics_and_s3
+  - from: dokploy00
+    to: data00
+    ports: [4318]
+    purpose: host_telemetry
   - from: data00
     to: dokploy00
     ports: [8200]
