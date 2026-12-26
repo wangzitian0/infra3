@@ -20,6 +20,7 @@ from lib.formal.ir_artifacts import (
     validate_openbao_policy_least_privilege,
 )
 from lib.formal.ir_inventory import RepoIR, extract_flows
+from lib.formal.parsers import strict_yaml_load
 from lib.ssot import OUT_OF_POOL_HOSTS, REPO_ROOT, get_internal_domain
 
 __all__ = ["extract_stack_plan_ir"]
@@ -101,17 +102,20 @@ def _iter_active_plan_resources(plan_json: dict[str, Any]) -> list[dict[str, Any
         after = change.get("after")
         if actions & {"create", "update"}:
             vals = dict(after) if isinstance(after, dict) else {}
+            unknown_keys: set[str] = set()
             after_unk = change.get("after_unknown")
             if isinstance(after_unk, dict):
                 for uk, uflag in after_unk.items():
                     if uflag is True:
                         vals.pop(uk, None)
+                        unknown_keys.add(str(uk))
             by_addr[addr] = {
                 "address": addr,
                 "type": str(rc.get("type") or ""),
                 "name": str(rc.get("name") or ""),
                 "index": rc.get("index"),
                 "values": vals,
+                "unknown_keys": unknown_keys,
             }
         elif isinstance(after, dict) and addr not in by_addr:
             by_addr[addr] = {
@@ -133,8 +137,83 @@ def _is_persistent_vm(res: dict[str, Any], facts: dict[str, Any]) -> bool:
     return res.get("name") != "disposable"
 
 
+def _extract_dokploy_compose_payload(
+    addr: str, vals: dict[str, Any], *, unknown_keys: set[str] | frozenset[str] = frozenset()
+) -> tuple[dict[str, str], str, list[str]]:
+    """Parse real dokploy_compose (env map + raw.compose_file single block), failing closed."""
+    errs: list[str] = []
+    if "compose_file_content" in vals:
+        errs.append(f"{addr}:unsupported_compose_file_content_attribute")
+    compose_blob = ""
+    raw = vals.get("raw")
+    has_alt_src = any(
+        isinstance(vals.get(k), dict) and bool(vals[k])
+        for k in ("git", "github", "gitlab", "gitea", "bitbucket")
+    )
+    if has_alt_src:
+        errs.append(f"{addr}:unsupported_dokploy_compose_source")
+    if isinstance(raw, dict):
+        cf = raw.get("compose_file")
+        if isinstance(cf, str) and cf.strip():
+            compose_blob = cf
+        else:
+            errs.append(f"{addr}:missing_or_empty_raw_compose_file")
+    else:
+        errs.append(f"{addr}:missing_or_invalid_raw_block")
+
+    raw_env = vals.get("env")
+    env_map: dict[str, str] = {}
+    if "env" in unknown_keys:
+        errs.append(f"{addr}:unknown_env_map")
+    elif raw_env is None:
+        env_map = {}
+    elif isinstance(raw_env, dict) and all(
+        isinstance(k, str) and (v is None or isinstance(v, str)) for k, v in raw_env.items()
+    ):
+        env_map = {k: ("" if v is None else v) for k, v in raw_env.items()}
+    else:
+        errs.append(f"{addr}:invalid_env_map_type({type(raw_env).__name__})")
+    return env_map, compose_blob, errs
+
+
+def _extract_compose_service_env_keys(
+    addr: str, compose_blob: str, errs: list[str]
+) -> set[str]:
+    """Return all YAML service environment keys declared in a compose file."""
+    if not compose_blob.strip():
+        return set()
+    try:
+        doc = strict_yaml_load(compose_blob, addr, errs)
+    except Exception as exc:
+        errs.append(f"{addr}:invalid_compose_yaml({type(exc).__name__})")
+        return set()
+    if not isinstance(doc, dict):
+        errs.append(f"{addr}:invalid_compose_yaml_root")
+        return set()
+    services = doc.get("services")
+    if not isinstance(services, dict):
+        return set()
+    keys: set[str] = set()
+    for svc in services.values():
+        if not isinstance(svc, dict):
+            continue
+        env = svc.get("environment")
+        if isinstance(env, dict):
+            keys.update(str(k) for k in env)
+        elif isinstance(env, list):
+            for item in env:
+                if isinstance(item, str) and item.strip():
+                    keys.add(item.split("=", 1)[0].strip())
+    return keys
+
+
 def _seed_plan_module_facts(
-    ir: RepoIR, norm_stack: str, active: list[dict[str, Any]], encap_errs: list[str]
+    ir: RepoIR,
+    norm_stack: str,
+    active: list[dict[str, Any]],
+    encap_errs: list[str],
+    *,
+    compose_bodies: list[str] | None = None,
 ) -> None:
     """Derive plan-level module partition, encapsulation, and inline-config booleans."""
     from lib.engine.modules import load_modules, resolve_path_owner
@@ -142,14 +221,22 @@ def _seed_plan_module_facts(
     mods = load_modules()
     owner, _winners = resolve_path_owner(f"{norm_stack}/", mods)
     b = ir.scalar_bindings
+    bad_inline = False
+    if compose_bodies is not None:
+        bad_inline = any("/etc/dokploy/configs/" in body for body in compose_bodies)
+    else:
+        for res in active:
+            if res["type"] == "dokploy_compose":
+                _env_map, body, schema_errs = _extract_dokploy_compose_payload(
+                    res["address"],
+                    res["values"] or {},
+                    unknown_keys=res.get("unknown_keys") or frozenset(),
+                )
+                encap_errs.extend(schema_errs)
+                if "/etc/dokploy/configs/" in body:
+                    bad_inline = True
     b["module_partition_clean"] = owner is not None
     b["module_encapsulation_clean"] = not encap_errs
-    bad_inline = False
-    for res in active:
-        if res["type"] == "dokploy_compose":
-            body = str((res["values"] or {}).get("compose_file_content") or "")
-            if "/etc/dokploy/configs/" in body:
-                bad_inline = True
     b["sidecar_configs_inlined_in_compose"] = not bad_inline
 
 
@@ -499,6 +586,7 @@ def _extract_dokploy_module_plan_ir(
     platform_errs: list[str] = []
     app_iso_errs: list[str] = []
 
+    compose_bodies: list[str] = []
     for res in active:
         rt = res["type"]
         addr = res["address"]
@@ -517,42 +605,47 @@ def _extract_dokploy_module_plan_ir(
                     f"{addr}:vps server registered on home dokploy00"
                 )
 
-        if norm_stack == "stacks/20-platform" and rt == "dokploy_compose":
-            env_blob = str(vals.get("env") or "")
-            for bad_env in _LEGACY_PLAINTEXT_PLATFORM_ENVS:
-                if f"{bad_env}=" in env_blob:
-                    platform_errs.append(f"{addr}:legacy_plaintext_env({bad_env})")
-
-        if norm_stack == "stacks/30-apps/staging" and rt == "dokploy_compose":
-            env_blob = str(vals.get("env") or "")
-            compose_blob = str(vals.get("compose_file_content") or "")
-            for bad_path in _FORBIDDEN_STAGING_PROD_PATHS:
-                if bad_path in env_blob or bad_path in compose_blob:
-                    app_iso_errs.append(f"{addr}:staging_mounts_prod_path({bad_path})")
-            if "/production/" in env_blob or "/production/" in compose_blob:
-                app_iso_errs.append(f"{addr}:staging_references_production_secret_path")
-
-        if norm_stack == "stacks/30-apps/production" and rt == "dokploy_compose":
-            env_blob = str(vals.get("env") or "")
-            compose_blob = str(vals.get("compose_file_content") or "")
-            if "/staging/" in env_blob or "/staging/" in compose_blob:
-                app_iso_errs.append(f"{addr}:production_references_staging_secret_path")
-            if any(
-                f"{h}_" in addr or f"infra3-production-{h}" in str(vals.get("name") or "")
-                for h in vps_hosts
-            ):
-                if internal_dom in env_blob or internal_dom in compose_blob:
-                    app_iso_errs.append(f"{addr}:ext_vps_depends_on_home_internal_domain")
-                    ir.unit_edges_by_kind["unit_run_dep"][("MOD-06.vps", "MOD-04.ctrl")] = (
-                        f"{addr}:ext_vps compose references home {internal_dom}"
-                    )
+        if rt == "dokploy_compose" and norm_stack in {
+            "stacks/20-platform",
+            "stacks/30-apps/staging",
+            "stacks/30-apps/production",
+        }:
+            env_map, compose_blob, schema_errs = _extract_dokploy_compose_payload(
+                addr, vals, unknown_keys=res.get("unknown_keys") or frozenset()
+            )
+            encap_errs.extend(schema_errs)
+            compose_bodies.append(compose_blob)
+            env_lines = "\n".join(f"{k}={v}" for k, v in sorted(env_map.items()))
+            if norm_stack == "stacks/20-platform":
+                compose_env_keys = _extract_compose_service_env_keys(addr, compose_blob, encap_errs)
+                for bad_env in _LEGACY_PLAINTEXT_PLATFORM_ENVS:
+                    if bad_env in env_map or bad_env in compose_env_keys:
+                        platform_errs.append(f"{addr}:legacy_plaintext_env({bad_env})")
+            elif norm_stack == "stacks/30-apps/staging":
+                for bad_path in _FORBIDDEN_STAGING_PROD_PATHS:
+                    if bad_path in env_lines or bad_path in compose_blob:
+                        app_iso_errs.append(f"{addr}:staging_mounts_prod_path({bad_path})")
+                if "/production/" in env_lines or "/production/" in compose_blob:
+                    app_iso_errs.append(f"{addr}:staging_references_production_secret_path")
+            elif norm_stack == "stacks/30-apps/production":
+                if "/staging/" in env_lines or "/staging/" in compose_blob:
+                    app_iso_errs.append(f"{addr}:production_references_staging_secret_path")
+                if any(
+                    f"{h}_" in addr or f"infra3-production-{h}" in str(vals.get("name") or "")
+                    for h in vps_hosts
+                ):
+                    if internal_dom in env_lines or internal_dom in compose_blob:
+                        app_iso_errs.append(f"{addr}:ext_vps_depends_on_home_internal_domain")
+                        ir.unit_edges_by_kind["unit_run_dep"][("MOD-06.vps", "MOD-04.ctrl")] = (
+                            f"{addr}:ext_vps compose references home {internal_dom}"
+                        )
 
     if not active and not (plan_json.get("resource_changes") or ()):
         encap_errs.append(f"empty {norm_stack} plan contains zero resources or changes")
 
     all_encap = [*encap_errs, *platform_errs]
     b["dokploy_provider_outside_stack_module"] = dokploy_outside
-    _seed_plan_module_facts(ir, norm_stack, active, all_encap)
+    _seed_plan_module_facts(ir, norm_stack, active, all_encap, compose_bodies=compose_bodies)
     if all_encap:
         ir.fail_context[("R-016", "V-M2-04")] = f"{norm_stack} module violations: {all_encap}"
         ir.fail_context[("R-016", "V-M2-07")] = f"{norm_stack} module violations: {all_encap}"

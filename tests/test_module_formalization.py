@@ -279,7 +279,7 @@ def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
     assert res_base_bad.status == "FAIL"
     assert any("non_cloud_edge_resource(dokploy_compose)" in e for e in res_base_bad.errors)
 
-    # Valid 20-platform plan passes; legacy plaintext env fails R-016.
+    # Valid 20-platform plan (real dokploy_compose dict env + raw.compose_file) passes.
     plat_ok = {
         "planned_values": {
             "root_module": {
@@ -288,7 +288,10 @@ def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
                         "address": 'module.platform.dokploy_compose.stack["otlp"]',
                         "type": "dokploy_compose",
                         "name": "stack",
-                        "values": {"env": "PUBLIC_DOMAIN=signoz.zitian.party\n"},
+                        "values": {
+                            "env": {"PUBLIC_DOMAIN": "signoz.zitian.party"},
+                            "raw": {"compose_file": "services:\n  otlp:\n    image: alpine:3.20\n"},
+                        },
                     }
                 ]
             }
@@ -297,10 +300,19 @@ def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
     }
     assert verify_stack_plan("stacks/20-platform", plat_ok).status == "PASS"
     plat_bad = copy.deepcopy(plat_ok)
-    plat_bad["planned_values"]["root_module"]["resources"][0]["values"]["env"] = (
-        "SIGNOZ_JWT_SECRET=plaintext\n"
-    )
+    plat_bad["planned_values"]["root_module"]["resources"][0]["values"]["env"] = {
+        "SIGNOZ_JWT_SECRET": "plaintext"
+    }
     assert verify_stack_plan("stacks/20-platform", plat_bad).status == "FAIL"
+    # Missing raw block, legacy compose_file_content, or string env must fail closed.
+    for bad_vals in (
+        {"env": {"PUBLIC_DOMAIN": "signoz.zitian.party"}},
+        {"env": {"PUBLIC_DOMAIN": "signoz.zitian.party"}, "compose_file_content": "services: {}"},
+        {"env": "PUBLIC_DOMAIN=signoz.zitian.party\n", "raw": {"compose_file": "services: {}"}},
+    ):
+        bad_p = copy.deepcopy(plat_ok)
+        bad_p["planned_values"]["root_module"]["resources"][0]["values"] = bad_vals
+        assert verify_stack_plan("stacks/20-platform", bad_p).status == "FAIL"
 
     # Staging mounting prod data fails R-011; nodes registering vps00 fails R-016.
     stg_bad = {
@@ -311,7 +323,10 @@ def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
                         "address": 'module.staging_apps.dokploy_compose.stack["rustfs_staging"]',
                         "type": "dokploy_compose",
                         "name": "stack",
-                        "values": {"env": "DATA_PATH=/srv/rustfs/data\n"},
+                        "values": {
+                            "env": {"DATA_PATH": "/srv/rustfs/data"},
+                            "raw": {"compose_file": "services:\n  s3:\n    image: alpine:3.20\n"},
+                        },
                     }
                 ]
             }
@@ -364,7 +379,7 @@ def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
     for stack in expected:
         assert verify_stack_plan(stack, {}).status == "FAIL", f"{stack} accepted empty plan"
 
-    # Asymmetric compose_file_content cross-env leak fails staging plan check.
+    # Real dokploy_compose raw.compose_file cross-env leak fails staging plan check.
     stg_compose_bad = {
         "planned_values": {
             "root_module": {
@@ -374,8 +389,8 @@ def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
                         "type": "dokploy_compose",
                         "name": "stack",
                         "values": {
-                            "env": "",
-                            "compose_file_content": "path: /secret/data/infra3/production/db\n",
+                            "env": {},
+                            "raw": {"compose_file": "path: /secret/data/infra3/production/db\n"},
                         },
                     }
                 ]
@@ -613,3 +628,252 @@ def test_env_var_contracts_live_and_fail_closed(tmp_path: Path) -> None:
     )
     future_errs = validate_env_var_contracts(tmp_path, as_of=date(2026, 12, 26))
     assert any("observed_on_future" in e for e in future_errs)
+
+
+def _check_tf_block(res_type: str, values: dict, block: dict) -> None:
+    attrs = block.get("attributes") or {}
+    btypes = block.get("block_types") or {}
+    for key, val in values.items():
+        if key in attrs:
+            spec = attrs[key]
+            if val is None:
+                continue
+            nt = spec.get("nested_type")
+            if nt:
+                mode = nt.get("nesting_mode")
+                if mode == "single":
+                    assert isinstance(val, dict), f"{res_type}.{key} expected dict"
+                    _check_tf_block(f"{res_type}.{key}", val, nt)
+                elif mode in {"list", "set"}:
+                    assert isinstance(val, list), f"{res_type}.{key} expected list"
+                    for item in val:
+                        assert isinstance(item, dict), f"{res_type}.{key}[] expected dict"
+                        _check_tf_block(f"{res_type}.{key}[]", item, nt)
+                continue
+            t = spec.get("type")
+            if t == "string":
+                assert isinstance(val, str), f"{res_type}.{key} expected str"
+            elif t == "bool":
+                assert isinstance(val, bool), f"{res_type}.{key} expected bool"
+            elif t == "number":
+                assert isinstance(val, (int, float)) and not isinstance(val, bool)
+            elif isinstance(t, list) and t[0] == "map":
+                assert isinstance(val, dict), f"{res_type}.{key} expected map/dict"
+            elif isinstance(t, list) and t[0] in {"list", "set"}:
+                assert isinstance(val, list), f"{res_type}.{key} expected list"
+        elif key in btypes:
+            bt = btypes[key]
+            mode = bt.get("nesting_mode")
+            if val is None:
+                continue
+            if mode == "single":
+                assert isinstance(val, dict), f"{res_type}.{key} expected single dict block"
+                _check_tf_block(f"{res_type}.{key}", val, bt.get("block") or {})
+            elif mode in {"list", "set"}:
+                assert isinstance(val, list), f"{res_type}.{key} expected list block"
+                for item in val:
+                    assert isinstance(item, dict), f"{res_type}.{key}[] expected dict"
+                    _check_tf_block(f"{res_type}.{key}[]", item, bt.get("block") or {})
+        else:
+            raise AssertionError(f"{res_type}: unknown provider attribute/block {key!r}")
+
+
+def _load_provider_schemas(tmp_path: Path) -> dict[str, dict]:
+    import json
+    import os
+    import subprocess
+
+    sdir = tmp_path / "schema_probe"
+    sdir.mkdir(exist_ok=True)
+    cache = tmp_path / "plugin_cache"
+    cache.mkdir(exist_ok=True)
+    (sdir / "versions.tf").write_text(
+        "terraform {\n  required_providers {\n"
+        '    dokploy = { source = "registry.terraform.io/dokploy/dokploy",'
+        ' version = ">= 0.1.0, < 0.2.0" }\n'
+        '    proxmox = { source = "bpg/proxmox", version = "~> 0.127.0" }\n'
+        '    cloudflare = { source = "cloudflare/cloudflare", version = "~> 5.30.0" }\n'
+        "  }\n}\n",
+        encoding="utf-8",
+    )
+    env = {**os.environ, "TF_PLUGIN_CACHE_DIR": str(cache)}
+    subprocess.run(
+        ["tofu", f"-chdir={sdir}", "init", "-backend=false", "-input=false", "-no-color"],
+        env=env,
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    out = subprocess.run(
+        ["tofu", f"-chdir={sdir}", "providers", "schema", "-json"],
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    rschemas: dict[str, dict] = {}
+    for pval in json.loads(out)["provider_schemas"].values():
+        rschemas.update(pval.get("resource_schemas") or {})
+    return rschemas
+
+
+def test_plan_fixtures_match_real_tofu_provider_schemas_and_plan_output(tmp_path: Path) -> None:
+    import http.server
+    import json
+    import os
+    import shutil
+    import subprocess
+    import threading
+
+    import pytest
+
+    if shutil.which("tofu") is None:
+        pytest.skip("tofu CLI not installed")
+    rschemas = _load_provider_schemas(tmp_path)
+    # Old broken mock (string env + compose_file_content) must be rejected by real schema oracle.
+    with pytest.raises(AssertionError, match="expected map/dict"):
+        _check_tf_block(
+            "dokploy_compose",
+            {"env": "SIGNOZ_JWT_SECRET=plaintext\n"},
+            rschemas["dokploy_compose"]["block"],
+        )
+    with pytest.raises(AssertionError, match="unknown provider attribute/block"):
+        _check_tf_block(
+            "dokploy_compose",
+            {"compose_file_content": "services: {}"},
+            rschemas["dokploy_compose"]["block"],
+        )
+
+    class _StubDokploy(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_args: object) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            if "isCloud" in self.path:
+                self.wfile.write(b"false")
+            elif "organization" in self.path:
+                self.wfile.write(b'{"id":"org_1","name":"test"}')
+            else:
+                self.wfile.write(b'"0.32.0"')
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _StubDokploy)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        pdir = tmp_path / "real_plan"
+        pdir.mkdir()
+        (pdir / "main.tf").write_text(
+            "terraform {\n  required_providers {\n"
+            '    dokploy = { source = "registry.terraform.io/dokploy/dokploy",'
+            ' version = ">= 0.1.0, < 0.2.0" }\n'
+            '  }\n}\nprovider "dokploy" {}\n'
+            'resource "dokploy_project" "p" { name = "t" }\n'
+            'resource "dokploy_compose" "ok" {\n'
+            '  name = "otlp-production"\n'
+            "  environment_id = dokploy_project.p.default_environment_id\n"
+            '  compose_type = "docker-compose"\n'
+            '  env = { PUBLIC_DOMAIN = "signoz.zitian.party" }\n'
+            '  raw { compose_file = "services:\\n  app:\\n    image: alpine:3.20\\n" }\n}\n'
+            'resource "dokploy_compose" "bad_plat" {\n'
+            '  name = "otlp-bad"\n  environment_id = dokploy_project.p.default_environment_id\n'
+            '  compose_type = "docker-compose"\n  env = { SIGNOZ_JWT_SECRET = "leak" }\n'
+            '  raw { compose_file = "services:\\n  app:\\n    image: alpine:3.20\\n" }\n}\n'
+            'resource "dokploy_compose" "bad_stg" {\n'
+            '  name = "canary-bad"\n  environment_id = dokploy_project.p.default_environment_id\n'
+            '  compose_type = "docker-compose"\n  env = {}\n'
+            '  raw { compose_file = "path: /secret/data/infra3/production/db\\n" }\n}\n',
+            encoding="utf-8",
+        )
+        env = {
+            **os.environ,
+            "TF_PLUGIN_CACHE_DIR": str(tmp_path / "plugin_cache"),
+            "DOKPLOY_URL": f"http://127.0.0.1:{port}/api",
+            "DOKPLOY_API_KEY": "dummy-test-key",
+        }
+        base_cmd = ["tofu", f"-chdir={pdir}"]
+        for args in (
+            ["init", "-backend=false", "-input=false", "-no-color"],
+            ["plan", "-refresh=false", "-out=tfplan", "-input=false", "-no-color"],
+        ):
+            subprocess.run(base_cmd + args, env=env, check=True, stdout=subprocess.DEVNULL)
+        plan = json.loads(
+            subprocess.run(
+                base_cmd + ["show", "-json", "tfplan"],
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+        )
+    finally:
+        srv.shutdown()
+
+    by_name = {
+        r["name"]: r
+        for r in plan["planned_values"]["root_module"]["resources"]
+        if r["type"] == "dokploy_compose"
+    }
+    for res in by_name.values():
+        _check_tf_block("dokploy_compose", res["values"], rschemas["dokploy_compose"]["block"])
+
+    def _wrap(res: dict) -> dict:
+        mod_res = {**res, "address": f"module.platform.{res['address']}"}
+        return {"planned_values": {"root_module": {"resources": [mod_res]}}, "resource_changes": []}
+
+    assert verify_stack_plan("stacks/20-platform", _wrap(by_name["ok"])).status == "PASS"
+    assert verify_stack_plan("stacks/20-platform", _wrap(by_name["bad_plat"])).status == "FAIL"
+    stg_wrap = _wrap(by_name["bad_stg"])
+    assert verify_stack_plan("stacks/30-apps/staging", stg_wrap).status == "FAIL"
+
+    # Real repo compose files using OpenBao tmpfs shell expansion ($${VAR:?...}) must PASS.
+    for svc in ("otlp", "analytics"):
+        real_cf = (REPO_ROOT / "services" / svc / "compose.yaml").read_text(encoding="utf-8")
+        real_plan = _wrap(
+            {
+                **by_name["ok"],
+                "address": f'dokploy_compose.stack["{svc}"]',
+                "values": {
+                    "env": {"PUBLIC_DOMAIN": f"{svc}.zitian.party"},
+                    "raw": {"compose_file": real_cf},
+                },
+            }
+        )
+        assert verify_stack_plan("stacks/20-platform", real_plan).status == "PASS", svc
+
+    # Compose YAML environment block leaking legacy secret fails; missing raw emits error once.
+    leak_cf = "services:\n  a:\n    environment:\n      SIGNOZ_JWT_SECRET: x\n"
+    leak_yaml = _wrap(
+        {**by_name["ok"], "values": {"env": {}, "raw": {"compose_file": leak_cf}}}
+    )
+    assert verify_stack_plan("stacks/20-platform", leak_yaml).status == "FAIL"
+    no_raw_res = verify_stack_plan(
+        "stacks/20-platform", _wrap({**by_name["ok"], "values": {"env": {}}})
+    )
+    assert no_raw_res.status == "FAIL"
+    assert sum("missing_or_invalid_raw_block" in e for e in no_raw_res.errors) == 1
+    bad_yaml = _wrap(
+        {**by_name["ok"], "values": {"env": {}, "raw": {"compose_file": "services: [unclosed"}}}
+    )
+    assert verify_stack_plan("stacks/20-platform", bad_yaml).status == "FAIL"
+    alt_src = _wrap(
+        {**by_name["ok"], "values": {"env": {}, "git": {"url": "https://example.com/r.git"}}}
+    )
+    assert verify_stack_plan("stacks/20-platform", alt_src).status == "FAIL"
+    unk_env_plan = {
+        "planned_values": {"root_module": {"resources": []}},
+        "resource_changes": [
+            {
+                "address": 'module.platform.dokploy_compose.stack["otlp"]',
+                "type": "dokploy_compose",
+                "name": "stack",
+                "change": {
+                    "actions": ["create"],
+                    "after": {"raw": {"compose_file": "services: {}"}},
+                    "after_unknown": {"env": True},
+                },
+            }
+        ],
+    }
+    assert verify_stack_plan("stacks/20-platform", unk_env_plan).status == "FAIL"
