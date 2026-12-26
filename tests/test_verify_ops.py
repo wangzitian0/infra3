@@ -195,6 +195,7 @@ def test_r021_capability_interval_and_pr29_compatibility(tmp_path: Path) -> None
         '  on_boot = true\n  protection = true\n  disk { discard = "on" }\n'
         "  lifecycle { prevent_destroy = true }\n}\n"
         'resource "proxmox_virtual_environment_vm" "disposable" {\n'
+        "  for_each = local.disposable_vms\n"
         '  on_boot = true\n  protection = false\n  disk { discard = "on" }\n}\n'
     )
     bot_dir = root / "hosts" / "ubuntu102"

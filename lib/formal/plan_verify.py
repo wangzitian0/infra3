@@ -16,6 +16,7 @@ from lib.formal.domains.monitoring import (
 from lib.formal.ir_artifacts import (
     STATEFUL_PROTECTED_RESOURCE_TYPES,
     STATELESS_RESOURCE_TYPES,
+    validate_access_policies,
     validate_openbao_approle_least_privilege,
     validate_openbao_policy_least_privilege,
 )
@@ -48,6 +49,7 @@ _CLOUD_EDGE_RESOURCE_TYPES = frozenset(
         "cloudflare_workers_script",
         "cloudflare_workers_script_subdomain",
         "cloudflare_zero_trust_access_application",
+        "cloudflare_zero_trust_access_policy",
         "cloudflare_zero_trust_access_service_token",
         "cloudflare_zero_trust_tunnel_cloudflared_config",
     }
@@ -240,16 +242,59 @@ def _seed_plan_module_facts(
     b["sidecar_configs_inlined_in_compose"] = not bad_inline
 
 
+def _check_plan_access(res: dict[str, Any], bad_access: list[str]) -> None:
+    rt, vals = res["type"], res["values"]
+    if "access" not in rt or rt.endswith("_service_token"):
+        return
+    standalone = rt.endswith("_policy")
+    targets: list[str] = []
+    if not standalone:
+        for k in ("domain", "path"):
+            if isinstance(vals.get(k), str):
+                targets.append(vals[k])
+        for s in vals.get("self_hosted_domains") or ():
+            if isinstance(s, str):
+                targets.append(s)
+        for d in vals.get("destinations") or ():
+            if (
+                isinstance(d, dict)
+                and isinstance(d.get("uri"), str)
+                and d["uri"].strip()
+                and not (set(d) - {"type", "uri"})
+            ):
+                targets.append(d["uri"])
+            else:
+                targets.append("<non_uri_destination>")
+    bad_access.extend(
+        validate_access_policies(
+            res["address"],
+            is_standalone_policy=standalone,
+            app_targets=targets,
+            raw_policies=vals if standalone else vals.get("policies"),
+            allow_hcl_expr=False,
+        )
+    )
+
+
 def _extract_foundation_plan_ir(
     ir: RepoIR, plan_json: dict[str, Any], facts: dict[str, Any]
 ) -> None:
     b = ir.scalar_bindings
     active = _iter_active_plan_resources(plan_json)
     vms = [r for r in active if r["type"] == "proxmox_virtual_environment_vm"]
+    machines = facts.get("machines") or {}
+    gw_name = next((k for k, m in machines.items() if m.get("tier") == "net_gateway"), "gateway00")
+    gw_vm_ids = {
+        r["values"].get("vm_id")
+        for r in vms
+        if str(r["values"].get("name") or r.get("index") or r.get("name") or "") == gw_name
+        and r["values"].get("vm_id") is not None
+    }
 
     bad_refs: list[str] = []
+    bad_access: list[str] = []
     for res in active:
-        vals = res["values"]
+        rt, vals = res["type"], res["values"]
         safe_meta = " ".join(
             str(x)
             for x in (
@@ -259,6 +304,7 @@ def _extract_foundation_plan_ir(
                 vals.get("name") or "",
                 vals.get("pool_id") or "",
                 vals.get("privileges") or "",
+                vals.get("domain") or "",
             )
         )
         hits = [
@@ -268,6 +314,31 @@ def _extract_foundation_plan_ir(
         ]
         if hits:
             bad_refs.append(f"{res['address']}:{hits}")
+        if rt.startswith("proxmox_virtual_environment_firewall_"):
+            if vals.get("vm_id") is None and vals.get("container_id") is None:
+                bad_refs.append(f"{res['address']}:node_level_firewall")
+            elif rt == "proxmox_virtual_environment_firewall_options":
+                is_gw = (
+                    res.get("name") == "disposable"
+                    and str(res.get("index") or "") == gw_name
+                    and (not gw_vm_ids or vals.get("vm_id") in gw_vm_ids)
+                )
+                if (
+                    vals.get("enabled") is not True
+                    or vals.get("macfilter") is not True
+                    or vals.get("ndp") is not False
+                    or vals.get("radv") is not False
+                    or vals.get("input_policy") != "DROP"
+                    or (
+                        not is_gw
+                        and (
+                            vals.get("ipfilter") is not True
+                            or vals.get("output_policy") != "DROP"
+                        )
+                    )
+                ):
+                    bad_refs.append(f"{res['address']}:weak_firewall_options")
+        _check_plan_access(res, bad_access)
 
     bad_discard: list[str] = []
     bad_onboot: list[str] = []
@@ -277,13 +348,34 @@ def _extract_foundation_plan_ir(
     for vm in vms:
         addr = vm["address"]
         vals = vm["values"]
+        vm_name = str(vals.get("name") or vm.get("index") or vm.get("name") or "")
         if vals.get("on_boot") is not True:
             bad_onboot.append(f"{addr}:invalid_on_boot")
         for d in vals.get("disk") or ():
             if isinstance(d, dict) and str(d.get("discard", "")).lower() not in {"on", "true"}:
                 bad_discard.append(f"{addr}:discard_disabled")
                 break
-        if _is_persistent_vm(vm, facts) and vals.get("protection") is not True:
+        if vm_name in machines:
+            spec = machines[vm_name]
+            mem = vals.get("memory") or ()
+            if not mem or not isinstance(mem[0], dict):
+                bad_discard.append(f"{addr}:missing_memory_block")
+            else:
+                exp_ded = int(spec["ram_gb"]) * 1024
+                exp_flt = int(spec["min_ram_gb"]) * 1024 if spec.get("balloon") else 0
+                if (
+                    mem[0].get("dedicated") != exp_ded
+                    or int(mem[0].get("floating") or 0) != exp_flt
+                ):
+                    bad_discard.append(f"{addr}:memory_drift")
+            cpu = vals.get("cpu") or ()
+            if not cpu or not isinstance(cpu[0], dict):
+                bad_discard.append(f"{addr}:missing_cpu_block")
+            elif cpu[0].get("cores") != int(spec["cpu"]):
+                bad_discard.append(f"{addr}:cpu_drift")
+        if (
+            _is_persistent_vm(vm, facts) or vm_name not in machines
+        ) and vals.get("protection") is not True:
             bad_locks.append(f"{addr}:invalid_protection")
 
     machines = facts.get("machines") or {}
@@ -304,13 +396,16 @@ def _extract_foundation_plan_ir(
             bad_locks.append(f"{addr}:destructive_action({sorted(actions)})")
 
     b["rescue_managed_by_iac"] = bool(bad_refs)
+    b["access_bypass_outside_vnc_ws"] = bool(bad_access)
     b["all_disks_discard_enabled"] = not bad_discard
     b["all_vms_onboot_and_ordered"] = not bad_onboot
     b["keep_vms_dual_delete_protected"] = not bad_locks
     if bad_refs:
         ir.fail_context[("R-005", "V-M2-02")] = f"foundation host-priv refs: {bad_refs}"
+    if bad_access:
+        ir.fail_context[("R-008", "V-M2-05")] = f"foundation Access violations: {bad_access}"
     if bad_discard:
-        ir.fail_context[("R-026", "V-M2-02")] = f"disk discard violations: {bad_discard}"
+        ir.fail_context[("R-026", "V-M2-02")] = f"disk/capacity violations: {bad_discard}"
     if bad_onboot:
         ir.fail_context[("R-019", "V-M2-10")] = f"on_boot violations: {bad_onboot}"
     if bad_locks:
@@ -443,12 +538,7 @@ def _extract_10_base_plan_ir(ir: RepoIR, plan_json: dict[str, Any]) -> None:
         ]
         if hits:
             bad_refs.append(f"{addr}:{hits}")
-        if "access" in rt:
-            for pol in vals.get("policies") or ():
-                if isinstance(pol, dict) and str(pol.get("decision") or "").lower() == "bypass":
-                    dom = str(vals.get("domain") or "")
-                    if _PVE_VNC_REGEX not in dom:
-                        bad_access.append(f"{addr}:unexpected_bypass_policy")
+        _check_plan_access(res, bad_access)
 
     if not active and not (plan_json.get("resource_changes") or ()):
         encap_errs.append("empty 10-base plan contains zero resources or changes")
