@@ -12,6 +12,7 @@ Usage: runtime_guards.sh [--check-storage] [--path <dir>] [--mock-pct <int>] [--
                          [--check-arp] [--neigh-file <file>] [--snapshot-out <file>]
                          [--backup-status-file <file>] [--guardian-state-file <file>]
                          [--otlp-url <url>] [--weekly-backup] [--no-backup]
+                         [--require-mountpoint] [--mock-unmounted] [--check-systemd]
                          [--host-name <name>] [--show-policy]
 EOF
 }
@@ -21,6 +22,9 @@ do_arp=0
 do_policy=0
 weekly_backup=0
 no_backup=0
+require_mountpoint=0
+mock_unmounted=0
+check_systemd=0
 check_path="/"
 mock_pct=""
 halt_flag="/tmp/infra3-crawler-halt.flag"
@@ -50,6 +54,9 @@ while [ "$#" -gt 0 ]; do
     --otlp-url) otlp_url="$2"; shift 2 ;;
     --weekly-backup) weekly_backup=1; shift ;;
     --no-backup) no_backup=1; shift ;;
+    --require-mountpoint) require_mountpoint=1; shift ;;
+    --mock-unmounted) mock_unmounted=1; shift ;;
+    --check-systemd) check_systemd=1; shift ;;
     --host-name) host_name="$2"; shift 2 ;;
     --show-policy) do_policy=1; shift ;;
     *) usage >&2; exit 2 ;;
@@ -143,6 +150,19 @@ if [ -n "$snapshot_out" ]; then
     unhealthy_raw="$(docker ps -a --format '{{.Names}}\t{{.State}}\t{{.Status}}' | awk -F'\t' '$2 == "restarting" || $3 ~ /\(unhealthy\)/ {print $1}' | sort -u || true)"
     running_raw="$(docker ps --format '{{.Names}}' | sort -u || true)"
   fi
+  if [ "$require_mountpoint" = "1" ]; then
+    if [ "$mock_unmounted" = "1" ] || ! mountpoint -q "$check_path" 2>/dev/null; then
+      mkdir -p "$(dirname "$halt_flag")"
+      printf 'halted_at=%s reason=unmounted path=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$check_path" > "$halt_flag"
+      unhealthy_raw="${unhealthy_raw:+$unhealthy_raw$'\n'}mount:${check_path}:unmounted"
+    fi
+  fi
+  if [ "$check_systemd" = "1" ] && command -v systemctl >/dev/null 2>&1; then
+    failed_svcs="$(systemctl --failed --plain --no-legend 2>/dev/null | awk '$1 ~ /\.service$/ {print "systemd:" $1}' || true)"
+    if [ -n "$failed_svcs" ]; then
+      unhealthy_raw="${unhealthy_raw:+$unhealthy_raw$'\n'}${failed_svcs}"
+    fi
+  fi
   mkdir -p "$(dirname "$snapshot_out")"
   python3 - "$snapshot_out" "$pct" "$oom_count" "$conflicts" "$backup_status_file" "$guardian_state_file" "$weekly_backup" "$no_backup" "$host_name" "$unhealthy_raw" "$running_raw" "$otlp_url" <<'PY'
 import json
@@ -174,10 +194,6 @@ if not skip_backup:
             backup_age_h = max(0, (now - last_ok) // 3600)
         except Exception:
             backup_age_h = 999
-    elif bkp_path.parent.is_dir():
-        backup_age_h = max(0, (now - int(bkp_path.parent.stat().st_mtime)) // 3600)
-    elif Path("/etc/machine-id").is_file():
-        backup_age_h = max(0, (now - int(Path("/etc/machine-id").stat().st_mtime)) // 3600)
 
 open_breakers: int | None = None
 retry_errors: int | None = None

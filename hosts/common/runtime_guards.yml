@@ -37,7 +37,7 @@
 
       [Service]
       Type=oneshot
-      ExecStart=/usr/local/sbin/infra3-runtime-guards --check-storage --path {{ guard_path }} --check-arp --snapshot-out /run/infra3/snapshot.json --otlp-url http://otlp.in.{{ infra3_guard_facts.domain }}:{{ infra3_guard_facts.shared.otlp.port }}/v1/logs{% if guard_no_backup | default(false) | bool %} --no-backup{% elif guard_is_weekly | default(false) | bool %} --weekly-backup{% endif %}
+      ExecStart=/usr/local/sbin/infra3-runtime-guards --check-storage --path {{ guard_path }} --check-arp --check-systemd --snapshot-out /run/infra3/snapshot.json --otlp-url http://otlp.in.{{ infra3_guard_facts.domain }}:{{ infra3_guard_facts.shared.otlp.port }}/v1/logs{% if guard_require_mountpoint | default(false) | bool %} --require-mountpoint{% endif %}{% if guard_no_backup | default(false) | bool %} --no-backup{% elif guard_is_weekly | default(false) | bool %} --weekly-backup{% endif %}
   notify: Reload systemd daemon
 
 - name: Install infra3-runtime-guards systemd timer
