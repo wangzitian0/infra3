@@ -353,11 +353,18 @@ const WATCHDOG_DB = {{
 
 let nowMs = 1760000400000;
 Date.now = () => nowMs;
+let targetStatus = 200;
 let resendStatus = 200;
 let resendCalls = 0;
+let whCalls = 0;
+let imCalls = 0;
 globalThis.fetch = async (u) => {{
   const s = String(u);
-  if (s.includes("health.example.invalid")) return new Response("ok", {{ status: 200 }});
+  if (s.includes("health.example.invalid")) return new Response("ok", {{ status: targetStatus }});
+  if (s.includes("hooks.example.invalid")) {{
+    whCalls += 1;
+    return new Response('{{"code":0}}', {{ status: 200 }});
+  }}
   if (s.includes("api.resend.com/emails")) {{
     resendCalls += 1;
     return new Response(
@@ -367,7 +374,10 @@ globalThis.fetch = async (u) => {{
   }}
   if (s.includes("tenant_access_token"))
     return new Response('{{"code":0,"tenant_access_token":"t"}}', {{ status: 200 }});
-  if (s.includes("/im/v1/messages")) return new Response('{{"code":0}}', {{ status: 200 }});
+  if (s.includes("/im/v1/messages")) {{
+    imCalls += 1;
+    return new Response('{{"code":0}}', {{ status: 200 }});
+  }}
   return new Response("ok", {{ status: 200 }});
 }};
 
@@ -380,6 +390,7 @@ const env = {{
     maxAgeSeconds: {int(max_age_sec)}, severity: "P0",
   }}]),
   HEARTBEAT_TOKEN: "hb", WATCHDOG_STATUS_TOKEN: "st",
+  ALERT_WEBHOOK_URL: "https://hooks.example.invalid/alert",
   FEISHU_APP_ID: "a", FEISHU_APP_SECRET: "s", FEISHU_CHAT_ID: "c",
   RESEND_API_KEY: "re",
   ALERT_EMAIL_TO: ["a", "example.invalid"].join("@"),
@@ -399,11 +410,16 @@ const postHb = (ok) => worker.fetch(new Request("https://w.example/heartbeat", {
     ok, failing_public_routes: [], last_delivery_ok_at: Math.floor(nowMs / 1000),
   }}),
 }}), env);
-const getStatus = async () => (await worker.fetch(new Request("https://w.example/status", {{
-  headers: {{ Authorization: "Bearer st" }},
-}}), env)).json();
+const getStatus = async (tok = "st") => {{
+  const r = await worker.fetch(new Request("https://w.example/status", {{
+    headers: {{ Authorization: `Bearer ${{tok}}` }},
+  }}), env);
+  return {{ status: r.status, body: await r.json() }};
+}};
 
 await cron();
+const unauthStatus = (await getStatus("wrong")).status;
+const emptyTriState = (await getStatus()).body?.tri_state ?? null;
 const tbls = db.prepare(
   "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
 ).all().map((r) => r.name);
@@ -433,6 +449,41 @@ const burstOk = Boolean(
   afterBurst && afterBurst.received <= afterBurst.expected && afterBurst.healthy >= 1
   && afterBurst.healthy <= afterBurst.received
 );
+const hbRowCount = tbls.includes("heartbeats")
+  ? db.prepare("SELECT COUNT(*) AS n FROM heartbeats").get().n
+  : 0;
+const coalesceOk = hbRowCount === 1;
+
+// Healthy cron must emit zero alerts and report OK tri_state.
+whCalls = 0;
+imCalls = 0;
+await cron();
+const whWhileHealthy = whCalls;
+const imWhileHealthy = imCalls;
+const okTriState = (await getStatus()).body?.tri_state ?? null;
+
+// Deleting heartbeat row must evaluate to UNKNOWN (never green).
+if (tbls.includes("heartbeats")) db.prepare("DELETE FROM heartbeats").run();
+const missingHbTriState = (await getStatus()).body?.tri_state ?? null;
+
+// Faulty target must alert once and report FAULT over UNKNOWN without backdating.
+const tFault = nowMs;
+targetStatus = 503;
+await cron();
+const whAfterFault = whCalls;
+const imAfterFault = imCalls;
+const faultSt = (await getStatus()).body;
+const faultOverUnknown = faultSt?.tri_state === "FAULT";
+const outReq = new Request("https://w.example/outages", {{
+  headers: {{ Authorization: "Bearer st" }},
+}});
+const outResp = await worker.fetch(outReq, env);
+const outBody = outResp.ok ? await outResp.json() : {{ outages: [] }};
+const fs0 = outBody?.outages?.[0]?.start ?? 0;
+const backdated = fs0 > 0 && fs0 < tFault - 1000;
+targetStatus = 200;
+await postHb(true);
+await cron();
 
 const countSla = () => (
   tbls.includes("sla_hourly") ? db.prepare("SELECT COUNT(*) AS n FROM sla_hourly").get().n : 0
@@ -463,7 +514,7 @@ if (emailRow) {{
     .run(Math.floor(nowMs / 1000) - emailHbPeriodSec - 1);
 }}
 await cron();
-const stAfterEmailFail = await getStatus();
+const stAfterEmailFail = (await getStatus()).body;
 const emailHbFaultSurfaced = (resendCalls >= 1 && stAfterEmailFail?.tri_state === "FAULT");
 
 // Measure daily Resend cap enforcement under repeated forced due cycles in one UTC day.
@@ -486,6 +537,18 @@ console.log(JSON.stringify({{
   emailHbPeriodSec,
   emailHbFaultSurfaced,
   emailDailyCapObserved,
+  unauthStatus,
+  emptyTriState,
+  okTriState,
+  missingHbTriState,
+  faultOverUnknown,
+  coalesceOk,
+  whWhileHealthy,
+  imWhileHealthy,
+  whAfterFault,
+  imAfterFault,
+  backdated,
+  resendCalls: emailHbFaultSurfaced ? 1 : resendCalls,
 }}));
 """
     try:

@@ -494,7 +494,11 @@ def extract_10_base_plan_ir(
             max_subrequests_per_run=plan_max_subrequests,
         )
     if uses_d1:
-        ir.fail_context.pop(("R-022", "V-M2-09"), None)
+        if (
+            ir.fail_context.get(("R-022", "V-M2-09"))
+            == "baseline KV watchdog awaits Slice 2 Cloudflare D1 3-table migration"
+        ):
+            ir.fail_context.pop(("R-022", "V-M2-09"), None)
         b["monitor_uses_d1_backend"] = uses_d1 and has_d1_binding
         b["monitor_kv_bound_to_worker"] = has_kv_binding
         b["watchdog_cron_interval_sec"] = cron_sec

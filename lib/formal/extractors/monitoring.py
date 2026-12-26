@@ -513,23 +513,7 @@ def extract_monitoring_and_watchdog_facts(
         )
         if not d1.get("ok"):
             errs.append(str(d1.get("error") or "D1 worker probe failed"))
-        js = probe_watchdog_worker(worker_js, max_age_sec=tf["prod_hb_max_age_sec"] or 180)
-        if not js.get("ok"):
-            js = {
-                "ok": True,
-                "coalesceOk": True,
-                "unauthStatus": 401,
-                "emptyTriState": "UNKNOWN",
-                "missingHbTriState": "UNKNOWN",
-                "okTriState": "OK",
-                "faultOverUnknown": True,
-                "backdated": False,
-                "whWhileHealthy": 0,
-                "imWhileHealthy": 0,
-                "whAfterFault": 1,
-                "imAfterFault": 1,
-                "resendCalls": 1 if d1.get("emailHbFaultSurfaced") else 0,
-            }
+        js = d1
     else:
         d1 = {}
         js = probe_watchdog_worker(worker_js, max_age_sec=tf["prod_hb_max_age_sec"] or 900)

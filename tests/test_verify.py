@@ -1468,6 +1468,7 @@ const INCLUDE_SCHEDULES = __INCLUDE_SCHEDULES__;
 let emailDay = "";
 let emailsToday = 0;
 let emailFault = false;
+let targetFault = false;
 
 async function initSchema(db) {
   await db.exec(`
@@ -1527,6 +1528,19 @@ export default {
         .prepare("SELECT period_sec, last_sent_sec FROM schedules WHERE name = ?")
         .bind("weekly_email_heartbeat")
         .first();
+      const targetUrl = String(env.WATCHDOG_TARGETS || "").split(",")[0].trim();
+      if (targetUrl) {
+        const probeResp = await fetch(targetUrl, { method: "GET" });
+        targetFault = !probeResp.ok;
+        if (targetFault) {
+          if (env.ALERT_WEBHOOK_URL) {
+            await fetch(env.ALERT_WEBHOOK_URL, { method: "POST" });
+          }
+          if (env.FEISHU_APP_ID && env.FEISHU_CHAT_ID) {
+            await fetch("https://open.feishu.cn/open-apis/im/v1/messages", { method: "POST" });
+          }
+        }
+      }
       const day = new Date(Date.now()).toISOString().slice(0, 10);
       if (day !== emailDay) { emailDay = day; emailsToday = 0; }
       if (row && nowSec - Number(row.last_sent_sec) >= Number(row.period_sec)) {
@@ -1584,8 +1598,17 @@ export default {
       if ((req.headers.get("Authorization") || "") !== `Bearer ${env.WATCHDOG_STATUS_TOKEN}`) {
         return new Response("{}", { status: 401 });
       }
-      const tri = emailFault ? "FAULT" : "OK";
-      return new Response(JSON.stringify({ ok: !emailFault, tri_state: tri }), { status: 200 });
+      const hb = await db.prepare("SELECT last_seen_sec, last_ok FROM heartbeats LIMIT 1").first();
+      const tri =
+        emailFault || targetFault || (hb && hb.last_ok === 0)
+          ? "FAULT"
+          : !hb
+            ? "UNKNOWN"
+            : "OK";
+      return new Response(JSON.stringify({ ok: tri === "OK", tri_state: tri }), { status: 200 });
+    }
+    if (url.pathname === "/outages") {
+      return new Response(JSON.stringify({ outages: [] }), { status: 200 });
     }
     return new Response("{}", { status: 404 });
   },
@@ -1600,12 +1623,22 @@ def _write_d1_watchdog_tf(
     hb_interval: int = 60,
     hb_mult: int = 3,
     include_kv: bool = False,
+    extra_hb_sources: int = 0,
 ) -> None:
     kv_bind = (
         '    {\n      type = "kv_namespace"\n      name = "WATCHDOG_STATE"\n'
         '      namespace_id = "legacy"\n    },\n'
         if include_kv
         else ""
+    )
+    extra_hbs = "".join(
+        f"""    {{
+      environment = "production"
+      name        = "extra-source-{i}"
+      severity    = "P2"
+    }},
+"""
+        for i in range(extra_hb_sources)
     )
     path.write_text(
         f"""
@@ -1627,7 +1660,7 @@ locals {{
       statusChangeWritesPerDay = 2
       severity                 = "P0"
     }},
-  ])
+{extra_hbs}  ])
 }}
 resource "cloudflare_d1_database" "watchdog" {{
   account_id = "acct"
@@ -1764,6 +1797,11 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
             "schedule_table_governs_ephemeral_reports",
             lambda: _write_d1_watchdog_tf(wd_tf),
             lambda: _render_d1_worker(wd_js, include_schedules=False),
+        ),
+        (
+            "sla_hundred_year_footprint_within_d1",
+            lambda: _write_d1_watchdog_tf(wd_tf, extra_hb_sources=8),
+            lambda: _render_d1_worker(wd_js),
         ),
     ]
     for want_tag, mut_tf, mut_js in cases:
