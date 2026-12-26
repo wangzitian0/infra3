@@ -1513,6 +1513,360 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
     assert gprobs_missing == ["governance_config_missing"]
 
 
+def test_cloudflare_watchdog_worker_multi_type_triggers() -> None:
+    node_bin = shutil.which("node")
+    assert node_bin is not None, "node runtime required for Watchdog Worker trigger test"
+    worker_url = (ROOT / "services" / "watchdog" / "worker.js").as_uri()
+    harness = f"""
+import worker from {json.dumps(worker_url)};
+
+let kvPuts = 0;
+let sentCards = [];
+let webhookTexts = [];
+let targetStatus = {{ "https://a.example/": 200, "https://b.example/": 200 }};
+globalThis.fetch = async (url, opts = {{}}) => {{
+  const s = String(url);
+  if (s.includes("/tenant_access_token/internal")) {{
+    return new Response(
+      JSON.stringify({{ code: 0, tenant_access_token: "tok-1" }}),
+      {{ status: 200 }},
+    );
+  }}
+  if (s.includes("/open-apis/im/v1/messages")) {{
+    const body = JSON.parse(opts.body);
+    sentCards.push(JSON.parse(body.content));
+    return new Response(JSON.stringify({{ code: 0 }}), {{ status: 200 }});
+  }}
+  if (s === "https://hooks.example/alert") {{
+    webhookTexts.push(JSON.parse(opts.body)?.content?.text || "");
+    return new Response(JSON.stringify({{ code: 0 }}), {{ status: 200 }});
+  }}
+  return new Response("ok", {{ status: targetStatus[s] ?? 500 }});
+}};
+
+const kv = new Map();
+const env = {{
+  WATCHDOG_TARGETS_JSON: JSON.stringify([
+    {{ name: "alpha", environment: "production", url: "https://a.example/", statuses: [200] }},
+    {{ name: "beta", environment: "production", url: "https://b.example/", statuses: [200] }},
+  ]),
+  WATCHDOG_HEARTBEATS_JSON: JSON.stringify([
+    {{
+      environment: "production",
+      name: "platform-alerting-probes",
+      maxAgeSeconds: 900,
+      minWriteIntervalSeconds: 300,
+      statusChangeWritesPerDay: 24,
+      severity: "P0",
+    }},
+  ]),
+  WATCHDOG_AUTH_TOKEN: "auth-tok",
+  WATCHDOG_STATUS_TOKEN: "st-tok",
+  WATCHDOG_RETRY_MS: "0",
+  ALERT_WEBHOOK_URL: "https://hooks.example/alert",
+  FEISHU_APP_ID: "cli_t",
+  FEISHU_APP_SECRET: "sec_t",
+  FEISHU_CHAT_ID: "oc_t",
+  WATCHDOG_STATE: {{
+    async get(k) {{ return kv.get(k) ?? null; }},
+    async put(k, v) {{ kvPuts++; kv.set(k, v); }},
+    async delete(k) {{ kv.delete(k); }},
+  }},
+}};
+const trig = (method, qs, body, tok = "auth-tok") =>
+  worker.fetch(new Request(`https://w.example/trigger${{qs}}`, {{
+    method,
+    headers: {{
+      Authorization: `Bearer ${{tok}}`,
+      ...(body !== undefined ? {{ "Content-Type": "application/json" }} : {{}}),
+    }},
+    ...(body !== undefined
+      ? {{ body: typeof body === "string" ? body : JSON.stringify(body) }}
+      : {{}}),
+  }}), env);
+
+const unauth = (await trig("POST", "", {{ type: "status" }}, "wrong")).status;
+const badJson = (await trig("POST", "", "{{bad")).status;
+const badType = (await trig("POST", "", {{ type: "bogus" }})).status;
+const runWithTarget = (await trig("POST", "", {{ type: "run", target: "alpha" }})).status;
+const badTarget = (await trig("GET", "?type=probe&target=missing")).status;
+
+// target-filtered probe checks only alpha and never writes KV or sends alerts.
+targetStatus["https://b.example/"] = 503;
+const probeAlpha = await trig("GET", "?type=probe&target=alpha");
+const probeAlphaBody = await probeAlpha.json();
+
+// evaluate detects missing production heartbeat without writing KV or sending alerts.
+targetStatus["https://b.example/"] = 200;
+const evalMissing = await trig("POST", "", {{ type: "evaluate" }});
+const evalMissingBody = await evalMissing.json();
+
+// notify_test delivers blue INFO card + webhook with zero KV writes.
+const ntResp = await trig("POST", "", {{ type: "notify_test" }});
+const ntBody = await ntResp.json();
+const kvAfterReadAndTest = kvPuts;
+
+// Seed healthy heartbeat and verify manual run coalesces redundant healthy no-op writes.
+kv.set("hb:production:platform-alerting-probes", JSON.stringify({{
+  schema: 2, environment: "production", name: "platform-alerting-probes",
+  ok: true, failing_public_routes: [], ts_ms: Date.now(),
+}}));
+const run1 = await trig("POST", "", {{ type: "run" }});
+const putsAfterRun1 = kvPuts;
+const run2 = await trig("POST", "", {{ type: "run" }});
+const putsAfterRun2 = kvPuts;
+
+// force_notify re-sends active fault even when already alerted.
+targetStatus["https://a.example/"] = 503;
+const runFault1 = await (await trig("POST", "", {{ type: "run" }})).json();
+const runFault2 = await (await trig("POST", "", {{ type: "run" }})).json();
+const runFaultForce = await (await trig("POST", "", {{ type: "run", force_notify: true }})).json();
+
+const statusTrig = await (await trig("POST", "", {{ type: "status" }})).json();
+
+console.log(JSON.stringify({{
+  unauth, badJson, badType, runWithTarget, badTarget,
+  probeAlphaStatus: probeAlpha.status,
+  probeAlphaChecked: probeAlphaBody.checked,
+  evalMissingStatus: evalMissing.status,
+  evalMissingTri: evalMissingBody.tri_state,
+  evalMissingHbFail: evalMissingBody.heartbeat_failures.length,
+  ntStatus: ntResp.status,
+  ntChannels: ntBody.channels,
+  ntCardTemplate: sentCards[0]?.header?.template,
+  kvAfterReadAndTest,
+  run1Status: run1.status,
+  run2Status: run2.status,
+  manualCoalesced: putsAfterRun2 === putsAfterRun1,
+  runFault1Notified: runFault1.notified,
+  runFault2Notified: runFault2.notified,
+  runFaultForceNotified: runFaultForce.notified,
+  statusTrigType: statusTrig.type,
+  statusTrigTri: statusTrig.tri_state,
+  webhookCount: webhookTexts.length,
+}}));
+"""
+    proc = subprocess.run(
+        [node_bin, "--input-type=module", "-e", harness],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    out = json.loads(proc.stdout.strip())
+    assert out == {
+        "unauth": 401,
+        "badJson": 400,
+        "badType": 400,
+        "runWithTarget": 400,
+        "badTarget": 404,
+        "probeAlphaStatus": 200,
+        "probeAlphaChecked": 1,
+        "evalMissingStatus": 503,
+        "evalMissingTri": "FAULT",
+        "evalMissingHbFail": 1,
+        "ntStatus": 200,
+        "ntChannels": ["webhook", "feishu_app"],
+        "ntCardTemplate": "blue",
+        "kvAfterReadAndTest": 0,
+        "run1Status": 200,
+        "run2Status": 200,
+        "manualCoalesced": True,
+        "runFault1Notified": 1,
+        "runFault2Notified": 0,
+        "runFaultForceNotified": 1,
+        "statusTrigType": "status",
+        "statusTrigTri": "FAULT",
+        "webhookCount": 3,
+    }
+
+
+def test_watchdog_report_multi_type_requests_and_wildcard_token_rejection(
+    monkeypatch, capsys, tmp_path: Path
+) -> None:
+    import scripts.watchdog_report as wr
+
+    acct_hex = "0123456789abcdef0123456789abcdef"
+
+    def make_tok_http(res_keys_map: dict[str, dict[str, str]]):
+        def fake_http(url, method="GET", headers=None, body=None, timeout=15.0):
+            del method, headers, body, timeout
+            if "/user/tokens?" in url:
+                return 200, {
+                    "success": True,
+                    "result": [
+                        {
+                            "name": name,
+                            "status": "active",
+                            "policies": [
+                                {
+                                    "effect": "allow",
+                                    "resources": rmap,
+                                    "permission_groups": [
+                                        {"name": "Workers R2 Storage Bucket Item Write"}
+                                    ],
+                                }
+                            ],
+                        }
+                        for name, rmap in res_keys_map.items()
+                    ],
+                }
+            return 200, {}
+
+        return fake_http
+
+    # Real Cloudflare `<32-hex>_default_<bucket>` resource keys pass strictly.
+    monkeypatch.setattr(
+        wr,
+        "_http_json",
+        make_tok_http(
+            {
+                "infra3-r2-state-nonprod": {
+                    f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_b-nonprod": "*"
+                },
+                "infra3-bot-memory-rw": {
+                    f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_b-bot": "*"
+                },
+                "infra3-backups-runtime-rw": {
+                    f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_b-bkp": "*"
+                },
+            }
+        ),
+    )
+    assert wr._check_cf_token_isolation("b-prod", "b-nonprod", "b-bkp", "b-bot", {}) == (
+        "cf_r2_token_isolation",
+        True,
+        "3/3 scoped",
+    )
+
+    # Wildcard `*` and `com.cloudflare.edge.r2.bucket.*` must fail closed.
+    for bad_key in ("*", "com.cloudflare.edge.r2.bucket.*"):
+        monkeypatch.setattr(
+            wr,
+            "_http_json",
+            make_tok_http(
+                {
+                    "infra3-r2-state-nonprod": {bad_key: "*"},
+                    "infra3-bot-memory-rw": {
+                        f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_b-bot": "*"
+                    },
+                    "infra3-backups-runtime-rw": {
+                        f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_b-bkp": "*"
+                    },
+                }
+            ),
+        )
+        _lbl, ok, detail = wr._check_cf_token_isolation(
+            "b-prod", "b-nonprod", "b-bkp", "b-bot", {}
+        )
+        assert ok is False
+        assert "wildcard_or_unscoped:infra3-r2-state-nonprod" in detail
+
+    # Multi-type request dispatch: governance, health, worker_run dry-run/force, notify_test.
+    cfg = {
+        "worker_base_url": "https://wd.invalid",
+        "status_token": "st",
+        "auth_token": "at",
+        "governance": {
+            "cf_watchdog_ro_token": "ro",
+            "cf_account_id": acct_hex,
+            "r2_state_prod_bucket": "b-prod",
+            "r2_state_nonprod_bucket": "b-nonprod",
+            "r2_backups_bucket": "b-bkp",
+            "r2_bot_bucket": "b-bot",
+        },
+    }
+    monkeypatch.setenv("WATCHDOG_REPORT_CONFIG_JSON", json.dumps(cfg))
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    monkeypatch.delenv("WATCHDOG_TRIGGER_JSON", raising=False)
+
+    # 1. Governance fail-closed when missing governance block even without GITHUB_REPOSITORY.
+    monkeypatch.setenv("WATCHDOG_REPORT_CONFIG_JSON", json.dumps({"worker_base_url": "u"}))
+    assert wr.main(["--request-type", "governance", "--dry-run"]) == 0
+    gov_miss = json.loads(capsys.readouterr().out)
+    assert gov_miss["ok"] is False
+    assert gov_miss["problems"] == ["governance_config_missing"]
+    assert gov_miss["card"]["header"]["template"] == "red"
+
+    # 2. Health request on offline files.
+    st_f = tmp_path / "st.json"
+    out_f = tmp_path / "out.json"
+    st_f.write_text(
+        json.dumps(
+            {
+                "ok": True,
+                "age_sec": 30,
+                "active_alerts": {},
+                "heartbeats": {
+                    "production:platform-alerting-probes": {"ok": True, "age_sec": 30}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    out_f.write_text(json.dumps({"outages": []}), encoding="utf-8")
+    assert (
+        wr.main(
+            [
+                "--request-type",
+                "health",
+                "--dry-run",
+                "--status-file",
+                str(st_f),
+                "--outages-file",
+                str(out_f),
+            ]
+        )
+        == 0
+    )
+    health_out = json.loads(capsys.readouterr().out)
+    assert health_out["request_type"] == "health"
+    assert health_out["ok"] is True
+
+    # 3. worker_run --dry-run downgrades to type="evaluate"; live --force-notify sends run.
+    monkeypatch.setenv("WATCHDOG_REPORT_CONFIG_JSON", json.dumps(cfg))
+    seen_triggers: list[tuple[str, dict | None]] = []
+
+    def fake_trigger(url, method="GET", headers=None, body=None, timeout=15.0):
+        del method, timeout
+        assert headers and headers.get("Authorization") == "Bearer at"
+        seen_triggers.append((url, body))
+        return 200, {"ok": True, "type": (body or {}).get("type")}
+
+    monkeypatch.setattr(wr, "_http_json", fake_trigger)
+    assert wr.main(["--request-type", "worker_run", "--dry-run"]) == 0
+    dry_run_out = json.loads(capsys.readouterr().out)
+    assert dry_run_out["ok"] is True
+    assert seen_triggers[-1] == ("https://wd.invalid/trigger", {"type": "evaluate"})
+
+    assert wr.main(["--request-type", "worker_run", "--force-notify"]) == 0
+    _ = capsys.readouterr()
+    assert seen_triggers[-1] == (
+        "https://wd.invalid/trigger",
+        {"type": "run", "force_notify": True},
+    )
+
+    # 4. notify_test --dry-run skips HTTP delivery completely.
+    before_nt = len(seen_triggers)
+    assert wr.main(["--request-type", "notify_test", "--dry-run"]) == 0
+    nt_out = json.loads(capsys.readouterr().out)
+    assert nt_out["skipped_delivery"] is True
+    assert len(seen_triggers) == before_nt
+
+    # 5. WATCHDOG_TRIGGER_JSON valid & invalid payloads.
+    monkeypatch.setenv(
+        "WATCHDOG_TRIGGER_JSON", json.dumps({"request_type": "worker_probe", "target": "alpha"})
+    )
+    assert wr.main([]) == 0
+    _ = capsys.readouterr()
+    assert seen_triggers[-1] == (
+        "https://wd.invalid/trigger",
+        {"type": "probe", "target": "alpha"},
+    )
+    monkeypatch.setenv("WATCHDOG_TRIGGER_JSON", json.dumps({"request_type": "invalid_kind"}))
+    assert wr.main([]) == 2
+    _ = capsys.readouterr()
+
+
 def test_runtime_guards_mountpoint_and_no_backup_mtime_false_green(tmp_path: Path) -> None:
     guard = ROOT / "scripts" / "runtime_guards.sh"
     snap = tmp_path / "snap.json"
