@@ -6,7 +6,8 @@ dependencies only, so scripts that run without the [formal] extras can import it
 
 B1 `B1.<github env>`: names configured as GitHub Environment secrets (laws/live_env_keys.json)
    against the `secrets.X` references of the jobs that run in that environment.
-B3 `B3.<workflow>/<job>/<stack>`: `TF_VAR_*` a job provides against the stack `variable` blocks.
+B3 `B3.<workflow>/<job>/<stack>`: `TF_VAR_*` a job provides against the stack `variable` blocks
+   (extracted in env_workflow.py).
 The consumer truth of the To Do app is the vendored SDK manifest (`SDK_DIR`).
 """
 
@@ -14,8 +15,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
-import shlex
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
@@ -23,6 +22,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from lib.formal.extractors.env_workflow import UNSCOPED, add_b3, extract_wf_secret_refs
 
 __all__ = [
     "EnvGraph",
@@ -36,14 +37,7 @@ __all__ = [
 ]
 
 SDK_DIR = "services/canary"
-UNSCOPED = "<repo_unscoped>"
 _SDK_FILES = ("env.manifest.json", "sdk_shared_env.yaml")
-# GitHub expressions have no Python parser dependency in this repository, so this single pattern
-# is applied to the string leaves of the parsed workflow YAML (never to raw file text).
-_SECRET_RE = re.compile(r"\bsecrets\.([A-Z][A-Z0-9_]*)\b")
-_FALLBACK_RE = re.compile(r"secrets\.([A-Z][A-Z0-9_]*)\s*\|\|\s*(?:'\{\}'|\"\{\}\"|''|\"\")")
-_WRAPPER = "run_iac_stack.sh"
-_TF_CMDS = frozenset({"plan", "apply", "pr-plan"})
 _Edges = dict[str, dict[tuple[str, ...], str]]
 _KINDS = ("env_prod", "env_cons", "env_req", "env_sens", "env_plain")
 
@@ -129,45 +123,6 @@ def load_sdk_contract(root: Path) -> tuple[SdkContract | None, list[str]]:
     return SdkContract(tag, fields, sens), []
 
 
-def _walk_strings(node: Any) -> list[str]:
-    if isinstance(node, str):
-        return [node]
-    if isinstance(node, dict):
-        return [s for k, v in node.items() for s in (*_walk_strings(k), *_walk_strings(v))]
-    if isinstance(node, list):
-        return [s for v in node for s in _walk_strings(v)]
-    return []
-
-
-def extract_wf_secret_refs(wf_dir: Path) -> tuple[dict[str, set[str]], list[str]]:
-    """Return ({github environment: secret names referenced by its jobs}, `|| ''` fallbacks)."""
-    by_env: dict[str, set[str]] = {}
-    fallbacks: list[str] = []
-    if not wf_dir.is_dir():
-        return by_env, fallbacks
-    for wf in sorted(wf_dir.glob("*.yml")):
-        try:
-            doc = yaml.safe_load(wf.read_text(encoding="utf-8"))
-        except yaml.YAMLError:
-            fallbacks.append(f"{wf.name}:yaml_error")
-            continue
-        jobs = doc.get("jobs") if isinstance(doc, dict) else None
-        if not isinstance(jobs, dict):
-            fallbacks.append(f"{wf.name}:yaml_error")  # not a workflow mapping
-            continue
-        for jbody in jobs.values():
-            if not isinstance(jbody, dict):
-                fallbacks.append(f"{wf.name}:yaml_error")
-                continue
-            env_name = str(jbody.get("environment") or "").strip()
-            text = "\n".join(_walk_strings(jbody))
-            fallbacks.extend(f"{wf.name}:{n}" for n in _FALLBACK_RE.findall(text))
-            refs = set(_SECRET_RE.findall(text)) - {"GITHUB_TOKEN"}
-            if refs or env_name:
-                by_env.setdefault(env_name or UNSCOPED, set()).update(refs)
-    return by_env, sorted(set(fallbacks))
-
-
 def load_live_env_keys(root: Path, ref_day: date) -> tuple[dict[str, list[str]], bool, list[str]]:
     """Return (GitHub Environment secret names, reading still fresh, errors)."""
     ek_path = root / "laws" / "live_env_keys.json"
@@ -207,109 +162,6 @@ def load_live_env_keys(root: Path, ref_day: date) -> tuple[dict[str, list[str]],
     return {k: sorted(set(v)) for k, v in sorted(gh_raw.items())}, fresh, []
 
 
-def _stack_variables(root: Path, stack: str) -> tuple[dict[str, bool], list[str]]:
-    """Return ({variable: required (no default)}, errors) from the stack HCL variable blocks.
-
-    Values supplied through *.tfvars files are not modelled; CI passes everything as TF_VAR_*.
-    """
-    from lib.formal.parsers import hcl_unquote, load_hcl_file
-
-    out: dict[str, bool] = {}
-    tfs = sorted((root / stack).glob("*.tf"))
-    if not tfs:
-        return out, [f"stack_missing:{stack}"]
-    for tf in tfs:
-        try:
-            doc = load_hcl_file(tf)
-        except ValueError as exc:
-            return out, [f"stack_unparsable:{stack}:{exc}"]
-        for block in doc.get("variable") or ():
-            for name, body in block.items():
-                out[str(hcl_unquote(name))] = not (isinstance(body, dict) and "default" in body)
-    return out, []
-
-
-def _lex_run(script: str) -> tuple[list[tuple[str, str, frozenset[str]]], list[str]]:
-    """Token-level scan of a workflow `run:` block, in order.
-
-    Returns ([(command, stack, TF_VAR names exported before the call)], errors). Imperative shell
-    is not modelled: any line that mentions the wrapper but cannot be parsed into a literal
-    stack call is an error, so a missed invocation can never silently drop its obligations.
-    """
-    provided: set[str] = set()
-    calls: list[tuple[str, str, frozenset[str]]] = []
-    errors: list[str] = []
-    for line in script.replace("\\\n", " ").splitlines():
-        try:
-            toks = shlex.split(line, comments=True)
-        except ValueError:  # a quote spans lines
-            if _WRAPPER in line:
-                errors.append(f"unparsable_wrapper_line:{line.strip()[:60]}")
-            continue
-        head, rest = toks[:1], toks[1:]
-        if head == ["export"]:
-            provided.update(t.split("=", 1)[0] for t in rest if t.startswith("TF_VAR_"))
-        elif head == ["unset"]:
-            provided.difference_update(rest)
-        elif head and head[0].startswith("TF_VAR_"):
-            provided.add(head[0].split("=", 1)[0])
-        for i, tok in enumerate(toks):
-            if not tok.endswith(_WRAPPER) or (i and toks[i - 1] not in ("bash", "sh")):
-                continue  # only an invocation, not `cp`/`chmod`/`echo` of the script path
-            args = toks[i + 1 :]
-            cmd = args[0] if args else ""
-            if cmd not in _TF_CMDS and not cmd.startswith("$"):
-                continue
-            paths = (a.removeprefix("./") for a in args[1:])
-            stack = next((a for a in paths if a.startswith("stacks/")), "")
-            if stack:
-                calls.append((cmd, stack, frozenset(provided)))
-            else:
-                errors.append(f"wrapper_call_without_literal_stack:{cmd}")
-    return calls, errors
-
-
-def _tf_var_keys(env: Any) -> set[str]:
-    return {k for k in (env or {}) if isinstance(k, str) and k.startswith("TF_VAR_")}
-
-
-def _add_b3(g: EnvGraph, root: Path, wf_dir: Path) -> None:
-    stacks: dict[str, dict[str, bool]] = {}
-    for wf in sorted(wf_dir.glob("*.yml")):
-        try:
-            doc = yaml.safe_load(wf.read_text(encoding="utf-8"))
-        except yaml.YAMLError:
-            continue  # reported once by the B1 pass
-        jobs = doc.get("jobs") if isinstance(doc, dict) else None
-        for job, body in (jobs.items() if isinstance(jobs, dict) else ()):
-            if not isinstance(body, dict):
-                continue
-            provided: dict[str, set[str]] = {}
-            base = _tf_var_keys(doc.get("env")) | _tf_var_keys(body.get("env"))
-            for step in body.get("steps") or ():
-                if not isinstance(step, dict):
-                    continue
-                calls, errs = _lex_run(str(step.get("run") or ""))
-                g.errors.extend(("R-013", "V-M2-05", f"B3:{wf.name}:{job}:{e}") for e in errs)
-                for _cmd, stack, exported in calls:
-                    provided.setdefault(stack, set()).update(
-                        base | _tf_var_keys(step.get("env")) | exported
-                    )
-            for stack, names in sorted(provided.items()):
-                b = f"B3.{wf.stem}/{job}/{stack}"
-                g.boundaries.add(b)
-                if stack not in stacks:
-                    stacks[stack], errs = _stack_variables(root, stack)
-                    g.errors.extend(("R-013", "V-M2-05", f"B3:{e}") for e in errs)
-                for n in sorted(names):
-                    g.add("env_prod", (b, n), f"{wf.name}:{job}")
-                for name, required in sorted(stacks[stack].items()):
-                    why = f"{stack}:variable.{name}"
-                    g.add("env_cons", (b, f"TF_VAR_{name}"), why)
-                    if required:
-                        g.add("env_req", (b, f"TF_VAR_{name}"), f"{why}:no default")
-
-
 def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
     """Extract the SDK consumer facts and the B1 and B3 boundaries from `root`."""
     g = EnvGraph()
@@ -340,7 +192,7 @@ def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
         for name in sorted(by_env.get(env, ())):
             g.add("env_cons", (b, name), "workflow:secrets")
             g.add("env_req", (b, name), "workflow:secrets (GitHub resolves a missing one to '')")
-    _add_b3(g, root, wf_dir)
+    add_b3(g, root)
     return g
 
 

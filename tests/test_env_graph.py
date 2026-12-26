@@ -195,9 +195,11 @@ def _b3_errors(tmp_path: Path, run: str, stack_tf: str = 'variable "a" {\n}\n') 
 @pytest.mark.parametrize(
     "run",
     [
-        _CALL + '"$STACK" stacks/x"\n',  # quote spans the line
         _CALL + "pr-plan \"$STACK\"",  # stack is not a literal
-        'bash -c "' + _CALL + 'plan stacks/10-base" "unterminated',
+        "sudo ./run_iac_stack.sh plan stacks/10-base",  # a form the scanner does not model
+        "env V=1 ./run_iac_stack.sh apply stacks/10-base",
+        "S=run_iac_stack.sh; bash $S plan stacks/10-base",
+        "source run_iac_stack.sh plan stacks/10-base",
     ],
 )
 def test_unparsable_wrapper_call_is_an_error_not_a_missing_obligation(
@@ -247,3 +249,47 @@ def test_stale_live_reading_is_surfaced_and_empty_universe_binds(tmp_path: Path)
     assert ir.env_boundaries and not ir.env_vars  # boundary only: the placeholder var must bind
     w = build_world("e_", facts=load_facts(), env_universe=(ir.env_boundaries, ir.env_vars))
     assert [lbl for lbl, _ in bind_ir_assertions(w, ir) if lbl == "no_env_edges"]
+
+
+def test_scan_scope_inline_assignments_and_per_step_obligations(tmp_path: Path) -> None:
+    wf = (
+        "jobs:\n  j:\n    steps:\n"
+        "      - run: |\n          TF_VAR_a=1 bash run_iac_stack.sh plan stacks/10-base\n"
+        "          export TF_VAR_b=1; unset TF_VAR_b; bash run_iac_stack.sh plan stacks/10-base\n"
+        "      - run: bash run_iac_stack.sh apply stacks/10-base\n"
+    )
+    root = _tree(tmp_path, live={}, workflow=wf, stack_tf='variable "a" {\n}\nvariable "b" {\n}\n')
+    _write(root, ".github/workflows/other.yaml", wf.replace("TF_VAR_a=1 ", ""))
+    g = build_env_graph(root, as_of=TODAY)
+    assert g.errors == []
+    assert {b for b in g.boundaries if b.startswith("B3.")} == {
+        "B3.iac/j/stacks/10-base#0",
+        "B3.iac/j/stacks/10-base#1",
+        "B3.other/j/stacks/10-base#0",
+        "B3.other/j/stacks/10-base#1",
+    }  # .yaml is scanned, and each step carries its own obligation
+    # the inline TF_VAR_a belongs to one call only, the unset removes TF_VAR_b before the second
+    assert not [k for k in g.edges["env_prod"] if k[1] in {"TF_VAR_a", "TF_VAR_b"}]
+
+
+def test_forms_the_scanner_cannot_bind_are_errors(tmp_path: Path) -> None:
+    root = _tree(
+        tmp_path,
+        live={},
+        workflow=(
+            "jobs:\n  r:\n    uses: ./.github/workflows/x.yml\n  j:\n    steps:\n"
+            "      - working-directory: sub\n"
+            "        run: bash run_iac_stack.sh plan stacks/10-base\n"
+            "      - run: 7\n"
+        ),
+        stack_tf='variable "a" {\n}\n',
+    )
+    _write(root, ".github/actions/x/action.yml",
+        "runs:\n  steps:\n    - run: bash run_iac_stack.sh\n")
+    errs = "\n".join(m for _l, _g, m in build_env_graph(root, as_of=TODAY).errors)
+    for needle in (
+        "reusable_workflow_job_not_modelled:iac.yml:r",
+        "working_directory_not_modelled:iac.yml:j",
+        "composite_action_not_modelled:.github/actions/x/action.yml",
+    ):
+        assert needle in errs
