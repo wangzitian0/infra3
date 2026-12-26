@@ -375,3 +375,14 @@
         name: tailscaled
         enabled: true
         state: started
+
+    - name: Run the runtime guards every minute
+      ansible.builtin.import_tasks: ../common/runtime_guards.yml
+      vars:
+        guard_path: /
+        guard_no_backup: true
+
+    - name: Converge pending service reloads via config SHA-256 stamps
+      ansible.builtin.import_tasks: ../common/tasks.yml
+      vars:
+        infra3_converge_reloads_phase: true

@@ -1,4 +1,5 @@
 - name: Install baseline packages required by ansible-pull wrapper
+  when: not (infra3_converge_reloads_phase | default(false) | bool)
   ansible.builtin.apt:
     lock_timeout: 300
     update_cache: true
@@ -12,18 +13,21 @@
     state: present
 
 - name: Enable fstrim.timer for thin-pool space reclamation
+  when: not (infra3_converge_reloads_phase | default(false) | bool)
   ansible.builtin.systemd:
     name: fstrim.timer
     enabled: true
     state: started
 
 - name: Ensure journald drop-in directory exists
+  when: not (infra3_converge_reloads_phase | default(false) | bool)
   ansible.builtin.file:
     path: /etc/systemd/journald.conf.d
     state: directory
     mode: "0755"
 
 - name: Cap systemd journal disk usage
+  when: not (infra3_converge_reloads_phase | default(false) | bool)
   ansible.builtin.copy:
     dest: /etc/systemd/journald.conf.d/50-infra3-size.conf
     mode: "0644"
@@ -33,12 +37,14 @@
   notify: Restart journald
 
 - name: Install infra3 ansible-pull wrapper
+  when: not (infra3_converge_reloads_phase | default(false) | bool)
   ansible.builtin.copy:
     src: "{{ playbook_dir }}/../../scripts/ansible_pull_run.sh"
     dest: /usr/local/sbin/infra3-ansible-pull
     mode: "0755"
 
 - name: Install infra3-ansible-pull systemd service
+  when: not (infra3_converge_reloads_phase | default(false) | bool)
   ansible.builtin.copy:
     dest: /etc/systemd/system/infra3-ansible-pull.service
     mode: "0644"
@@ -53,6 +59,7 @@
       ExecStart=/usr/local/sbin/infra3-ansible-pull
 
 - name: Install infra3-ansible-pull systemd timer
+  when: not (infra3_converge_reloads_phase | default(false) | bool)
   ansible.builtin.copy:
     dest: /etc/systemd/system/infra3-ansible-pull.timer
     mode: "0644"
@@ -69,8 +76,60 @@
       WantedBy=timers.target
 
 - name: Enable infra3-ansible-pull timer
+  when: not (infra3_converge_reloads_phase | default(false) | bool)
   ansible.builtin.systemd:
     name: infra3-ansible-pull.timer
     daemon_reload: true
     enabled: true
     state: started
+
+- name: Flush pending handlers before verifying service reload stamps
+  when: infra3_converge_reloads_phase | default(false) | bool
+  ansible.builtin.meta: flush_handlers
+
+- name: Converge systemd and service reloads when config SHA-256 differs from applied stamp
+  when: infra3_converge_reloads_phase | default(false) | bool
+  ansible.builtin.shell: |
+    set -euo pipefail
+    stamp_dir="/var/lib/infra3/cfg-stamps"
+    mkdir -p "$stamp_dir"
+    chmod 0700 "$stamp_dir"
+    changed=0
+    check_and_run() {
+      local name="$1" cmd="$2" desired="" applied=""
+      shift 2
+      local files=() p count=0
+      for p in "$@"; do
+        if [ -f "$p" ]; then files+=("$p"); count=$((count + 1)); fi
+      done
+      if [ "$count" -eq 0 ]; then return 0; fi
+      desired="$(sha256sum "${files[@]}" | sha256sum | awk '{print $1}')"
+      applied="$(cat "${stamp_dir}/${name}.sha256" 2>/dev/null || true)"
+      if [ "$desired" != "$applied" ]; then
+        bash -c "$cmd"
+        printf '%s\n' "$desired" > "${stamp_dir}/${name}.sha256"
+        changed=1
+      fi
+    }
+    if command -v systemctl >/dev/null 2>&1; then
+      if [ "$(systemctl show --property=NeedDaemonReload --value 2>/dev/null || true)" = "yes" ]; then
+        systemctl daemon-reload
+        changed=1
+      fi
+      check_and_run journald "systemctl restart systemd-journald" /etc/systemd/journald.conf.d/50-infra3-size.conf
+      check_and_run sysctl "sysctl --system" /etc/sysctl.d/50-infra3-gateway.conf /etc/sysctl.d/50-infra3-bot-os.conf
+      check_and_run dnsmasq "systemctl restart dnsmasq" /etc/default/dnsmasq /etc/dnsmasq-upstream.conf /etc/dnsmasq.d/10-infra3-internal.conf
+      check_and_run systemd-resolved "systemctl restart systemd-resolved" /etc/systemd/resolved.conf.d/10-infra3-internal.conf
+      check_and_run ssh "systemctl try-reload-or-restart ssh" /etc/ssh/sshd_config.d/00-infra3-remote-dev.conf
+      check_and_run docker "systemctl restart docker" /etc/docker/daemon.json
+      check_and_run openbao "systemctl restart openbao" /etc/openbao/openbao.hcl /etc/systemd/system/openbao.service.d/10-infra3-persist.conf
+      check_and_run infra3-openbao-unseal "systemctl try-reload-or-restart infra3-openbao-unseal" /usr/local/sbin/infra3-openbao-unseal /etc/openbao/unseal.env
+    fi
+    if command -v docker >/dev/null 2>&1 && docker container inspect dokploy-traefik >/dev/null 2>&1; then
+      check_and_run dokploy-traefik "docker restart dokploy-traefik" /etc/dokploy/traefik/traefik.yml
+    fi
+    if [ "$changed" -eq 1 ]; then echo "converged"; fi
+  args:
+    executable: /bin/bash
+  register: infra3_reload_converge
+  changed_when: "'converged' in infra3_reload_converge.stdout"

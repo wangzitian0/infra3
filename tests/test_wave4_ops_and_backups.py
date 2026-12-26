@@ -1388,3 +1388,26 @@ def test_runtime_guards_mountpoint_and_no_backup_mtime_false_green(tmp_path: Pat
     assert doc["daily_backup_age_hours"] == 999
     assert doc["oom_count"] is None or isinstance(doc["oom_count"], int)
     assert doc["open_breakers"] is None
+
+
+def test_gateway00_guarded_without_backup_and_converge_reloads_wired() -> None:
+    import services.otlp.alert_runner as ar
+
+    assert "gateway00" in ar.DEFAULT_EXPECTED_HOSTS
+    now = 1_000_000
+    gw_snap = {
+        "generated_at_unix": now, "disk_pct": 10, "oom_count": None,
+        "arp_conflicts": 0, "unhealthy_containers": [],
+        "daily_backup_age_hours": None, "weekly_backup_age_hours": None,
+    }
+    assert ar.evaluate_host_faults(
+        {"gateway00": gw_snap}, ar.DEFAULT_THRESHOLDS,
+        now_ts=now, expected_hosts=("gateway00",), optional_hosts=(),
+    ) == []
+    assert "/var/lib/infra3/cfg-stamps" in (
+        ROOT / "hosts" / "common" / "tasks.yml"
+    ).read_text(encoding="utf-8")
+    for h in ("gateway00", "dokploy00", "data00", "prod00", "ubuntu100", "ubuntu102"):
+        txt = (ROOT / "hosts" / h / "playbook.yml").read_text(encoding="utf-8")
+        assert "../common/runtime_guards.yml" in txt
+        assert "infra3_converge_reloads_phase: true" in txt

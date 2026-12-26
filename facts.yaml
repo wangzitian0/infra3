@@ -239,6 +239,10 @@ flows:
     to: data00
     ports: [4318]
     purpose: host_telemetry
+  - from: gateway00
+    to: data00
+    ports: [4318]
+    purpose: host_telemetry
   - from: data00
     to: dokploy00
     ports: [8200]
