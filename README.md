@@ -9,7 +9,7 @@ Declarative home-centric infrastructure, SSOT naming, formal legislative checks,
 | [`facts.yaml`](facts.yaml) | Single human-edited source of machines, networks, envs, shared services, apps, and flows |
 | [`laws/`](laws/confirmed.yaml) | Owner-locked trust root: ratified laws (`confirmed.yaml`), priors (`priors.yaml`), modules & milestones (`modules.yaml`, `milestones.yaml`), ratchet/clause pins (`ratchet.yaml`), and dated live readings (`live_facts.json`, `live_env_keys.json`) |
 | [`docs/wiki/Requirements.md`](docs/wiki/Requirements.md) | Generated formal requirements matrix and status board (`DO NOT EDIT`) |
-| [`lib/engine/`](lib/engine/__init__.py) | Owner-locked verification engine: canonical paths, Stage 0 hygiene guard (`hygiene.py`: `gitleaks`, IP/CJK `<= 5%`, `yamllint`/`actionlint`/`zizmor`, `--sync-skills`, host playbooks), Z3 prover/verifier/plan gate, clause-pin & entailment checks, and live-facts loader |
+| [`lib/engine/`](lib/engine/__init__.py) | Owner-locked verification engine: canonical paths, Stage 0 hygiene guard (`hygiene.py`: `gitleaks`, IP/CJK `<= 5%`, `yamllint`/`actionlint`/`zizmor`, harness symlinks, host playbooks), Z3 prover/verifier/plan gate, clause-pin & entailment checks, and live-facts loader |
 | [`lib/formal/`](lib/formal/__init__.py) | Unlocked domain model: `World`, causal `axioms.py`, Z3 `specs/`, Stage 1 declarative `extractors/` & `plan_verify.py`, black-box `probes/`, and `proposals.yaml` (see [`.agents/skills/infra3-formal/SKILL.md`](.agents/skills/infra3-formal/SKILL.md)) |
 | [`lib/ssot.py`](lib/ssot.py) | Standalone runtime accessor layer and tier/endpoint helpers over `facts.yaml` (stdlib + `yaml` only) |
 | [`lib/names.py`](lib/names.py) | Bidirectional coordinate/name codec generating `names.json` |

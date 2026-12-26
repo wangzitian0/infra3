@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from lib.engine.derivation import derive_l1_thresholds
-from lib.engine.hygiene import validate_skill_mirrors
+from lib.engine.hygiene import validate_harness_links
 from lib.engine.modules import load_modules
 from lib.engine.paths import CODEOWNERS_PATH, EXPECTED_OWNER_HANDLE, PRODUCTION_PATH, REPO_ROOT
 from lib.engine.priors import validate_priors
@@ -374,7 +374,7 @@ def build_repo_ir(
         else []
     )
     mirror_errs = (
-        validate_skill_mirrors(root)
+        validate_harness_links(root)
         if (root == REPO_ROOT or (root / ".agents" / "skills").is_dir())
         else []
     )

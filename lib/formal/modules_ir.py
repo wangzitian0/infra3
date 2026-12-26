@@ -41,6 +41,7 @@ _PARTITION_ROOTS = (
 )
 _PARTITION_FILES = (
     "AGENTS.md",
+    "CLAUDE.md",
     "RUNBOOK.md",
     "facts.yaml",
     "names.json",
