@@ -482,3 +482,66 @@ def test_host_playbooks_validate_yaml_and_ip_hygiene(tmp_path: Path) -> None:
     )
     svc.write_text("smuggle: 24.8.14.39@sha256:" + ("e" * 64) + "\n", encoding="utf-8")
     assert any("public IPv4 address 24.8.14.39" in e for e in validate_public_hygiene(tmp_path))
+
+
+def test_compute_gh_env_secret_diffs() -> None:
+    from lib.formal.env_ir import compute_gh_env_secret_diffs
+
+    orphans, unpopulated = compute_gh_env_secret_diffs(
+        {"staging": ["A", "OLD"], "production": ["P"]},
+        {
+            "staging": {"A", "MISSING", "STATE_ENCRYPTION_KEY"},
+            "production": {"P"},
+            "preview": {"IGNORED_NO_ENV"},
+        },
+    )
+    assert orphans == ["staging:OLD"]
+    assert unpopulated == ["staging:MISSING"]
+
+
+def test_check_sh_fails_closed_when_external_tools_missing(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parents[1]
+    stub_bin = tmp_path / "bin"
+    stub_bin.mkdir()
+    for name in ("python", "ruff", "pytest"):
+        p = stub_bin / name
+        p.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        p.chmod(0o755)
+    # Minimal PATH containing only shell basics (never shellcheck/tofu/ansible-playbook).
+    min_bin = tmp_path / "minbin"
+    min_bin.mkdir()
+    for util in ("bash", "dirname", "env"):
+        found = shutil.which(util)
+        assert found, util
+        (min_bin / util).symlink_to(found)
+    base_env = {
+        "PATH": str(min_bin),
+        "PYTHON": str(stub_bin / "python"),
+        "RUFF": str(stub_bin / "ruff"),
+        "PYTEST": str(stub_bin / "pytest"),
+    }
+
+    # Without --python-only, missing shellcheck must fail non-zero ("cannot tell").
+    res = subprocess.run(
+        [str(min_bin / "bash"), str(repo_root / "scripts" / "check.sh")],
+        env=base_env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode != 0
+    assert "cannot tell" in res.stderr and "shellcheck" in res.stderr
+
+    # With --python-only, missing external tools are explicitly marked SKIPPED and exit 0.
+    res_py = subprocess.run(
+        [str(min_bin / "bash"), str(repo_root / "scripts" / "check.sh"), "--python-only"],
+        env=base_env,
+        capture_output=True,
+        text=True,
+    )
+    assert res_py.returncode == 0, res_py.stderr
+    assert "SKIPPED (--python-only): shellcheck" in res_py.stdout
+    assert "SKIPPED (--python-only): tofu" in res_py.stdout
+    assert "SKIPPED (--python-only): ansible-playbook" in res_py.stdout

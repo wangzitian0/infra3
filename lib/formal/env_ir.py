@@ -4,15 +4,23 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from lib.engine.live import MAX_VALID_DAYS
 from lib.formal.parsers import extract_hcl_resources, hcl_unquote
 
-__all__ = ["extract_env_var_report", "extract_wf_secret_refs", "validate_env_var_contracts"]
+__all__ = [
+    "compute_gh_env_secret_diffs",
+    "extract_env_var_report",
+    "extract_wf_secret_refs",
+    "validate_env_var_contracts",
+]
 
 # Ratchet ceilings (may only decrease as backlog items are cleaned up).
 GH_ORPHAN_SECRET_CEILING = 0
@@ -20,7 +28,6 @@ WF_UNPOPULATED_SECRET_CEILING = 0
 WF_FALLBACK_CEILING = 1
 WORKER_UNWIRED_ENV_CEILING = 11
 SIDECAR_ALIAS_CEILING = 0
-MAX_VALID_DAYS = 30
 
 _CANONICAL_TIERS = frozenset({"preview", "staging", "production"})
 _SECRET_RE = re.compile(r"\bsecrets\.([A-Z][A-Z0-9_]*)\b")
@@ -159,6 +166,25 @@ def _load_live_env_keys(root: Path, ref_day: date) -> tuple[dict[str, list[str]]
     return {k: sorted(set(v)) for k, v in sorted(gh_raw.items())}, fresh, []
 
 
+def compute_gh_env_secret_diffs(
+    gh_secrets: Mapping[str, Sequence[str]],
+    wf_refs: Mapping[str, AbstractSet[str]],
+) -> tuple[list[str], list[str]]:
+    """Return sorted (gh_env_orphans, wf_unpopulated_secrets) across GitHub environments."""
+    orphans = sorted(
+        f"{env}:{name}"
+        for env, names in gh_secrets.items()
+        for name in set(names) - set(wf_refs.get(env, ()))
+    )
+    unpopulated = sorted(
+        f"{env}:{name}"
+        for env, rnames in wf_refs.items()
+        if env in gh_secrets
+        for name in set(rnames) - set(gh_secrets[env]) - {"STATE_ENCRYPTION_KEY"}
+    )
+    return orphans, unpopulated
+
+
 def extract_env_var_report(root: Path, *, as_of: date | None = None) -> dict[str, Any]:
     """Return structured 4-layer env-var producer-consumer counts and backlog items."""
     ref_day = as_of or datetime.now(UTC).date()
@@ -172,17 +198,7 @@ def extract_env_var_report(root: Path, *, as_of: date | None = None) -> dict[str
     unseal_drift = _extract_unseal_env_drift(root)
     gh_secrets, fresh, ek_errs = _load_live_env_keys(root, ref_day)
     if wf_dir.is_dir() and gh_secrets:
-        gh_env_orphans = sorted(
-            f"{env}:{s}"
-            for env, names in gh_secrets.items()
-            for s in set(names) - by_env.get(env, set())
-        )
-        wf_unpopulated = sorted(
-            f"{env}:{s}"
-            for env, refs in by_env.items()
-            if env in gh_secrets
-            for s in set(refs) - set(gh_secrets[env]) - {"STATE_ENCRYPTION_KEY"}
-        )
+        gh_env_orphans, wf_unpopulated = compute_gh_env_secret_diffs(gh_secrets, by_env)
     else:
         gh_env_orphans = []
         wf_unpopulated = []
