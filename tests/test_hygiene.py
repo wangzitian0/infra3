@@ -433,6 +433,11 @@ def test_harness_links_catch_broken_symlinks(tmp_path: Path) -> None:
     claude_md.symlink_to("AGENTS.md")
     errs = validate_harness_links(tmp_path)
     assert any(".claude/skills must point to ../.agents/skills" in e for e in errs)
+    claude_md.unlink()
+    claude_md.symlink_to("missing.md")
+    assert any("CLAUDE.md must point to AGENTS.md" in e for e in validate_harness_links(tmp_path))
+    claude_md.unlink()
+    claude_md.symlink_to("AGENTS.md")
 
     # Correct links pass; a symlinked or missing SKILL.md source fails.
     skills_link.unlink()

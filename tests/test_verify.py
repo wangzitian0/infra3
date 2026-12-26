@@ -609,6 +609,7 @@ def test_unseal_probe_interval_above_limit_fails_formal_cli(tmp_path: Path) -> N
     shutil.copytree(
         repo_root,
         mutated,
+        symlinks=True,
         ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc", ".pytest_cache"),
     )
     pb_path = mutated / "hosts" / "dokploy00" / "playbook.yml"
@@ -635,6 +636,7 @@ def test_ci_nonprod_policy_escalation_fails_formal_check_cli(tmp_path: Path) -> 
     shutil.copytree(
         repo_root,
         mutated,
+        symlinks=True,
         ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc", ".pytest_cache"),
     )
     prod_tf = mutated / "stacks" / "15-secrets" / "prod" / "main.tf"
@@ -697,6 +699,7 @@ def test_disabled_or_optional_env_host_backup_timer_fails_r021(tmp_path: Path) -
     shutil.copytree(
         repo_root,
         mutated,
+        symlinks=True,
         ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc", ".pytest_cache"),
     )
     data_pb = mutated / "hosts" / "data00" / "playbook.yml"
@@ -740,6 +743,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     shutil.copytree(
         repo_root,
         mutated,
+        symlinks=True,
         ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc", ".pytest_cache"),
     )
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
@@ -857,7 +861,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     # Give mutated a minimal git repo with production.json's .iac snapshot so .iac lookup succeeds.
     iac_sha = json.loads(orig_prod)["iac"]
     git_dir = tmp_path / "git_probe"
-    shutil.copytree(mutated, git_dir)
+    shutil.copytree(mutated, git_dir, symlinks=True)
     (git_dir / "services" / "canary" / "compose.yaml").write_text(orig_canary, encoding="utf-8")
     subprocess.run(["git", "-C", str(git_dir), "init", "-b", "main"], check=True)
     subprocess.run(
