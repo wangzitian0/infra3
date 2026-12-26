@@ -33,6 +33,8 @@ from lib.engine.paths import (
 from lib.engine.priors import load_priors
 from lib.engine.registry import (
     EDGE_KINDS,
+    ENV_EDGE_KINDS,
+    ENV_VAR_KINDS,
     SPECS,
     UNIT_EDGE_KINDS,
     RepoIR,
@@ -198,6 +200,31 @@ def _gate_assumed_symbols(
     return sorted(s for s in seen if s in assumed_facts)
 
 
+def _bind_env_edges(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
+    """Assert each extracted env edge by name and negate every other (boundary, variable) pair."""
+    if (tuple(w.env_boundaries), tuple(w.env_vars)) != (ir.env_boundaries, ir.env_vars):
+        raise ValueError("World env sorts do not match the RepoIR env universe")
+    tracked: list[tuple[str, z3.BoolRef]] = []
+    absent: list[z3.BoolRef] = []
+    for kind in (*ENV_EDGE_KINDS, *ENV_VAR_KINDS):
+        fn, true = getattr(w, kind), ir.env_edges_by_kind.get(kind) or {}
+        if kind in ENV_EDGE_KINDS:
+            cells = [
+                ((b, v), (w.env_boundaries[b], w.env_vars[v]))
+                for b in w.env_boundaries
+                for v in w.env_vars
+            ]
+        else:
+            cells = [((v,), (w.env_vars[v],)) for v in w.env_vars]
+        for key, args in cells:
+            if key in true:
+                tracked.append((f"{kind}[{'|'.join(key)}]:{true[key]}", fn(*args)))
+            else:
+                absent.append(z3.Not(fn(*args)))
+    tracked.append(("no_env_edges", z3.And(*absent)))
+    return tracked
+
+
 def bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
     """Bind scalar RepoIR values and finite graph edges onto the shared Z3 World."""
     tracked: list[tuple[str, z3.BoolRef]] = []
@@ -249,6 +276,8 @@ def bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
                         neg_unit_terms.append(z3.Not(u_edge_fn(su, dv)))
         if neg_unit_terms:
             tracked.append(("no_unit_edges", z3.And(*neg_unit_terms)))
+    if ir.env_boundaries:
+        tracked.extend(_bind_env_edges(w, ir))
     return tracked
 
 
@@ -358,7 +387,7 @@ def verify_repo(
     live_errs = apply_live_facts(ir, root / LIVE_FACTS_REL, as_of or datetime.now(UTC).date())
     open_assumptions = {k: v for k, v in ir.assumed_facts.items() if k not in ir.live_facts}
     allowed_undecided = set(ratchet.get("undecided_clauses") or ())
-    w = build_world("ir_", facts=facts)
+    w = build_world("ir_", facts=facts, env_universe=(ir.env_boundaries, ir.env_vars))
     axioms = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w, facts, ref_priors, laws))]
     ir_tracked = bind_ir_assertions(w, ir)
     bound_scalars = set(ir.scalar_bindings)
