@@ -754,7 +754,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     from lib.formal.domains.release_train import RELEASE_TASKS
 
     assert RELEASE_TASKS["stack_converge"].writes is True
-    assert "dual_mode_triggers_all_envs" in vr_base.assumed_facts
+    assert "dual_mode_triggers_all_envs" not in vr_base.assumed_facts
     assert "preview_ephemeral_destroyed_after_run" in vr_base.assumed_facts
 
     two_op_writers = dict(RELEASE_TRAIN_HOOKS)

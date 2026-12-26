@@ -135,6 +135,10 @@ def test_extra_ci_secret_and_clean_o1_convergence(tmp_path: Path) -> None:
         header
         + "jobs:\n"
         + "  validate:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"
+        + "  preview:\n    if: github.ref == 'refs/heads/main'\n"
+        + "    environment: preview\n"
+        + "    runs-on: ubuntu-latest\n"
+        + "    steps:\n      - run: echo ok\n"
         + "  production:\n    if: github.ref == 'refs/heads/main'\n"
         + "    environment: production\n"
         + "    runs-on: ubuntu-latest\n"

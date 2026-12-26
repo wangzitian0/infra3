@@ -31,6 +31,7 @@ terraform:
       {{template "plan_title" .}}
       - Formal plan check: `{{.Vars.formal_status}}`
       - Destroy/replace targets: `{{.Vars.destroy_targets}}`
+      - Plan changeset (`{{.Vars.target}}` iac=`{{.Vars.bind_sha}}`): `{{.Vars.changeset_sha256}}`
 
       {{template "deletion_warning" .}}
       {{template "plan_result" .}}
