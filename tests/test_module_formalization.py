@@ -182,6 +182,13 @@ def test_extra_ci_secret_and_clean_o1_convergence(tmp_path: Path) -> None:
         + "apply stacks/30-apps/production x\n",
         encoding="utf-8",
     )
+    (tmp_path / "laws" / "live_env_keys.json").write_text(
+        '{"schema_version": 1, "observed_on": "2026-12-26", '
+        '"source": "synthetic O(1) convergence test", '
+        '"github_environment_secrets": {"preview": [], "production": ["OP_SERVICE_ACCOUNT_TOKEN"], '
+        '"production-plan": [], "staging": [], "watchdog": []}}\n',
+        encoding="utf-8",
+    )
     ratchet_clean = copy.deepcopy(load_ratchet())
     ratchet_clean["undecided_clauses"] = [
         c
@@ -511,3 +518,88 @@ def test_ci_plan_gate_and_dependency_closure_breakages_fail_closed(tmp_path: Pat
     assert main_requires_checks(rs) is False
     rs[0]["rules"][1]["parameters"]["required_status_checks"].append({"context": "iac_gate"})
     assert main_requires_checks(rs) is True
+
+
+def test_env_var_contracts_live_and_fail_closed(tmp_path: Path) -> None:
+    import json
+    from datetime import date
+
+    from lib.formal.env_ir import extract_env_var_report, validate_env_var_contracts
+
+    rep = extract_env_var_report(REPO_ROOT)
+    assert rep["dead_worker_bindings"] == []
+    assert rep["invalid_environment_tiers"] == []
+    assert rep["missing_compose_required_env"] == []
+    assert rep["unseal_env_drift"] == []
+    assert rep["live_env_keys_fresh"] is True
+    assert validate_env_var_contracts(REPO_ROOT) == []
+    # Expired readings keep enforcing set invariants without breaking unrelated runs.
+    stale_rep = extract_env_var_report(REPO_ROOT, as_of=date(2036, 1, 1))
+    assert stale_rep["live_env_keys_fresh"] is False
+    assert validate_env_var_contracts(REPO_ROOT, as_of=date(2036, 1, 1)) == []
+
+    # Synthetic violations across worker, compose tier, unseal.env, and live_env_keys fail closed.
+    (tmp_path / "stacks" / "10-base").mkdir(parents=True)
+    (tmp_path / "services" / "watchdog").mkdir(parents=True)
+    (tmp_path / "stacks" / "10-base" / "watchdog.tf").write_text(
+        'resource "cloudflare_workers_script" "watchdog" {\n'
+        '  bindings = [{ type = "plain_text", name = "UNUSED_BIND", text = "x" }]\n}\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "services" / "watchdog" / "worker.js").write_text(
+        "export default { fetch() { return env.MISSING_BIND; } };\n", encoding="utf-8"
+    )
+    (tmp_path / ".github" / "actions" / "iac").mkdir(parents=True)
+    (tmp_path / ".github" / "actions" / "iac" / "run_iac_stack.sh").write_text(
+        'x = {"ENVIRONMENT": "preview-123"}\n', encoding="utf-8"
+    )
+    (tmp_path / "hosts" / "dokploy00").mkdir(parents=True)
+    (tmp_path / "scripts").mkdir(parents=True)
+    (tmp_path / "hosts" / "dokploy00" / "playbook.yml").write_text(
+        "        dest: /etc/openbao/unseal.env\n        content: |\n"
+        "          GHOST_KEY=1\n      notify: x\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "scripts" / "openbao_unseal.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    (tmp_path / ".github" / "workflows" / "iac.yml").write_text(
+        "jobs:\n  staging:\n    environment: staging\n    env:\n"
+        "      A: ${{ secrets.M1 }}\n      B: ${{ secrets.M2 }}\n      C: ${{ secrets.M3 }}\n"
+        "      D: ${{ secrets.M4 }}\n      E: ${{ secrets.M5 }}\n      F: ${{ secrets.M6 }}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "laws").mkdir(parents=True)
+    (tmp_path / "laws" / "live_env_keys.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "observed_on": "2026-12-26",
+                "source": "unit-test",
+                "github_environment_secrets": {
+                    "staging": ["ORPHAN_A", "ORPHAN_B", "ORPHAN_C"]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    errs = validate_env_var_contracts(tmp_path, as_of=date(2026, 12, 26))
+    assert any("dead_worker_bindings" in e for e in errs)
+    assert any("invalid_environment_tiers" in e for e in errs)
+    assert any("unseal_env_drift" in e for e in errs)
+    assert any("gh_env_orphans" in e for e in errs)
+    assert any("wf_unpopulated_secrets" in e for e in errs)
+
+    # Future observed_on fails closed.
+    (tmp_path / "laws" / "live_env_keys.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "observed_on": "2099-01-01",
+                "source": "unit-test",
+                "github_environment_secrets": {"staging": []},
+            }
+        ),
+        encoding="utf-8",
+    )
+    future_errs = validate_env_var_contracts(tmp_path, as_of=date(2026, 12, 26))
+    assert any("observed_on_future" in e for e in future_errs)
