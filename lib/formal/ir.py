@@ -41,6 +41,7 @@ from lib.formal.ir_artifacts import (
     extract_module_stack_facts,
     extract_non_gw_tailscale_hits,
     extract_non_tmpfs_secret_mount_errors,
+    extract_openbao_retry_loop_errors,
     extract_public_internal_dns_records,
     extract_rustfs_and_driver_errors,
     extract_staging_secret_escalation_errors,
@@ -616,13 +617,15 @@ def build_repo_ir(
                     (earlier_t == "prod_app" and bu > bv) or (earlier_t != "prod_app" and bu >= bv)
                 ):
                     bo_errs.append(f"boot_order violation: {u}({bu}) vs {v}({bv})")
-    ir.proxy(
-        "openbao_boot_retries_until_wan",
-        not bo_errs,
-        "only the declared boot order is checked, not the retry itself (R-019)",
-    )
-    if bo_errs:
-        ir.fail_context[("R-019", "V-M2-01")] = f"boot_order violations: {bo_errs}"
+    if not (root / "scripts" / "openbao_unseal.sh").is_file() and root != REPO_ROOT and not bo_errs:
+        ir.pending_gates[("R-019", "V-M2-01")] = "scripts/openbao_unseal.sh not yet present"
+    else:
+        retry_errs = extract_openbao_retry_loop_errors(root)
+        b["openbao_boot_retries_until_wan"] = not (bo_errs or retry_errs)
+        if bo_errs or retry_errs:
+            ir.fail_context[("R-019", "V-M2-01")] = (
+                f"R-019 cold-boot violations: boot_order={bo_errs} retry_loop={retry_errs}"
+            )
 
     keep_errs = (
         [

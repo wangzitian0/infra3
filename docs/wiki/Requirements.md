@@ -8,9 +8,9 @@ Active ratcheted gates: V-M1-01.
 
 ## Status Board
 
-proved: 24 · assumed: 22 · not built: 0 · broken: 0
+proved: 25 · assumed: 21 · not built: 0 · broken: 0
 
-Assumed literals: 47 (limit 47), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
+Assumed literals: 46 (limit 46), of which 3 have a live reading. Judged as of 2026-12-25; `python3 -m lib.engine check` uses today's date.
 
 | Law | Gate | Status | Rests on |
 | --- | --- | --- | --- |
@@ -43,7 +43,7 @@ Assumed literals: 47 (limit 47), of which 3 have a live reading. Judged as of 20
 | `R-017` | `V-M2-05` | assumed | `R-017:pre_merge_zero_write_creds` |
 | `R-018` | `V-M1-01` | proved | `gh_prod_env_requires_owner_on_main`, `repo_secrets_hold_prod_creds`, `ruleset_requires_codeowner` |
 | `R-018` | `V-M3-05` | proved | - |
-| `R-019` | `V-M2-01` | assumed | `openbao_boot_retries_until_wan` |
+| `R-019` | `V-M2-01` | proved | - |
 | `R-019` | `V-M2-03` | proved | - |
 | `R-019` | `V-M2-10` | proved | - |
 | `R-020` | `V-M2-07` | proved | - |

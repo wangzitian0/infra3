@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
+import os
 import re
+import subprocess
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -1461,4 +1467,133 @@ def extract_non_tmpfs_secret_mount_errors(root: Path) -> list[str]:
                     )
     if seen_secret_mounts == 0 and (root == REPO_ROOT or has_vault_agent):
         errs.append("no /secrets tmpfs mount found in services/*/compose.yaml")
+    return errs
+
+
+_UNSEAL_PROBE_CACHE: dict[str, list[str]] = {}
+
+
+def _make_unseal_probe_handler(state: dict[str, Any], op_log: Path) -> type[BaseHTTPRequestHandler]:
+    def _count_op() -> int:
+        if not op_log.is_file():
+            return 0
+        return len([ln for ln in op_log.read_text(encoding="utf-8").splitlines() if ln.strip()])
+
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            del format, args
+
+        def _send_json(self, code: int, payload: dict[str, Any]) -> None:
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_HEAD(self) -> None:
+            if self.path != "/wan":
+                self.send_response(404)
+                self.end_headers()
+                return
+            state["wan_calls"] += 1
+            if state["wan_calls"] <= 4:
+                state["op_during_wan_down"] = max(state["op_during_wan_down"], _count_op())
+                self.send_response(503)
+            else:
+                self.send_response(200)
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            if self.path == "/v1/sys/seal-status":
+                self._send_json(200, {"initialized": True, "sealed": not state["unsealed"]})
+                return
+            self.do_HEAD()
+
+        def do_POST(self) -> None:
+            clen = int(self.headers.get("Content-Length") or "0")
+            if clen > 0:
+                self.rfile.read(clen)
+            if self.path == "/v1/sys/unseal":
+                state["unsealed"] = True
+                self._send_json(200, {"initialized": True, "sealed": False})
+                return
+            self._send_json(404, {"error": "not found"})
+
+    return _Handler
+
+
+def _probe_openbao_unseal_behavior(script_path: Path) -> list[str]:
+    """Run scripts/openbao_unseal.sh against a loopback mock simulating 4 WAN outages."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tdir = Path(tmp)
+        token_file = tdir / "op.token"
+        token_file.write_text("test-op-token\n", encoding="utf-8")
+        op_log = tdir / "op.log"
+        fake_op = tdir / "fake_op"
+        fake_op.write_text(
+            f'#!/usr/bin/env bash\necho "$*" >> "{op_log}"\necho "test-unseal-share"\n',
+            encoding="utf-8",
+        )
+        fake_op.chmod(0o755)
+        state: dict[str, Any] = {"unsealed": False, "wan_calls": 0, "op_during_wan_down": 0}
+        server = HTTPServer(("127.0.0.1", 0), _make_unseal_probe_handler(state, op_log))
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            env = {
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "HOME": tmp,
+                "OPENBAO_ADDR": f"http://127.0.0.1:{port}",
+                "UNSEAL_WAN_PROBE_URL": f"http://127.0.0.1:{port}/wan",
+                "OP_SERVICE_ACCOUNT_TOKEN_FILE": str(token_file),
+                "OP_BIN": str(fake_op),
+                "OP_CALL_LOG": str(op_log),
+                "SLEEP_BIN": "true",
+            }
+            proc = subprocess.run(
+                ["bash", str(script_path)],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+        except subprocess.TimeoutExpired:
+            return ["openbao_unseal_probe_timeout"]
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+        total_op = (
+            len([ln for ln in op_log.read_text(encoding="utf-8").splitlines() if ln.strip()])
+            if op_log.is_file()
+            else 0
+        )
+    errs: list[str] = []
+    if proc.returncode != 0 or not state["unsealed"]:
+        errs.append(f"unseal_failed(rc={proc.returncode},unsealed={state['unsealed']})")
+    if state["wan_calls"] < 5:
+        errs.append(f"retry_aborted_during_wan_outage(wan_calls={state['wan_calls']})")
+    if state["op_during_wan_down"] > 0:
+        errs.append(f"op_called_while_wan_down(count={state['op_during_wan_down']})")
+    if total_op != 1:
+        errs.append(f"unexpected_op_call_count(total_op={total_op})")
+    return errs
+
+
+def extract_openbao_retry_loop_errors(root: Path) -> list[str]:
+    """Verify scripts/openbao_unseal.sh retries unboundedly behind a WAN probe before op read."""
+    script_path = root / "scripts" / "openbao_unseal.sh"
+    if not script_path.is_file():
+        return ["missing scripts/openbao_unseal.sh"]
+    errs: list[str] = []
+    dk_status, dk_detail = extract_dokploy_unseal_fact(root)
+    if dk_status != "PASS":
+        errs.append(f"dokploy_unseal_fact={dk_status}:{dk_detail}")
+    digest = hashlib.sha256(script_path.read_bytes()).hexdigest()
+    if digest not in _UNSEAL_PROBE_CACHE:
+        _UNSEAL_PROBE_CACHE[digest] = _probe_openbao_unseal_behavior(script_path)
+    errs.extend(_UNSEAL_PROBE_CACHE[digest])
     return errs

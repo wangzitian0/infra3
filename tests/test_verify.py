@@ -27,6 +27,7 @@ from lib.formal.ir_artifacts import (
     extract_compose_db_swap_errors,
     extract_dokploy_unseal_fact,
     extract_non_tmpfs_secret_mount_errors,
+    extract_openbao_retry_loop_errors,
 )
 from lib.formal.ir_inventory import (
     RepoIR,
@@ -72,6 +73,7 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         "R-016 [V-M2-07]:",
         "R-018 [V-M1-01]:",
         "R-018 [V-M3-05]:",
+        "R-019 [V-M2-01]:",
         "R-019 [V-M2-10]:",
         "R-020 [V-M2-07]:",
         "R-020 [V-M3-04]:",
@@ -87,7 +89,6 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
     for assumed_gate in (
         "R-001 [V-M1-01]:",
         "R-003 [V-M2-09]:",
-        "R-019 [V-M2-01]:",
         "R-004 [V-M1-01]:",
         "R-010 [V-M1-01]:",
         "R-011 [V-M2-01]:",
@@ -1392,3 +1393,28 @@ def test_r013_non_tmpfs_secret_mount_rejected(tmp_path: Path) -> None:
     )
     bind_errs = extract_non_tmpfs_secret_mount_errors(tmp_path)
     assert bind_errs and "non_named_secret_mount" in bind_errs[0]
+
+
+def test_r019_openbao_retry_loop_guard(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    assert extract_openbao_retry_loop_errors(repo_root) == []
+
+    shutil.copytree(repo_root / "scripts", tmp_path / "scripts")
+    shutil.copytree(repo_root / "hosts", tmp_path / "hosts")
+    unseal = tmp_path / "scripts" / "openbao_unseal.sh"
+    orig = unseal.read_text(encoding="utf-8")
+
+    unseal.write_text(
+        orig.replace(
+            'UNSEAL_MAX_ATTEMPTS="${UNSEAL_MAX_ATTEMPTS:-0}"',
+            'UNSEAL_MAX_ATTEMPTS="${UNSEAL_MAX_ATTEMPTS:-3}"',
+        ),
+        encoding="utf-8",
+    )
+    errs = extract_openbao_retry_loop_errors(tmp_path)
+    assert any("retry_aborted_during_wan_outage" in e for e in errs), errs
+
+    no_probe = orig.replace('if ! curl -fsSI --max-time 5 "$UNSEAL_WAN_PROBE_URL"', "if false")
+    unseal.write_text(no_probe, encoding="utf-8")
+    probe_errs = extract_openbao_retry_loop_errors(tmp_path)
+    assert any("retry_aborted_during_wan_outage" in e for e in probe_errs), probe_errs
