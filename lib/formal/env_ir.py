@@ -167,20 +167,20 @@ def _load_live_env_keys(root: Path, ref_day: date) -> tuple[dict[str, list[str]]
 
 
 def compute_gh_env_secret_diffs(
-    gh_secrets: Mapping[str, Sequence[str]],
-    wf_refs: Mapping[str, AbstractSet[str]],
+    env_key_names: Mapping[str, Sequence[str]],
+    wf_ref_names: Mapping[str, AbstractSet[str]],
 ) -> tuple[list[str], list[str]]:
     """Return sorted (gh_env_orphans, wf_unpopulated_secrets) across GitHub environments."""
     orphans = sorted(
         f"{env}:{name}"
-        for env, names in gh_secrets.items()
-        for name in set(names) - set(wf_refs.get(env, ()))
+        for env, names in env_key_names.items()
+        for name in set(names) - set(wf_ref_names.get(env, ()))
     )
     unpopulated = sorted(
         f"{env}:{name}"
-        for env, rnames in wf_refs.items()
-        if env in gh_secrets
-        for name in set(rnames) - set(gh_secrets[env]) - {"STATE_ENCRYPTION_KEY"}
+        for env, rnames in wf_ref_names.items()
+        if env in env_key_names
+        for name in set(rnames) - set(env_key_names[env]) - {"STATE_ENCRYPTION_KEY"}
     )
     return orphans, unpopulated
 

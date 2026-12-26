@@ -67,7 +67,7 @@ def production_locked_to_owner_on_main(
     return False
 
 
-def probe_gh_env_secret_names() -> dict[str, list[str]]:
+def probe_gh_env_key_names() -> dict[str, list[str]]:
     """Query GitHub Environment secret names only (zero values) across GH_ENVS."""
     result: dict[str, list[str]] = {}
     for env_name in sorted(GH_ENVS):
@@ -90,9 +90,10 @@ def write_env_keys(today: str, root: Path = ROOT, out: Path = ENV_KEYS_OUT) -> d
         sys.path.insert(0, str(ROOT))
     from lib.formal.env_ir import compute_gh_env_secret_diffs, extract_wf_secret_refs
 
-    gh_secrets = probe_gh_env_secret_names()
+    env_key_names = probe_gh_env_key_names()
     env_lines = ",\n".join(
-        f"    {json.dumps(env)}: {json.dumps(names)}" for env, names in sorted(gh_secrets.items())
+        f"    {json.dumps(env)}: {json.dumps(names)}"
+        for env, names in sorted(env_key_names.items())
     )
     out.write_text(
         "{\n"
@@ -106,11 +107,11 @@ def write_env_keys(today: str, root: Path = ROOT, out: Path = ENV_KEYS_OUT) -> d
         "utf-8",
     )
     refs, _fallbacks = extract_wf_secret_refs(root / ".github" / "workflows")
-    orphans, unpopulated = compute_gh_env_secret_diffs(gh_secrets, refs)
+    orphan_keys, missing_keys = compute_gh_env_secret_diffs(env_key_names, refs)
     print(f"env_keys_out = {out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}")
-    print(f"gh_env_orphans ({len(orphans)}) = {orphans}")
-    print(f"wf_unpopulated_secrets ({len(unpopulated)}) = {unpopulated}")
-    return gh_secrets
+    print(f"gh_env_orphans ({len(orphan_keys)}) = {orphan_keys}")
+    print(f"wf_unpopulated_secrets ({len(missing_keys)}) = {missing_keys}")
+    return env_key_names
 
 
 def main(argv: list[str] | None = None) -> int:
