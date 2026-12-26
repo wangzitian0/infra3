@@ -20,17 +20,19 @@ from lib.engine import (
 from lib.engine import main as formal_cli_main
 from lib.engine.hygiene import validate_public_hygiene, validate_workflows
 from lib.engine.paths import FACTS_PATH, load_facts
+from lib.formal.extractors.ansible_hosts import (
+    extract_ansible_pull_script_errors,
+    extract_dokploy_unseal_fact,
+    extract_openbao_retry_loop_errors,
+)
+from lib.formal.extractors.base_dns import extract_vm_public_dns_coupling_errors
+from lib.formal.extractors.compose_and_stack import (
+    extract_compose_db_swap_errors,
+    extract_non_tmpfs_secret_mount_errors,
+)
 from lib.formal.extractors.release_train import (
     RELEASE_TRAIN_HOOKS,
     extract_release_train_facts,
-)
-from lib.formal.ir_artifacts import (
-    extract_ansible_pull_script_errors,
-    extract_compose_db_swap_errors,
-    extract_dokploy_unseal_fact,
-    extract_non_tmpfs_secret_mount_errors,
-    extract_openbao_retry_loop_errors,
-    extract_vm_public_dns_coupling_errors,
 )
 from lib.formal.ir_inventory import (
     RepoIR,

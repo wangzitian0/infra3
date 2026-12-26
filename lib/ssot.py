@@ -21,8 +21,6 @@ def load_facts(path: Path = FACTS_PATH) -> dict[str, Any]:
 
 
 FOLLOW_MAIN_TIERS = frozenset({"nonprod_app", "bot_sandbox"})
-# Retained temporarily while sibling PR #164 modifies ir_artifacts.py / plan_verify.py.
-OUT_OF_POOL_HOSTS = frozenset({"ops00", "pve_host", "pve", "router", "ont"})
 
 
 def is_strict_int(val: Any) -> TypeGuard[int]:

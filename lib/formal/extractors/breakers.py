@@ -21,11 +21,14 @@ _FALLBACK_GUARD_HOSTS = (
 )
 
 
-def _guard_hosts(root: Path) -> tuple[str, ...]:
-    facts_file = root / "facts.yaml"
-    if not facts_file.is_file():
-        return _FALLBACK_GUARD_HOSTS
-    data = strict_yaml_load(facts_file.read_text(encoding="utf-8"), "facts.yaml", [])
+def _guard_hosts(root: Path, facts: dict[str, Any] | None = None) -> tuple[str, ...]:
+    if isinstance(facts, dict):
+        data: Any = facts
+    else:
+        facts_file = root / "facts.yaml"
+        if not facts_file.is_file():
+            return _FALLBACK_GUARD_HOSTS
+        data = strict_yaml_load(facts_file.read_text(encoding="utf-8"), "facts.yaml", [])
     machines = data.get("machines") if isinstance(data, dict) else None
     if not isinstance(machines, dict) or not machines:
         return _FALLBACK_GUARD_HOSTS
@@ -38,7 +41,9 @@ def _guard_hosts(root: Path) -> tuple[str, ...]:
     )
 
 
-def extract_circuit_breaker_facts(root: Path) -> dict[str, Any]:
+def extract_circuit_breaker_facts(
+    root: Path, *, facts: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Verify R-023 runtime guards, compose restart policies, and breaker paging behavior."""
     guard_sh = root / "scripts" / "runtime_guards.sh"
     guard_yml = root / "hosts" / "common" / "runtime_guards.yml"
@@ -59,7 +64,7 @@ def extract_circuit_breaker_facts(root: Path) -> dict[str, Any]:
         (root / "hosts" / h / "playbook.yml").is_file()
         and "../common/runtime_guards.yml"
         in (root / "hosts" / h / "playbook.yml").read_text(encoding="utf-8")
-        for h in _guard_hosts(root)
+        for h in _guard_hosts(root, facts)
     )
     if not playbooks_ok:
         errs.append("not all managed hosts import ../common/runtime_guards.yml")

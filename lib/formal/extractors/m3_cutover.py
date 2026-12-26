@@ -114,7 +114,7 @@ def extract_m3_gate_facts(
     route_errs: list[str] = []
     if pub_routes:
         names_file = root / "names.json"
-        if not names_file.is_file():
+        if not names_file.is_file() and root == REPO_ROOT:
             names_file = NAMES_PATH
         try:
             names_doc = json.loads(names_file.read_text(encoding="utf-8"))

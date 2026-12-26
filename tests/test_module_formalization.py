@@ -963,7 +963,7 @@ def test_plan_fixtures_match_real_tofu_provider_schemas_and_plan_output(tmp_path
     assert verify_stack_plan("stacks/00-foundation", spoof_gw_fw).status == "FAIL"
 
     # Static HCL falsification on a copied stacks/00-foundation tree.
-    from lib.formal.ir_artifacts import (
+    from lib.formal.extractors.infra_hcl import (
         extract_access_facts,
         extract_foundation_facts,
         validate_access_policies,

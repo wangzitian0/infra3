@@ -107,7 +107,7 @@ def test_ubuntu102_playbook_configures_otlp_heartbeat() -> None:
 
 def test_rustfs_mount_guard_subdir_and_no_create_host_path() -> None:
     from lib.engine.priors import load_priors
-    from lib.formal.ir_artifacts import extract_rustfs_and_driver_errors
+    from lib.formal.extractors.compose_and_stack import extract_rustfs_and_driver_errors
 
     compose = yaml.safe_load((ROOT / "services/rustfs/compose.yaml").read_text(encoding="utf-8"))
     s3_img = compose["services"]["s3"]["image"]
