@@ -38,7 +38,6 @@ PUBLIC_PROBLEM_CODES = (
     ("governance_cannot_tell", "governance_probe_unreachable_or_denied"),
     ("governance_drift", "governance_policy_drift"),
 )
-REQUIRED_MAIN_CHECKS = frozenset({"ci", "iac_gate"})
 MIN_WORM_LOCK_SEC = 2592000
 GOV_PROD_REPO = "wangzitian0/infra3"
 REPORT_MODES = ("daily", "weekly", "monthly")
@@ -177,8 +176,14 @@ def _check_gh_governance(
     if rs_code != 200 or not isinstance(rs_list, list):
         checks.append(("gh_main_ruleset", False, f"cannot_tell:http_{rs_code}"))
     else:
-        co_ok = False
-        found_chks: set[str] = set()
+        from scripts.probe_live_facts import (
+            REQUIRED_MAIN_CHECKS,
+            main_grants_admin_bypass,
+            main_requires_checks,
+            main_requires_codeowner,
+        )
+
+        active_rulesets: list[dict[str, Any]] = []
         rs_err = ""
         for item in rs_list:
             if not isinstance(item, dict) or item.get("enforcement") != "active":
@@ -187,26 +192,21 @@ def _check_gh_governance(
             if d_code != 200 or not isinstance(rs, dict):
                 rs_err = f"cannot_tell:ruleset_http_{d_code}"
                 continue
-            ref = ((rs.get("conditions") or {}).get("ref_name") or {})
-            if "~DEFAULT_BRANCH" not in (ref.get("include") or ()) or ref.get("exclude"):
-                continue
-            for rule in rs.get("rules") or ():
-                if not isinstance(rule, dict):
-                    continue
-                params = rule.get("parameters") or {}
-                if rule.get("type") == "pull_request" and params.get("require_code_owner_review"):
-                    co_ok = True
-                elif rule.get("type") == "required_status_checks":
-                    for chk in params.get("required_status_checks") or ():
-                        if isinstance(chk, dict) and chk.get("context"):
-                            found_chks.add(str(chk["context"]))
-        if rs_err and not (co_ok and REQUIRED_MAIN_CHECKS <= found_chks):
+            active_rulesets.append(rs)
+        co_ok = main_requires_codeowner(active_rulesets)
+        chk_ok = main_requires_checks(active_rulesets, REQUIRED_MAIN_CHECKS)
+        byp_ok = main_grants_admin_bypass(active_rulesets)
+        if rs_err and not (co_ok and chk_ok):
             checks.append(("gh_main_ruleset", False, rs_err))
-        elif co_ok and REQUIRED_MAIN_CHECKS <= found_chks:
+        elif co_ok and chk_ok:
             checks.append(("gh_main_ruleset", True, "codeowners+ci+iac_gate"))
         else:
-            missing = sorted(REQUIRED_MAIN_CHECKS - found_chks)
-            checks.append(("gh_main_ruleset", False, f"codeowners={co_ok},missing={missing}"))
+            checks.append(("gh_main_ruleset", False, f"codeowners={co_ok},checks_ok={chk_ok}"))
+        if rs_err and not byp_ok:
+            checks.append(("gh_owner_bypass", False, rs_err))
+        else:
+            byp_msg = "admin_bypass" if byp_ok else "missing_bypass"
+            checks.append(("gh_owner_bypass", byp_ok, byp_msg))
 
     ep_code, ep_data = _http_json(
         f"{base}/environments/production/deployment-branch-policies", headers=hdrs
@@ -240,6 +240,32 @@ def _check_gh_governance(
             ok_adm = il_ok and fp_ok
             detail = "ok" if ok_adm else f"collab={il_ok},fork_approval={fp_ok}"
             checks.append(("gh_admin_switches", ok_adm, detail))
+        from lib.formal.env_ir import compute_gh_env_key_diffs, extract_wf_secret_refs
+        from scripts.probe_live_facts import GH_ENVS
+
+        env_keys: dict[str, list[str]] = {}
+        env_err = ""
+        for env_name in sorted(GH_ENVS):
+            ec, ed = _http_json(
+                f"{base}/environments/{env_name}/secrets?per_page=100", headers=ahdrs
+            )
+            if ec == 404:
+                env_keys[env_name] = []
+            elif ec != 200 or not isinstance(ed, dict):
+                env_err = f"cannot_tell:{env_name}_http_{ec}"
+                break
+            else:
+                env_keys[env_name] = sorted(
+                    {str(s["name"]) for s in (ed.get("secrets") or ()) if isinstance(s, dict)}
+                )
+        if env_err:
+            checks.append(("gh_env_secrets_drift", False, env_err))
+        else:
+            refs, _fb = extract_wf_secret_refs(REPO_ROOT / ".github" / "workflows")
+            orphans, missing = compute_gh_env_key_diffs(env_keys, refs)
+            ok_env = not orphans and not missing
+            detail = "in_sync" if ok_env else f"orphans={orphans},missing={missing}"
+            checks.append(("gh_env_secrets_drift", ok_env, detail))
     return checks
 
 

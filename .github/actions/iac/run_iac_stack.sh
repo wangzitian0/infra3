@@ -44,16 +44,22 @@ trap cleanup EXIT
 
 configure_plan_encryption() {
   local stack_rel="$1"
-  local key="${STATE_ENCRYPTION_KEY:-${PLAN_ENCRYPTION_KEY:-${AWS_SECRET_ACCESS_KEY:-}}}"
+  local key="${STATE_ENCRYPTION_KEY:-}"
   if [ "${#key}" -lt 16 ]; then
-    echo "ERROR: STATE_ENCRYPTION_KEY/PLAN_ENCRYPTION_KEY (or AWS_SECRET_ACCESS_KEY) must be at least 16 characters for OpenTofu plan/state encryption" >&2
+    echo "ERROR: STATE_ENCRYPTION_KEY must be at least 16 characters for OpenTofu plan/state encryption" >&2
     exit 2
   fi
   local bind_sha="${PLAN_BIND_SHA:-$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo local)}"
-  local plan_key_json state_key_json
+  local plan_key_json state_key_json r2_key="${AWS_SECRET_ACCESS_KEY:-}"
   plan_key_json="$(jq -Rn --arg k "${key}:${bind_sha}:${stack_rel}" '$k')"
   state_key_json="$(jq -Rn --arg k "${key}:state:${stack_rel}" '$k')"
-  TF_ENCRYPTION="$(printf 'key_provider "pbkdf2" "plan_key" {\n  passphrase = %s\n}\nkey_provider "pbkdf2" "state_key" {\n  passphrase = %s\n}\nmethod "aes_gcm" "plan_method" {\n  keys = key_provider.pbkdf2.plan_key\n}\nmethod "aes_gcm" "state_method" {\n  keys = key_provider.pbkdf2.state_key\n}\nmethod "unencrypted" "migrate" {}\nplan {\n  method   = method.aes_gcm.plan_method\n  enforced = true\n}\nstate {\n  method = method.aes_gcm.state_method\n  fallback {\n    method = method.unencrypted.migrate\n  }\n}\n' "$plan_key_json" "$state_key_json")"
+  if [ "${#r2_key}" -ge 16 ] && [ "$r2_key" != "$key" ]; then
+    local legacy_key_json
+    legacy_key_json="$(jq -Rn --arg k "${r2_key}:state:${stack_rel}" '$k')"
+    TF_ENCRYPTION="$(printf 'key_provider "pbkdf2" "plan_key" {\n  passphrase = %s\n}\nkey_provider "pbkdf2" "dedicated_state_key" {\n  passphrase = %s\n}\nkey_provider "pbkdf2" "state_key" {\n  passphrase = %s\n}\nmethod "aes_gcm" "plan_method" {\n  keys = key_provider.pbkdf2.plan_key\n}\nmethod "aes_gcm" "dedicated_state_method" {\n  keys = key_provider.pbkdf2.dedicated_state_key\n}\nmethod "aes_gcm" "state_method" {\n  keys = key_provider.pbkdf2.state_key\n}\nmethod "unencrypted" "migrate" {}\nplan {\n  method   = method.aes_gcm.plan_method\n  enforced = true\n}\nstate {\n  method = method.aes_gcm.dedicated_state_method\n  fallback {\n    method = method.aes_gcm.state_method\n    fallback {\n      method = method.unencrypted.migrate\n    }\n  }\n}\n' "$plan_key_json" "$state_key_json" "$legacy_key_json")"
+  else
+    TF_ENCRYPTION="$(printf 'key_provider "pbkdf2" "plan_key" {\n  passphrase = %s\n}\nkey_provider "pbkdf2" "dedicated_state_key" {\n  passphrase = %s\n}\nmethod "aes_gcm" "plan_method" {\n  keys = key_provider.pbkdf2.plan_key\n}\nmethod "aes_gcm" "dedicated_state_method" {\n  keys = key_provider.pbkdf2.dedicated_state_key\n}\nmethod "unencrypted" "migrate" {}\nplan {\n  method   = method.aes_gcm.plan_method\n  enforced = true\n}\nstate {\n  method = method.aes_gcm.dedicated_state_method\n  fallback {\n    method = method.unencrypted.migrate\n  }\n}\n' "$plan_key_json" "$state_key_json")"
+  fi
   export TF_ENCRYPTION
 }
 

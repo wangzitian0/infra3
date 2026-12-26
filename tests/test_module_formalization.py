@@ -539,6 +539,13 @@ def test_ci_plan_gate_and_dependency_closure_breakages_fail_closed(tmp_path: Pat
     assert main_requires_checks(rs) is False
     rs[0]["rules"][1]["parameters"]["required_status_checks"].append({"context": "iac_gate"})
     assert main_requires_checks(rs) is True
+    from scripts.probe_live_facts import main_grants_admin_bypass
+
+    assert main_grants_admin_bypass(rs) is False
+    rs[0]["bypass_actors"] = [
+        {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"}
+    ]
+    assert main_grants_admin_bypass(rs) is True
 
 
 def test_env_var_contracts_live_and_fail_closed(tmp_path: Path) -> None:
@@ -555,7 +562,7 @@ def test_env_var_contracts_live_and_fail_closed(tmp_path: Path) -> None:
     assert rep["gh_env_orphans"] == []
     assert rep["wf_unpopulated_secrets"] == []
     assert rep["sidecar_aliases"] == []
-    assert rep["wf_fallbacks"] == ["run_iac_stack.sh:STATE_ENCRYPTION_KEY"]
+    assert rep["wf_fallbacks"] == []
     assert rep["live_env_keys_fresh"] is True
     assert validate_env_var_contracts(REPO_ROOT) == []
     # Expired readings keep enforcing set invariants without breaking unrelated runs.

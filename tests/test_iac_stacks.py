@@ -20,8 +20,6 @@ _SDK_REQUIRED_ENV_KEYS = (
     "REDIS_URL",
     "S3_ENDPOINT",
     "S3_BUCKET",
-    "S3_ACCESS_KEY_ID",
-    "S3_SECRET_ACCESS_KEY",
     "S3_REGION",
     "OTEL_EXPORTER_OTLP_ENDPOINT",
     "OTEL_SERVICE_NAME",
@@ -49,6 +47,7 @@ def test_modules_stack_declares_full_sdk_env_and_dollar_escaping() -> None:
     mod_text = _all_tf_text("modules/stack")
     missing = [key for key in _SDK_REQUIRED_ENV_KEYS if key not in mod_text]
     assert missing == [], f"modules/stack missing SDK env keys: {missing}"
+    assert "S3_ACCESS_KEY_ID" not in mod_text and "S3_SECRET_ACCESS_KEY" not in mod_text
     assert 'replace(cfg_body, "$", "$$")' in mod_text
     assert 'certificate_type = "none"' in mod_text
 
@@ -259,7 +258,7 @@ def _run_wrapper(
 ) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
-    env["PLAN_ENCRYPTION_KEY"] = "a" * 32
+    env["STATE_ENCRYPTION_KEY"] = "a" * 32
     env.pop("EXPECTED_PLAN_SHA256", None)
     env.pop("CONFIRM_DESTROY_TARGETS", None)
     env.update(extra_env)
@@ -292,7 +291,7 @@ def test_run_iac_stack_uses_native_tofu_plan_encryption_end_to_end(tmp_path: Pat
     base_env = {
         **os.environ,
         "REPO_ROOT": str(fake_repo),
-        "PLAN_ENCRYPTION_KEY": "a" * 32,
+        "STATE_ENCRYPTION_KEY": "a" * 32,
         "TF_VAR_secret_val": canary_val,
     }
     p = subprocess.run(
@@ -309,7 +308,7 @@ def test_run_iac_stack_uses_native_tofu_plan_encryption_end_to_end(tmp_path: Pat
         ["bash", str(wrapper), "apply", "stacks/99-enc", str(plan_out)],
         env={
             **base_env,
-            "PLAN_ENCRYPTION_KEY": "b" * 32,
+            "STATE_ENCRYPTION_KEY": "b" * 32,
             "EXPECTED_PLAN_SHA256": sha,
         },
         capture_output=True,
@@ -640,7 +639,7 @@ def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) ->
 
     env = dict(os.environ)
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
-    env["PLAN_ENCRYPTION_KEY"] = "a" * 32
+    env["STATE_ENCRYPTION_KEY"] = "a" * 32
     env["GITHUB_WORKSPACE"] = str(ROOT)
     env.pop("REPO_ROOT", None)
 
@@ -791,7 +790,7 @@ def test_tf_encryption_migrates_and_encrypts_state_across_commits(tmp_path: Path
             env={
                 **os.environ,
                 "REPO_ROOT": str(ROOT),
-                "PLAN_ENCRYPTION_KEY": key,
+                "STATE_ENCRYPTION_KEY": key,
                 "PLAN_BIND_SHA": commit_sha,
             },
             text=True,
@@ -836,6 +835,71 @@ def test_tf_encryption_migrates_and_encrypts_state_across_commits(tmp_path: Path
         capture_output=True,
     )
     assert wrong_res.returncode != 0
+
+    # 5. State written with legacy state_key (R2 key) decrypts via fallback, re-encrypts
+    #    onto dedicated_state_key, and survives R2 key rotation.
+    legacy_stack = tmp_path / "legacy_stack"
+    legacy_stack.mkdir()
+    (legacy_stack / "main.tf").write_text(
+        f'output "secret_out" {{\n  value = "{secret_marker}"\n  sensitive = true\n}}\n',
+        encoding="utf-8",
+    )
+    legacy_key = "r" * 32
+    rotated_key = "x" * 32
+    legacy_enc = (
+        'key_provider "pbkdf2" "state_key" {\n'
+        f'  passphrase = "{legacy_key}:state:stacks/demo"\n'
+        "}\n"
+        'method "aes_gcm" "state_method" {\n'
+        "  keys = key_provider.pbkdf2.state_key\n"
+        "}\n"
+        "state {\n"
+        "  method = method.aes_gcm.state_method\n"
+        "}\n"
+    )
+    env_legacy = {**os.environ, "TF_ENCRYPTION": legacy_enc}
+    subprocess.run(
+        [tofu_bin, f"-chdir={legacy_stack}", "init", "-backend=false", "-input=false"],
+        env=env_legacy,
+        check=True,
+    )
+    subprocess.run(
+        [tofu_bin, f"-chdir={legacy_stack}", "apply", "-auto-approve", "-input=false"],
+        env=env_legacy,
+        check=True,
+    )
+    tf_enc_mig = subprocess.check_output(
+        ["bash", str(wrapper), "print-tf-encryption", "stacks/demo"],
+        env={
+            **os.environ,
+            "REPO_ROOT": str(ROOT),
+            "STATE_ENCRYPTION_KEY": "d" * 32,
+            "AWS_SECRET_ACCESS_KEY": legacy_key,
+            "PLAN_BIND_SHA": "3" * 40,
+        },
+        text=True,
+    )
+    subprocess.run(
+        [tofu_bin, f"-chdir={legacy_stack}", "apply", "-auto-approve", "-input=false"],
+        env={**os.environ, "TF_ENCRYPTION": tf_enc_mig},
+        check=True,
+    )
+    tf_enc_rot = subprocess.check_output(
+        ["bash", str(wrapper), "print-tf-encryption", "stacks/demo"],
+        env={
+            **os.environ,
+            "REPO_ROOT": str(ROOT),
+            "STATE_ENCRYPTION_KEY": "d" * 32,
+            "AWS_SECRET_ACCESS_KEY": rotated_key,
+            "PLAN_BIND_SHA": "4" * 40,
+        },
+        text=True,
+    )
+    subprocess.run(
+        [tofu_bin, f"-chdir={legacy_stack}", "plan", "-input=false", "-detailed-exitcode"],
+        env={**os.environ, "TF_ENCRYPTION": tf_enc_rot},
+        check=True,
+    )
 
 
 def test_run_iac_stack_state_encryption_key_fallback_and_pr_plan(tmp_path: Path) -> None:
@@ -890,7 +954,6 @@ sys.exit(0)
 
     env = dict(os.environ)
     env["PATH"] = f"{bin_dir}:{env['PATH']}"
-    env.pop("PLAN_ENCRYPTION_KEY", None)
     env.pop("AWS_SECRET_ACCESS_KEY", None)
     env["STATE_ENCRYPTION_KEY"] = "s" * 32
     env["GITHUB_TOKEN"] = "ghp_dummy"

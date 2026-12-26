@@ -12,9 +12,6 @@ from typing import Any
 
 import yaml
 
-from lib.engine.live import MAX_VALID_DAYS
-from lib.formal.parsers import extract_hcl_resources, hcl_unquote
-
 __all__ = [
     "compute_gh_env_key_diffs",
     "extract_env_var_report",
@@ -25,7 +22,7 @@ __all__ = [
 # Ratchet ceilings (may only decrease as backlog items are cleaned up).
 GH_ORPHAN_SECRET_CEILING = 0
 WF_UNPOPULATED_SECRET_CEILING = 0
-WF_FALLBACK_CEILING = 1
+WF_FALLBACK_CEILING = 0
 WORKER_UNWIRED_ENV_CEILING = 11
 SIDECAR_ALIAS_CEILING = 0
 
@@ -36,7 +33,7 @@ _CFG_ALIAS_RE = re.compile(
     r'cfg\.get\(\s*"([A-Z][A-Z0-9_]*)"\s*\)\s+or\s+cfg\.get\(\s*"([A-Z][A-Z0-9_]*)"\s*\)'
 )
 _REQ_COMPOSE_RE = re.compile(r"(?<!\$)\$\{([A-Z][A-Z0-9_]*):\?")
-_SH_FALLBACK_RE = re.compile(r"\$\{STATE_ENCRYPTION_KEY:-\$\{[^}]*AWS_SECRET_ACCESS_KEY")
+_SH_FALLBACK_RE = re.compile(r"""\$\{STATE_ENCRYPTION_KEY:-["']?\$(?:\{|[_A-Z])""")
 
 
 def extract_wf_secret_refs(wf_dir: Path) -> tuple[dict[str, set[str]], list[str]]:
@@ -61,14 +58,18 @@ def extract_wf_secret_refs(wf_dir: Path) -> tuple[dict[str, set[str]], list[str]
             if not isinstance(jbody, dict):
                 continue
             env_name = str(jbody.get("environment") or "").strip()
-            if not env_name:
-                continue
             j_refs = set(_SECRET_RE.findall(yaml.safe_dump(jbody))) - {"GITHUB_TOKEN"}
+            if not env_name:
+                if j_refs:
+                    by_env.setdefault("<repo_unscoped>", set()).update(j_refs)
+                continue
             by_env.setdefault(env_name, set()).update(j_refs)
     return by_env, sorted(fallbacks)
 
 
 def _extract_worker_boundary(root: Path) -> tuple[list[str], list[str]]:
+    from lib.formal.parsers import extract_hcl_resources, hcl_unquote
+
     tf_path = root / "stacks" / "10-base" / "watchdog.tf"
     js_path = root / "services" / "watchdog" / "worker.js"
     if not (tf_path.is_file() and js_path.is_file()):
@@ -162,6 +163,8 @@ def _load_live_env_keys(root: Path, ref_day: date) -> tuple[dict[str, list[str]]
         for k, v in gh_raw.items()
     ):
         return {}, False, ["live_env_keys:bad_github_environment_secrets"]
+    from lib.engine.live import MAX_VALID_DAYS
+
     fresh = ref_day <= obs_date + timedelta(days=MAX_VALID_DAYS)
     return {k: sorted(set(v)) for k, v in sorted(gh_raw.items())}, fresh, []
 
@@ -179,8 +182,8 @@ def compute_gh_env_key_diffs(
     unpopulated = sorted(
         f"{env}:{name}"
         for env, rnames in wf_ref_names.items()
-        if env in env_key_names
-        for name in set(rnames) - set(env_key_names[env]) - {"STATE_ENCRYPTION_KEY"}
+        if env in env_key_names or env == "<repo_unscoped>"
+        for name in set(rnames) - set(env_key_names.get(env, ()))
     )
     return orphans, unpopulated
 

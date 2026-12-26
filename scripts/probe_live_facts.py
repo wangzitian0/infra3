@@ -25,15 +25,24 @@ def gh(path: str) -> Any:
     return json.loads(done.stdout)
 
 
+def _is_active_default_branch_ruleset(rs: Any) -> bool:
+    if not isinstance(rs, dict) or rs.get("enforcement") != "active":
+        return False
+    ref_name = (rs.get("conditions") or {}).get("ref_name")
+    if not isinstance(ref_name, dict):
+        return False
+    return "~DEFAULT_BRANCH" in (ref_name.get("include") or ()) and not ref_name.get("exclude")
+
+
 def main_requires_codeowner(rulesets: list[dict[str, Any]]) -> bool:
     return any(
-        rs["enforcement"] == "active"
-        and "~DEFAULT_BRANCH" in rs["conditions"]["ref_name"]["include"]
-        and not rs["conditions"]["ref_name"]["exclude"]
-        and rule["type"] == "pull_request"
-        and rule["parameters"]["require_code_owner_review"] is True
+        isinstance(rule, dict)
+        and rule.get("type") == "pull_request"
+        and isinstance(rule.get("parameters"), dict)
+        and rule["parameters"].get("require_code_owner_review") is True
         for rs in rulesets
-        for rule in rs["rules"]
+        if _is_active_default_branch_ruleset(rs)
+        for rule in (rs.get("rules") or ())
     )
 
 
@@ -43,14 +52,27 @@ def main_requires_checks(
     found = {
         chk["context"]
         for rs in rulesets
-        if rs["enforcement"] == "active"
-        and "~DEFAULT_BRANCH" in rs["conditions"]["ref_name"]["include"]
-        and not rs["conditions"]["ref_name"]["exclude"]
-        for rule in rs["rules"]
-        if rule["type"] == "required_status_checks"
-        for chk in rule["parameters"]["required_status_checks"]
+        if _is_active_default_branch_ruleset(rs)
+        for rule in (rs.get("rules") or ())
+        if isinstance(rule, dict)
+        and rule.get("type") == "required_status_checks"
+        and isinstance(rule.get("parameters"), dict)
+        for chk in (rule["parameters"].get("required_status_checks") or ())
+        if isinstance(chk, dict) and isinstance(chk.get("context"), str)
     }
     return expected <= found
+
+
+def main_grants_admin_bypass(rulesets: list[dict[str, Any]]) -> bool:
+    return any(
+        isinstance(actor, dict)
+        and actor.get("actor_type") == "RepositoryRole"
+        and actor.get("actor_id") == 5
+        and actor.get("bypass_mode") in {"always", "pull_request"}
+        for rs in rulesets
+        if _is_active_default_branch_ruleset(rs)
+        for actor in (rs.get("bypass_actors") or ())
+    )
 
 
 def production_locked_to_owner_on_main(
@@ -116,10 +138,13 @@ def write_env_keys(today: str, root: Path = ROOT, out: Path = ENV_KEYS_OUT) -> d
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--env-keys-only", action="store_true")
+    mode_grp = parser.add_mutually_exclusive_group()
+    mode_grp.add_argument("--env-keys-only", action="store_true")
+    mode_grp.add_argument("--facts-only", action="store_true")
     args = parser.parse_args(argv)
     today = datetime.now(UTC).date().isoformat()
-    write_env_keys(today)
+    if not args.facts_only:
+        write_env_keys(today)
     if args.env_keys_only:
         return 0
     env = f"{REPO}/environments/production"
