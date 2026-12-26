@@ -6,10 +6,9 @@ from pathlib import Path
 from lib.engine import load_laws, load_priors, load_ratchet, verify_repo
 from lib.engine.hygiene import (
     cjk_file_stats,
-    sync_skill_mirrors,
+    validate_harness_links,
     validate_host_playbooks,
     validate_public_hygiene,
-    validate_skill_mirrors,
     validate_workflows,
 )
 from lib.formal.ir_inventory import (
@@ -414,38 +413,34 @@ def test_workflows_reject_invalid_yaml_missing_on_zizmor_cfg_and_ignore(tmp_path
     assert any("zizmor config file disallowed" in e for e in errs)
 
 
-def test_skill_mirror_catches_drift(tmp_path: Path) -> None:
-    src = tmp_path / ".agents" / "skills" / "demo" / "SKILL.md"
-    dst = tmp_path / ".claude" / "skills" / "demo" / "SKILL.md"
-    orphan = tmp_path / ".claude" / "skills" / "stale" / "SKILL.md"
-    src.parent.mkdir(parents=True)
-    dst.parent.mkdir(parents=True)
-    orphan.parent.mkdir(parents=True)
-    src.write_text("v1\n", encoding="utf-8")
-    dst.write_text("v2\n", encoding="utf-8")
-    orphan.write_text("old\n", encoding="utf-8")
-    errs = validate_skill_mirrors(tmp_path)
-    assert any("skill mirror drift" in e for e in errs)
-    assert any("orphan skill mirror" in e for e in errs)
-    sync_skill_mirrors(tmp_path)
-    assert validate_skill_mirrors(tmp_path) == []
-    assert dst.read_text(encoding="utf-8") == "v1\n"
-    assert not orphan.parent.exists()
+def test_harness_links_catch_broken_symlinks(tmp_path: Path) -> None:
+    skill = tmp_path / ".agents" / "skills" / "demo" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("v1\n", encoding="utf-8")
+    (tmp_path / "AGENTS.md").write_text("rules\n", encoding="utf-8")
+    (tmp_path / ".claude").mkdir()
+    skills_link = tmp_path / ".claude" / "skills"
+    claude_md = tmp_path / "CLAUDE.md"
 
-    # Orphan dir symlink is unlinked safely; symlinked mirror parent never writes outside.
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    target_md = outside / "SKILL.md"
-    target_md.write_text("external\n", encoding="utf-8")
-    (tmp_path / ".claude" / "skills" / "demo" / "SKILL.md").unlink()
-    (tmp_path / ".claude" / "skills" / "demo").rmdir()
-    (tmp_path / ".claude" / "skills" / "demo").symlink_to(outside)
-    (tmp_path / ".claude" / "skills" / "stale_link").symlink_to(outside)
-    sync_skill_mirrors(tmp_path)
-    assert target_md.read_text(encoding="utf-8") == "external\n"
-    assert not (tmp_path / ".claude" / "skills" / "stale_link").is_symlink()
-    assert not (tmp_path / ".claude" / "skills" / "demo").is_symlink()
-    assert dst.read_text(encoding="utf-8") == "v1\n"
+    # Missing links, copies instead of links, and wrong targets all fail.
+    assert len(validate_harness_links(tmp_path)) == 2
+    skills_link.mkdir()
+    claude_md.write_text("copy\n", encoding="utf-8")
+    assert any("must be a symlink" in e for e in validate_harness_links(tmp_path))
+    skills_link.rmdir()
+    claude_md.unlink()
+    skills_link.symlink_to("../elsewhere")
+    claude_md.symlink_to("AGENTS.md")
+    errs = validate_harness_links(tmp_path)
+    assert any(".claude/skills must point to ../.agents/skills" in e for e in errs)
+
+    # Correct links pass; a symlinked or missing SKILL.md source fails.
+    skills_link.unlink()
+    skills_link.symlink_to("../.agents/skills")
+    assert validate_harness_links(tmp_path) == []
+    skill.unlink()
+    skill.symlink_to(tmp_path / "AGENTS.md")
+    assert any("physical SKILL.md" in e for e in validate_harness_links(tmp_path))
 
 
 def test_host_playbooks_validate_yaml_and_ip_hygiene(tmp_path: Path) -> None:

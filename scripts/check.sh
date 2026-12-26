@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Single-command local pre-flight check matching CI (.github/workflows/ci.yml).
 # Flags:
-#   --fix          regenerate names.json, skill mirrors, and docs/wiki/Requirements.md first
+#   --fix          regenerate names.json and docs/wiki/Requirements.md first
 #   --python-only  skip external CLI checks (shellcheck/tofu/ansible-playbook) explicitly
 set -euo pipefail
 
@@ -41,7 +41,6 @@ require_tool_or_skip() {
 
 if [ "$DO_FIX" -eq 1 ]; then
   "$PY" -m lib.names --generate
-  "$PY" -m lib.engine.hygiene --sync-skills
   "$PY" -m lib.engine render-wiki
 fi
 
