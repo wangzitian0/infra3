@@ -1027,6 +1027,47 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     )
     bloat_sh.unlink()
 
+    # 6. R-017: tag-pinned workflow action and leaked local path fail R-017.
+    ci_yml = mutated / ".github" / "workflows" / "ci.yml"
+    orig_ci = ci_yml.read_text(encoding="utf-8")
+    ci_yml.write_text(
+        orig_ci.replace(
+            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "actions/checkout@v4",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    vr_unpin = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-017 [V-M1-01]:") and "actions_sha_pinned" in e
+        for e in vr_unpin.hard_errors
+    )
+    ci_yml.write_text(
+        orig_ci.replace(
+            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+            "docker://alpine:3.20",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    vr_docker = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-017 [V-M1-01]:") and "actions_sha_pinned" in e
+        for e in vr_docker.hard_errors
+    )
+    ci_yml.write_text(orig_ci, encoding="utf-8")
+
+    leak_doc = mutated / "docs" / "leak.md"
+    leak_doc.parent.mkdir(parents=True, exist_ok=True)
+    leak_doc.write_text("/" + "home/alice/secret\n", encoding="utf-8")
+    vr_leak = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-017 [V-M1-01]:") and "public_hygiene_clean" in e
+        for e in vr_leak.hard_errors
+    )
+    leak_doc.unlink()
+
     dup_sh = mutated / "scripts" / "app_verify_custom.sh"
     dup_sh.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     vr_dup = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)

@@ -29,6 +29,7 @@ from lib.formal.domains.release_train import (
     extract_staging_reset_sla_sec,
 )
 from lib.formal.ir_artifacts import (
+    check_cached_public_hygiene,
     extract_access_facts,
     extract_ansible_pull_script_errors,
     extract_compose_db_swap_errors,
@@ -228,17 +229,17 @@ def build_repo_ir(
         False,
         "GitHub repository-level Secrets inventory managed via GitHub API (R-017)",
     )
-    ir.assume(
-        "public_hygiene_clean",
-        True,
-        "Stage 0 static guard enforced by python -m lib.engine.hygiene in CI (R-017)",
-    )
+    hygiene_errs = check_cached_public_hygiene(root, facts)
+    b["public_hygiene_clean"] = not hygiene_errs
     extract_ci_gate_facts(ir, root, facts, load_modules())
-    if not co_ok or runners:
-        ir.fail_context[("R-017", "V-M1-01")] = (
+    if not co_ok or runners or hygiene_errs:
+        existing_17 = ir.fail_context.get(("R-017", "V-M1-01"))
+        msg = (
             f"trust-root errors: missing={missing_co} extra={extra_co} "
-            + f"dups={co_dups} bad_owners={bad_owners} runners={runners}"
+            + f"dups={co_dups} bad_owners={bad_owners} runners={runners} "
+            + f"hygiene={hygiene_errs}"
         )
+        ir.fail_context[("R-017", "V-M1-01")] = f"{existing_17}; {msg}" if existing_17 else msg
 
     git_root = root if (root / ".git").exists() else None
     prod_errs = validate_production_json(production_path, repo_root=git_root)

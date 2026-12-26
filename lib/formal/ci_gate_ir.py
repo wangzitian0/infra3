@@ -19,7 +19,8 @@ _NON_OPERATIONAL_FILES = frozenset(
     {"LICENSE", "README.md", ".envrc", ".gitattributes", ".gitignore"}
 )
 _NON_OPERATIONAL_PREFIXES = ("docs/", "tests/", ".vscode/")
-_SHA_PIN_RE = re.compile(r"@[0-9a-f]{40}\Z")
+_SHA_PIN_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}\Z")
+_DOCKER_DIGEST_RE = re.compile(r"^docker://[^\s@]+@sha256:[0-9a-f]{64}\Z")
 _PROD_STACK_DIRS = (
     "stacks/10-base",
     "stacks/10-base/nodes",
@@ -85,35 +86,48 @@ def _collect_workflow_uses(node: Any, out: list[str]) -> None:
 
 def _check_workflows_hygiene(root: Path, errs: list[str]) -> tuple[bool, bool]:
     wf_dir = root / ".github" / "workflows"
+    act_dir = root / ".github" / "actions"
     if not wf_dir.is_dir():
         errs.append("missing .github/workflows directory")
         return False, True
+    wf_files = [p for p in wf_dir.glob("*") if p.is_file() and p.suffix in {".yml", ".yaml"}]
+    act_files = (
+        [p for p in act_dir.rglob("*") if p.is_file() and p.name in {"action.yml", "action.yaml"}]
+        if act_dir.is_dir()
+        else []
+    )
     sha_ok = True
     has_pve_or_rescue = False
-    for wf in sorted(wf_dir.glob("*.yml")):
+    for wf in sorted([*wf_files, *act_files]):
+        rel = wf.relative_to(root).as_posix()
         raw = wf.read_text(encoding="utf-8")
         yerrs: list[str] = []
         try:
             doc = strict_yaml_load(raw, wf.name, yerrs)
         except Exception as exc:
-            errs.append(f".github/workflows/{wf.name}: {exc}")
+            errs.append(f"{rel}: {exc}")
             sha_ok = False
             continue
         if yerrs:
-            errs.extend(f".github/workflows/{wf.name}: {e}" for e in yerrs)
+            errs.extend(f"{rel}: {e}" for e in yerrs)
             sha_ok = False
         uses_list: list[str] = []
         _collect_workflow_uses(doc, uses_list)
         for u in uses_list:
             if u.startswith("./"):
                 continue
-            if not _SHA_PIN_RE.search(u):
+            if u.startswith("docker://"):
+                if not _DOCKER_DIGEST_RE.fullmatch(u):
+                    sha_ok = False
+                    errs.append(f"{rel}: unpinned docker action {u!r}")
+                continue
+            if not _SHA_PIN_RE.fullmatch(u):
                 sha_ok = False
-                errs.append(f".github/workflows/{wf.name}: unpinned action {u!r}")
+                errs.append(f"{rel}: unpinned action {u!r}")
         for tok in _FORBIDDEN_CI_CREDS:
             if re.search(rf"\bsecrets\.{re.escape(tok)}", raw):
                 has_pve_or_rescue = True
-                errs.append(f".github/workflows/{wf.name}: forbidden secret prefix {tok!r}")
+                errs.append(f"{rel}: forbidden secret prefix {tok!r}")
     return sha_ok, has_pve_or_rescue
 
 

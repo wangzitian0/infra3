@@ -11,7 +11,12 @@ from typing import Any
 import hcl2
 from dotenv import dotenv_values
 
-from lib.engine.hygiene import _COPY_MODULES, _SVC_MODULES, iter_ansible_tasks
+from lib.engine.hygiene import (
+    _COPY_MODULES,
+    _SVC_MODULES,
+    iter_ansible_tasks,
+    validate_public_hygiene,
+)
 from lib.engine.priors import version_in_capability_interval
 from lib.formal.parsers import (
     extract_hcl_disks,
@@ -1351,3 +1356,34 @@ def extract_glue_to_compose_ratio_facts(
         "duplicates_app_glue": (not app_task_owners_ok) or bool(dup_files),
         "dup_files": dup_files,
     }
+
+
+_HYGIENE_SKIP_PARTS = frozenset(
+    {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".terraform"}
+)
+_HYGIENE_CACHE: dict[tuple[str, str], list[str]] = {}
+
+
+def check_cached_public_hygiene(root: Path, facts: dict[str, Any]) -> list[str]:
+    """Run lib.engine.hygiene.validate_public_hygiene cached by SHA-256 content digest."""
+    hasher = hashlib.sha256()
+    for p in sorted(root.rglob("*")):
+        if any(part in _HYGIENE_SKIP_PARTS for part in p.parts):
+            continue
+        try:
+            if p.is_symlink() or not p.is_file():
+                continue
+            rel = p.relative_to(root).as_posix()
+            data = p.read_bytes()
+        except OSError:
+            continue
+        hasher.update(rel.encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(str(len(data)).encode("ascii"))
+        hasher.update(b"\0")
+        hasher.update(data)
+        hasher.update(b"\0")
+    key = (str(root.resolve()), hasher.hexdigest())
+    if key not in _HYGIENE_CACHE:
+        _HYGIENE_CACHE[key] = validate_public_hygiene(root, facts=facts)
+    return list(_HYGIENE_CACHE[key])
