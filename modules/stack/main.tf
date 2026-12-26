@@ -58,8 +58,6 @@ locals {
           REDIS_URL                   = s.sdk_env.REDIS_URL
           S3_ENDPOINT                 = s.sdk_env.S3_ENDPOINT
           S3_BUCKET                   = s.sdk_env.S3_BUCKET
-          S3_ACCESS_KEY_ID            = s.sdk_env.S3_ACCESS_KEY_ID
-          S3_SECRET_ACCESS_KEY        = s.sdk_env.S3_SECRET_ACCESS_KEY
           S3_REGION                   = s.sdk_env.S3_REGION
           OTEL_EXPORTER_OTLP_ENDPOINT = s.sdk_env.OTEL_EXPORTER_OTLP_ENDPOINT
           OTEL_SERVICE_NAME           = s.sdk_env.OTEL_SERVICE_NAME

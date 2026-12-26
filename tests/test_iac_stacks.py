@@ -20,8 +20,6 @@ _SDK_REQUIRED_ENV_KEYS = (
     "REDIS_URL",
     "S3_ENDPOINT",
     "S3_BUCKET",
-    "S3_ACCESS_KEY_ID",
-    "S3_SECRET_ACCESS_KEY",
     "S3_REGION",
     "OTEL_EXPORTER_OTLP_ENDPOINT",
     "OTEL_SERVICE_NAME",
@@ -49,6 +47,7 @@ def test_modules_stack_declares_full_sdk_env_and_dollar_escaping() -> None:
     mod_text = _all_tf_text("modules/stack")
     missing = [key for key in _SDK_REQUIRED_ENV_KEYS if key not in mod_text]
     assert missing == [], f"modules/stack missing SDK env keys: {missing}"
+    assert "S3_ACCESS_KEY_ID" not in mod_text and "S3_SECRET_ACCESS_KEY" not in mod_text
     assert 'replace(cfg_body, "$", "$$")' in mod_text
     assert 'certificate_type = "none"' in mod_text
 

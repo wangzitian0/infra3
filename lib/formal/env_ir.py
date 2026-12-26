@@ -61,9 +61,11 @@ def extract_wf_secret_refs(wf_dir: Path) -> tuple[dict[str, set[str]], list[str]
             if not isinstance(jbody, dict):
                 continue
             env_name = str(jbody.get("environment") or "").strip()
-            if not env_name:
-                continue
             j_refs = set(_SECRET_RE.findall(yaml.safe_dump(jbody))) - {"GITHUB_TOKEN"}
+            if not env_name:
+                if j_refs:
+                    by_env.setdefault("<repo_unscoped>", set()).update(j_refs)
+                continue
             by_env.setdefault(env_name, set()).update(j_refs)
     return by_env, sorted(fallbacks)
 
@@ -179,8 +181,8 @@ def compute_gh_env_key_diffs(
     unpopulated = sorted(
         f"{env}:{name}"
         for env, rnames in wf_ref_names.items()
-        if env in env_key_names
-        for name in set(rnames) - set(env_key_names[env]) - {"STATE_ENCRYPTION_KEY"}
+        if env in env_key_names or env == "<repo_unscoped>"
+        for name in set(rnames) - set(env_key_names.get(env, ())) - {"STATE_ENCRYPTION_KEY"}
     )
     return orphans, unpopulated
 

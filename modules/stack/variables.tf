@@ -46,8 +46,6 @@ variable "compose_stacks" {
       REDIS_URL                   = optional(string)
       S3_ENDPOINT                 = optional(string)
       S3_BUCKET                   = optional(string)
-      S3_ACCESS_KEY_ID            = optional(string)
-      S3_SECRET_ACCESS_KEY        = optional(string)
       S3_REGION                   = optional(string)
       OTEL_EXPORTER_OTLP_ENDPOINT = optional(string)
       OTEL_SERVICE_NAME           = optional(string)
