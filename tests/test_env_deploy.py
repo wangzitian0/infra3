@@ -384,7 +384,8 @@ def test_module_literals_and_tomap_are_read(tmp_path: Path) -> None:
 def test_env_kinds_come_from_a_module_that_imports_nothing() -> None:
     no_extras = "sys.modules.update(dict.fromkeys(('z3', 'pydantic', 'packaging', 'hcl2')))"
     for blocked, module in (
-        (no_extras, "lib.formal.env_ir"),  # what scripts/watchdog_report.py imports
+        # env_graph imports env_workflow, which scripts/watchdog_report.py imports
+        (no_extras, "lib.formal.extractors.env_graph"),
         ("sys.modules['lib.engine.registry'] = None", "lib.formal.env_world"),  # no cycle
     ):
         code = f"import sys\n{blocked}\nimport {module}\n"

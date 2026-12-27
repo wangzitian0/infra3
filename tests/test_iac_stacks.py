@@ -1038,6 +1038,9 @@ def test_wrapper_requires_its_own_state_encryption_key_and_never_falls_back(
     (bin_dir / "tofu").chmod(0o755)
     plan = tmp_path / "plan.tfplan"
     plan.write_bytes(b"plan")
+    # The runs below do not take every branch of the wrapper, so its text is checked too.
+    fallback = r"""\$\{STATE_ENCRYPTION_KEY:-["']?\$(?:\{|[_A-Z])"""
+    assert not re.search(fallback, wrapper.read_text(encoding="utf-8"))
     args = [command, "stacks/10-base", *([str(plan)] if command == "apply" else [])]
     base = {
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
