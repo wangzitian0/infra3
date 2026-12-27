@@ -107,6 +107,8 @@ def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
                 g.add("env_sens", (name,), f"shared_env:{sdk.tag}")
     wf_dir = root / ".github" / "workflows"
     if not wf_dir.is_dir():
+        if (root / "stacks").is_dir():  # nothing below is extracted: that must not pass
+            g.errors.append(("R-013", "V-M2-05", "workflow:missing_workflows_directory"))
         return g
     by_env, fallbacks = extract_wf_secret_refs(wf_dir)
     live, fresh, errs = load_live_env_keys(root, as_of or datetime.now(UTC).date())
