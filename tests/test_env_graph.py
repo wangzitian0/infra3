@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, timedelta
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,11 @@ import z3
 from lib.engine.paths import REPO_ROOT, load_facts
 from lib.engine.registry import RepoIR
 from lib.engine.verify import bind_ir_assertions
-from lib.formal.extractors.env_graph import build_env_graph, extract_env_graph
+from lib.formal.extractors.env_graph import (
+    build_env_graph,
+    extract_env_graph,
+    extract_wf_secret_refs,
+)
 from lib.formal.world import build_world
 
 TODAY = date(2026, 12, 26)
@@ -146,3 +151,60 @@ def test_secret_fallbacks_and_top_level_refs_are_seen(tmp_path: Path) -> None:
     refs, fallbacks = extract_wf_secret_refs(wf)
     assert refs == {"<repo_unscoped>": {"TOP"}, "e": {"JOB"}}
     assert fallbacks == ["a.yaml:JOB", "a.yaml:TOP"]  # .yaml files and workflow-level keys count
+
+
+def test_every_way_of_naming_a_secret_is_a_requirement(tmp_path: Path) -> None:
+    root = _tree(
+        tmp_path,
+        live={"e": []},
+        workflow=(
+            "jobs:\n  j:\n    environment: e\n    env:\n"
+            "      A: ${{ secrets['BRACKET'] }}\n      B: ${{ secrets.lower_name }}\n"
+            "      C: ${{ SECRETS.Mixed_Case }}\n"
+            "      D: ${{ format('{0}}}', secrets [ 'sp' ]) }}\n"
+            "      E: ${{ contains('secrets.not_me', needs.x.outputs.secrets) }}\n"
+            "      F: ${{ secrets['FB'] || '' }}\n      G: ${{ secrets.github_token }}\n"
+        ),
+    )
+    g = build_env_graph(root, as_of=TODAY)
+    assert g.errors == []
+    assert sorted(k[1] for k in g.edges["env_req"]) == [
+        "BRACKET",
+        "FB",
+        "LOWER_NAME",
+        "MIXED_CASE",
+        "SP",
+    ]
+    _refs, fallbacks = extract_wf_secret_refs(root / ".github" / "workflows")
+    assert fallbacks == ["iac.yml:FB"]  # the `|| ''` ban covers the bracket form too
+
+
+@pytest.mark.parametrize(
+    "expr", ["toJSON(secrets)", "secrets[matrix.key]", "secrets.*", "secrets[format('A')]"]
+)
+def test_secret_that_cannot_be_named_is_an_error(tmp_path: Path, expr: str) -> None:
+    wf = f"jobs:\n  j:\n    steps:\n      - run: echo ${{{{ {expr} }}}}\n"
+    errs = build_env_graph(_tree(tmp_path, live={}, workflow=wf), as_of=TODAY).errors
+    assert ("R-013", "V-M2-05", "workflow:iac.yml:unbound_secrets_reference") in errs
+
+
+def test_stale_reading_leaves_the_gates_that_rest_on_it_unproved(tmp_path: Path) -> None:
+    root = _tree(tmp_path, live={"staging": []}, workflow="jobs:\n  s:\n    environment: staging\n")
+    gates = {("R-013", "V-M2-05"), ("R-016", "V-M2-07")}
+    for day, pending in ((TODAY + timedelta(days=30), set()), (TODAY + timedelta(days=31), gates)):
+        ir = RepoIR(facts={}, priors={})
+        extract_env_graph(ir, root, as_of=day)
+        assert set(ir.pending_gates) == pending
+        assert not ir.pass_summaries and not ir.extraction_errors  # violations stay judgeable
+
+
+def test_stale_reading_cannot_produce_a_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    from lib.engine.laws import load_laws, load_ratchet
+    from lib.engine.verify import verify_repo
+
+    later = partial(extract_env_graph, as_of=date(2036, 1, 1))
+    monkeypatch.setattr("lib.formal.modules_ir.extract_env_graph", later)
+    vr = verify_repo(load_facts(), load_laws(), load_ratchet())
+    assert vr.hard_errors == []
+    assert not [c for c in vr.passed_checks if c.startswith(("R-013 [V-M2-05]", "R-016 [V-M2-07]"))]
+    assert any("live_env_keys" in c for c in vr.pending_findings if c.startswith("R-016"))
