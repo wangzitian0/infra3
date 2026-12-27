@@ -31,6 +31,8 @@ def test_modules_stack_sdk_env_is_the_sdk_contract_and_escapes_dollars() -> None
     rendered, _ = _env_keys(_parse(ROOT / "modules" / "stack" / "main.tf"), ("rendered_env",))
     assert declared == rendered, "variables.tf and rendered_env must list the same keys"
     assert sorted(declared - known) == [], "sdk_env declares a key the SDK schema does not know"
+    must = {n for n, f in sdk.fields.items() if f["required"] or f["group"] == "runtime_identity"}
+    assert sorted(must - declared) == [], "modules/stack dropped a required or identity SDK key"
     mod_text = _all_tf_text("modules/stack")
     assert 'replace(cfg_body, "$", "$$")' in mod_text
     assert 'certificate_type = "none"' in mod_text
