@@ -67,6 +67,7 @@ class RepoIR:
     unit_edges_by_kind: dict[str, dict[tuple[str, str], str]] = field(
         default_factory=lambda: {k: {} for k in UNIT_EDGE_KINDS}
     )
+    env_extracted: bool = False  # the env graph was extracted (an empty graph is still bound)
     env_boundaries: tuple[str, ...] = ()
     env_vars: tuple[str, ...] = ()
     env_edges_by_kind: dict[str, dict[tuple[str, ...], str]] = field(

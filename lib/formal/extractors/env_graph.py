@@ -145,6 +145,7 @@ def env_universe(root: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
 def extract_env_graph(ir: Any, root: Path) -> None:
     """Populate `ir` (a RepoIR) with the env graph; extraction errors fail their gates closed."""
     g = build_env_graph(root)
+    ir.env_extracted = True
     for law, gate, msg in g.errors:
         ir.extraction_errors.setdefault((law, gate), []).append(msg)
     if g.stale:

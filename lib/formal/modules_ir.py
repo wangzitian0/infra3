@@ -542,7 +542,7 @@ def extract_module_contracts(
     )
     if _is_repo_or_github_tree(root):
         encap_errs.extend(f"env_contract:{e}" for e in validate_env_var_contracts(root))
-        extract_env_graph(ir, root)
+    extract_env_graph(ir, root)  # a tree without env data binds an empty graph
     _extract_compose_telemetry_and_vps_edges(
         ir, root, ir.facts, r028_confirmed=r028_confirmed
     )

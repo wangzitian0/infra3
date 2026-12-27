@@ -279,7 +279,7 @@ def bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
                         neg_unit_terms.append(z3.Not(u_edge_fn(su, dv)))
         if neg_unit_terms:
             tracked.append(("no_unit_edges", z3.And(*neg_unit_terms)))
-    if ir.env_boundaries or ir.env_vars:
+    if ir.env_extracted:
         tracked.extend(_bind_env_edges(w, ir))
     return tracked
 
