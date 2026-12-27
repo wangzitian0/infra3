@@ -13,7 +13,6 @@ import z3
 
 from lib.engine.paths import REPO_ROOT, load_facts
 from lib.engine.priors import load_priors
-from lib.formal.extractors.env_graph import ENV_EDGE_KINDS, ENV_VAR_KINDS
 
 if TYPE_CHECKING:
     from lib.formal.world import World
@@ -39,6 +38,8 @@ UNIT_EDGE_KINDS = (
     "unit_converge_dep",
     "unit_can_damage",
 )
+ENV_EDGE_KINDS = ("env_prod", "env_cons", "env_req")  # keyed (boundary, variable)
+ENV_VAR_KINDS = ("env_sens", "env_plain")  # keyed (variable,)
 _UNSET = object()
 
 

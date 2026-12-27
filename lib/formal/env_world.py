@@ -8,7 +8,7 @@ from typing import Any
 
 import z3
 
-from lib.formal.extractors.env_graph import ENV_EDGE_KINDS, ENV_VAR_KINDS
+from lib.engine.registry import ENV_EDGE_KINDS, ENV_VAR_KINDS
 
 __all__ = ["ENV_RELATIONS", "EnvSymbols", "EnvUniverse", "env_symbols", "norm_universe"]
 

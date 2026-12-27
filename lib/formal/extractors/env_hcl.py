@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
-__all__ = ["UNKNOWN", "Evaluator", "File", "Obj", "rule_name", "rules", "top_blocks"]
+__all__ = ["UNKNOWN", "Evaluator", "File", "Obj", "Typed", "rule_name", "rules", "top_blocks"]
 
 
 class _Unknown:
@@ -29,6 +29,14 @@ Thunk = Callable[[], Any]
 
 class Obj(dict[str, Thunk]):
     """A map or object with static keys; every value is evaluated on demand."""
+
+    missing: Any = UNKNOWN  # the value of an attribute that is not set
+
+
+class Typed(Obj):
+    """A value of a typed object variable: an optional attribute that is not set is null."""
+
+    missing = None
 
 
 @dataclass(frozen=True)
@@ -104,17 +112,24 @@ class Evaluator:
     """Evaluate the expressions of one stack directory.
 
     `special` maps the serialized text of a `for` expression to its value, for the forms that
-    need knowledge the expression alone does not carry.
+    need knowledge the expression alone does not carry. `variables` binds `var.*`, which is
+    UNKNOWN without it.
     """
 
     def __init__(
-        self, stack: str, locals_: dict[str, Any], documents: dict[str, Any]
+        self,
+        stack: str,
+        locals_: dict[str, Any],
+        documents: dict[str, Any],
+        variables: Obj | None = None,
     ) -> None:
         self.documents = documents
         self.special: Callable[[str], Obj | None] = lambda _text: None
         local_obj = Obj({n: self.lazy(e, {}) for n, e in locals_.items()})
         module_obj = Obj({"module": lambda: stack})
         self._base: dict[str, Thunk] = {"local": lambda: local_obj, "path": lambda: module_obj}
+        if variables is not None:
+            self._base["var"] = lambda: variables
 
     def lazy(self, node: Any, scope: dict[str, Thunk]) -> Thunk:
         cache: list[Any] = []
@@ -182,7 +197,9 @@ class Evaluator:
         base, attr = rules(node)[:2]
         value = self.eval(base, scope)
         key = _token(rules(attr)[0])
-        return value[key]() if isinstance(value, Obj) and key in value else UNKNOWN
+        if not isinstance(value, Obj):
+            return UNKNOWN
+        return value[key]() if key in value else value.missing
 
     def _index(self, node: Any, scope: dict[str, Thunk]) -> Any:
         base, index = rules(node)[:2]
@@ -203,6 +220,8 @@ class Evaluator:
         if name == "try":
             return self.eval(arg_nodes[0], scope) if arg_nodes else UNKNOWN
         args = [self.eval(a, scope) for a in arg_nodes]
+        if name == "tomap" and len(args) == 1 and (args[0] is None or isinstance(args[0], Obj)):
+            return args[0]
         if name == "merge" and all(a is None or isinstance(a, Obj) for a in args):
             merged = Obj()
             for a in args:
