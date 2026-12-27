@@ -130,6 +130,9 @@ def load_env_contract(root: Path) -> tuple[dict[str, list[dict[str, str]]], list
     keys = [(e.boundary, e.var) for e in doc.allow]
     if len(set(keys)) != len(keys) or not all(b and v for b, v in keys):
         return {"allow": [], "aliases": []}, ["allow entries need a unique boundary and var"]
+    if not all(e.alias and e.canonical and e.alias != e.canonical for e in doc.aliases):
+        msg = "alias entries need a canonical name and a different alias"
+        return {"allow": [], "aliases": []}, [msg]
     return {
         "allow": [e.model_dump() for e in doc.allow],
         "aliases": [e.model_dump() for e in doc.aliases],

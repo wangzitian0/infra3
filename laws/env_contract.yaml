@@ -98,7 +98,9 @@ allow:
 aliases:
 - canonical: S3_ACCESS_KEY
   alias: S3_ACCESS_KEY_ID
-  reason: The infra2-sdk contract names the S3 access key S3_ACCESS_KEY; the longer name was removed in
+  reason: The infra2-sdk contract names this credential S3_ACCESS_KEY; the longer alias was removed when
+    the S3 names were unified (issue 174) and must not return.
 - canonical: S3_SECRET_KEY
   alias: S3_SECRET_ACCESS_KEY
-  reason: The infra2-sdk contract names the S3 secret key S3_SECRET_KEY; the longer name was removed in
+  reason: The infra2-sdk contract names this credential S3_SECRET_KEY; the longer alias was removed when
+    the S3 names were unified (issue 174) and must not return.

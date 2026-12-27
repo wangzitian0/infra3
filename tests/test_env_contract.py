@@ -120,6 +120,8 @@ def test_contract_file_is_schema_validated_and_may_only_shrink(tmp_path: Path) -
     dup = {"boundary": "B4.x", "var": "A"}
     _write_contract(root, allow=[dup, dup])
     assert load_env_contract(root)[1]
+    _write_contract(root, aliases=[{"canonical": "A", "alias": "A"}])
+    assert "alias entries need" in load_env_contract(root)[1][0]
     bad.unlink()
     assert _errors(root) == ["env_contract:missing"]
 
