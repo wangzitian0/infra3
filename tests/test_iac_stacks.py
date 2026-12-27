@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -1025,18 +1026,32 @@ def test_tfcmt_merge_to_apply_contracts() -> None:
     assert "pull_request_target" not in iac_wf
 
 
-def test_wrapper_requires_its_own_state_encryption_key_and_never_falls_back(tmp_path: Path) -> None:
+@pytest.mark.parametrize("command", ["print-tf-encryption", "plan-summary", "pr-plan", "apply"])
+def test_wrapper_requires_its_own_state_encryption_key_and_never_falls_back(
+    tmp_path: Path, command: str
+) -> None:
     """A strong R2 key must not stand in for a missing STATE_ENCRYPTION_KEY (see #174)."""
     wrapper = ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"
-    base = {k: v for k, v in os.environ.items() if k != "STATE_ENCRYPTION_KEY"}
-    base["AWS_SECRET_ACCESS_KEY"] = "r" * 40
+    bin_dir, called = tmp_path / "bin", tmp_path / "tofu-was-called"
+    bin_dir.mkdir()
+    (bin_dir / "tofu").write_text(f"#!/bin/sh\ntouch '{called}'\n", encoding="utf-8")
+    (bin_dir / "tofu").chmod(0o755)
+    plan = tmp_path / "plan.tfplan"
+    plan.write_bytes(b"plan")
+    args = [command, "stacks/10-base", *([str(plan)] if command == "apply" else [])]
+    base = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "AWS_SECRET_ACCESS_KEY": "r" * 40,
+        "EXPECTED_PLAN_SHA256": hashlib.sha256(plan.read_bytes()).hexdigest(),
+    }
     for extra in ({}, {"STATE_ENCRYPTION_KEY": "short"}):
         p = subprocess.run(
-            ["bash", str(wrapper), "print-tf-encryption", "stacks/10-base"],
+            ["bash", str(wrapper), *args],
             env={**base, **extra},
             capture_output=True,
             text=True,
             cwd=tmp_path,
         )
-        assert p.returncode == 2 and "STATE_ENCRYPTION_KEY" in p.stderr
-        assert p.stdout == ""
+        assert p.returncode == 2 and "STATE_ENCRYPTION_KEY" in p.stderr, p.stderr
+        assert p.stdout == "" and not called.exists()
