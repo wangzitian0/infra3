@@ -1,11 +1,12 @@
 """Stage 1 env-var graph: the vendored infra2-sdk contract (consumer truth of the To Do app).
 
 `services/canary/` holds `env.manifest.json` and `sdk_shared_env.yaml` copied byte for byte from
-the infra2-sdk tag in `sdk.lock`. The loader fails closed on a hash mismatch, on a lock tag that
-differs from `production.json apps.canary.version`, and on a deleted directory while
-`production.json` still pins the app. `sdk.lock` sits next to the files it hashes and `services/`
-is not CODEOWNERS-locked, so the hash catches accidental drift only; provenance is the tag.
-Base dependencies only.
+the infra2-sdk tag in `sdk.lock`. The files decide which variables are sensitive (invariant I3),
+and `services/` is not CODEOWNERS-locked, so their hashes are also pinned in the owner-locked
+`laws/env_sdk_pin.yaml`: changing them is an owner decision. The tag is not pinned there, so a
+version bump with unchanged files needs no law edit. The loader fails closed on a hash mismatch
+with either file, on a lock tag that differs from `production.json apps.canary.version`, and on a
+deleted directory while the pin exists or `production.json` pins the app. Base dependencies only.
 """
 
 from __future__ import annotations
@@ -18,9 +19,10 @@ from typing import Any
 
 import yaml
 
-__all__ = ["SDK_DIR", "SdkContract", "load_sdk_contract"]
+__all__ = ["PIN_PATH", "SDK_DIR", "SdkContract", "load_sdk_contract"]
 
 SDK_DIR = "services/canary"
+PIN_PATH = "laws/env_sdk_pin.yaml"
 _SDK_FILES = ("env.manifest.json", "sdk_shared_env.yaml")
 
 
@@ -44,13 +46,29 @@ def _read_json(path: Path) -> Any:
         return None
 
 
+def _pin_errors(root: Path, sdk_dir: Path) -> list[str]:
+    """Compare the vendored bytes with the owner's pin; a tree without laws/ has none."""
+    if not (root / "laws").is_dir():
+        return []
+    try:
+        pin = dict(yaml.safe_load((root / PIN_PATH).read_text(encoding="utf-8"))["sha256"])
+    except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError) as exc:
+        return [f"{PIN_PATH} unreadable: {type(exc).__name__}"]
+    return [
+        f"{name} does not match the owner-locked {PIN_PATH}"
+        for name in _SDK_FILES
+        if not (sdk_dir / name).is_file() or _sha256(sdk_dir / name) != pin.get(name)
+    ]
+
+
 def load_sdk_contract(root: Path) -> tuple[SdkContract | None, list[str]]:
     """Load the vendored SDK contract; fail closed on a lock, hash, or pin mismatch."""
     d = root / SDK_DIR
     if not d.is_dir():
         pinned = _read_json(root / "production.json")
         has_app = isinstance(pinned, dict) and "canary" in (pinned.get("apps") or {})
-        return None, (["vendored SDK contract directory is missing"] if has_app else [])
+        wanted = has_app or (root / PIN_PATH).is_file()
+        return None, (["vendored SDK contract directory is missing"] if wanted else [])
     errs: list[str] = []
     try:
         lock = json.loads((d / "sdk.lock").read_text(encoding="utf-8"))
@@ -70,6 +88,7 @@ def load_sdk_contract(root: Path) -> tuple[SdkContract | None, list[str]]:
         want = None
     if want != tag:
         errs.append(f"sdk.lock tag {tag!r} != production.json apps.canary.version {want!r}")
+    errs.extend(_pin_errors(root, d))
     if errs:
         return None, errs
     try:
