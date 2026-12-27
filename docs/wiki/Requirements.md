@@ -100,7 +100,7 @@ Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
 Depends on: - · Enforced by: MOD-08
 Verification: predicate `r003_downtime_budget` · Repo check: unified Z3 spec
-Omission witness (without `R-003`): `annual_downtime_budget_c_hr=1`, `baseline_expected_downtime_c_hr=1`, `black_swan_fiber_c_hr=2000`, `mitigation_downtime_only=False`, `mitigation_has_cost=False` (+3 more)
+Omission witness (without `R-003`): `annual_downtime_budget_c_hr=1`, `baseline_expected_downtime_c_hr=2`, `black_swan_fiber_c_hr=2000`, `mitigation_downtime_only=False`, `mitigation_has_cost=False` (+3 more)
 Priors: sla, outage_priors, rejected_mitigations
 Sources: https://controlplane.com/blog/post/cloud-outage-tracker, https://www.tomshardware.com/news/backblaze-ssd-annual-stats-for-2022
 
@@ -112,7 +112,7 @@ Sources: https://controlplane.com/blog/post/cloud-outage-tracker, https://www.to
 
 Depends on: R-001 · Enforced by: MOD-02, MOD-03
 Verification: predicate `r004_dual_rescue` · Repo check: unified Z3 spec
-Omission witness (without `R-004`): `cf_local_audtag_enforced=False`, `cf_up=False`, `gw_up=False`, `rescue_via_cf=False`, `rescue_via_ts=False` (+4 more)
+Omission witness (without `R-004`): `cf_local_audtag_enforced=True`, `cf_up=False`, `gw_up=False`, `rescue_via_cf=False`, `rescue_via_ts=False` (+4 more)
 Priors: tailscale_free_plan
 Sources: https://tailscale.com/pricing, https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/, https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
 
@@ -124,7 +124,7 @@ Sources: https://tailscale.com/pricing, https://developers.cloudflare.com/cloudf
 
 Depends on: R-004 · Enforced by: MOD-02, MOD-03
 Verification: predicate `r005_rescue_outside_iac` · Repo check: unified Z3 spec
-Omission witness (without `R-005`): `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=0`, `iac_token_scoped_to_pool=False`, `rescue_managed_by_iac=False` (+1 more)
+Omission witness (without `R-005`): `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=11`, `iac_token_scoped_to_pool=False`, `rescue_managed_by_iac=False` (+1 more)
 Sources: https://pve.proxmox.com/wiki/User_Management, https://pve.proxmox.com/wiki/Firewall, https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html
 
 1. `$HOST_NODE_NAME` networking (`host.fw`), dual rescue channels, and out-of-pool `ops00` at `$OPS_LAN_IP` (`<ops00-vmid>.fw` allowing inbound `$HOST_LAN_IP` `TCP 22/8443` and `ICMP` only) stay excluded from automated IaC management.
@@ -186,7 +186,7 @@ Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
 Depends on: R-001 · Enforced by: MOD-03, MOD-04, MOD-05
 Verification: predicate `r011_isolation` · Repo check: unified Z3 spec
-Omission witness (without `R-011`): `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=False`, `bot_reaches_prod_multihop=True`, `bot_reaches_prod_s3_multihop=True`, `gw_inner_ipfilter_enabled=False` (+14 more)
+Omission witness (without `R-011`): `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=True`, `bot_reaches_prod_multihop=False`, `bot_reaches_prod_s3_multihop=False`, `gw_inner_ipfilter_enabled=False` (+14 more)
 Sources: https://pve.proxmox.com/wiki/Firewall, https://tailscale.com/kb/1337/policy-syntax
 
 1. Pool VMs inside `$INTERNAL_LAN_CIDR` (single-hop, multi-hop pivot, or spoofed IP) are blocked from initiating connections to any `$HOME_LAN_CIDR` address, and household LAN devices are blocked from directly reaching `$OPS_LAN_IP`.
@@ -235,7 +235,7 @@ Verification: predicate `r015_sdk_contract_compat` · Repo check: unified Z3 spe
 Omission witness (without `R-015`): `app_releases_require_infra_ledger=False`, `authentik_deployed=False`, `portal_uses_cloudflare_access=False`, `sdk_requires_app_code_rewrite=False`, `telemetry_outage_breaks_health=False`
 Sources: https://12factor.net/config, https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/
 
-1. Business applications and `infra2-sdk` require zero code changes across infrastructure upgrades; `modules/stack` switches endpoints strictly via the `14`-key runtime environment contract (`DATABASE_URL`, `REDIS_URL`, `S3_*`, `OTEL_*`, `OPENPANEL_*`, `LLM_*`, `PORT`, `ENVIRONMENT`, `SERVICE_VERSION`, `GIT_COMMIT_SHA`, `IMAGE_DIGEST`, `CONFIGURATION_SHA256`, `RELEASE_ID`, `INFRA_SERVICE_ID`).
+1. Business applications and `infra2-sdk` require zero code changes across infrastructure upgrades; `modules/stack` switches endpoints strictly via the runtime environment keys defined by the infra2-sdk `shared_env.yaml` schema v3 (vendored at `services/canary/sdk_shared_env.yaml` with a sha256 lock; the canonical S3 credential names are `S3_ACCESS_KEY` and `S3_SECRET_KEY`), and every environment variable crossing a boundary (GitHub secret, workflow `env`, `TF_VAR_*`, stack `sdk_env`/`extra_env`, compose interpolation, Worker binding) is produced when required, consumed or declared in `laws/env_contract.yaml`, never sensitive in a plain-text channel, and read without a silent fallback or alias name.
 2. Application repositories release immutable `vX.Y.Z` versions independently via a self-contained Compose and SDK environment contract check with zero cross-repo ledger coupling.
 3. Legacy self-hosted `authentik` identity middleware is retired in favor of Cloudflare Access; `0` tracked configs, Compose stacks, or OpenTofu modules may deploy or reference `authentik`.
 4. Shared platform telemetry outages (`otlp`, `analytics`) degrade application observability without breaking application `/health` readiness responses.
@@ -244,7 +244,7 @@ Sources: https://12factor.net/config, https://developers.cloudflare.com/cloudfla
 
 Depends on: R-012, R-013 · Enforced by: MOD-04
 Verification: predicate `r016_replaceability_and_rebuild` · Repo check: unified Z3 spec
-Omission witness (without `R-016`): `component_swap_touch_points=3`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1`, `irreplaceable_local_only_state=False`, `max_external_rebuild_sources=3` (+6 more)
+Omission witness (without `R-016`): `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1`, `irreplaceable_local_only_state=False`, `max_external_rebuild_sources=3` (+6 more)
 Sources: https://docs.docker.com/reference/compose-file/configs/, https://opentofu.org/docs/language/modules/develop/
 
 1. Outside at most `3` declared platform exceptions (OpenBao, Traefik, OpenPanel), replacing any service component edits at most `2` locations (`services/<component>/` and one `facts.yaml` entry).
@@ -284,7 +284,7 @@ Sources: https://docs.ansible.com/ansible/latest/cli/ansible-pull.html, https://
 
 Depends on: R-013 · Enforced by: MOD-02, MOD-04
 Verification: predicate `r019_cold_boot_self_healing` · Repo check: unified Z3 spec
-Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=709` (+1 more)
+Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=360` (+1 more)
 Priors: measured_baselines, component_capabilities
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
@@ -308,7 +308,7 @@ Sources: https://docs.github.com/en/actions/using-jobs/using-concurrency, https:
 
 Depends on: R-003, R-013 · Enforced by: MOD-05, MOD-08
 Verification: predicate `r021_worm_backup_protection` · Repo check: unified Z3 spec
-Omission witness (without `R-021`): `alert_daily_backup_stale_hours=1`, `alert_weekly_backup_stale_hours=1`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
+Omission witness (without `R-021`): `alert_daily_backup_stale_hours=3`, `alert_weekly_backup_stale_hours=3`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
 Priors: replication_topologies, component_capabilities, measured_baselines
 Sources: https://developers.cloudflare.com/r2/buckets/object-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
 
@@ -336,7 +336,7 @@ Sources: https://developers.cloudflare.com/workers/configuration/cron-triggers/,
 
 Depends on: R-002 · Enforced by: MOD-07, MOD-08
 Verification: predicate `r023_circuit_breakers` · Repo check: unified Z3 spec
-Omission witness (without `R-023`): `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1`, `code_egress_recall_delay_sec=600`, `code_same_error_retry_max=1` (+9 more)
+Omission witness (without `R-023`): `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1`, `code_egress_recall_delay_sec=600`, `code_same_error_retry_max=4` (+9 more)
 Priors: measured_baselines, proxmox_memory_and_lvm_thin
 Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html
 
@@ -360,7 +360,7 @@ Sources: https://tailscale.com/pricing
 
 Depends on: R-003 · Enforced by: MOD-06
 Verification: predicate `r025_control_plane_glue_ratio` · Repo check: unified Z3 spec
-Omission witness (without `R-025`): `control_plane_glue_lines=42`, `declarative_compose_lines=1`, `infra_duplicates_app_test_glue=False`, `max_glue_to_compose_ratio=3`
+Omission witness (without `R-025`): `control_plane_glue_lines=4`, `declarative_compose_lines=1`, `infra_duplicates_app_test_glue=False`, `max_glue_to_compose_ratio=3`
 Sources: https://docs.docker.com/reference/compose-file/, https://opentofu.org/docs/language/modules/
 
 1. Unique imperative control-plane glue across `scripts/`, `.github/actions/`, and `stacks/` (`*.{sh,py}`, deduplicating byte-identical `CODEOWNERS` wrapper mirrors) must remain at most `3:1` in line count relative to declarative service manifests and inlined sidecar configs (`services/**/*.{yaml,yml,xml}`).
