@@ -20,6 +20,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from lib.engine.env_kinds import ENV_EDGE_KINDS, ENV_VAR_KINDS
 from lib.formal.extractors.env_sdk import load_sdk_contract
 from lib.formal.extractors.env_workflow import UNSCOPED, add_b3, extract_wf_secret_refs
 
@@ -33,8 +34,7 @@ __all__ = [
 ]
 
 _Edges = dict[str, dict[tuple[str, ...], str]]
-# lib/engine/registry.py owns this list; it is repeated here because registry.py needs z3.
-_KINDS = ("env_prod", "env_cons", "env_req", "env_sens", "env_plain")
+_KINDS = (*ENV_EDGE_KINDS, *ENV_VAR_KINDS)
 # Gates whose verdict rests on laws/live_env_keys.json: R-013 through the B1 edges, R-016 through
 # the set differences of env_ir.py that feed `module_encapsulation_clean`.
 _LIVE_KEY_GATES = (("R-013", "V-M2-05"), ("R-016", "V-M2-07"))

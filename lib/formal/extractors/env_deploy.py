@@ -393,6 +393,7 @@ def _add_stack(g: Any, root: Path, stack: str, deployments: list[_Deployment]) -
     keys = {v for d in deployments for v in d.sdk | d.extra}
     for v in sorted(keys):
         g.add("env_prod", (b4, v), f"{stack}:{v}")
+    for v in sorted({v for d in deployments for v in d.delivered}):
         g.add("env_plain", (v,), f"{stack}: set in the Dokploy plain-text environment")
     for v in sorted(consumed):
         g.add("env_cons", (b4, v), f"{stack}: module render or app compose")

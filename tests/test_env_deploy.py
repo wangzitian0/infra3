@@ -12,10 +12,10 @@ from pathlib import Path
 import z3
 
 from lib.engine.paths import REPO_ROOT, load_facts
-from lib.engine.registry import ENV_EDGE_KINDS, ENV_VAR_KINDS, RepoIR
+from lib.engine.registry import RepoIR
 from lib.engine.verify import bind_ir_assertions
 from lib.formal.extractors.env_deploy import _compose_refs, _js_env_reads
-from lib.formal.extractors.env_graph import _KINDS, build_env_graph, extract_env_graph
+from lib.formal.extractors.env_graph import build_env_graph, extract_env_graph
 from lib.formal.world import build_world
 
 TODAY = date(2026, 12, 26)
@@ -374,15 +374,16 @@ def test_module_literals_and_tomap_are_read(tmp_path: Path) -> None:
     _edit(root, "modules/stack/main.tf", "s.extra_env) }", 's.extra_env, { C = "1" }) }')
     _edit(root, _SYNTH, "extra_env = merge(", "extra_env = tomap(merge(")
     _edit(root, _SYNTH, "=> cname })\n", "=> cname }))\n")
-    assert build_env_graph(root, as_of=TODAY).errors == []
-    assert _unprovided(root) == set()
+    g = build_env_graph(root, as_of=TODAY)
+    assert g.errors == [] and _unprovided(root) == set()
+    assert ("C",) in g.edges["env_plain"]  # the module's own key reaches Dokploy in plain text
 
 
-def test_env_kinds_stay_importable_without_the_formal_extras() -> None:
-    assert _KINDS == (*ENV_EDGE_KINDS, *ENV_VAR_KINDS)
-    code = (
-        "import sys\n"
-        "sys.modules.update(dict.fromkeys(('z3', 'pydantic', 'packaging', 'hcl2')))\n"
-        "import lib.formal.env_ir\n"  # what scripts/watchdog_report.py imports
-    )
-    subprocess.run([sys.executable, "-c", code], cwd=REPO_ROOT, check=True)
+def test_env_kinds_come_from_a_module_that_imports_nothing() -> None:
+    no_extras = "sys.modules.update(dict.fromkeys(('z3', 'pydantic', 'packaging', 'hcl2')))"
+    for blocked, module in (
+        (no_extras, "lib.formal.env_ir"),  # what scripts/watchdog_report.py imports
+        ("sys.modules['lib.engine.registry'] = None", "lib.formal.env_world"),  # no cycle
+    ):
+        code = f"import sys\n{blocked}\nimport {module}\n"
+        subprocess.run([sys.executable, "-c", code], cwd=REPO_ROOT, check=True)
