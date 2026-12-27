@@ -216,3 +216,152 @@ def test_forms_the_scanner_cannot_bind_are_errors(tmp_path: Path) -> None:
         "composite_action_not_modelled:.github/actions/x/action.yml",
     ):
         assert needle in errs
+
+
+def _j(run: str, extra: str = "") -> str:
+    """One job `j` with a single `run:` block."""
+    body = "".join(f"          {line}\n" for line in run.splitlines())
+    return f"jobs:\n  j:\n{extra}    steps:\n      - run: |\n{body}"
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        'bash "$WRAPPER" pr-plan stacks/10-base',
+        '"$WRAPPER" pr-plan "$STACK"',
+        'timeout 60 "$WRAPPER" pr-plan "$STACK"',
+        'bash -euo pipefail "$WRAPPER" "$CMD" "$STACK"',
+        'x="$("$WRAPPER" apply "$STACK")"',
+        "bash .github/actions/iac/run_iac_*.sh plan stacks/10-base",
+        "./.github/actions/iac/*.sh apply \"$STACK\"",
+        'bash /tmp/w.sh "$ACTION" stacks/10-base',
+        "X=1 ./w plan stacks/10-base",
+        "x=\"$(bash /tmp/w plan stacks/10-base)\"",
+        'bash -o nounset "$WRAPPER" "$CMD" "$STACK"',
+        'bash --norc "$WRAPPER" "$CMD" "$STACK"',
+        'y=$("$WRAPPER")',
+        'echo "out: `$WRAPPER x y`"',
+        'echo "out: $(bash $WRAPPER x y)"',
+        'bash -c "tofu plan"',
+        'echo "true; ./run_iac_stack.sh apply stacks/10-base" | bash',
+        'X="$(tofu plan)" bash run_iac_stack.sh plan stacks/10-base',
+        'X="$($TOOL out)" bash run_iac_stack.sh plan stacks/10-base',
+        'echo "a << b"\n"$WRAPPER" plan "$STACK"',
+        'x=$((1<<bits))\n"$WRAPPER" plan "$STACK"',
+        "python3 - <<'PY'\nx = 1",
+        "cp .github/actions/iac/run_iac_stack.sh /tmp/w.sh",
+        "tofu -chdir=stacks/10-base plan",
+        "cd stacks/10-base && terraform apply -auto-approve",
+        'timeout 60 tofu -chdir="$STACK" destroy',
+        "x=\"$(tofu -chdir=stacks/10-base $VERB)\"",
+        "bash <<'EOF'\ntofu -chdir=stacks/10-base plan\nEOF",
+    ],
+)
+def test_tofu_reached_by_a_form_the_scanner_cannot_bind_is_an_error(
+    tmp_path: Path, run: str
+) -> None:
+    assert any(e.startswith("B3:iac.yml:j:") for e in _b3_errors(tmp_path, run)), run
+
+
+def test_wrapper_held_in_env_or_tofu_in_a_composite_action_is_an_error(tmp_path: Path) -> None:
+    wf = _j("python3 run.py", "    env:\n      W: .github/actions/iac/run_iac_stack.sh\n")
+    root = _tree(tmp_path, live={}, workflow=wf)
+    _write(
+        root,
+        ".github/actions/x/action.yml",
+        "runs:\n  using: composite\n  steps:\n    - run: tofu apply\n      shell: bash\n",
+    )
+    errs = [m for _l, _g, m in build_env_graph(root, as_of=TODAY).errors]
+    assert "B3:wrapper_path_in_env:iac.yml:j" in errs
+    assert "B3:composite_action_not_modelled:.github/actions/x/action.yml" in errs
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        "bash -n scripts/*.sh .github/actions/iac/*.sh",
+        "tofu -chdir=stacks/10-base init -input=false >/dev/null",
+        'n="$(tofu -chdir=stacks/10-base output -json ids)"',
+        'command -v tofu >/dev/null || { echo "install tofu and plan stacks/10-base"; exit 1; }',
+        '[ -n "${!name:-}" ] || [[ "$x" =~ ^[0-9]+$ ]]',
+        'case "$X" in\n  a|b) ;;\n  *) echo no ;;\nesac',
+        "n=\"$(jq -r '\n  [.a[] | select(.b)]\n  | if . == 0 then \"m\" else . end\n')\"",
+        "python3 - <<'PY'\n$x = 1\nPY",
+        'git diff "$BASE" stacks/10-base',
+        'cat <<"$X"',
+        'GITHUB_COMMIT_SHA="$SHA" apply stacks/10-base x',
+        'echo "URL(s) in \\`laws/*.yaml\\`:"',
+        "echo '```text'\necho 'run $(bash $X) `$Y`'",
+        'files=("$a" "$b")',
+        'x=`date` && echo "`date` $x"',
+        'echo "then run bash $X"',
+    ],
+)
+def test_ordinary_shell_is_not_an_error(tmp_path: Path, run: str) -> None:
+    assert _b3_errors(tmp_path, run) == []
+
+
+def _provided(tmp_path: Path, run: str, step_env: str = "") -> list[str]:
+    """TF_VAR_a, if the job counts as providing it to the wrapper call."""
+    wf = _j(run)
+    if step_env:
+        wf = wf.replace("- run: |", f"- env:\n          TF_VAR_a: {step_env}\n        run: |")
+    root = _tree(tmp_path, live={}, workflow=wf, stack_tf='variable "a" {\n}\n')
+    g = build_env_graph(root, as_of=TODAY)
+    assert g.errors == []
+    assert ("B3.iac/j/stacks/10-base", "TF_VAR_a") in g.edges["env_req"]
+    return [k[1] for k in g.edges["env_prod"]]
+
+
+_PLAN = "bash run_iac_stack.sh plan stacks/10-base"
+
+
+@pytest.mark.parametrize(
+    ("run", "step_env"),
+    [
+        (f"unset TF_VAR_a\n{_PLAN}", "x"),
+        (f"if true; then unset TF_VAR_a; fi\n{_PLAN}", "x"),
+        (f"export -n TF_VAR_a\n{_PLAN}", "x"),
+        (f"X=1 unset TF_VAR_a\n{_PLAN}", "x"),
+        (f"bash <<EOF\nunset TF_VAR_a\n{_PLAN}\nEOF", "x"),
+        (f"TF_VAR_a=1\n{_PLAN}", ""),
+        (f"export TF_VAR_a\n{_PLAN}", ""),
+        (f"unset TF_VAR_a\nexport TF_VAR_a\n{_PLAN}", "x"),
+        (f"if true; then\n  export TF_VAR_a=1\nfi\n{_PLAN}", ""),
+        (f"if true; then :; else export TF_VAR_a=1; fi\n{_PLAN}", ""),
+        (f"for x in 1; do\n  export TF_VAR_a=1\ndone\n{_PLAN}", ""),
+        (f'case "$X" in\n  y) export TF_VAR_a=1 ;;\nesac\n{_PLAN}', ""),
+        (f'[ -n "$X" ] && export TF_VAR_a=1\n{_PLAN}', ""),
+        (f'[ -n "$X" ] ||\n  export TF_VAR_a=1\n{_PLAN}', ""),
+        (f'test -n "$X" || {{\n  export TF_VAR_a=1\n}}\n{_PLAN}', ""),
+        (f"if true; then\n  TF_VAR_a=1\nfi\nexport TF_VAR_a\n{_PLAN}", ""),
+        (f"cat <<EOF\nexport TF_VAR_a=1\nEOF\n{_PLAN}", ""),
+        (f"if a; then :\nelse if b; then :; fi\nexport TF_VAR_a=1\nfi\n{_PLAN}", ""),
+        (f"if a; then\n  {{ if b; then :; fi; }}\n  export TF_VAR_a=1\nfi\n{_PLAN}", ""),
+    ],
+)
+def test_tf_var_that_tofu_may_not_see_is_not_a_provider(
+    tmp_path: Path, run: str, step_env: str
+) -> None:
+    assert _provided(tmp_path, run, step_env) == []
+
+
+@pytest.mark.parametrize(
+    ("run", "step_env"),
+    [
+        (_PLAN, "x"),
+        (f"export TF_VAR_a=1\n{_PLAN}", ""),
+        (f"TF_VAR_a=1\nexport TF_VAR_a\n{_PLAN}", ""),
+        (f"TF_VAR_a=\"$(python3 - <<'PY'\nif x:\nPY\n)\"\nexport TF_VAR_a\n{_PLAN}", ""),
+        (f"unset TF_VAR_a\nTF_VAR_a='x y'\nexport TF_VAR_a\n{_PLAN}", "x"),
+        (f"if true; then export TF_VAR_a=1; {_PLAN}; fi", ""),
+        (f"cd . && export TF_VAR_a=1 && {_PLAN}", ""),
+        (f"if true; then echo; fi\nexport TF_VAR_a=1\n{_PLAN}", ""),
+        (f"x=\"$(jq -r '\n  | if . then 1 else 2 end\n')\"\nexport TF_VAR_a=1\n{_PLAN}", ""),
+        (f'[ -n "$X" ] || {{ echo "no; fi"; exit 1; }}\nexport TF_VAR_a=1\n{_PLAN}', ""),
+    ],
+)
+def test_tf_var_exported_on_every_path_to_the_call_is_a_provider(
+    tmp_path: Path, run: str, step_env: str
+) -> None:
+    assert _provided(tmp_path, run, step_env) == ["TF_VAR_a"]
