@@ -8,7 +8,7 @@ Active ratcheted gates: V-M1-01.
 
 ## Status Board
 
-proved: 25 · assumed: 21 · not built: 0 · broken: 0
+proved: 25 · assumed: 20 · not built: 0 · broken: 1
 
 Assumed literals: 45 (limit 45), of which 4 have a live reading. Judged as of 2026-12-26; `python3 -m lib.engine check` uses today's date.
 
@@ -56,7 +56,7 @@ Assumed literals: 45 (limit 45), of which 4 have a live reading. Judged as of 20
 | `R-023` | `V-M2-09` | assumed | `l4_upstream_hard_quota_enforced` |
 | `R-024` | `V-M2-02` | proved | - |
 | `R-025` | `V-M3-07` | proved | - |
-| `R-026` | `V-M2-01` | assumed | `burst_container_dynamic_overcommit`, `vps_restore_drills_before_wipe` |
+| `R-026` | `V-M2-01` | broken | - |
 | `R-026` | `V-M2-02` | proved | - |
 | `R-026` | `V-M2-06` | proved | - |
 | `R-026` | `V-M3-03` | proved | - |
@@ -470,13 +470,13 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | --- | --- | --- | --- | --- | --- |
 | `F-R013-COLD-BOOT-OUTAGE-QUOTA` | enforced | SAT | PROVEN (UNSAT) | `R-013` | drop `R-013`: `ci_secrets_o1_bounded=False`, `ci_secrets_ratchet_held=False`, `connect_server_deployed=False` (+10 more) |
 | `F-R003-PRIORS-SHOCK-AND-PRUNING` | enforced | SAT | PROVEN (UNSAT) | `R-003` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=1655`, `black_swan_fiber_c_hr=2000` (+5 more) |
-| `F-R026-CONCURRENT-BURST-NO-DOUBLE-PAGING` | enforced | SAT | PROVEN (UNSAT) | `R-026` | drop `R-026`: `all_disks_discard_enabled=False`, `burst_balloon=True`, `burst_container_dynamic_overcommit=False` (+21 more) |
+| `F-R026-CONCURRENT-BURST-NO-DOUBLE-PAGING` | enforced | UNSAT | FAILED | `R-026` | - |
 | `F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED` | enforced | SAT | PROVEN (UNSAT) | `R-016` | drop `R-016`: `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1` (+8 more) |
 | `F-MONITOR-UPPER-CRASH-NO-SILENT-FAILURE` | enforced | SAT | PROVEN (UNSAT) | `R-009`, `R-022` | drop `R-009`: `home_runtime_depends_on_vps=True`, `p0_fault_silently_missed=False`, `vps_federation_enabled_in_facts=True` (+3 more); drop `R-022`: `alert_channels_isolated_by_env_and_kind=False`, `alert_fallback_channel_independent=False`, `d1_single_db_byte_quota=500000000` (+60 more) |
 | `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_up=True`, `gw_up=False` (+7 more) |
 | `F-R004-EDGE-ACCESS-DELETED` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_rescue_unauthed_exposed=True`, `cf_up=False` (+7 more) |
 | `F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN` | enforced | SAT | PROVEN (UNSAT) | `R-004`, `R-008` | drop `R-004`: `access_browser_app_count=5`, `browser_rescue_locally_verified=False`, `cf_local_audtag_enforced=False` (+12 more); drop `R-008`: `access_browser_app_count=0`, `access_bypass_outside_vnc_ws=False`, `browser_rescue_locally_verified=True` (+5 more) |
-| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=True`, `total_expected_downtime_c_hr=3000` (+3 more) |
+| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=False`, `total_expected_downtime_c_hr=0` (+3 more) |
 
 ## Three-Hop Impact Closure
 

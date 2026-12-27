@@ -3,7 +3,7 @@ domain: zitian.party
 
 capacity:
   host_ram_gb: 4
-  ops00_ram_gb: 8
+  ops00_ram_gb: 16
   ops00_disk_gib: 40
   total_ram_gb: 60
   cluster_vcpu_limit: 8
