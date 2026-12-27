@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -1037,12 +1038,11 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     # 6. R-017: tag-pinned workflow action and leaked local path fail R-017.
     ci_yml = mutated / ".github" / "workflows" / "ci.yml"
     orig_ci = ci_yml.read_text(encoding="utf-8")
+    # Whatever commit is pinned today, so that an action bump cannot make the mutation a no-op.
+    pinned = re.search(r"actions/checkout@[0-9a-f]{40}", orig_ci)
+    assert pinned
     ci_yml.write_text(
-        orig_ci.replace(
-            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-            "actions/checkout@v4",
-            1,
-        ),
+        orig_ci.replace(pinned.group(0), "actions/checkout@v4", 1),
         encoding="utf-8",
     )
     vr_unpin = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
@@ -1051,11 +1051,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         for e in vr_unpin.hard_errors
     )
     ci_yml.write_text(
-        orig_ci.replace(
-            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-            "docker://alpine:3.20",
-            1,
-        ),
+        orig_ci.replace(pinned.group(0), "docker://alpine:3.20", 1),
         encoding="utf-8",
     )
     vr_docker = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
