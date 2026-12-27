@@ -349,3 +349,21 @@ def test_playbook_unseal_env_overwrites_legacy_file_with_5s_probe(tmp_path: Path
     )
     assert res.returncode == 0, res.stdout + res.stderr
     assert "UNSEAL_WAN_PROBE_INTERVAL_SEC=5" in dest.read_text(encoding="utf-8")
+
+
+def test_every_key_the_playbook_writes_to_unseal_env_is_read_by_the_script() -> None:
+    """Replaces the retired env_ir unseal.env drift gate: a written key nobody reads is dead."""
+    pb = yaml.safe_load((ROOT / "hosts" / "dokploy00" / "playbook.yml").read_text(encoding="utf-8"))
+    task = next(
+        t
+        for t in pb[0]["tasks"]
+        if isinstance(t.get("ansible.builtin.copy"), dict)
+        and t["ansible.builtin.copy"].get("dest") == "/etc/openbao/unseal.env"
+    )
+    keys = {
+        line.split("=", 1)[0].strip()
+        for line in task["ansible.builtin.copy"]["content"].splitlines()
+        if "=" in line and not line.lstrip().startswith("#")
+    }
+    script = (ROOT / "scripts" / "openbao_unseal.sh").read_text(encoding="utf-8")
+    assert keys and [k for k in sorted(keys) if k not in script] == []
