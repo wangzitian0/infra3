@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 
 from lib.engine.paths import REPO_ROOT
-from lib.formal.extractors.env_sdk import load_sdk_contract
+from lib.formal.extractors.env_sdk import PIN_PATH, load_sdk_contract
 
 
 def test_repo_sdk_contract_is_pinned_and_loads() -> None:
@@ -51,6 +51,46 @@ def test_sensitivity_disagreement_and_malformed_files_are_errors(tmp_path: Path)
     doc["sha256"]["sdk_shared_env.yaml"] = hashlib.sha256(shared.read_bytes()).hexdigest()
     lock.write_text(json.dumps(doc), encoding="utf-8")
     assert "disagree on sensitivity" in load_sdk_contract(tmp_path)[1][0]
+
+
+def test_relabelling_a_sensitive_name_needs_the_owner_locked_pin(tmp_path: Path) -> None:
+    shutil.copytree(REPO_ROOT / "services" / "canary", tmp_path / "services" / "canary")
+    shutil.copy(REPO_ROOT / "production.json", tmp_path / "production.json")
+    (tmp_path / "laws").mkdir()
+    shutil.copy(REPO_ROOT / PIN_PATH, tmp_path / PIN_PATH)
+    assert load_sdk_contract(tmp_path)[1] == []
+    # Both vendored files call DATABASE_URL public and sdk.lock is refreshed to match them.
+    files = tmp_path / "services" / "canary"
+    manifest = json.loads((files / "env.manifest.json").read_text(encoding="utf-8"))
+    for field in manifest["fields"]:
+        if field["env"] == "DATABASE_URL":
+            field["sensitive"] = False
+    (files / "env.manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    old = "- name: DATABASE_URL\n      sensitive: true"
+    shared = files / "sdk_shared_env.yaml"
+    shared.write_text(shared.read_text().replace(old, old.replace("true", "false")), "utf-8")
+    lock = json.loads((files / "sdk.lock").read_text(encoding="utf-8"))
+    for name in lock["sha256"]:
+        lock["sha256"][name] = hashlib.sha256((files / name).read_bytes()).hexdigest()
+    (files / "sdk.lock").write_text(json.dumps(lock), encoding="utf-8")
+    sdk, errs = load_sdk_contract(tmp_path)
+    assert sdk is None
+    assert errs == [
+        f"{name} does not match the owner-locked {PIN_PATH}"
+        for name in ("env.manifest.json", "sdk_shared_env.yaml")
+    ]
+
+
+def test_a_missing_pin_or_pinned_directory_is_an_error(tmp_path: Path) -> None:
+    unpinned = tmp_path / "unpinned"
+    shutil.copytree(REPO_ROOT / "services" / "canary", unpinned / "services" / "canary")
+    shutil.copy(REPO_ROOT / "production.json", unpinned / "production.json")
+    (unpinned / "laws").mkdir()
+    assert load_sdk_contract(unpinned)[1] == [f"{PIN_PATH} unreadable: FileNotFoundError"]
+    pinned_only = tmp_path / "pinned_only"
+    (pinned_only / "laws").mkdir(parents=True)
+    shutil.copy(REPO_ROOT / PIN_PATH, pinned_only / PIN_PATH)
+    assert load_sdk_contract(pinned_only)[1] == ["vendored SDK contract directory is missing"]
 
 
 def test_deleted_vendored_sdk_dir_is_an_error_when_production_pins_canary(tmp_path: Path) -> None:
