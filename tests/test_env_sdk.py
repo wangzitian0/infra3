@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 
 from lib.engine.paths import REPO_ROOT
+from lib.formal.extractors.common import extract_glue_to_compose_ratio_facts
 from lib.formal.extractors.env_sdk import PIN_PATH, load_sdk_contract
 
 
@@ -97,3 +98,16 @@ def test_deleted_vendored_sdk_dir_is_an_error_when_production_pins_canary(tmp_pa
     assert load_sdk_contract(tmp_path) == (None, [])
     (tmp_path / "production.json").write_text('{"apps": {"canary": {}}}', encoding="utf-8")
     assert load_sdk_contract(tmp_path)[1] == ["vendored SDK contract directory is missing"]
+
+
+def test_vendored_sdk_files_do_not_enlarge_the_glue_budget(tmp_path: Path) -> None:
+    for app in ("a", "b"):
+        (tmp_path / "services" / app).mkdir(parents=True)
+        (tmp_path / "services" / app / "compose.yaml").write_text("x: 1\n" * 3, encoding="utf-8")
+    shutil.copytree(REPO_ROOT / "services" / "canary", tmp_path / "services" / "canary")
+    facts = extract_glue_to_compose_ratio_facts(tmp_path)
+    own = sum(
+        len((tmp_path / "services" / app / "compose.yaml").read_text().splitlines())
+        for app in ("a", "b", "canary")
+    )
+    assert facts["compose_lines"] == own  # sdk_shared_env.yaml is infra2-sdk's text, not ours

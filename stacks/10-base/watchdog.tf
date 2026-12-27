@@ -4,24 +4,10 @@
 locals {
   watchdog_enabled = nonsensitive(trimspace(var.watchdog_config_json) != "")
   watchdog_cfg     = local.watchdog_enabled ? jsondecode(var.watchdog_config_json) : {}
-  watchdog_heartbeats_json = jsonencode([
-    {
-      environment              = "production"
-      name                     = "platform-alerting-probes"
-      maxAgeSeconds            = 900
-      minWriteIntervalSeconds  = 300
-      statusChangeWritesPerDay = 24
-      severity                 = "P0"
-    },
-    {
-      environment              = "production"
-      name                     = "ops-checks-scheduler"
-      maxAgeSeconds            = 93600
-      minWriteIntervalSeconds  = 43200
-      statusChangeWritesPerDay = 2
-      severity                 = "P0"
-    },
-  ])
+  # Single source for the heartbeat list: the repo-level formal extractor reads the same file.
+  watchdog_heartbeats_json = jsonencode(
+    jsondecode(file("${path.module}/../../services/watchdog/sources.json"))
+  )
 }
 
 resource "cloudflare_workers_kv_namespace" "watchdog" {

@@ -38,6 +38,9 @@ _Edges = dict[str, dict[tuple[str, ...], str]]
 ENV_EDGE_KINDS = ("env_prod", "env_cons", "env_req")  # keyed (boundary, variable)
 ENV_VAR_KINDS = ("env_sens", "env_plain")  # keyed (variable,)
 _KINDS = (*ENV_EDGE_KINDS, *ENV_VAR_KINDS)
+# Gates whose verdict rests on laws/live_env_keys.json: R-013 through the B1 edges, R-016 through
+# the set differences of env_ir.py that feed `module_encapsulation_clean`.
+_LIVE_KEY_GATES = (("R-013", "V-M2-05"), ("R-016", "V-M2-07"))
 
 
 @dataclass
@@ -110,7 +113,9 @@ def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
         if (root / "stacks").is_dir():  # nothing below is extracted: that must not pass
             g.errors.append(("R-013", "V-M2-05", "workflow:missing_workflows_directory"))
         return g
-    by_env, fallbacks = extract_wf_secret_refs(wf_dir)
+    unbound: list[str] = []
+    by_env, fallbacks = extract_wf_secret_refs(wf_dir, unbound)
+    g.errors.extend(("R-013", "V-M2-05", f"workflow:{u}") for u in unbound)
     live, fresh, errs = load_live_env_keys(root, as_of or datetime.now(UTC).date())
     g.errors.extend(("R-013", "V-M2-05", e) for e in errs)
     g.errors.extend(("R-013", "V-M2-05", f"workflow:{f}") for f in fallbacks if "yaml_error" in f)
@@ -144,17 +149,22 @@ def env_universe(root: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
     return _cached_universe(root)
 
 
-def extract_env_graph(ir: Any, root: Path) -> None:
-    """Populate `ir` (a RepoIR) with the env graph; extraction errors fail their gates closed."""
-    g = build_env_graph(root)
+def extract_env_graph(ir: Any, root: Path, *, as_of: date | None = None) -> None:
+    """Populate `ir` (a RepoIR) with the env graph; extraction errors fail their gates closed.
+
+    A stale reading keeps its edges, so a violation still fails, but no gate that rests on it is
+    proved: PENDING, because only the locked engine can report ASSUMED.
+    """
+    g = build_env_graph(root, as_of=as_of)
     ir.env_extracted = True
     for law, gate, msg in g.errors:
         ir.extraction_errors.setdefault((law, gate), []).append(msg)
     if g.stale:
-        ir.pass_summaries[("R-013", "V-M2-05")] = (
-            "proved from a stale laws/live_env_keys.json reading; refresh it with "
-            "scripts/probe_live_facts.py"
-        )
+        for key in _LIVE_KEY_GATES:
+            ir.pending_gates[key] = (
+                "laws/live_env_keys.json is older than 30 days; refresh it with "
+                "scripts/probe_live_facts.py"
+            )
     ir.env_boundaries = tuple(sorted(g.boundaries))
     ir.env_vars = g.variables()
     ir.env_edges_by_kind = g.edges
