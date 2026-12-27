@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -21,6 +23,7 @@ _MODULE = (
     "locals {\n  rendered_env = { for k, s in var.compose_stacks : k => merge(\n"
     "    s.sdk_env == null ? {} : { for ek, ev in { A = s.sdk_env.A, DATABASE_URL = s.sdk_env.D }"
     " : ek => ev if ev != null },\n    s.extra_env) }\n}\n"
+    'resource "dokploy_compose" "stack" {\n  env = local.rendered_env[each.key]\n}\n'
 )
 _STACK = (
     'locals {\n  names = jsondecode(file("${path.module}/../../../names.json"))\n'
@@ -312,3 +315,75 @@ def test_worker_reads_by_subscript_and_destructuring() -> None:
     assert _js_env_reads("env[name]")[1] == ["dynamic_env_read:env[name]"]
     assert _js_env_reads("const { ...rest } = env;")[1] == ["env_rest_element"]
     assert _js_env_reads("const { A = {} } = env;")[1] == ["unmodelled_env_destructuring"]
+
+
+_CANARY = "B5.stacks/30-apps/production/canary"
+_STACK_MODULE = "modules/stack/main.tf"
+_FILTER = ": ek => ev if ev != null"
+
+
+def test_a_null_value_is_not_a_provided_key(tmp_path: Path) -> None:
+    root = _tree(tmp_path, extra=", C = null", more='      C: "${C:?}"\n')
+    _edit(root, _SYNTH, 'sdk_env      = { A = "1" }', "sdk_env      = { A = null }")
+    assert {(_B5, "A"), (_B5, "C")} <= _unprovided(root)
+    edges = build_env_graph(root, as_of=TODAY).edges
+    assert not {(_B4, "A"), (_B4, "C")} & set(edges["env_prod"])
+    assert not {("A",), ("C",)} & set(edges["env_plain"])
+
+    overridden = _tree(tmp_path / "over", extra=", A = null")  # merge() keeps the later null
+    assert (_B5, "A") in _unprovided(overridden)
+
+
+def test_a_null_from_names_json_is_not_a_provided_key(tmp_path: Path) -> None:
+    root = _repo_copy(tmp_path)
+    assert _unprovided(root) == set()
+    doc = json.loads((root / "names.json").read_text(encoding="utf-8"))
+    doc["instances"]["canary:production"]["s3_target"] = None
+    (root / "names.json").write_text(json.dumps(doc), encoding="utf-8")
+    assert {(_CANARY, "S3_BUCKET"), (_CANARY, "S3_ENDPOINT")} <= _unprovided(root)
+
+
+def test_the_module_filters_apply_to_what_is_delivered(tmp_path: Path) -> None:
+    sdk = _repo_copy(tmp_path / "sdk")
+    _edit(sdk, _STACK_MODULE, _FILTER, _FILTER + ' && ek != "S3_BUCKET"')
+    assert (_CANARY, "S3_BUCKET") in _unprovided(sdk)
+    g = build_env_graph(sdk, as_of=TODAY)
+    assert ("B4.stacks/30-apps/production", "S3_BUCKET") not in g.edges["env_cons"]
+
+    extra = _repo_copy(tmp_path / "extra")
+    filtered = '{ for k, v in s.extra_env : k => v if k != "SECRET_PATH" },'
+    _edit(extra, _STACK_MODULE, "      s.extra_env,\n", f"      {filtered}\n")
+    assert (_CANARY, "SECRET_PATH") in _unprovided(extra)
+
+    unused = _repo_copy(tmp_path / "unused")
+    _edit(unused, _STACK_MODULE, "= local.rendered_env[each.key]", "= {}")
+    expected = "B4:stacks/20-platform:module_env_is_not_rendered_env:../../modules/stack"
+    assert expected in _messages(unused)
+
+
+def test_a_compose_resource_written_in_a_stack_is_an_error(tmp_path: Path) -> None:
+    root = _repo_copy(tmp_path)
+    path = root / _PROD
+    direct = '\nresource "dokploy_compose" "direct" {\n  env = {}\n}\n'
+    path.write_text(path.read_text(encoding="utf-8") + direct, encoding="utf-8")
+    assert "B4:stacks/30-apps/production:direct_dokploy_compose:direct" in _messages(root)
+
+
+def test_module_literals_and_tomap_are_read(tmp_path: Path) -> None:
+    root = _tree(tmp_path, more='      C: "${C:?}"\n')
+    _edit(root, "modules/stack/main.tf", "s.extra_env) }", 's.extra_env, { C = "1" }) }')
+    _edit(root, _SYNTH, "extra_env = merge(", "extra_env = tomap(merge(")
+    _edit(root, _SYNTH, "=> cname })\n", "=> cname }))\n")
+    g = build_env_graph(root, as_of=TODAY)
+    assert g.errors == [] and _unprovided(root) == set()
+    assert ("C",) in g.edges["env_plain"]  # the module's own key reaches Dokploy in plain text
+
+
+def test_env_kinds_come_from_a_module_that_imports_nothing() -> None:
+    no_extras = "sys.modules.update(dict.fromkeys(('z3', 'pydantic', 'packaging', 'hcl2')))"
+    for blocked, module in (
+        (no_extras, "lib.formal.env_ir"),  # what scripts/watchdog_report.py imports
+        ("sys.modules['lib.engine.registry'] = None", "lib.formal.env_world"),  # no cycle
+    ):
+        code = f"import sys\n{blocked}\nimport {module}\n"
+        subprocess.run([sys.executable, "-c", code], cwd=REPO_ROOT, check=True)
