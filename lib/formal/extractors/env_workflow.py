@@ -155,7 +155,8 @@ def lex_run(script: str) -> tuple[list[tuple[str, str, frozenset[str]]], list[st
                     else:
                         errors.append(f"unknown_wrapper_command:{cmd}")
             if _WRAPPER in stmt and ok != stmt.count(_WRAPPER):
-                if not (cmd_words and cmd_words[0] in _BENIGN_HEADS):
+                nested = "$(" in stmt or "`" in stmt  # a call can hide inside echo "$(...)"
+                if nested or not (cmd_words and cmd_words[0] in _BENIGN_HEADS):
                     errors.append(f"unrecognised_wrapper_mention:{stmt.strip()[:60]}")
     return calls, errors
 

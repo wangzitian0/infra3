@@ -107,6 +107,8 @@ def _b3_errors(tmp_path: Path, run: str, stack_tf: str = 'variable "a" {\n}\n') 
         "S=run_iac_stack.sh; bash $S plan stacks/10-base",
         "source run_iac_stack.sh plan stacks/10-base",
         "bash run_iac_stack.sh destroy stacks/10-base",  # a command that is not known to be safe
+        "echo $(./run_iac_stack.sh apply stacks/10-base p)",  # a call inside a benign head
+        "printf '%s' `./run_iac_stack.sh apply stacks/10-base p`",
     ],
 )
 def test_unparsable_wrapper_call_is_an_error_not_a_missing_obligation(
