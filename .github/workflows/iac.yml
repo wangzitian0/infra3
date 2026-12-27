@@ -801,7 +801,7 @@ jobs:
         run: |
           set -euo pipefail
           for check_sha in "$SHA" "$IAC_SHA"; do
-            for attempt in $(seq 1 30); do
+            for attempt in $(seq 1 132); do
               checks_json="$(curl -fsSL \
                 -H "Accept: application/vnd.github+json" \
                 -H "Authorization: Bearer ${GITHUB_TOKEN}" \
@@ -817,7 +817,7 @@ jobs:
                   break
                   ;;
                 missing|pending)
-                  if [ "$attempt" -eq 30 ]; then
+                  if [ "$attempt" -eq 132 ]; then
                     echo "FAIL: timed out waiting for github-actions 'ci' check-run on ${check_sha} (state=${state})" >&2
                     exit 1
                   fi
