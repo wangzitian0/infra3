@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from lib.engine.hygiene import validate_public_hygiene
+from lib.formal.extractors.env_sdk import VENDORED_FILES
 
 SCAN_TEXT_SUFFIXES = frozenset({".yml", ".yaml", ".tf", ".py", ".sh"})
 _AUTHENTIK_RE = re.compile(r"authentik", re.IGNORECASE)
@@ -132,10 +133,11 @@ def extract_glue_to_compose_ratio_facts(
             seen_digests.add(digest)
             glue_lines += len(raw_bytes.decode("utf-8", errors="replace").splitlines())
 
+    vendored = {root / rel for rel in VENDORED_FILES}
     raw_compose_lines = sum(
         len(p.read_text(encoding="utf-8").splitlines())
         for p in sorted(services_dir.rglob("*"))
-        if p.is_file() and p.suffix.lower() in {".yaml", ".yml", ".xml"}
+        if p.is_file() and p.suffix.lower() in {".yaml", ".yml", ".xml"} and p not in vendored
     )
     return {
         "present": True,
