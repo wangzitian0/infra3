@@ -79,9 +79,9 @@ units:
       - .github/
       - .agents/skills/infra3-formal/
       - .agents/skills/infra3-promote/
-      - .claude/skills/infra3-formal/
-      - .claude/skills/infra3-promote/
+      - .claude/skills
       - AGENTS.md
+      - CLAUDE.md
       - laws/
       - lib/__init__.py
       - lib/engine/
@@ -106,7 +106,6 @@ units:
     title: "Bare-metal host, dual rescue channels, and out-of-pool ops00"
     owned_paths:
       - .agents/skills/remote-dev/
-      - .claude/skills/remote-dev/
       - RUNBOOK.md
       - lib/remote_dev.py
     provides:

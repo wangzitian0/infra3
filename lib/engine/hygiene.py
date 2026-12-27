@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -409,30 +410,28 @@ def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
     return errors
 
 
-def validate_skill_mirrors(root: Path = REPO_ROOT) -> list[str]:
+# Claude Code only discovers `.claude/skills/` and `CLAUDE.md`; both are symlinks to the
+# tool-neutral SSOT (`.agents/skills/`, `AGENTS.md`), so there is no second copy to drift.
+_HARNESS_LINKS = {".claude/skills": "../.agents/skills", "CLAUDE.md": "AGENTS.md"}
+
+
+def validate_harness_links(root: Path = REPO_ROOT) -> list[str]:
     errors: list[str] = []
-    agents_dir, claude_dir = root / ".agents" / "skills", root / ".claude" / "skills"
-    if not agents_dir.is_dir():
-        return errors
-    skills = sorted(p for p in agents_dir.iterdir() if p.is_dir())
-    for sdir in skills:
-        src, dst = sdir / "SKILL.md", claude_dir / sdir.name / "SKILL.md"
-        if src.is_symlink():
-            errors.append(f"{src.relative_to(root)} must be a physical file, not a symlink")
-        if not src.is_file():
-            errors.append(f"missing {src.relative_to(root)}")
+    for rel, target in _HARNESS_LINKS.items():
+        link = root / rel
+        if not link.is_symlink():
+            errors.append(f"{rel} must be a symlink to {target}")
+        elif os.readlink(link) != target:
+            errors.append(f"{rel} must point to {target}, not {os.readlink(link)}")
+        elif not link.exists():
+            errors.append(f"{rel} is a broken symlink to {target}")
+    skills_dir = root / ".agents" / "skills"
+    for sdir in sorted(skills_dir.iterdir()) if skills_dir.is_dir() else []:
+        if not sdir.is_dir():
             continue
-        if dst.is_symlink():
-            errors.append(f"{dst.relative_to(root)} must be a physical file, not a symlink")
-        elif not dst.is_file():
-            errors.append(f"missing mirrored skill {dst.relative_to(root)}")
-        elif dst.read_bytes() != src.read_bytes():
-            errors.append(f"skill mirror drift: {dst.relative_to(root)} != {src.relative_to(root)}")
-    if claude_dir.is_dir():
-        names = {p.name for p in skills}
-        for cdir in sorted(p for p in claude_dir.iterdir() if p.is_dir()):
-            if cdir.name not in names:
-                errors.append(f"orphan skill mirror: {cdir.relative_to(root)}")
+        src = sdir / "SKILL.md"
+        if src.is_symlink() or not src.is_file():
+            errors.append(f"{src.relative_to(root)} must be a physical SKILL.md file")
     return errors
 
 
@@ -454,40 +453,6 @@ def validate_host_playbooks(root: Path = REPO_ROOT) -> list[str]:
     return errors
 
 
-def sync_skill_mirrors(root: Path = REPO_ROOT) -> None:
-    """One-way sync from .agents/skills/<name>/SKILL.md to .claude/skills/<name>/SKILL.md."""
-    agents_dir, claude_dir = root / ".agents" / "skills", root / ".claude" / "skills"
-    if not agents_dir.is_dir():
-        return
-    if claude_dir.is_symlink():
-        claude_dir.unlink()
-    skills = sorted(p for p in agents_dir.iterdir() if p.is_dir() and not p.is_symlink())
-    names = {p.name for p in skills}
-    claude_dir.mkdir(parents=True, exist_ok=True)
-    for sdir in skills:
-        src = sdir / "SKILL.md"
-        if src.is_symlink():
-            raise ValueError(f"refusing to mirror symlinked skill source: {src}")
-        if not src.is_file():
-            continue
-        dst_dir = claude_dir / sdir.name
-        if dst_dir.is_symlink():
-            dst_dir.unlink()
-        dst_dir.mkdir(parents=True, exist_ok=True)
-        dst = dst_dir / "SKILL.md"
-        src_bytes = src.read_bytes()
-        if dst.is_symlink():
-            dst.unlink()
-        if not dst.is_file() or dst.read_bytes() != src_bytes:
-            dst.write_bytes(src_bytes)
-    for cdir in sorted(claude_dir.iterdir()):
-        if cdir.name not in names:
-            if cdir.is_symlink() or cdir.is_file():
-                cdir.unlink()
-            elif cdir.is_dir():
-                shutil.rmtree(cdir)
-
-
 def run_all_hygiene(root: Path = REPO_ROOT) -> list[str]:
     """Execute all Stage 0 static repository guards outside the Z3 formal engine."""
     facts_file = root / "facts.yaml"
@@ -500,11 +465,9 @@ def run_all_hygiene(root: Path = REPO_ROOT) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = sys.argv[1:] if argv is None else argv
-    if "--sync-skills" in args:
-        sync_skill_mirrors(REPO_ROOT)
-        print("OK: synced .claude/skills/ from .agents/skills/")
-        return 0
+    if (sys.argv[1:] if argv is None else argv):
+        print("ERROR: lib.engine.hygiene takes no arguments", file=sys.stderr)
+        return 2
     errors = run_all_hygiene(REPO_ROOT)
     if errors:
         for err in errors:

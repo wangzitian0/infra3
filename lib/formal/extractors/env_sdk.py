@@ -1,0 +1,91 @@
+"""Stage 1 env-var graph: the vendored infra2-sdk contract (consumer truth of the To Do app).
+
+`services/canary/` holds `env.manifest.json` and `sdk_shared_env.yaml` copied byte for byte from
+the infra2-sdk tag in `sdk.lock`. The loader fails closed on a hash mismatch, on a lock tag that
+differs from `production.json apps.canary.version`, and on a deleted directory while
+`production.json` still pins the app. `sdk.lock` sits next to the files it hashes and `services/`
+is not CODEOWNERS-locked, so the hash catches accidental drift only; provenance is the tag.
+Base dependencies only.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+__all__ = ["SDK_DIR", "SdkContract", "load_sdk_contract"]
+
+SDK_DIR = "services/canary"
+_SDK_FILES = ("env.manifest.json", "sdk_shared_env.yaml")
+
+
+@dataclass(frozen=True)
+class SdkContract:
+    """Consumer truth of the To Do app, read from the vendored infra2-sdk files."""
+
+    tag: str
+    fields: dict[str, dict[str, Any]]
+    shared_sensitive: dict[str, bool]
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def load_sdk_contract(root: Path) -> tuple[SdkContract | None, list[str]]:
+    """Load the vendored SDK contract; fail closed on a lock, hash, or pin mismatch."""
+    d = root / SDK_DIR
+    if not d.is_dir():
+        pinned = _read_json(root / "production.json")
+        has_app = isinstance(pinned, dict) and "canary" in (pinned.get("apps") or {})
+        return None, (["vendored SDK contract directory is missing"] if has_app else [])
+    errs: list[str] = []
+    try:
+        lock = json.loads((d / "sdk.lock").read_text(encoding="utf-8"))
+        tag, sums = str(lock["tag"]), dict(lock["sha256"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return None, [f"sdk.lock unreadable: {exc}"]
+    if set(sums) != set(_SDK_FILES):
+        errs.append(f"sdk.lock must pin exactly {sorted(_SDK_FILES)}")
+    for name in sorted(set(sums) & set(_SDK_FILES)):
+        p = d / name
+        if not p.is_file() or _sha256(p) != sums[name]:
+            errs.append(f"{name} does not match its sdk.lock sha256")
+    try:
+        pinned = json.loads((root / "production.json").read_text(encoding="utf-8"))
+        want = pinned["apps"]["canary"]["version"]
+    except (OSError, ValueError, KeyError, TypeError):
+        want = None
+    if want != tag:
+        errs.append(f"sdk.lock tag {tag!r} != production.json apps.canary.version {want!r}")
+    if errs:
+        return None, errs
+    try:
+        manifest = json.loads((d / "env.manifest.json").read_text(encoding="utf-8"))
+        fields = {str(f["env"]): dict(f) for f in manifest["fields"]}
+        shared = yaml.safe_load((d / "sdk_shared_env.yaml").read_text(encoding="utf-8"))
+        if shared["schema_version"] != 3 or manifest["contract_version"] != 3:
+            return None, ["SDK contract schema is not v3"]
+        sens = {
+            str(e["name"]): bool(e["sensitive"])
+            for grp in shared["groups"].values()
+            for e in grp
+        }
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return None, [f"vendored SDK files malformed: {exc}"]
+    clash = sorted(n for n, f in fields.items() if n in sens and sens[n] != bool(f["sensitive"]))
+    if clash:
+        return None, [f"manifest and shared_env disagree on sensitivity of {clash}"]
+    return SdkContract(tag, fields, sens), []
