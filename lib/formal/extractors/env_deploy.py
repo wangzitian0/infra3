@@ -7,6 +7,9 @@ B5 `B5.<stack>/<app>`: the same keys against the `${VAR}` / `${VAR:?}` reference
    key set is a union over its apps; what a stack sets that nothing reads is judged at B4.
 B7 `B7.<worker>`: Terraform worker bindings against the `env.X` reads of the worker script.
 
+One `for` key expression is modelled (the `*_CONTAINER` keys, resolved against the instance
+containers in names.json); any other `for` key template is an extraction error.
+
 Everything comes from the python-hcl2 rule tree or parsed YAML. The two patterns kept below parse
 syntaxes with no parser dependency in this repository (compose interpolation, JS member access).
 """
@@ -25,6 +28,12 @@ __all__ = ["add_b4_b5", "add_b7"]
 _COMPOSE_REF_RE = re.compile(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[-?+][^}]*)?\}")
 _JS_ENV_RE = re.compile(r"\benv\.([A-Z][A-Z0-9_]*)\b")
 _STACK_ENV_ATTRS = ("sdk_env", "extra_env")
+# The one `for` key expression modelled: one `<UPPER_SNAKE(container key)>_CONTAINER` per entry of
+# the instance store/part containers in names.json. Any other template is an extraction error.
+_CONTAINER_KEYS = (
+    '${{for k, cname in merge(cfg.inst.store_containers, cfg.inst.part_containers) : '
+    '"${upper(replace(k, "-", "_"))}_CONTAINER" => cname}}'
+)
 _MODULE = "modules/stack"
 
 
@@ -35,16 +44,8 @@ def _walk(node: Any) -> Any:
             yield from _walk(ch)
 
 
-def _literal(rule: Any) -> str:
-    """Return the literal text of a StringRule with its interpolations dropped."""
-    from hcl2.rules.strings import StringPartRule
-
-    texts = (str(p.serialize()) for p in rule.children if isinstance(p, StringPartRule))
-    return "".join(t for t in texts if "${" not in t)
-
-
 def _env_keys(root: Any, names: tuple[str, ...]) -> tuple[set[str], list[str]]:
-    """Return (static keys, literal suffixes of for-expression key templates) under `names`."""
+    """Return (static keys, serialized `for` key expressions) under the `names` attributes."""
     from hcl2.rules.base import AttributeRule
     from hcl2.rules.containers import ObjectElemKeyRule, ObjectElemRule
     from hcl2.rules.for_expressions import ForObjectExprRule
@@ -63,10 +64,7 @@ def _env_keys(root: Any, names: tuple[str, ...]) -> tuple[set[str], list[str]]:
         static.update(str(k.serialize()) for k in _walk(value) if isinstance(k, ObjectElemKeyRule))
         for f in _walk(value):
             if isinstance(f, ForObjectExprRule):
-                strings = (s for s in _walk(f.key_expr) if type(s).__name__ == "StringRule")
-                outer = next(strings, None)
-                if outer is not None and (suffix := _literal(outer)):
-                    dynamic.append(suffix)
+                dynamic.append(str(f.serialize()))
     return static, dynamic
 
 
@@ -128,18 +126,33 @@ def add_b4_b5(g: Any, root: Path) -> None:
         apps = [a for a in apps if f"{a}:{env_name}" in (names_doc.get("instances") or {})]
         if not apps:
             continue
-        keys, dyn = _env_keys(tree, _STACK_ENV_ATTRS)
+        keys, templates = _env_keys(tree, _STACK_ENV_ATTRS)
+        for t in sorted(set(templates) - {_CONTAINER_KEYS}):
+            msg = f"B4:{stack}:unmodelled_for_key_template:{t[:80]}"
+            g.errors.append(("R-013", "V-M2-05", msg))
         b4 = f"B4.{stack}"
         g.boundaries.add(b4)
         read: set[str] = set()
+        dyn_all: set[str] = set()
         for app in apps:
+            inst = (names_doc.get("instances") or {}).get(f"{app}:{env_name}") or {}
+            dyn = (
+                {
+                    f"{str(k).upper().replace('-', '_')}_CONTAINER"
+                    for field in ("store_containers", "part_containers")
+                    for k in (inst.get(field) or {})
+                }
+                if _CONTAINER_KEYS in templates
+                else set()
+            )
+            dyn_all |= dyn
             cf = root / "services" / app / "compose.yaml"
             refs, req, dflt = _compose_refs(cf)
             read |= refs
             b5 = f"B5.{stack}/{app}"
             g.boundaries.add(b5)
             for v in sorted(refs):
-                provided = v in keys or (bool(dyn) and v.endswith(tuple(dyn)))
+                provided = v in keys or v in dyn
                 if provided:
                     g.add("env_prod", (b5, v), f"{stack}:sdk_env/extra_env")
                 if provided or v not in dflt:  # an unset `${V:-default}` is the default
@@ -151,10 +164,9 @@ def add_b4_b5(g: Any, root: Path) -> None:
             g.add("env_plain", (v,), f"{stack}: set in the Dokploy plain-text environment")
         for v in sorted(rendered | (keys & read)):
             g.add("env_cons", (b4, v), f"{_MODULE}:rendered_env")
-        for v in sorted(read):  # for-expression keys cover the names that end in their literal
-            if v not in keys and dyn and v.endswith(tuple(dyn)):
-                g.add("env_prod", (b4, v), f"{stack}:dynamic key template")
-                g.add("env_cons", (b4, v), f"{_MODULE}:rendered_env")
+        for v in sorted((dyn_all & read) - keys):  # names the container for-expression yields
+            g.add("env_prod", (b4, v), f"{stack}:container key template over names.json")
+            g.add("env_cons", (b4, v), f"{_MODULE}:rendered_env")
 
 
 def _read_names(root: Path) -> dict[str, Any]:

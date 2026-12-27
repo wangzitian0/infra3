@@ -25,7 +25,8 @@ _STACK = (
     "  compose_stacks = { for app, p in local.app_compose_files : app => {\n"
     '    sdk_env = { A = "1"%(sdk)s }\n'
     '    extra_env = merge({ B = "2"%(extra)s },\n'
-    '      { for k, c in local.x : "${upper(k)}_BOX" => c })\n'
+    "      { for k, cname in merge(cfg.inst.store_containers, cfg.inst.part_containers) :\n"
+    '        "${upper(replace(k, "-", "_"))}_CONTAINER" => cname })\n'
     "  } }\n}\n"
 )
 _COMPOSE = (
@@ -44,7 +45,16 @@ _B5 = "B5.stacks/30-apps/staging/app"
 
 def _tree(tmp: Path, *, sdk: str = "", extra: str = "", more: str = "") -> Path:
     files = {
-        "names.json": json.dumps({"instances": {"app:staging": {}}}),
+        "names.json": json.dumps(
+            {
+                "instances": {
+                    "app:staging": {
+                        "store_containers": {"box-a": "x"},
+                        "part_containers": {"worker": "y"},
+                    }
+                }
+            }
+        ),
         "modules/stack/main.tf": _MODULE,
         "stacks/30-apps/staging/main.tf": _STACK % {"sdk": sdk, "extra": extra},
         "services/app/compose.yaml": _COMPOSE % {"more": more},
@@ -96,12 +106,24 @@ def test_required_compose_variable_without_a_producer_is_named_by_the_core(tmp_p
     assert any(c.startswith(f"env_req[{_B5}|C]") for c in core)
 
 
-def test_for_expression_keys_cover_names_by_their_literal_suffix_only(tmp_path: Path) -> None:
-    root = _tree(tmp_path, more='      C: "${C_BOX:?need}"\n      E: "${E_OTHER:?need}"\n')
-    g = build_env_graph(root, as_of=TODAY)
-    assert "dynamic key template" in g.edges["env_prod"][(_B4, "C_BOX")]
-    assert (_B5, "C_BOX") in g.edges["env_prod"]
-    assert (_B5, "E_OTHER") not in g.edges["env_prod"]  # no template ends in _OTHER
+def test_container_for_expression_is_resolved_against_names_json(tmp_path: Path) -> None:
+    more = '      C: "${BOX_A_CONTAINER:?need}"\n      E: "${FOO_CONTAINER:?need}"\n'
+    g = build_env_graph(_tree(tmp_path, more=more), as_of=TODAY)
+    assert g.errors == []
+    assert "container key template" in g.edges["env_prod"][(_B4, "BOX_A_CONTAINER")]
+    assert (_B5, "BOX_A_CONTAINER") in g.edges["env_prod"]
+    assert (_B5, "FOO_CONTAINER") not in g.edges["env_prod"]  # no such container in names.json
+    assert (_B5, "FOO_CONTAINER") in g.edges["env_req"]
+
+
+def test_unknown_for_key_template_is_an_extraction_error(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    stack = root / "stacks/30-apps/staging/main.tf"
+    stack.write_text(
+        stack.read_text().replace("_CONTAINER", "_OTHER"), encoding="utf-8"
+    )
+    errors = [m for _l, _g, m in build_env_graph(root, as_of=TODAY).errors]
+    assert any("unmodelled_for_key_template" in m for m in errors)
 
 
 def test_stack_without_an_instance_or_a_compose_reference_has_no_boundary(tmp_path: Path) -> None:
