@@ -1,0 +1,148 @@
+"""Env-var graph: B1 extraction and the Z3 binding of env edges (no clauses yet)."""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+from pathlib import Path
+
+import pytest
+import z3
+
+from lib.engine.paths import REPO_ROOT, load_facts
+from lib.engine.registry import RepoIR
+from lib.engine.verify import bind_ir_assertions
+from lib.formal.extractors.env_graph import build_env_graph, extract_env_graph
+from lib.formal.world import build_world
+
+TODAY = date(2026, 12, 26)
+
+
+def _write(root: Path, rel: str, text: str) -> None:
+    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+    (root / rel).write_text(text, encoding="utf-8")
+
+
+def _tree(tmp_path: Path, *, live: dict[str, list[str]], workflow: str) -> Path:
+    _write(tmp_path, ".github/workflows/iac.yml", workflow)
+    _write(
+        tmp_path,
+        "laws/live_env_keys.json",
+        json.dumps(
+            {
+                "schema_version": 1,
+                "observed_on": TODAY.isoformat(),
+                "source": "unit-test",
+                "github_environment_secrets": live,
+            }
+        ),
+    )
+    return tmp_path
+
+
+def _unsat_core(root: Path, clause: str = "i1") -> tuple[z3.CheckSatResult, list[str]]:
+    ir = RepoIR(facts={}, priors={})
+    extract_env_graph(ir, root)
+    w = build_world("t_", facts=load_facts(), env_universe=(ir.env_boundaries, ir.env_vars))
+    b = z3.Const("b", w.env_prod.domain(0))
+    v = z3.Const("v", w.env_prod.domain(1))
+    s = z3.Solver()
+    for label, expr in bind_ir_assertions(w, ir):
+        if label.startswith(("env_", "no_env_edges")):
+            s.assert_and_track(expr, label)
+    s.assert_and_track(z3.ForAll([b, v], z3.Implies(w.env_req(b, v), w.env_prod(b, v))), clause)
+    return s.check(), [str(c) for c in s.unsat_core()]
+
+def test_repo_graph_has_no_unprovided_required_variable() -> None:
+    g = build_env_graph(REPO_ROOT, as_of=TODAY)
+    assert g.errors == []
+    assert {"B1.production", "B1.staging", "B1.watchdog"} <= g.boundaries
+    missing = sorted(k for k in g.edges["env_req"] if k not in g.edges["env_prod"])
+    assert missing == []
+    assert ("DATABASE_URL",) in g.edges["env_sens"]  # sensitivity comes from the SDK manifest
+
+
+def test_default_world_and_verify_world_share_the_env_sorts() -> None:
+    ir = RepoIR(facts={}, priors={})
+    extract_env_graph(ir, REPO_ROOT)
+    w = build_world("ir_", facts=load_facts())
+    assert (tuple(w.env_boundaries), tuple(w.env_vars)) == (ir.env_boundaries, ir.env_vars)
+
+
+def test_unscoped_job_secret_is_named_by_the_unsat_core(tmp_path: Path) -> None:
+    root = _tree(
+        tmp_path,
+        live={"staging": ["A"]},
+        workflow=(
+            "jobs:\n  ok:\n    environment: staging\n    env:\n      X: ${{ secrets.A }}\n"
+            "  bad:\n    steps:\n      - run: echo ${{ secrets.LEAKED }}\n"
+        ),
+    )
+    status, core = _unsat_core(root)
+    assert status == z3.unsat
+    assert any(c.startswith("env_req[B1.<repo_unscoped>|LEAKED]") for c in core)
+
+
+def test_missing_and_orphan_secrets_only_in_the_right_environment(tmp_path: Path) -> None:
+    root = _tree(
+        tmp_path,
+        live={"staging": ["A", "ORPHAN"], "production": ["B"]},
+        workflow=(
+            "jobs:\n  s:\n    environment: staging\n    env:\n      X: ${{ secrets.A }}\n"
+            "      Y: ${{ secrets.B }}\n  p:\n    environment: production\n    env:\n"
+            "      Z: ${{ secrets.B }}\n"
+        ),
+    )
+    g = build_env_graph(root, as_of=TODAY)
+    unprovided = sorted(k for k in g.edges["env_req"] if k not in g.edges["env_prod"])
+    assert unprovided == [("B1.staging", "B")]  # B exists only in production
+    assert ("B1.staging", "ORPHAN") not in g.edges["env_cons"]
+    assert ("B1.staging", "ORPHAN") in g.edges["env_prod"]
+
+
+def test_environment_without_live_reading_fails_closed(tmp_path: Path) -> None:
+    root = _tree(
+        tmp_path,
+        live={"staging": []},
+        workflow="jobs:\n  p:\n    environment: ghost\n    env:\n      X: ${{ secrets.A }}\n",
+    )
+    assert ("R-013", "V-M2-05", "live_env_keys:no_reading:ghost") in build_env_graph(root).errors
+
+
+@pytest.mark.parametrize("bad", ["not json", "[]", '{"schema_version": 2}'])
+def test_bad_live_keys_file_is_an_extraction_error(tmp_path: Path, bad: str) -> None:
+    root = _tree(tmp_path, live={}, workflow="jobs: {}\n")
+    _write(root, "laws/live_env_keys.json", bad)
+    assert build_env_graph(root, as_of=TODAY).errors
+
+
+def test_stale_live_reading_is_surfaced_and_empty_universe_binds(tmp_path: Path) -> None:
+    root = _tree(tmp_path, live={"staging": []}, workflow="jobs:\n  s:\n    environment: staging\n")
+    g = build_env_graph(root, as_of=date(2036, 1, 1))
+    assert g.stale and g.errors == []
+    ir = RepoIR(facts={}, priors={})
+    extract_env_graph(ir, root)
+    assert ir.env_boundaries and not ir.env_vars  # boundary only: the placeholder var must bind
+    w = build_world("e_", facts=load_facts(), env_universe=(ir.env_boundaries, ir.env_vars))
+    assert [lbl for lbl, _ in bind_ir_assertions(w, ir) if lbl == "no_env_edges"]
+
+
+def test_broken_workflow_yaml_and_wrong_shapes_are_extraction_errors(tmp_path: Path) -> None:
+    for text in ("jobs: [unclosed\n", "- not\n- a mapping\n", "jobs:\n  j: just a string\n"):
+        root = _tree(tmp_path / str(abs(hash(text))), live={}, workflow=text)
+        assert any(m.endswith("yaml_error") for _l, _g, m in build_env_graph(root).errors)
+
+
+def test_secret_fallbacks_and_top_level_refs_are_seen(tmp_path: Path) -> None:
+    from lib.formal.extractors.env_workflow import extract_wf_secret_refs
+
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "a.yaml").write_text(
+        "env:\n  X: ${{ secrets.TOP || '' }}\njobs:\n  j:\n    environment: e\n"
+        "    env:\n      Y: ${{ secrets.JOB || '' }}\n",
+        encoding="utf-8",
+    )
+    refs, fallbacks = extract_wf_secret_refs(wf)
+    assert refs == {"<repo_unscoped>": {"TOP"}, "e": {"JOB"}}
+    assert fallbacks == ["a.yaml:JOB", "a.yaml:TOP"]  # .yaml files and workflow-level keys count

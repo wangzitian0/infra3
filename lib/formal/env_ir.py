@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-import yaml
+from lib.formal.extractors.env_graph import extract_wf_secret_refs, load_live_env_keys
 
 __all__ = [
     "compute_gh_env_key_diffs",
@@ -27,44 +26,12 @@ WORKER_UNWIRED_ENV_CEILING = 11
 SIDECAR_ALIAS_CEILING = 0
 
 _CANONICAL_TIERS = frozenset({"preview", "staging", "production"})
-_SECRET_RE = re.compile(r"\bsecrets\.([A-Z][A-Z0-9_]*)\b")
 _ENV_JS_RE = re.compile(r"\benv\.([A-Z][A-Z0-9_]*)\b")
 _CFG_ALIAS_RE = re.compile(
     r'cfg\.get\(\s*"([A-Z][A-Z0-9_]*)"\s*\)\s+or\s+cfg\.get\(\s*"([A-Z][A-Z0-9_]*)"\s*\)'
 )
 _REQ_COMPOSE_RE = re.compile(r"(?<!\$)\$\{([A-Z][A-Z0-9_]*):\?")
 _SH_FALLBACK_RE = re.compile(r"""\$\{STATE_ENCRYPTION_KEY:-["']?\$(?:\{|[_A-Z])""")
-
-
-def extract_wf_secret_refs(wf_dir: Path) -> tuple[dict[str, set[str]], list[str]]:
-    by_env: dict[str, set[str]] = {}
-    fallbacks: list[str] = []
-    if not wf_dir.is_dir():
-        return by_env, fallbacks
-    for wf in sorted(wf_dir.glob("*.yml")):
-        txt = wf.read_text(encoding="utf-8")
-        for m in re.finditer(
-            r"secrets\.([A-Z][A-Z0-9_]*)\s*\|\|\s*(?:'\{\}'|\"\{\}\"|''|\"\")", txt
-        ):
-            tok = f"{wf.name}:{m.group(1)}"
-            if tok not in fallbacks:
-                fallbacks.append(tok)
-        try:
-            doc = yaml.safe_load(txt)
-        except yaml.YAMLError:
-            fallbacks.append(f"{wf.name}:yaml_error")
-            continue
-        for jbody in ((doc or {}).get("jobs") or {}).values():
-            if not isinstance(jbody, dict):
-                continue
-            env_name = str(jbody.get("environment") or "").strip()
-            j_refs = set(_SECRET_RE.findall(yaml.safe_dump(jbody))) - {"GITHUB_TOKEN"}
-            if not env_name:
-                if j_refs:
-                    by_env.setdefault("<repo_unscoped>", set()).update(j_refs)
-                continue
-            by_env.setdefault(env_name, set()).update(j_refs)
-    return by_env, sorted(fallbacks)
 
 
 def _extract_worker_boundary(root: Path) -> tuple[list[str], list[str]]:
@@ -130,45 +97,6 @@ def _extract_unseal_env_drift(root: Path) -> list[str]:
     return sorted(written - consumed)
 
 
-def _load_live_env_keys(root: Path, ref_day: date) -> tuple[dict[str, list[str]], bool, list[str]]:
-    ek_path = root / "laws" / "live_env_keys.json"
-    has_wf = (root / ".github" / "workflows").is_dir()
-    if not ek_path.is_file():
-        if (root / "laws").is_dir() and has_wf:
-            return {}, False, ["live_env_keys:missing_file"]
-        return {}, True, []
-    try:
-        doc = json.loads(ek_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        return {}, False, [f"live_env_keys:invalid_json:{exc}"]
-    if not isinstance(doc, dict):
-        return {}, False, ["live_env_keys:not_object"]
-    if type(doc.get("schema_version")) is not int or doc["schema_version"] != 1:
-        return {}, False, ["live_env_keys:bad_schema_version"]
-    src = doc.get("source")
-    if not isinstance(src, str) or not src.strip():
-        return {}, False, ["live_env_keys:missing_source"]
-    obs_raw = doc.get("observed_on")
-    if not isinstance(obs_raw, str):
-        return {}, False, ["live_env_keys:bad_observed_on"]
-    try:
-        obs_date = date.fromisoformat(obs_raw)
-    except ValueError:
-        return {}, False, ["live_env_keys:bad_observed_on"]
-    if obs_date > ref_day:
-        return {}, False, [f"live_env_keys:observed_on_future:{obs_raw}"]
-    gh_raw = doc.get("github_environment_secrets")
-    if not isinstance(gh_raw, dict) or not all(
-        isinstance(k, str) and isinstance(v, list) and all(isinstance(x, str) for x in v)
-        for k, v in gh_raw.items()
-    ):
-        return {}, False, ["live_env_keys:bad_github_environment_secrets"]
-    from lib.engine.live import MAX_VALID_DAYS
-
-    fresh = ref_day <= obs_date + timedelta(days=MAX_VALID_DAYS)
-    return {k: sorted(set(v)) for k, v in sorted(gh_raw.items())}, fresh, []
-
-
 def compute_gh_env_key_diffs(
     env_key_names: Mapping[str, Sequence[str]],
     wf_ref_names: Mapping[str, AbstractSet[str]],
@@ -199,7 +127,7 @@ def extract_env_var_report(root: Path, *, as_of: date | None = None) -> dict[str
     dead_binds, unwired_env = _extract_worker_boundary(root)
     sidecar_aliases, bad_tiers, missing_req = _extract_sidecar_and_compose(root)
     unseal_drift = _extract_unseal_env_drift(root)
-    gh_secrets, fresh, ek_errs = _load_live_env_keys(root, ref_day)
+    gh_secrets, fresh, ek_errs = load_live_env_keys(root, ref_day)
     if wf_dir.is_dir() and gh_secrets:
         gh_env_orphans, wf_unpopulated = compute_gh_env_key_diffs(gh_secrets, by_env)
     else:
