@@ -21,7 +21,8 @@ from lib.formal.world import build_world
 TODAY = date(2026, 12, 26)
 _MODULE = (
     "locals {\n  rendered_env = { for k, s in var.compose_stacks : k => merge(\n"
-    "    s.sdk_env == null ? {} : { for ek, ev in { A = s.sdk_env.A, DATABASE_URL = s.sdk_env.D }"
+    "    s.sdk_env == null ? {} : { for ek, ev in "
+    "{ A = s.sdk_env.A, DATABASE_URL = s.sdk_env.DATABASE_URL }"
     " : ek => ev if ev != null },\n    s.extra_env) }\n}\n"
     'resource "dokploy_compose" "stack" {\n  env = local.rendered_env[each.key]\n}\n'
 )
