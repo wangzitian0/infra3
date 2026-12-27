@@ -285,6 +285,12 @@ def bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
 
 
 def _canonical(expr: z3.ExprRef) -> str:
+    if z3.is_quantifier(expr):
+        binders = ",".join(expr.var_name(i) for i in range(expr.num_vars()))
+        kind = "forall" if expr.is_forall() else "exists"
+        return f"({kind} [{binders}] {_canonical(expr.body())})"
+    if z3.is_var(expr):
+        return f"#{z3.get_var_index(expr)}"
     if z3.is_int_value(expr):
         return str(expr.as_long())
     decl = expr.decl() if z3.is_app(expr) else None
@@ -543,7 +549,7 @@ def verify_repo(
                     violated.append(tag)
                     for core_lbl in (str(c) for c in cs.unsat_core()):
                         if ":flow(" in core_lbl or core_lbl.startswith(
-                            ("unit_run_dep[", "unit_converge_dep[", "unit_can_damage[")
+                            ("unit_run_dep[", "unit_converge_dep[", "unit_can_damage[", "env_")
                         ):
                             flow_hits.add(core_lbl)
             if not violated:

@@ -221,6 +221,11 @@ def collect_symbol_names(exprs: list[z3.ExprRef]) -> set[str]:
         if eid in visited:
             continue
         visited.add(eid)
+        if z3.is_quantifier(cur):
+            stack.append(cur.body())
+            continue
+        if z3.is_var(cur):
+            continue
         decl = cur.decl()
         if decl.kind() == z3.Z3_OP_UNINTERPRETED:
             names.add(decl.name())
