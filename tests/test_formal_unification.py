@@ -55,17 +55,17 @@ def test_total_min_ram_gb_parity_across_ssot_ir_and_z3() -> None:
     assert ram["pool_ram_budget_gb"] == 40
     assert ram["pool_floor_limit_gb"] == 26
     assert ram["pool_ceil_limit_gb"] == 53
-    assert ram["pool_min_ram_gb"] == 32
-    assert ram["pool_max_ram_gb"] == 44
-    assert ram["guest_min_ram_gb"] == 48
-    assert ram["total_min_ram_gb"] == 52
+    assert ram["pool_min_ram_gb"] == 26
+    assert ram["pool_max_ram_gb"] == 39
+    assert ram["guest_min_ram_gb"] == 42
+    assert ram["total_min_ram_gb"] == 46
     ir = build_repo_ir(facts, load_priors(), load_laws())
     assert ir.scalar_bindings["host_reserved_ram_gb"] == 4
     assert ir.scalar_bindings["ops00_ram_gb"] == 16
-    assert ir.scalar_bindings["pool_min_ram_gb"] == 32
-    assert ir.scalar_bindings["pool_max_ram_gb"] == 44
-    assert ir.scalar_bindings["guest_min_ram_gb"] == 48
-    assert ir.scalar_bindings["total_min_ram_gb"] == 52
+    assert ir.scalar_bindings["pool_min_ram_gb"] == 26
+    assert ir.scalar_bindings["pool_max_ram_gb"] == 39
+    assert ir.scalar_bindings["guest_min_ram_gb"] == 42
+    assert ir.scalar_bindings["total_min_ram_gb"] == 46
     assert ir.scalar_bindings["total_max_ram_gb"] == ram["total_max_ram_gb"]
 
 

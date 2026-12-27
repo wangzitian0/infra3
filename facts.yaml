@@ -66,7 +66,7 @@ machines:
     tier: shared_data
     ip: 10.73.1.30
     cpu: 8
-    ram_gb: 14
+    ram_gb: 12
     disk_gib: 200
     extra_disks:
       - name: rustfs
@@ -80,7 +80,7 @@ machines:
     tier: prod_app
     ip: 10.73.1.40
     cpu: 8
-    ram_gb: 11
+    ram_gb: 8
     disk_gib: 160
     weight: 400
     keep: true
@@ -92,7 +92,7 @@ machines:
     ip: 10.73.1.100
     cpu: 8
     ram_gb: 9
-    min_ram_gb: 2
+    min_ram_gb: 1
     balloon: true
     disk_gib: 160
     swap_gib: 4
