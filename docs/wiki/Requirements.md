@@ -87,7 +87,7 @@ Sources: https://docs.github.com/en/repositories/managing-your-repositorys-setti
 
 Depends on: R-001 · Enforced by: MOD-07, MOD-08
 Verification: predicate `r002_reversion_sla` · Repo check: unified Z3 spec
-Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_snapshot_rollback_sec=10`, `code_egress_recall_delay_sec=600`, `derived_recall_min_sec=600` (+3 more)
+Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_snapshot_rollback_sec=0`, `code_egress_recall_delay_sec=600`, `derived_recall_min_sec=600` (+3 more)
 Priors: measured_baselines
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
@@ -162,7 +162,7 @@ Sources: https://developers.cloudflare.com/cloudflare-one/applications/configure
 
 Depends on: R-003 · Enforced by: MOD-02
 Verification: predicate `r009_single_center_vps_decoupled` · Repo check: unified Z3 spec
-Omission witness (without `R-009`): `home_runtime_depends_on_vps=True`, `vps_federation_enabled_in_facts=False`, `vps_min_offline_autonomy_days=7`, `vps_offline_days=0`
+Omission witness (without `R-009`): `home_runtime_depends_on_vps=False`, `vps_federation_enabled_in_facts=False`, `vps_min_offline_autonomy_days=7`, `vps_offline_days=0`
 Priors: sla
 Sources: https://controlplane.com/blog/post/cloud-outage-tracker
 
@@ -308,7 +308,7 @@ Sources: https://docs.github.com/en/actions/using-jobs/using-concurrency, https:
 
 Depends on: R-003, R-013 · Enforced by: MOD-05, MOD-08
 Verification: predicate `r021_worm_backup_protection` · Repo check: unified Z3 spec
-Omission witness (without `R-021`): `alert_daily_backup_stale_hours=1`, `alert_weekly_backup_stale_hours=1`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
+Omission witness (without `R-021`): `alert_daily_backup_stale_hours=51`, `alert_weekly_backup_stale_hours=3`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
 Priors: replication_topologies, component_capabilities, measured_baselines
 Sources: https://developers.cloudflare.com/r2/buckets/object-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
 
@@ -336,7 +336,7 @@ Sources: https://developers.cloudflare.com/workers/configuration/cron-triggers/,
 
 Depends on: R-002 · Enforced by: MOD-07, MOD-08
 Verification: predicate `r023_circuit_breakers` · Repo check: unified Z3 spec
-Omission witness (without `R-023`): `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1`, `code_egress_recall_delay_sec=600`, `code_same_error_retry_max=1` (+9 more)
+Omission witness (without `R-023`): `alert_error_page_threshold=3`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1`, `code_egress_recall_delay_sec=600`, `code_same_error_retry_max=4` (+9 more)
 Priors: measured_baselines, proxmox_memory_and_lvm_thin
 Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html
 
