@@ -37,6 +37,7 @@ def _tree(tmp_path: Path, *, live: dict[str, list[str]], workflow: str, stack_tf
             }
         ),
     )
+    _write(tmp_path, "laws/env_contract.yaml", "schema_version: 1\nallow: []\naliases: []\n")
     if stack_tf:
         _write(tmp_path, "stacks/10-base/variables.tf", stack_tf)
     return tmp_path

@@ -37,6 +37,7 @@ def _tree(tmp_path: Path, *, live: dict[str, list[str]], workflow: str) -> Path:
             }
         ),
     )
+    _write(tmp_path, "laws/env_contract.yaml", "schema_version: 1\nallow: []\naliases: []\n")
     return tmp_path
 
 

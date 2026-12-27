@@ -20,6 +20,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from lib.formal.extractors.env_sdk import load_sdk_contract
 from lib.formal.extractors.env_workflow import UNSCOPED, add_b3, extract_wf_secret_refs
 
@@ -35,8 +37,8 @@ __all__ = [
 ]
 
 _Edges = dict[str, dict[tuple[str, ...], str]]
-ENV_EDGE_KINDS = ("env_prod", "env_cons", "env_req")  # keyed (boundary, variable)
-ENV_VAR_KINDS = ("env_sens", "env_plain")  # keyed (variable,)
+ENV_EDGE_KINDS = ("env_prod", "env_cons", "env_req", "env_allow")  # keyed (boundary, variable)
+ENV_VAR_KINDS = ("env_sens", "env_plain", "env_alias", "env_fallback")  # keyed (variable,)
 _KINDS = (*ENV_EDGE_KINDS, *ENV_VAR_KINDS)
 
 
@@ -93,6 +95,61 @@ def load_live_env_keys(root: Path, ref_day: date) -> tuple[dict[str, list[str]],
     return {k: sorted(set(v)) for k, v in sorted(gh_raw.items())}, fresh, []
 
 
+def load_env_contract(root: Path) -> tuple[dict[str, list[dict[str, str]]], list[str]]:
+    """Load laws/env_contract.yaml (owner-locked allow-list and banned alias names)."""
+    path = root / "laws" / "env_contract.yaml"
+    if not path.is_file():
+        return {"allow": [], "aliases": []}, ([] if not (root / "laws").is_dir() else ["missing"])
+    from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+
+    class _Entry(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        boundary: str = ""
+        var: str = ""
+        canonical: str = ""
+        alias: str = ""
+        reason: str
+
+        @field_validator("reason")
+        @classmethod
+        def _why(cls, v: str) -> str:
+            if len(v.strip()) < 10:
+                raise ValueError("a reason must be a real sentence")
+            return v
+
+    class _Doc(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        schema_version: int
+        allow: list[_Entry]
+        aliases: list[_Entry]
+
+    try:
+        doc = _Doc.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    except (OSError, yaml.YAMLError, ValidationError) as exc:
+        return {"allow": [], "aliases": []}, [f"invalid:{str(exc)[:200]}"]
+    keys = [(e.boundary, e.var) for e in doc.allow]
+    if len(set(keys)) != len(keys) or not all(b and v for b, v in keys):
+        return {"allow": [], "aliases": []}, ["allow entries need a unique boundary and var"]
+    return {
+        "allow": [e.model_dump() for e in doc.allow],
+        "aliases": [e.model_dump() for e in doc.aliases],
+    }, []
+
+
+def _add_contract(g: EnvGraph, root: Path) -> None:
+    contract, errs = load_env_contract(root)
+    g.errors.extend(("R-015", "V-M2-01", f"env_contract:{e}") for e in errs)
+    for e in contract["aliases"]:
+        g.add("env_alias", (e["alias"],), f"banned alias of {e['canonical']}: {e['reason']}")
+    for e in contract["allow"]:
+        key = (e["boundary"], e["var"])
+        if e["boundary"] not in g.boundaries:
+            g.errors.append(("R-015", "V-M2-01", f"env_contract:unknown_boundary:{key}"))
+        elif (key in g.edges["env_prod"]) == (key in g.edges["env_cons"]):
+            g.errors.append(("R-015", "V-M2-01", f"env_contract:unused_allow:{key}"))
+        g.add("env_allow", key, e["reason"])
+
+
 def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
     """Extract the SDK consumer facts and the B1 and B3 boundaries from `root`."""
     g = EnvGraph()
@@ -124,10 +181,16 @@ def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
             g.add("env_cons", (b, name), "workflow:secrets")
             g.add("env_req", (b, name), "workflow:secrets (GitHub resolves a missing one to '')")
     add_b3(g, root)
-    from lib.formal.extractors.env_deploy import add_b4_b5, add_b7
+    from lib.formal.extractors.env_deploy import add_b4_b5, add_b7, python_fallbacks
 
     add_b4_b5(g, root)
     add_b7(g, root)
+    for f in fallbacks:
+        if "yaml_error" not in f:
+            g.add("env_fallback", (f.split(":", 1)[1],), f"{f.split(':', 1)[0]}: secrets.X || ''")
+    for name, other in python_fallbacks(root):
+        g.add("env_fallback", (name,), f"alert_runner.py: cfg.get({name!r}) or cfg.get({other!r})")
+    _add_contract(g, root)
     return g
 
 

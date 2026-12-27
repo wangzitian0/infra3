@@ -16,6 +16,7 @@ syntaxes with no parser dependency in this repository (compose interpolation, JS
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 from pathlib import Path, PurePosixPath
@@ -23,7 +24,7 @@ from typing import Any
 
 import yaml
 
-__all__ = ["add_b4_b5", "add_b7"]
+__all__ = ["add_b4_b5", "add_b7", "python_fallbacks"]
 
 _COMPOSE_REF_RE = re.compile(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[-?+][^}]*)?\}")
 _JS_ENV_RE = re.compile(r"\benv\.([A-Z][A-Z0-9_]*)\b")
@@ -200,3 +201,33 @@ def add_b7(g: Any, root: Path) -> None:
                     g.add("env_prod", (b7, str(hcl_unquote(b["name"]))), f"{tf.name}:binding")
             for v in sorted(set(_JS_ENV_RE.findall(js.read_text(encoding="utf-8")))):
                 g.add("env_cons", (b7, v), f"{script}:env.{v}")
+
+
+def python_fallbacks(root: Path) -> list[tuple[str, str]]:
+    """Return (name, fallback name) for every `cfg.get("A") or cfg.get("B")` in the OTLP sidecar."""
+    path = root / "services" / "otlp" / "alert_runner.py"
+    if not path.is_file():
+        return []
+
+    def key(n: ast.AST) -> str | None:
+        if (
+            isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute)
+            and n.func.attr == "get"
+            and n.args
+            and isinstance(n.args[0], ast.Constant)
+            and isinstance(n.args[0].value, str)
+        ):
+            return n.args[0].value
+        return None
+
+    out: list[tuple[str, str]] = []
+    for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(n, ast.BoolOp) and isinstance(n.op, ast.Or):
+            names = [key(v) for v in n.values]
+            out.extend(
+                (a, b)
+                for a, b in zip(names, names[1:], strict=False)
+                if a and b and a.isupper() and b.isupper()  # env-var names, not payload fields
+            )
+    return out

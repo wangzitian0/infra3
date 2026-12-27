@@ -1,0 +1,104 @@
+# Owner-locked env-var contract (laws/). Read by lib/formal/extractors/env_graph.py.
+# allow:   a (boundary, variable) pair the repository wires on one side only. Each entry declares
+#          a degraded or defaulted feature and carries its reason. The list may only shrink:
+#          laws/ratchet.yaml max_env_allow caps its length, and an entry that no longer matches
+#          a one-sided pair is itself an error.
+# aliases: names that must not appear on any boundary (one canonical name per meaning).
+schema_version: 1
+allow:
+- boundary: B4.stacks/30-apps/production
+  var: CONFIGURATION_SHA256
+  reason: Optional configuration digest; the compose file defaults it to empty and no stack sets it.
+- boundary: B4.stacks/30-apps/production
+  var: DATABASE_URL
+  reason: Delivered to the app by the vault-agent tmpfs file /secrets/app.env (OpenBao KV), never through
+    the Dokploy environment (R-013 secrets_tmpfs_only).
+- boundary: B4.stacks/30-apps/production
+  var: LLM_API_KEY
+  reason: 'Optional LLM feature of the To Do app: the SDK manifest does not require it and the summary
+    endpoint reports unconfigured; no stack enables it.'
+- boundary: B4.stacks/30-apps/production
+  var: LLM_BASE_URL
+  reason: 'Optional LLM feature of the To Do app: the SDK manifest does not require it and the summary
+    endpoint reports unconfigured; no stack enables it.'
+- boundary: B4.stacks/30-apps/production
+  var: OPENPANEL_CLIENT_ID
+  reason: Optional analytics client id; the compose file defaults it to empty and no stack sets it, so
+    analytics events stay off.
+- boundary: B4.stacks/30-apps/production
+  var: REDIS_URL
+  reason: Delivered to the app by the vault-agent tmpfs file /secrets/app.env (OpenBao KV), never through
+    the Dokploy environment (R-013 secrets_tmpfs_only).
+- boundary: B4.stacks/30-apps/staging
+  var: CONFIGURATION_SHA256
+  reason: Optional configuration digest; the compose file defaults it to empty and no stack sets it.
+- boundary: B4.stacks/30-apps/staging
+  var: DATABASE_URL
+  reason: Delivered to the app by the vault-agent tmpfs file /secrets/app.env (OpenBao KV), never through
+    the Dokploy environment (R-013 secrets_tmpfs_only).
+- boundary: B4.stacks/30-apps/staging
+  var: LLM_API_KEY
+  reason: 'Optional LLM feature of the To Do app: the SDK manifest does not require it and the summary
+    endpoint reports unconfigured; no stack enables it.'
+- boundary: B4.stacks/30-apps/staging
+  var: LLM_BASE_URL
+  reason: 'Optional LLM feature of the To Do app: the SDK manifest does not require it and the summary
+    endpoint reports unconfigured; no stack enables it.'
+- boundary: B4.stacks/30-apps/staging
+  var: OPENPANEL_CLIENT_ID
+  reason: Optional analytics client id; the compose file defaults it to empty and no stack sets it, so
+    analytics events stay off.
+- boundary: B4.stacks/30-apps/staging
+  var: REDIS_URL
+  reason: Delivered to the app by the vault-agent tmpfs file /secrets/app.env (OpenBao KV), never through
+    the Dokploy environment (R-013 secrets_tmpfs_only).
+- boundary: B4.stacks/30-apps/staging
+  var: GIT_COMMIT_SHA
+  reason: The staging stack does not set it; the compose file falls back to the default unknown.
+- boundary: B4.stacks/30-apps/staging
+  var: RELEASE_ID
+  reason: The staging stack does not set it; the compose file defaults it to empty.
+- boundary: B7.watchdog
+  var: ALERT_WEBHOOK_URL
+  reason: Optional webhook delivery; guarded by an if on line 718 of worker.js, no binding means the webhook
+    channel is off.
+- boundary: B7.watchdog
+  var: CF_ACCESS_CLIENT_ID
+  reason: Optional Cloudflare Access headers for probes; sent only when both id and secret are bound (worker.js
+    line 471).
+- boundary: B7.watchdog
+  var: CF_ACCESS_CLIENT_SECRET
+  reason: Optional Cloudflare Access headers for probes; sent only when both id and secret are bound (worker.js
+    line 471).
+- boundary: B7.watchdog
+  var: WATCHDOG_AUTH_TOKEN
+  reason: Optional override of the trigger bearer token; worker.js line 332 falls back to WATCHDOG_STATUS_TOKEN,
+    which is bound.
+- boundary: B7.watchdog
+  var: WATCHDOG_DEADMAN_PING_URL
+  reason: Optional dead-man ping; guarded by an if on line 677 of worker.js, no binding means no ping.
+- boundary: B7.watchdog
+  var: WATCHDOG_HEARTBEAT_MIN_WRITE_INTERVAL_SECONDS
+  reason: In-code default 300 seconds (worker.js line 106).
+- boundary: B7.watchdog
+  var: WATCHDOG_HEARTBEAT_STATUS_CHANGE_WRITES_PER_DAY
+  reason: In-code default 24 writes per day (worker.js line 109).
+- boundary: B7.watchdog
+  var: WATCHDOG_RENOTIFY_SECONDS
+  reason: In-code default 21600 seconds (worker.js line 606).
+- boundary: B7.watchdog
+  var: WATCHDOG_RETRY_MS
+  reason: In-code default 0 or 5000 ms (worker.js line 516).
+- boundary: B7.watchdog
+  var: WATCHDOG_STATUS_MAX_AGE_SECONDS
+  reason: In-code default 1200 seconds (worker.js line 255).
+- boundary: B7.watchdog
+  var: WATCHDOG_TARGETS_JSON
+  reason: Optional JSON target list; worker.js line 78 falls back to the bound WATCHDOG_TARGETS list.
+aliases:
+- canonical: S3_ACCESS_KEY
+  alias: S3_ACCESS_KEY_ID
+  reason: The infra2-sdk contract names the S3 access key S3_ACCESS_KEY; the longer name was removed in
+- canonical: S3_SECRET_KEY
+  alias: S3_SECRET_ACCESS_KEY
+  reason: The infra2-sdk contract names the S3 secret key S3_SECRET_KEY; the longer name was removed in
