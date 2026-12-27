@@ -1,4 +1,4 @@
-"""Stage 1 environment-variable graph: the vendored SDK contract and the B1 boundaries.
+"""Stage 1 environment-variable graph: the vendored SDK contract and the B1/B3 boundaries.
 
 Every boundary is a pair (producer set, consumer set) of variable names. This module only extracts
 facts; the policy (which pairs must hold) lives in Z3 spec clauses. Top-level imports are base
@@ -6,6 +6,8 @@ dependencies only, so scripts that run without the [formal] extras can import it
 
 B1 `B1.<github env>`: names configured as GitHub Environment secrets (laws/live_env_keys.json)
    against the `secrets.X` references of the jobs that run in that environment.
+B3 `B3.<workflow>/<job>/<stack>`: `TF_VAR_*` a job provides against the stack `variable` blocks
+   (extracted in env_workflow.py).
 The consumer truth of the To Do app is the vendored SDK manifest (env_sdk.py).
 """
 
@@ -19,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from lib.formal.extractors.env_sdk import load_sdk_contract
-from lib.formal.extractors.env_workflow import UNSCOPED, extract_wf_secret_refs
+from lib.formal.extractors.env_workflow import UNSCOPED, add_b3, extract_wf_secret_refs
 
 __all__ = [
     "EnvGraph",
@@ -88,7 +90,7 @@ def load_live_env_keys(root: Path, ref_day: date) -> tuple[dict[str, list[str]],
 
 
 def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
-    """Extract the SDK consumer facts and the B1 boundaries from `root`."""
+    """Extract the SDK consumer facts and the B1 and B3 boundaries from `root`."""
     g = EnvGraph()
     sdk, sdk_errs = load_sdk_contract(root)
     g.errors.extend(("R-015", "V-M2-01", f"sdk_contract:{e}") for e in sdk_errs)
@@ -117,6 +119,7 @@ def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
         for name in sorted(by_env.get(env, ())):
             g.add("env_cons", (b, name), "workflow:secrets")
             g.add("env_req", (b, name), "workflow:secrets (GitHub resolves a missing one to '')")
+    add_b3(g, root)
     return g
 
 
