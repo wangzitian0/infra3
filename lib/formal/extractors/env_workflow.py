@@ -27,7 +27,7 @@ UNSCOPED = "<repo_unscoped>"
 _SECRET_RE = re.compile(r"\bsecrets\.([A-Z][A-Z0-9_]*)\b")
 _FALLBACK_RE = re.compile(
     r"(?i:secrets)\s*(?:\.\s*|\[\s*')([A-Za-z_]\w*)(?:'\s*\])?"
-    r"\s*\|\|\s*(?:'\{\}'|\"\{\}\"|''|\"\")"
+    r"(?:\s*\))*\s*\|\|\s*(?:\(\s*)*(?:'\{\}'|\"\{\}\"|''|\"\"|(?i:null)\b)"
 )
 # Inside `${{ }}` GitHub also accepts `secrets['x']`, any letter case and computed keys.
 _EXPR_RE = re.compile(r"\$\{\{((?:'[^']*'|[^'])*?)\}\}")

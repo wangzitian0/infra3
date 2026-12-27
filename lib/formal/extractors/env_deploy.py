@@ -354,18 +354,17 @@ def _passed_through(doc: Any) -> set[str]:
     return out
 
 
-def _environment_keys(path: Path) -> set[str]:
-    """Return every key of a service `environment`: the names the container sees."""
-    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-    out: set[str] = set()
-    services = doc.get("services") if isinstance(doc, dict) else None
-    for service in (services or {}).values():
-        env = service.get("environment") if isinstance(service, dict) else None
-        if isinstance(env, dict):
-            out.update(str(k) for k in env)
-        elif isinstance(env, list):
-            out.update(str(item).split("=", 1)[0] for item in env)
-    return out
+def _words(node: Any) -> Iterator[str]:
+    """Every identifier in the keys and string values of a parsed compose file."""
+    if isinstance(node, str):
+        yield from _NAME_RE.findall(node)
+    elif isinstance(node, dict):
+        for key, value in node.items():
+            yield from _words(str(key))
+            yield from _words(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _words(value)
 
 
 def _compose_refs(path: Path) -> tuple[set[str], set[str], set[str]]:
@@ -393,7 +392,7 @@ def _add_stack(g: Any, root: Path, stack: str, deployments: list[_Deployment]) -
         g.boundaries.add(b5)
         refs, req, dflt = _compose_refs(d.compose)
         rel = d.compose.relative_to(root).as_posix()
-        for name in sorted(refs | _environment_keys(d.compose)):
+        for name in sorted(set(_words(yaml.safe_load(d.compose.read_text(encoding="utf-8"))))):
             g.mentions.setdefault((name, b5), rel)
         for v in sorted(refs):
             if v in d.delivered:

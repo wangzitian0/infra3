@@ -2,8 +2,9 @@
 # allow:   a (boundary, variable) pair the repository wires on one side only. Each entry declares
 #          a degraded or defaulted feature and carries its reason and its side: `unsupplied`
 #          (read but never produced) or `unread` (produced but never read). It excuses that
-#          direction only. The list may only shrink: laws/ratchet.yaml max_env_allow caps its
-#          length, and an entry that no longer matches its side is itself an error.
+#          direction only. laws/ratchet.yaml max_env_allow caps the number of entries: the list
+#          cannot grow without a change there, but one entry can be swapped for another. An entry
+#          that no longer matches its side is itself an error.
 # aliases: names that must not appear on any boundary (one canonical name per meaning).
 schema_version: 1
 allow:
@@ -125,8 +126,8 @@ aliases:
 - canonical: S3_ACCESS_KEY
   alias: S3_ACCESS_KEY_ID
   reason: The infra2-sdk contract names this credential S3_ACCESS_KEY; the longer alias was removed when
-    the S3 names were unified (issue 174) and must not return.
+    the S3 names were unified (pull request 174) and must not return.
 - canonical: S3_SECRET_KEY
   alias: S3_SECRET_ACCESS_KEY
   reason: The infra2-sdk contract names this credential S3_SECRET_KEY; the longer alias was removed when
-    the S3 names were unified (issue 174) and must not return.
+    the S3 names were unified (pull request 174) and must not return.

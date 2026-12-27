@@ -21,7 +21,7 @@ __all__ = ["add_named_fallbacks"]
 # `secrets.X`, `secrets['X']` and any letter case, as GitHub accepts them. The second operand is
 # a lookahead so that every link of `a || b || c` is reported.
 _REF = r"(?i:secrets|vars|env)\s*(?:\.\s*|\[\s*')([A-Za-z_]\w*)(?:'\s*\])?"
-_EXPR_RE = re.compile(rf"(?<![\w.-]){_REF}\s*\|\|\s*(?={_REF})")
+_EXPR_RE = re.compile(rf"(?<![\w.-]){_REF}(?:\s*\))*\s*\|\|\s*(?=(?:\(\s*)*{_REF})")
 _COMPOSE_RE = re.compile(r"\$\{([A-Za-z_]\w*):?-[^}]*?\$\{?([A-Za-z_]\w*)")
 _STRING_METHODS = frozenset({"strip", "lstrip", "rstrip", "lower", "upper"})
 _GATE = ("R-015", "V-M2-01")
