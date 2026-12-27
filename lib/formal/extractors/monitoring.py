@@ -71,6 +71,11 @@ _FORBIDDEN_WRITE_SECRET_TOKENS = (
     "CLOUDFLARE_API_TOKEN", "PROXMOX_API_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN",
     "VAULT_ROOT_TOKEN", "DOKPLOY_API_KEY", "PRODUCTION_DEPLOY_KEY",
 )
+# The only accepted wiring from the heartbeat file to the Worker binding (python-hcl2 text).
+_HB_LOCAL_EXPR = (
+    '${jsonencode(jsondecode(file("${path.module}/../../' + SOURCES_REL.as_posix() + '")))}'
+)
+_HB_BINDING_EXPR = "${local.watchdog_heartbeats_json}"
 _CRON_STEP_MIN_RE = re.compile(r"^\*/(\d+)\s+\*\s+\*\s+\*\s+\*$")
 _CRON_HOURLY_RE = re.compile(r"^\d+\s+\*\s+\*\s+\*\s+\*$")
 _CRON_DAILY_RE = re.compile(r"^\d+\s+\d+\s+\*\s+\*\s+\*$")
@@ -195,13 +200,13 @@ def bind_r022_slim_plan_ir(
 
 
 def _parse_watchdog_tf(
-    tf_path: Path, sources_path: Path, errs: list[str]
+    tf_path: Path, sources_path: Path, errs: list[str], cfg_errs: list[str]
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "cron_sec": 0, "cron_trigger_count": 0,
         "uses_d1": False, "has_kv_binding": False, "has_d1_binding": False,
         "targets_home_health": False, "target_count": 0,
-        **summarize_watchdog_sources([], defaults=REPO_DEFAULTS),
+        **summarize_watchdog_sources([], defaults=REPO_DEFAULTS, errs=cfg_errs),
     }
     if not tf_path.is_file():
         errs.append("missing stacks/10-base/watchdog.tf")
@@ -211,6 +216,7 @@ def _parse_watchdog_tf(
     except ValueError as exc:
         errs.append(f"stacks/10-base/watchdog.tf: {exc}")
         return out
+    hb_bindings: list[Any] = []
     for blk in ast.get("resource") or ():
         if not isinstance(blk, dict):
             continue
@@ -233,15 +239,28 @@ def _parse_watchdog_tf(
                     out["has_kv_binding"] = True
                 if btype == "d1" and bname == "WATCHDOG_DB":
                     out["has_d1_binding"] = True
+                if bname == "WATCHDOG_HEARTBEATS_JSON":
+                    hb_bindings.append(bind.get("text"))
                 if bname == "WATCHDOG_TARGETS":
                     raw_t = str(bind.get("text") or "")
                     if "home_health" in raw_t:
                         out["targets_home_health"] = True
                     parts = [p.strip() for p in hcl_unquote(raw_t).split(",") if p.strip()]
                     out["target_count"] = max(out["target_count"], len(parts))
+    hb_locals = [
+        loc["watchdog_heartbeats_json"]
+        for loc in ast.get("locals") or ()
+        if "watchdog_heartbeats_json" in loc
+    ]
+    if hb_locals != [_HB_LOCAL_EXPR] or hb_bindings != [_HB_BINDING_EXPR]:
+        cfg_errs.append(
+            "stacks/10-base/watchdog.tf: WATCHDOG_HEARTBEATS_JSON must be "
+            "local.watchdog_heartbeats_json, defined as jsonencode(jsondecode(file(...))) of "
+            f"{SOURCES_REL.as_posix()}"
+        )
     out.update(
         summarize_watchdog_sources(
-            load_watchdog_sources(sources_path, errs), defaults=REPO_DEFAULTS
+            load_watchdog_sources(sources_path, cfg_errs), defaults=REPO_DEFAULTS, errs=cfg_errs
         )
     )
     return out
@@ -454,7 +473,8 @@ def extract_monitoring_and_watchdog_facts(
         return {"present": False}
 
     errs: list[str] = []
-    tf = _parse_watchdog_tf(watchdog_tf, root / SOURCES_REL, errs)
+    cfg_errs: list[str] = []
+    tf = _parse_watchdog_tf(watchdog_tf, root / SOURCES_REL, errs, cfg_errs)
     py = probe_python_monitoring_modules(runner_py, report_py, alerts_yaml)
     if not py.get("ok"):
         errs.append(str(py.get("error") or "python monitoring probe failed"))
@@ -512,6 +532,7 @@ def extract_monitoring_and_watchdog_facts(
             unguarded_monitors == 0,
             bool(js.get("coalesceOk")),
             _watchdog_workflow_scheduled(root),
+            not cfg_errs,  # errors alone are only message text; this clears the dead-man clause
         )
     )
     return {
@@ -563,5 +584,5 @@ def extract_monitoring_and_watchdog_facts(
         "watchdog_cron_trigger_count": int(tf["cron_trigger_count"]),
         "watchdog_max_subrequests_per_run": max_subrequests,
         "monitor_public_surface_leaks_raw_detail": bool(py.get("public_leaks", True)),
-        "errors": errs,
+        "errors": cfg_errs + errs,
     }

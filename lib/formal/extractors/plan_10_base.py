@@ -132,6 +132,7 @@ def extract_10_base_plan_ir(
     cron_sec = max(cron_secs) if cron_secs else 0
 
     hb_list: Any = []
+    hb_errs: list[str] = []
     has_kv_binding = False
     has_d1_binding = False
     target_count = 1
@@ -155,7 +156,7 @@ def extract_10_base_plan_ir(
                     hb_list = json.loads(str(bind.get("text") or "[]"))
                 except (TypeError, ValueError):
                     hb_list = []
-    hb = summarize_watchdog_sources(hb_list, defaults=PLAN_DEFAULTS)
+    hb = summarize_watchdog_sources(hb_list, defaults=PLAN_DEFAULTS, errs=hb_errs)
     hb_source_count = hb["hb_source_count"]
     prod_hb_interval_sec = hb["prod_hb_interval_sec"]
     prod_hb_miss_mult = hb["prod_hb_miss_mult"]
@@ -165,7 +166,7 @@ def extract_10_base_plan_ir(
     sched_hb_min_write_sec = hb["sched_hb_min_write_sec"]
     sched_hb_changes = hb["sched_hb_changes"]
 
-    wd_plan_ok = (has_wd_kv or uses_d1) and has_wd_script and cron_sec > 0
+    wd_plan_ok = (has_wd_kv or uses_d1) and has_wd_script and cron_sec > 0 and not hb_errs
     if wd_plan_ok:
         plan_detect_sec, plan_daily_writes, plan_daily_invocations = derive_watchdog_budget(
             cron_sec=cron_sec,
@@ -284,6 +285,7 @@ def extract_10_base_plan_ir(
         ir.fail_context[("R-022", "V-M2-09")] = (
             "10-base plan disables or omits watchdog state backend, Worker script "
             "(infra3-watchdog), or valid Cron trigger"
+            + (f"; invalid heartbeat binding: {hb_errs}" if hb_errs else "")
         )
     if bad_refs:
         ir.fail_context[("R-005", "V-M2-02")] = f"10-base rescue/host refs: {bad_refs}"
