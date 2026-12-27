@@ -191,7 +191,7 @@ def test_secret_that_cannot_be_named_is_an_error(tmp_path: Path, expr: str) -> N
 
 def test_stale_reading_leaves_the_gates_that_rest_on_it_unproved(tmp_path: Path) -> None:
     root = _tree(tmp_path, live={"staging": []}, workflow="jobs:\n  s:\n    environment: staging\n")
-    gates = {("R-013", "V-M2-05"), ("R-016", "V-M2-07")}
+    gates = {("R-013", "V-M2-05"), ("R-015", "V-M2-01"), ("R-016", "V-M2-07")}
     for day, pending in ((TODAY + timedelta(days=30), set()), (TODAY + timedelta(days=31), gates)):
         ir = RepoIR(facts={}, priors={})
         extract_env_graph(ir, root, as_of=day)
@@ -207,5 +207,8 @@ def test_stale_reading_cannot_produce_a_pass(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr("lib.formal.modules_ir.extract_env_graph", later)
     vr = verify_repo(load_facts(), load_laws(), load_ratchet())
     assert vr.hard_errors == []
-    assert not [c for c in vr.passed_checks if c.startswith(("R-013 [V-M2-05]", "R-016 [V-M2-07]"))]
-    assert any("live_env_keys" in c for c in vr.pending_findings if c.startswith("R-016"))
+    rest_on_reading = ("R-013 [V-M2-05]", "R-015 [V-M2-01]", "R-016 [V-M2-07]")
+    checks = (*vr.passed_checks, *vr.assumed_checks)
+    assert not [c for c in checks if c.startswith(rest_on_reading)]
+    for law in ("R-015", "R-016"):
+        assert any("live_env_keys" in c for c in vr.pending_findings if c.startswith(law)), law

@@ -40,9 +40,10 @@ _Edges = dict[str, dict[tuple[str, ...], str]]
 ENV_EDGE_KINDS = ("env_prod", "env_cons", "env_req", "env_allow")  # keyed (boundary, variable)
 ENV_VAR_KINDS = ("env_sens", "env_plain", "env_alias", "env_fallback")  # keyed (variable,)
 _KINDS = (*ENV_EDGE_KINDS, *ENV_VAR_KINDS)
-# Gates whose verdict rests on laws/live_env_keys.json: R-013 through the B1 edges, R-016 through
-# the set differences of env_ir.py that feed `module_encapsulation_clean`.
-_LIVE_KEY_GATES = (("R-013", "V-M2-05"), ("R-016", "V-M2-07"))
+# Gates whose verdict rests on laws/live_env_keys.json: R-013 through the B1 edges, R-015 through
+# the producer/consumer clauses over those edges, R-016 through the set differences of env_ir.py
+# that feed `module_encapsulation_clean`.
+_LIVE_KEY_GATES = (("R-013", "V-M2-05"), ("R-015", "V-M2-01"), ("R-016", "V-M2-07"))
 
 
 @dataclass

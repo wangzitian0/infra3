@@ -137,7 +137,8 @@ def test_i5_name_to_name_fallbacks_in_workflows_python_and_compose(tmp_path: Pat
     )
     (root / ".github" / "workflows" / "iac.yml").write_text(
         "jobs:\n  j:\n    environment: e\n    if: env.GATE_A || env.GATE_B\n    env:\n"
-        "      X: ${{ secrets.WF_A || vars.WF_B || secrets.WF_C }}\n",
+        "      X: ${{ secrets.WF_A || vars.WF_B || secrets.WF_C }}\n"
+        "      Y: ${{ secrets['wf_d'] || VARS.WF_E }}\n",
         encoding="utf-8",
     )
     g = build_env_graph(root, as_of=TODAY)
@@ -148,6 +149,7 @@ def test_i5_name_to_name_fallbacks_in_workflows_python_and_compose(tmp_path: Pat
         "STRIP_A",
         "WF_A",
         "WF_B",
+        "WF_D",
     ]
     assert _solve(root, "env_no_silent_fallback")[0] == z3.unsat
     source.write_text("def broken(:\n", encoding="utf-8")
