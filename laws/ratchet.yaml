@@ -3,6 +3,8 @@ ratcheted_gates:
   - V-M1-01
 # Both limits below may only go down. Raising one is an owner decision.
 max_assumed_facts: 45
+# Length of the allow list in laws/env_contract.yaml; it may only shrink.
+max_env_allow: 25
 undecided_clauses:
   - R-002:bot_rollback_le_derived  # no measured rollback time yet
   - R-003:costly_mitigation_saves_floor  # general rule; the repository holds no value for it
@@ -108,6 +110,10 @@ pinned_clauses:
     telemetry_no_health_break: "43386e352492a4f8"
     sdk_no_code_rewrite: "9fb04f375e8ad75f"
     portal_access_replaces_authentik: "c0f8293e05bac2ec"
+    env_producer_has_consumer: "c6a4a039dac45a85"
+    env_optional_consumer_declared: "18eb9d4a21d32a60"
+    env_no_silent_fallback: "1a77c695a9ab42b4"
+    env_no_alias_names: "6dcf1d9571606d09"
   R-016:
     dokploy_only_in_stack_module: "817c326787f78897"
     swap_touch_points_bounded: "3c7340456937e7c7"

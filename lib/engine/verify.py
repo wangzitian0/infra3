@@ -430,6 +430,12 @@ def verify_repo(
     )
     for raw_lit_err in detect_untracked_ir_literals():
         result.hard_errors.append(f"ASSUMED_BYPASS: {raw_lit_err}")
+    max_allow = int(ratchet.get("max_env_allow", 0))
+    if len(ir.env_edges_by_kind["env_allow"]) > max_allow:
+        result.hard_errors.append(
+            f"ENV_ALLOW_RATCHET: {len(ir.env_edges_by_kind['env_allow'])} laws/env_contract.yaml "
+            f"allow entries exceed ratchet ceiling {max_allow}"
+        )
     if len(ir.assumed_facts) > max_assumed:
         result.hard_errors.append(
             f"ASSUMED_RATCHET: {len(ir.assumed_facts)} assumed literal(s) exceed "
