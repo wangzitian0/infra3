@@ -10,6 +10,7 @@ from lib.engine.derivation import effective_outage_c_hr
 from lib.engine.prove import law_assertions, prove_non_vacuous
 from lib.engine.registry import build_axioms, register_spec, register_theorems
 from lib.formal.ir_inventory import compute_disk_summary, compute_ram_summary
+from lib.formal.specs.env_clauses import env_secret_clauses
 from lib.formal.world import World, build_world
 
 
@@ -79,6 +80,7 @@ def r013_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ),
         ("V-M2-05", "ci_secrets_ratchet_held", w.ci_secrets_ratchet_held),
         ("V-M2-05", "ci_secrets_o1_bounded", w.ci_secrets_o1_bounded),
+        *env_secret_clauses(w),
     ]
 
 

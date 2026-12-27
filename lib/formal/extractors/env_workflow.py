@@ -14,20 +14,27 @@ lazily).
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-__all__ = ["UNSCOPED", "add_b3", "extract_wf_secret_refs", "lex_run", "workflow_files"]
+__all__ = [
+    "UNSCOPED",
+    "add_b3",
+    "compute_gh_env_key_diffs",
+    "extract_wf_secret_refs",
+    "lex_run",
+    "workflow_files",
+]
 
 UNSCOPED = "<repo_unscoped>"
 _SECRET_RE = re.compile(r"\bsecrets\.([A-Z][A-Z0-9_]*)\b")
 _FALLBACK_RE = re.compile(
     r"(?i:secrets)\s*(?:\.\s*|\[\s*')([A-Za-z_]\w*)(?:'\s*\])?"
-    r"\s*\|\|\s*(?:'\{\}'|\"\{\}\"|''|\"\")"
+    r"(?:\s*\))*\s*\|\|\s*(?:\(\s*)*(?:'\{\}'|\"\{\}\"|''|\"\"|(?i:null)\b)"
 )
 # Inside `${{ }}` GitHub also accepts `secrets['x']`, any letter case and computed keys.
 _EXPR_RE = re.compile(r"\$\{\{((?:'[^']*'|[^'])*?)\}\}")
@@ -148,6 +155,25 @@ def extract_wf_secret_refs(
         if computed and unbound is not None:
             unbound.append(f"{wf.name}:unbound_secrets_reference")
     return by_env, sorted(set(fallbacks))
+
+
+def compute_gh_env_key_diffs(
+    env_key_names: Mapping[str, Sequence[str]],
+    wf_ref_names: Mapping[str, AbstractSet[str]],
+) -> tuple[list[str], list[str]]:
+    """Return sorted (gh_env_orphans, wf_unpopulated_secrets) across GitHub environments."""
+    orphans = sorted(
+        f"{env}:{name}"
+        for env, names in env_key_names.items()
+        for name in set(names) - set(wf_ref_names.get(env, ()))
+    )
+    unpopulated = sorted(
+        f"{env}:{name}"
+        for env, rnames in wf_ref_names.items()
+        if env in env_key_names or env == "<repo_unscoped>"
+        for name in set(rnames) - set(env_key_names.get(env, ()))
+    )
+    return orphans, unpopulated
 
 
 def _stack_variables(root: Path, stack: str) -> tuple[dict[str, bool], list[str]]:

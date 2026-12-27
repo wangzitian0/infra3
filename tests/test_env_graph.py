@@ -42,6 +42,7 @@ def _tree(tmp_path: Path, *, live: dict[str, list[str]], workflow: str) -> Path:
             }
         ),
     )
+    _write(tmp_path, "laws/env_contract.yaml", "schema_version: 1\nallow: []\naliases: []\n")
     return tmp_path
 
 
@@ -49,13 +50,13 @@ def _unsat_core(root: Path, clause: str = "i1") -> tuple[z3.CheckSatResult, list
     ir = RepoIR(facts={}, priors={})
     extract_env_graph(ir, root)
     w = build_world("t_", facts=load_facts(), env_universe=(ir.env_boundaries, ir.env_vars))
-    b = z3.Const("b", w.env_prod.domain(0))
-    v = z3.Const("v", w.env_prod.domain(1))
+    b = z3.Const("b", w.env.prod.domain(0))
+    v = z3.Const("v", w.env.prod.domain(1))
     s = z3.Solver()
     for label, expr in bind_ir_assertions(w, ir):
         if label.startswith(("env_", "no_env_edges")):
             s.assert_and_track(expr, label)
-    s.assert_and_track(z3.ForAll([b, v], z3.Implies(w.env_req(b, v), w.env_prod(b, v))), clause)
+    s.assert_and_track(z3.ForAll([b, v], z3.Implies(w.env.req(b, v), w.env.prod(b, v))), clause)
     return s.check(), [str(c) for c in s.unsat_core()]
 
 def test_repo_graph_has_no_unprovided_required_variable() -> None:
@@ -71,7 +72,7 @@ def test_default_world_and_verify_world_share_the_env_sorts() -> None:
     ir = RepoIR(facts={}, priors={})
     extract_env_graph(ir, REPO_ROOT)
     w = build_world("ir_", facts=load_facts())
-    assert (tuple(w.env_boundaries), tuple(w.env_vars)) == (ir.env_boundaries, ir.env_vars)
+    assert (tuple(w.env.boundaries), tuple(w.env.vars)) == (ir.env_boundaries, ir.env_vars)
 
 
 def test_unscoped_job_secret_is_named_by_the_unsat_core(tmp_path: Path) -> None:
@@ -190,7 +191,7 @@ def test_secret_that_cannot_be_named_is_an_error(tmp_path: Path, expr: str) -> N
 
 def test_stale_reading_leaves_the_gates_that_rest_on_it_unproved(tmp_path: Path) -> None:
     root = _tree(tmp_path, live={"staging": []}, workflow="jobs:\n  s:\n    environment: staging\n")
-    gates = {("R-013", "V-M2-05"), ("R-016", "V-M2-07")}
+    gates = {("R-013", "V-M2-05"), ("R-015", "V-M2-01")}
     for day, pending in ((TODAY + timedelta(days=30), set()), (TODAY + timedelta(days=31), gates)):
         ir = RepoIR(facts={}, priors={})
         extract_env_graph(ir, root, as_of=day)
@@ -206,5 +207,7 @@ def test_stale_reading_cannot_produce_a_pass(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr("lib.formal.modules_ir.extract_env_graph", later)
     vr = verify_repo(load_facts(), load_laws(), load_ratchet())
     assert vr.hard_errors == []
-    assert not [c for c in vr.passed_checks if c.startswith(("R-013 [V-M2-05]", "R-016 [V-M2-07]"))]
-    assert any("live_env_keys" in c for c in vr.pending_findings if c.startswith("R-016"))
+    rest_on_reading = ("R-013 [V-M2-05]", "R-015 [V-M2-01]")
+    checks = (*vr.passed_checks, *vr.assumed_checks)
+    assert not [c for c in checks if c.startswith(rest_on_reading)]
+    assert any("live_env_keys" in c for c in vr.pending_findings if c.startswith("R-015"))

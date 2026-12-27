@@ -12,7 +12,6 @@ import yaml
 from lib.engine.modules import load_modules, resolve_path_owner
 from lib.engine.paths import REPO_ROOT
 from lib.engine.registry import RepoIR
-from lib.formal.env_ir import validate_env_var_contracts
 from lib.formal.extractors.env_graph import extract_env_graph
 from lib.formal.parsers import (
     extract_hcl_providers,
@@ -540,9 +539,7 @@ def extract_module_contracts(
     encap_errs = _extract_stack_edges_and_encap(
         ir, root, ir.facts, r028_confirmed=r028_confirmed
     )
-    if _is_repo_or_github_tree(root):
-        encap_errs.extend(f"env_contract:{e}" for e in validate_env_var_contracts(root))
-        extract_env_graph(ir, root)
+    extract_env_graph(ir, root)  # a tree without env data binds an empty graph
     _extract_compose_telemetry_and_vps_edges(
         ir, root, ir.facts, r028_confirmed=r028_confirmed
     )

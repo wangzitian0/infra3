@@ -144,6 +144,7 @@ class RatchetModel(BaseModel):
     schema_version: Literal[1]
     ratcheted_gates: list[GateId] = Field(default_factory=list)
     max_assumed_facts: Annotated[int, Field(strict=True, ge=0)] = 0
+    max_env_allow: Annotated[int, Field(strict=True, ge=0)] = 0
     pinned_clauses: dict[LawId, dict[NonEmptyStr, NonEmptyStr]] = Field(default_factory=dict)
     undecided_clauses: list[Annotated[str, Field(pattern=r"^R-\d{3}:[a-z0-9_]+$")]] = Field(
         default_factory=list
@@ -194,11 +195,12 @@ def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
         "undecided_clauses": list(data.get("undecided_clauses") or ()),
         "pinned_clauses": dict(data.get("pinned_clauses") or {}),
     }
-    if "max_assumed_facts" in data:
-        val = data["max_assumed_facts"]
-        if not is_strict_int(val) or val < 0:
-            raise ValueError(f"{path}: max_assumed_facts must be a non-negative integer")
-        out["max_assumed_facts"] = val
+    for key in ("max_assumed_facts", "max_env_allow"):
+        if key in data:
+            val = data[key]
+            if not is_strict_int(val) or val < 0:
+                raise ValueError(f"{path}: {key} must be a non-negative integer")
+            out[key] = val
     return out
 
 
@@ -249,7 +251,12 @@ def validate_world_coupling(
     declared = set(scalar_world_field_names())
     orphans = sorted(declared - referenced)
     graph_orphans = sorted(
-        rel for rel in GRAPH_EDGE_FIELDS if getattr(w, rel).name() not in referenced
+        rel
+        for rel, fn in (
+            *((r, getattr(w, r)) for r in GRAPH_EDGE_FIELDS),
+            *w.env.rel.items(),
+        )
+        if fn.name() not in referenced
     )
     errs: list[str] = []
     if orphans:

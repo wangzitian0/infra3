@@ -177,7 +177,7 @@ def test_any_clause_edit_breaks_its_pin(monkeypatch: pytest.MonkeyPatch, edit: s
 
 def test_clause_forms_that_the_digest_would_blur_are_rejected() -> None:
     r, p, q = z3.Real("r"), z3.Bool("p"), z3.Bool("q")
-    for expr in (r > 1, z3.AtMost(p, q, 1), z3.ForAll([p], p)):
+    for expr in (r > 1, z3.AtMost(p, q, 1), z3.ForAll([r], r > 1)):
         with pytest.raises(ValueError, match="cannot be pinned"):
             verify_mod._canonical(expr)
 

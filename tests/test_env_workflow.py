@@ -37,6 +37,7 @@ def _tree(tmp_path: Path, *, live: dict[str, list[str]], workflow: str, stack_tf
             }
         ),
     )
+    _write(tmp_path, "laws/env_contract.yaml", "schema_version: 1\nallow: []\naliases: []\n")
     if stack_tf:
         _write(tmp_path, "stacks/10-base/variables.tf", stack_tf)
     return tmp_path
@@ -46,13 +47,13 @@ def _unsat_core(root: Path, clause: str = "i1") -> tuple[z3.CheckSatResult, list
     ir = RepoIR(facts={}, priors={})
     extract_env_graph(ir, root)
     w = build_world("t_", facts=load_facts(), env_universe=(ir.env_boundaries, ir.env_vars))
-    b = z3.Const("b", w.env_prod.domain(0))
-    v = z3.Const("v", w.env_prod.domain(1))
+    b = z3.Const("b", w.env.prod.domain(0))
+    v = z3.Const("v", w.env.prod.domain(1))
     s = z3.Solver()
     for label, expr in bind_ir_assertions(w, ir):
         if label.startswith(("env_", "no_env_edges")):
             s.assert_and_track(expr, label)
-    s.assert_and_track(z3.ForAll([b, v], z3.Implies(w.env_req(b, v), w.env_prod(b, v))), clause)
+    s.assert_and_track(z3.ForAll([b, v], z3.Implies(w.env.req(b, v), w.env.prod(b, v))), clause)
     return s.check(), [str(c) for c in s.unsat_core()]
 
 

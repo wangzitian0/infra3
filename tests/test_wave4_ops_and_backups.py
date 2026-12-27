@@ -1533,7 +1533,7 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
     assert wr.sanitize_public_problems(gprobs_drift) == ["governance_policy_drift"]
 
     # 3b. With gh_admin_ro_token, environment secret key drift is audited in sync vs missing.
-    from lib.formal.env_ir import extract_wf_secret_refs
+    from lib.formal.extractors.env_workflow import extract_wf_secret_refs
     from scripts.probe_live_facts import GH_ENVS
 
     wf_refs, _ = extract_wf_secret_refs(ROOT / ".github" / "workflows")

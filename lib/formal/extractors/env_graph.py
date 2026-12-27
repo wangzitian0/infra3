@@ -7,7 +7,7 @@ dependencies only, so scripts that run without the [formal] extras can import it
 B1 `B1.<github env>`: names configured as GitHub Environment secrets (laws/live_env_keys.json)
    against the `secrets.X` references of the jobs that run in that environment.
 B3 `B3.<workflow>/<job>/<stack>`: `TF_VAR_*` a job provides against the stack `variable` blocks
-   (extracted in env_workflow.py).
+   (env_workflow.py). B4, B5 and B7 are in env_deploy.py.
 The consumer truth of the To Do app is the vendored SDK manifest (env_sdk.py).
 """
 
@@ -18,8 +18,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+import yaml
+
+from lib.engine.env_kinds import ENV_EDGE_KINDS, ENV_VAR_KINDS
 from lib.formal.extractors.env_sdk import load_sdk_contract
 from lib.formal.extractors.env_workflow import UNSCOPED, add_b3, extract_wf_secret_refs
 
@@ -33,10 +36,10 @@ __all__ = [
 ]
 
 _Edges = dict[str, dict[tuple[str, ...], str]]
-_KINDS = ("env_prod", "env_cons", "env_req", "env_sens", "env_plain")
-# Gates whose verdict rests on laws/live_env_keys.json: R-013 through the B1 edges, R-016 through
-# the set differences of env_ir.py that feed `module_encapsulation_clean`.
-_LIVE_KEY_GATES = (("R-013", "V-M2-05"), ("R-016", "V-M2-07"))
+_KINDS = (*ENV_EDGE_KINDS, *ENV_VAR_KINDS)
+# Gates whose verdict rests on laws/live_env_keys.json: R-013 through the B1 edges, R-015 through
+# the producer/consumer clauses over those edges.
+_LIVE_KEY_GATES = (("R-013", "V-M2-05"), ("R-015", "V-M2-01"))
 
 
 @dataclass
@@ -45,6 +48,9 @@ class EnvGraph:
     edges: _Edges = field(default_factory=lambda: {k: {} for k in _KINDS})
     errors: list[tuple[str, str, str]] = field(default_factory=list)  # (law, gate, message)
     stale: bool = False  # the GitHub Environment secret reading is older than MAX_VALID_DAYS
+    # (name, boundary) -> compose file: every name a deployed compose file spells, so a banned
+    # alias is seen even where the name is defaulted or is only a key inside the container.
+    mentions: dict[tuple[str, str], str] = field(default_factory=dict)
 
     def add(self, kind: str, key: tuple[str, ...], reason: str) -> None:
         self.edges[kind].setdefault(key, reason)
@@ -92,6 +98,76 @@ def load_live_env_keys(root: Path, ref_day: date) -> tuple[dict[str, list[str]],
     return {k: sorted(set(v)) for k, v in sorted(gh_raw.items())}, fresh, []
 
 
+def load_env_contract(root: Path) -> tuple[dict[str, list[dict[str, str]]], list[str]]:
+    """Load laws/env_contract.yaml (owner-locked allow-list and banned alias names)."""
+    path = root / "laws" / "env_contract.yaml"
+    if not path.is_file():
+        return {"allow": [], "aliases": []}, ([] if not (root / "laws").is_dir() else ["missing"])
+    from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+
+    class _Entry(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        boundary: str = ""
+        var: str = ""
+        canonical: str = ""
+        alias: str = ""
+        side: Literal["", "unsupplied", "unread"] = ""
+        reason: str
+
+        @field_validator("reason")
+        @classmethod
+        def _why(cls, v: str) -> str:
+            if len(v.strip()) < 10:
+                raise ValueError("a reason must be a real sentence")
+            return v
+
+    class _Doc(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        schema_version: int
+        allow: list[_Entry]
+        aliases: list[_Entry]
+
+    try:
+        doc = _Doc.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    except (OSError, yaml.YAMLError, ValidationError) as exc:
+        return {"allow": [], "aliases": []}, [f"invalid:{str(exc)[:200]}"]
+    keys = [(e.boundary, e.var) for e in doc.allow]
+    sided = all(e.side for e in doc.allow)
+    if len(set(keys)) != len(keys) or not sided or not all(b and v for b, v in keys):
+        msg = "allow entries need a unique boundary and var, and a side: unsupplied or unread"
+        return {"allow": [], "aliases": []}, [msg]
+    if not all(e.alias and e.canonical and e.alias != e.canonical for e in doc.aliases):
+        msg = "alias entries need a canonical name and a different alias"
+        return {"allow": [], "aliases": []}, [msg]
+    return {
+        "allow": [e.model_dump() for e in doc.allow],
+        "aliases": [e.model_dump() for e in doc.aliases],
+    }, []
+
+
+def _add_contract(g: EnvGraph, root: Path) -> None:
+    """Bind aliases and allow entries; an entry excuses only the direction it declares."""
+    contract, errs = load_env_contract(root)
+    g.errors.extend(("R-015", "V-M2-01", f"env_contract:{e}") for e in errs)
+    for e in contract["aliases"]:
+        g.add("env_alias", (e["alias"],), f"banned alias of {e['canonical']}: {e['reason']}")
+        for (name, boundary), rel in sorted(g.mentions.items()):
+            if name == e["alias"]:
+                g.add("env_cons", (boundary, name), f"{rel}: spells the banned alias")
+    for e in contract["allow"]:
+        key = (e["boundary"], e["var"])
+        produced, consumed = key in g.edges["env_prod"], key in g.edges["env_cons"]
+        # `unsupplied`: read but never produced. `unread`: produced but never read.
+        want = (False, True) if e["side"] == "unsupplied" else (True, False)
+        if e["boundary"] not in g.boundaries:
+            g.errors.append(("R-015", "V-M2-01", f"env_contract:unknown_boundary:{key}"))
+        elif (produced, consumed) != want:
+            msg = f"env_contract:unused_allow:{key}:{e['side']}"
+            g.errors.append(("R-015", "V-M2-01", msg))
+        else:
+            g.add("env_allow", key, e["reason"])
+
+
 def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
     """Extract the SDK consumer facts and the B1 and B3 boundaries from `root`."""
     g = EnvGraph()
@@ -106,6 +182,8 @@ def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
                 g.add("env_sens", (name,), f"shared_env:{sdk.tag}")
     wf_dir = root / ".github" / "workflows"
     if not wf_dir.is_dir():
+        if (root / "stacks").is_dir():  # nothing below is extracted: that must not pass
+            g.errors.append(("R-013", "V-M2-05", "workflow:missing_workflows_directory"))
         return g
     unbound: list[str] = []
     by_env, fallbacks = extract_wf_secret_refs(wf_dir, unbound)
@@ -125,6 +203,16 @@ def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
             g.add("env_cons", (b, name), "workflow:secrets")
             g.add("env_req", (b, name), "workflow:secrets (GitHub resolves a missing one to '')")
     add_b3(g, root)
+    from lib.formal.extractors.env_deploy import add_b4_b5, add_b7
+    from lib.formal.extractors.env_fallback import add_named_fallbacks
+
+    add_b4_b5(g, root)
+    add_b7(g, root)
+    for f in fallbacks:
+        if "yaml_error" not in f:
+            g.add("env_fallback", (f.split(":", 1)[1],), f"{f.split(':', 1)[0]}: secrets.X || ''")
+    add_named_fallbacks(g, root)
+    _add_contract(g, root)
     return g
 
 
@@ -146,6 +234,7 @@ def extract_env_graph(ir: Any, root: Path, *, as_of: date | None = None) -> None
     proved: PENDING, because only the locked engine can report ASSUMED.
     """
     g = build_env_graph(root, as_of=as_of)
+    ir.env_extracted = True
     for law, gate, msg in g.errors:
         ir.extraction_errors.setdefault((law, gate), []).append(msg)
     if g.stale:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -287,6 +288,52 @@ def test_preview_train_generates_zero_secret_compose_overrides_and_pinback(
     )
     assert "PREVIEW_TEARDOWN_COMPLETE" in teardown.stdout
     assert not work_dir.exists()
+
+
+_DOCKER_STUB = """#!/usr/bin/env python3
+import json, os, sys
+with open(os.path.join(os.environ["DOCKER_CONFIG"], "calls.jsonl"), "a") as log:
+    log.write(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ)}) + "\\n")
+sys.exit(1 if sys.argv[1:3] == ["network", "inspect"] else 0)
+"""
+
+
+def test_preview_train_runs_every_compose_project_as_preview_with_required_inputs(
+    tmp_path: Path,
+) -> None:
+    """Run the wrapper against a recording `docker` and read what compose would have received."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "docker").write_text(_DOCKER_STUB, encoding="utf-8")
+    (bin_dir / "docker").chmod(0o755)
+    env = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "DOCKER_CONFIG": str(tmp_path),  # one of the few variables the wrapper passes on
+        "DOCKER_HOST": "unix:///nonexistent",  # a real docker could reach nothing
+        "GITHUB_RUN_ID": "43",
+        "PREVIEW_WORK_DIR": str(tmp_path / "infra3-preview-43"),
+        "PREVIEW_HEAD_SHA": "a" * 40,
+    }
+    res = subprocess.run(
+        ["bash", str(WRAPPER), "preview-train"], env=env, capture_output=True, text=True
+    )
+    assert res.returncode == 0 and "PREVIEW_OK" in res.stdout, res.stdout + res.stderr
+    log = (tmp_path / "calls.jsonl").read_text(encoding="utf-8").splitlines()
+    calls = [c for c in map(json.loads, log) if c["argv"][0] == "compose"]
+    booted: set[str] = set()
+    required_re = re.compile(r"(?<!\$)\$\{([A-Za-z_]\w*):?\?")
+    for call in calls:
+        argv, got = call["argv"], call["env"]
+        assert got.get("ENVIRONMENT") == "preview", argv
+        files = [Path(argv[i + 1]) for i, a in enumerate(argv) if a == "-f"]
+        base = next(f for f in files if f.name == "compose.yaml")
+        required = set(required_re.findall(base.read_text(encoding="utf-8")))
+        assert sorted(v for v in required if not got.get(v)) == [], (base.parent.name, argv)
+        if "up" in argv:
+            booted.add(base.parent.name)
+    apps = json.loads((ROOT / "production.json").read_text(encoding="utf-8"))["apps"]
+    assert booted == {"rustfs", *apps}
 
 
 def test_preview_workflow_uses_zero_secrets_and_no_tunnel() -> None:

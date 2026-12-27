@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 import threading
@@ -349,3 +350,34 @@ def test_playbook_unseal_env_overwrites_legacy_file_with_5s_probe(tmp_path: Path
     )
     assert res.returncode == 0, res.stdout + res.stderr
     assert "UNSEAL_WAN_PROBE_INTERVAL_SEC=5" in dest.read_text(encoding="utf-8")
+
+
+def _shell_expands(script: str, name: str) -> bool:
+    """True when a line that is not a comment expands `$name` or `${name...}` itself."""
+    expansion = re.compile(rf"\$(?:\{{[#!]?)?{re.escape(name)}(?![A-Za-z0-9_])")
+    code = (line for line in script.splitlines() if not line.lstrip().startswith("#"))
+    return any(expansion.search(line) for line in code)
+
+
+def test_shell_expands_wants_the_whole_name_in_code() -> None:
+    assert all(_shell_expands(x, "KEY") for x in ('a="${KEY:-1}"', "echo $KEY", "n=${#KEY}"))
+    others = ("echo $KEY_FILE", "x=${MY_KEY}", "# uses $KEY", "KEY=1", "echo KEY")
+    assert not any(_shell_expands(x, "KEY") for x in others)
+
+
+def test_every_key_the_playbook_writes_to_unseal_env_is_read_by_the_script() -> None:
+    """Replaces the retired env_ir unseal.env drift gate: a written key nobody reads is dead."""
+    pb = yaml.safe_load((ROOT / "hosts" / "dokploy00" / "playbook.yml").read_text(encoding="utf-8"))
+    task = next(
+        t
+        for t in pb[0]["tasks"]
+        if isinstance(t.get("ansible.builtin.copy"), dict)
+        and t["ansible.builtin.copy"].get("dest") == "/etc/openbao/unseal.env"
+    )
+    keys = {
+        line.split("=", 1)[0].strip()
+        for line in task["ansible.builtin.copy"]["content"].splitlines()
+        if "=" in line and not line.lstrip().startswith("#")
+    }
+    script = (ROOT / "scripts" / "openbao_unseal.sh").read_text(encoding="utf-8")
+    assert keys and [k for k in sorted(keys) if not _shell_expands(script, k)] == []

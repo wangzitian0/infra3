@@ -203,22 +203,22 @@ def _gate_assumed_symbols(
 
 def _bind_env_edges(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
     """Assert each extracted env edge by name and negate every other (boundary, variable) pair."""
-    if (tuple(w.env_boundaries), tuple(w.env_vars)) != norm_universe(
+    if (tuple(w.env.boundaries), tuple(w.env.vars)) != norm_universe(
         (ir.env_boundaries, ir.env_vars)
     ):
         raise ValueError("World env sorts do not match the RepoIR env universe")
     tracked: list[tuple[str, z3.BoolRef]] = []
     absent: list[z3.BoolRef] = []
     for kind in (*ENV_EDGE_KINDS, *ENV_VAR_KINDS):
-        fn, true = getattr(w, kind), ir.env_edges_by_kind.get(kind) or {}
+        fn, true = w.env.rel[kind], ir.env_edges_by_kind.get(kind) or {}
         if kind in ENV_EDGE_KINDS:
             cells = [
-                ((b, v), (w.env_boundaries[b], w.env_vars[v]))
-                for b in w.env_boundaries
-                for v in w.env_vars
+                ((b, v), (w.env.boundaries[b], w.env.vars[v]))
+                for b in w.env.boundaries
+                for v in w.env.vars
             ]
         else:
-            cells = [((v,), (w.env_vars[v],)) for v in w.env_vars]
+            cells = [((v,), (w.env.vars[v],)) for v in w.env.vars]
         for key, args in cells:
             if key in true:
                 tracked.append((f"{kind}[{'|'.join(key)}]:{true[key]}", fn(*args)))
@@ -279,12 +279,18 @@ def bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
                         neg_unit_terms.append(z3.Not(u_edge_fn(su, dv)))
         if neg_unit_terms:
             tracked.append(("no_unit_edges", z3.And(*neg_unit_terms)))
-    if ir.env_boundaries or ir.env_vars:
+    if ir.env_extracted:
         tracked.extend(_bind_env_edges(w, ir))
     return tracked
 
 
 def _canonical(expr: z3.ExprRef) -> str:
+    if z3.is_quantifier(expr):
+        binders = ",".join(expr.var_name(i) for i in range(expr.num_vars()))
+        kind = "forall" if expr.is_forall() else "exists"
+        return f"({kind} [{binders}] {_canonical(expr.body())})"
+    if z3.is_var(expr):
+        return f"#{z3.get_var_index(expr)}"
     if z3.is_int_value(expr):
         return str(expr.as_long())
     decl = expr.decl() if z3.is_app(expr) else None
@@ -424,6 +430,12 @@ def verify_repo(
     )
     for raw_lit_err in detect_untracked_ir_literals():
         result.hard_errors.append(f"ASSUMED_BYPASS: {raw_lit_err}")
+    max_allow = int(ratchet.get("max_env_allow", 0))
+    if len(ir.env_edges_by_kind["env_allow"]) > max_allow:
+        result.hard_errors.append(
+            f"ENV_ALLOW_RATCHET: {len(ir.env_edges_by_kind['env_allow'])} laws/env_contract.yaml "
+            f"allow entries exceed ratchet ceiling {max_allow}"
+        )
     if len(ir.assumed_facts) > max_assumed:
         result.hard_errors.append(
             f"ASSUMED_RATCHET: {len(ir.assumed_facts)} assumed literal(s) exceed "
@@ -543,7 +555,7 @@ def verify_repo(
                     violated.append(tag)
                     for core_lbl in (str(c) for c in cs.unsat_core()):
                         if ":flow(" in core_lbl or core_lbl.startswith(
-                            ("unit_run_dep[", "unit_converge_dep[", "unit_can_damage[")
+                            ("unit_run_dep[", "unit_converge_dep[", "unit_can_damage[", "env_")
                         ):
                             flow_hits.add(core_lbl)
             if not violated:

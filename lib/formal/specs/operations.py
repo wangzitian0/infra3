@@ -9,6 +9,7 @@ import z3
 from lib.engine.modules import compute_stratum_poset, load_modules
 from lib.engine.prove import law_assertions, prove_non_vacuous
 from lib.engine.registry import build_axioms, register_spec, register_theorems
+from lib.formal.specs.env_clauses import env_contract_clauses
 from lib.formal.world import World, build_world
 
 
@@ -47,6 +48,7 @@ def r015_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
             "portal_access_replaces_authentik",
             z3.And(w.portal_uses_cloudflare_access, z3.Not(w.authentik_deployed)),
         ),
+        *env_contract_clauses(w),
     ]
 
 
