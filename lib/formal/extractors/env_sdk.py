@@ -18,10 +18,11 @@ from typing import Any
 
 import yaml
 
-__all__ = ["SDK_DIR", "SdkContract", "load_sdk_contract"]
+__all__ = ["SDK_DIR", "VENDORED_FILES", "SdkContract", "load_sdk_contract"]
 
 SDK_DIR = "services/canary"
 _SDK_FILES = ("env.manifest.json", "sdk_shared_env.yaml")
+VENDORED_FILES = tuple(f"{SDK_DIR}/{name}" for name in _SDK_FILES)  # not text written here
 
 
 @dataclass(frozen=True)
