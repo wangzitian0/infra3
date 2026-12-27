@@ -7,7 +7,7 @@ dependencies only, so scripts that run without the [formal] extras can import it
 B1 `B1.<github env>`: names configured as GitHub Environment secrets (laws/live_env_keys.json)
    against the `secrets.X` references of the jobs that run in that environment.
 B3 `B3.<workflow>/<job>/<stack>`: `TF_VAR_*` a job provides against the stack `variable` blocks
-   (env_workflow.py).
+   (env_workflow.py). B4, B5 and B7 are in env_deploy.py.
 The consumer truth of the To Do app is the vendored SDK manifest (env_sdk.py).
 """
 
@@ -124,6 +124,10 @@ def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
             g.add("env_cons", (b, name), "workflow:secrets")
             g.add("env_req", (b, name), "workflow:secrets (GitHub resolves a missing one to '')")
     add_b3(g, root)
+    from lib.formal.extractors.env_deploy import add_b4_b5, add_b7
+
+    add_b4_b5(g, root)
+    add_b7(g, root)
     return g
 
 
