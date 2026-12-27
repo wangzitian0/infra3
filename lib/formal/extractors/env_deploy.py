@@ -2,22 +2,28 @@
 
 A deployment is one `compose_stacks` entry of a module call in any directory under `stacks/`.
 Each entry is evaluated on its own (env_hcl.py), so a conditional map is decided per app.
+The module's `local.rendered_env` is then evaluated over that entry: the keys with a non-null
+value are what is delivered, so the module's own filters and literals apply. A key the stack
+sets to null is not passed at all.
 
 B4 `B4.<stack>`: keys the stack passes as `sdk_env` / `extra_env` against what the called module
    consumes. `sdk_env` is a typed object, so OpenTofu drops undeclared attributes: a key counts
-   only if `rendered_env` renders it. Only `extra_env` is a pass-through, counted as consumed
-   when the compose file of an app that receives the key reads it.
+   as consumed only if `rendered_env` renders it. Only `extra_env` is a pass-through, counted as
+   consumed when the compose file of an app that receives the key reads it.
 B5 `B5.<stack>/<app>`: the delivered keys against the compose file's interpolations and
    pass-through `environment` entries. Only names the compose reads are recorded as produced.
 B7 `B7.<worker>`: Terraform worker bindings against the `env` reads of the worker script.
 
-Extraction fails closed: an unmodelled env map, a module without `rendered_env`, an unreadable
+Extraction fails closed: an unmodelled env map, a module without `rendered_env` or whose
+`dokploy_compose` does not use it, a `dokploy_compose` written directly in a stack, an unreadable
 names.json or a compose file that no stack deploys is an error, never an empty boundary. One
 `for` key expression is modelled (the `*_CONTAINER` keys, resolved against the instance
 containers in names.json); any other `for` key template under an env map is an error.
 
-Known limits: a branch of an undecided condition counts; a nested compose reference is not
-required; a JS read through an alias of `env` or a destructured parameter is not seen.
+Known limits: a branch of an undecided condition counts, and so does a value the evaluator
+cannot decide (`try(x, null)` with `x` absent is one); a nested compose reference is not
+required; a JS read through an alias of `env` or a destructured parameter is not seen, and
+`env.X` written in a JS comment counts as a read.
 
 The patterns kept below parse syntaxes with no parser dependency in this repository (compose
 interpolation, JS access to `env`).
@@ -29,7 +35,7 @@ import json
 import posixpath
 import re
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -41,6 +47,7 @@ from lib.formal.extractors.env_hcl import (
     Evaluator,
     File,
     Obj,
+    Typed,
     top_blocks,
 )
 
@@ -61,7 +68,17 @@ _CONTAINER_KEYS = (
     '"${upper(replace(k, "-", "_"))}_CONTAINER" => cname}}'
 )
 _FROM_CONTAINERS: Any = object()
+_MODULE_ENV = "${local.rendered_env[each.key]}"  # the `env` of the module's dokploy_compose
 _GATE = ("R-013", "V-M2-05")
+
+
+@dataclass(frozen=True)
+class _Module:
+    path: str
+    named: frozenset[str]  # every key `rendered_env` names
+    merges_extra: bool
+    env_is_rendered: bool  # each dokploy_compose takes `env` from `rendered_env`
+    locals_: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -70,9 +87,10 @@ class _Deployment:
     compose: Path
     rendered: frozenset[str]  # what the module renders from `sdk_env`
     has_sdk: bool
-    sdk: frozenset[str]
-    extra: frozenset[str]  # literal keys of `extra_env`
+    sdk: frozenset[str]  # keys of `sdk_env` with a value
+    extra: frozenset[str]  # literal keys of `extra_env` with a value
     containers: frozenset[str]  # keys of the container `for` expression in `extra_env`
+    delivered: frozenset[str]  # keys of `rendered_env` with a value
 
 
 def _walk(node: Any) -> Any:
@@ -127,17 +145,41 @@ def _stack_sources(root: Path) -> Iterator[tuple[str, list[Path]]]:
             yield directory.relative_to(root).as_posix(), files
 
 
-def _module_keys(module: Path) -> tuple[frozenset[str], bool] | None:
-    """(keys `rendered_env` names, whether it merges `extra_env`), or None without one."""
-    main = module / "main.tf"
+def _locals(blocks: Iterable[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
+    return {n: e for kind, attrs in blocks if kind == "locals" for n, e in attrs.items()}
+
+
+def _read_module(root: Path, path: str) -> _Module | None:
+    """The stack module at `path`, or None without a `rendered_env` local."""
+    from lib.formal.parsers import extract_hcl_resources
+
+    main = root / path / "main.tf"
     if not main.is_file():
         return None
     tree = _parse(main)
-    rendered = [a["rendered_env"] for k, a in top_blocks(tree) if "rendered_env" in a]
-    if not rendered:
+    locals_ = _locals(top_blocks(tree))
+    if "rendered_env" not in locals_:
         return None
     keys, _ = _env_keys(tree, ("rendered_env",))
-    return frozenset(keys), ".extra_env" in str(rendered[0].serialize())
+    composes, _dups, _err = extract_hcl_resources(main, frozenset({"dokploy_compose"}))
+    return _Module(
+        path=path,
+        named=frozenset(keys),
+        merges_extra=".extra_env" in str(locals_["rendered_env"].serialize()),
+        env_is_rendered=bool(composes) and all(b.get("env") == _MODULE_ENV for *_, b in composes),
+        locals_=locals_,
+    )
+
+
+def _delivered(module: _Module, key: str, entry: Obj) -> frozenset[str] | None:
+    """Evaluate `local.rendered_env[key]` of the module: the keys that get a value."""
+    variables = Obj({"compose_stacks": lambda: Obj({key: lambda: entry})})
+    ev = Evaluator(module.path, module.locals_, {}, variables)
+    rendered = ev.eval(module.locals_["rendered_env"])
+    env = rendered[key]() if isinstance(rendered, Obj) and key in rendered else None
+    if not isinstance(env, Obj):
+        return None
+    return frozenset(k for k, t in env.items() if t() is not None)
 
 
 def _read_names(root: Path) -> dict[str, Any] | None:
@@ -154,7 +196,7 @@ def _deployment(
     entry: Any,
     ev: Evaluator,
     names_doc: dict[str, Any] | None,
-    module: tuple[frozenset[str], bool],
+    module: _Module,
     errors: list[str],
 ) -> _Deployment | None:
     attrs = entry if isinstance(entry, Obj) else Obj()
@@ -186,16 +228,33 @@ def _deployment(
             errors.append(f"{key}:unmodelled_env_map:{attr}")
             value = None
         maps[attr] = value
+    sdk = maps["sdk_env"]
     extra = maps["extra_env"] or Obj()
-    literal = frozenset(k for k, t in extra.items() if t() is not _FROM_CONTAINERS)
+    delivered = _delivered(
+        module,
+        key,
+        Typed(
+            {
+                **attrs,
+                "sdk_env": lambda: None if sdk is None else Typed(sdk),
+                "extra_env": lambda: extra,
+            }
+        ),
+    )
+    if delivered is None:
+        errors.append(f"{key}:unmodelled_rendered_env")
+        return None
+    values = {k: t() for k, t in extra.items()}
+    containers = frozenset(k for k, v in values.items() if v is _FROM_CONTAINERS)
     return _Deployment(
         key=key,
         compose=path,
-        rendered=module[0],
-        has_sdk=maps["sdk_env"] is not None,
-        sdk=frozenset(maps["sdk_env"] or ()),
-        extra=literal,
-        containers=frozenset(extra) - literal,
+        rendered=module.named,
+        has_sdk=sdk is not None,
+        sdk=frozenset(k for k, t in (sdk or Obj()).items() if t() is not None),
+        extra=frozenset(k for k, v in values.items() if v is not None) - containers,
+        containers=containers,
+        delivered=delivered,
     )
 
 
@@ -213,8 +272,7 @@ def _deployments(
         for t in sorted(set(templates) - {_CONTAINER_KEYS}):
             errors.append(f"unmodelled_for_key_template:{t[:80]}")
     blocks = [b for tree in trees for b in top_blocks(tree)]
-    locals_ = {n: e for kind, attrs in blocks if kind == "locals" for n, e in attrs.items()}
-    ev = Evaluator(stack, locals_, {"names.json": names_doc} if names_doc else {})
+    ev = Evaluator(stack, _locals(blocks), {"names.json": names_doc} if names_doc else {})
     out: list[_Deployment] = []
     for kind, attrs in blocks:
         if kind != "module" or "compose_stacks" not in attrs:
@@ -222,12 +280,14 @@ def _deployments(
         source = ev.eval(attrs["source"]) if "source" in attrs else UNKNOWN
         module = None
         if isinstance(source, str):
-            module = _module_keys(root / posixpath.normpath(f"{stack}/{source}"))
+            module = _read_module(root, posixpath.normpath(f"{stack}/{source}"))
         if module is None:
             errors.append(f"module_without_rendered_env:{source}")
             continue
-        if not module[1]:
+        if not module.merges_extra:
             errors.append(f"module_does_not_merge_extra_env:{source}")
+        if not module.env_is_rendered:
+            errors.append(f"module_env_is_not_rendered_env:{source}")
         entries = ev.eval(attrs["compose_stacks"])
         if not isinstance(entries, Obj):
             errors.append("unmodelled_compose_stacks")
@@ -335,21 +395,21 @@ def _add_stack(g: Any, root: Path, stack: str, deployments: list[_Deployment]) -
         rel = d.compose.relative_to(root).as_posix()
         for name in sorted(refs | _environment_keys(d.compose)):
             g.mentions.setdefault((name, b5), rel)
-        delivered = (d.sdk & d.rendered) | d.extra | d.containers
         for v in sorted(refs):
-            if v in delivered:
+            if v in d.delivered:
                 g.add("env_prod", (b5, v), f"{stack}:sdk_env/extra_env")
-            if v in delivered or v not in dflt:  # an unset `${V:-default}` is the default
+            if v in d.delivered or v not in dflt:  # an unset `${V:-default}` is the default
                 g.add("env_cons", (b5, v), rel)
             if v in req:
                 g.add("env_req", (b5, v), f"{rel}:${{{v}:?}}")
         consumed |= d.extra & refs
         containers |= d.containers & refs
-        if d.has_sdk:
-            consumed |= d.rendered
+        if d.has_sdk:  # less the `sdk_env` keys the module filters out again
+            consumed |= d.rendered - (d.sdk - d.delivered)
     keys = {v for d in deployments for v in d.sdk | d.extra}
     for v in sorted(keys):
         g.add("env_prod", (b4, v), f"{stack}:{v}")
+    for v in sorted({v for d in deployments for v in d.delivered}):
         g.add("env_plain", (v,), f"{stack}: set in the Dokploy plain-text environment")
     for v in sorted(consumed):
         g.add("env_cons", (b4, v), f"{stack}: module render or app compose")
@@ -358,10 +418,26 @@ def _add_stack(g: Any, root: Path, stack: str, deployments: list[_Deployment]) -
         g.add("env_cons", (b4, v), f"{stack}: module render or app compose")
 
 
+def _direct_composes(root: Path) -> Iterator[str]:
+    """`dokploy_compose` resources under `stacks/`: no boundary would see their environment."""
+    from lib.formal.parsers import extract_hcl_resources
+
+    for tf in sorted((root / "stacks").rglob("*.tf")):
+        if ".terraform" in tf.parts:
+            continue
+        items, _dups, err = extract_hcl_resources(tf, frozenset({"dokploy_compose"}))
+        stack = tf.parent.relative_to(root).as_posix()
+        if err:
+            yield f"{stack}:{err}"
+        for _rtype, name, _body in items:
+            yield f"{stack}:direct_dokploy_compose:{name}"
+
+
 def add_b4_b5(g: Any, root: Path) -> None:
     """Add B4 and B5 for every deployment; a compose file that none deploys is an error."""
     if not (root / "stacks").is_dir():
         return
+    g.errors.extend((*_GATE, f"B4:{e}") for e in _direct_composes(root))
     names_doc = _read_names(root)
     deployed: set[Path] = set()
     for stack, files in _stack_sources(root):

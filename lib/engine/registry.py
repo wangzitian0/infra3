@@ -11,9 +11,9 @@ from typing import TYPE_CHECKING, Any, Callable
 
 import z3
 
+from lib.engine.env_kinds import ENV_EDGE_KINDS, ENV_VAR_KINDS
 from lib.engine.paths import REPO_ROOT, load_facts
 from lib.engine.priors import load_priors
-from lib.formal.extractors.env_graph import ENV_EDGE_KINDS, ENV_VAR_KINDS
 
 if TYPE_CHECKING:
     from lib.formal.world import World
