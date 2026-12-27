@@ -100,6 +100,8 @@ pinned_clauses:
     unseal_calls_per_hr_bound: "37910189e6c123f3"
     ci_secrets_ratchet_held: "87940bb6944ff0f8"
     ci_secrets_o1_bounded: "3e1a8ab0d9e891cc"
+    env_required_is_provided: "1e39db3df90c54f0"
+    env_sensitive_not_plain: "f7a5330ab9659a6e"
   R-015:
     no_authentik_deployed: "bac605a69cc3e5d4"
     no_cross_repo_ledger: "1d603b220e6b14f5"
