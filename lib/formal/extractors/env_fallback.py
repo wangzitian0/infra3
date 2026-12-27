@@ -18,10 +18,10 @@ import yaml
 
 __all__ = ["add_named_fallbacks"]
 
-# The second name is a lookahead so that every link of `a || b || c` is reported.
-_EXPR_RE = re.compile(
-    r"\b(?:secrets|vars|env)\.([A-Za-z_]\w*)\s*\|\|\s*(?=(?:secrets|vars|env)\.([A-Za-z_]\w*))"
-)
+# `secrets.X`, `secrets['X']` and any letter case, as GitHub accepts them. The second operand is
+# a lookahead so that every link of `a || b || c` is reported.
+_REF = r"(?i:secrets|vars|env)\s*(?:\.\s*|\[\s*')([A-Za-z_]\w*)(?:'\s*\])?"
+_EXPR_RE = re.compile(rf"(?<![\w.-]){_REF}\s*\|\|\s*(?={_REF})")
 _COMPOSE_RE = re.compile(r"\$\{([A-Za-z_]\w*):?-[^}]*?\$\{?([A-Za-z_]\w*)")
 _STRING_METHODS = frozenset({"strip", "lstrip", "rstrip", "lower", "upper"})
 _GATE = ("R-015", "V-M2-01")
@@ -87,7 +87,8 @@ def add_named_fallbacks(g: Any, root: Path) -> None:
             doc = yaml.safe_load(wf.read_text(encoding="utf-8"))
         except yaml.YAMLError:
             continue  # env_workflow.py reports it
-        found(wf.name, (p for text in _strings(doc) for p in _EXPR_RE.findall(text)))
+        pairs = (p for text in _strings(doc) for p in _EXPR_RE.findall(text))
+        found(wf.name, ((a.upper(), b.upper()) for a, b in pairs if a.upper() != b.upper()))
     for compose in sorted((root / "services").glob("*/compose.y*ml")):
         doc = yaml.safe_load(compose.read_text(encoding="utf-8"))
         rel = compose.relative_to(root).as_posix()
