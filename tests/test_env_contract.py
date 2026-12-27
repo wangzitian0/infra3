@@ -110,6 +110,7 @@ def test_i6_banned_alias_name_on_any_boundary_is_named(tmp_path: Path) -> None:
     [
         '      F: "${S3_ACCESS_KEY_ID:-}"\n',  # defaulted at every use
         '      S3_ACCESS_KEY_ID: "literal"\n',  # only a key inside the container
+        '    command: ["sh", "-c", "echo $$S3_ACCESS_KEY_ID"]\n',  # shell text in the container
     ],
 )
 def test_i6_sees_an_alias_that_no_producer_or_consumer_edge_carries(
@@ -138,7 +139,9 @@ def test_i5_name_to_name_fallbacks_in_workflows_python_and_compose(tmp_path: Pat
     (root / ".github" / "workflows" / "iac.yml").write_text(
         "jobs:\n  j:\n    environment: e\n    if: env.GATE_A || env.GATE_B\n    env:\n"
         "      X: ${{ secrets.WF_A || vars.WF_B || secrets.WF_C }}\n"
-        "      Y: ${{ secrets['wf_d'] || VARS.WF_E }}\n",
+        "      Y: ${{ secrets['wf_d'] || VARS.WF_E }}\n"
+        "      Z: ${{ (secrets.WF_F) || (secrets.WF_G) }}\n"
+        "      N: ${{ secrets.WF_NULL || null }}\n",
         encoding="utf-8",
     )
     g = build_env_graph(root, as_of=TODAY)
@@ -150,6 +153,8 @@ def test_i5_name_to_name_fallbacks_in_workflows_python_and_compose(tmp_path: Pat
         "WF_A",
         "WF_B",
         "WF_D",
+        "WF_F",
+        "WF_NULL",
     ]
     assert _solve(root, "env_no_silent_fallback")[0] == z3.unsat
     source.write_text("def broken(:\n", encoding="utf-8")

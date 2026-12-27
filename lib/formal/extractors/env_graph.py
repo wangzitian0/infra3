@@ -22,12 +22,11 @@ from typing import Any, Literal
 
 import yaml
 
+from lib.engine.env_kinds import ENV_EDGE_KINDS, ENV_VAR_KINDS
 from lib.formal.extractors.env_sdk import load_sdk_contract
 from lib.formal.extractors.env_workflow import UNSCOPED, add_b3, extract_wf_secret_refs
 
 __all__ = [
-    "ENV_EDGE_KINDS",
-    "ENV_VAR_KINDS",
     "EnvGraph",
     "build_env_graph",
     "env_universe",
@@ -37,8 +36,6 @@ __all__ = [
 ]
 
 _Edges = dict[str, dict[tuple[str, ...], str]]
-ENV_EDGE_KINDS = ("env_prod", "env_cons", "env_req", "env_allow")  # keyed (boundary, variable)
-ENV_VAR_KINDS = ("env_sens", "env_plain", "env_alias", "env_fallback")  # keyed (variable,)
 _KINDS = (*ENV_EDGE_KINDS, *ENV_VAR_KINDS)
 # Gates whose verdict rests on laws/live_env_keys.json: R-013 through the B1 edges, R-015 through
 # the producer/consumer clauses over those edges.
