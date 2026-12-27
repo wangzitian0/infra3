@@ -44,13 +44,13 @@ def _unsat_core(root: Path, clause: str = "i1") -> tuple[z3.CheckSatResult, list
     ir = RepoIR(facts={}, priors={})
     extract_env_graph(ir, root)
     w = build_world("t_", facts=load_facts(), env_universe=(ir.env_boundaries, ir.env_vars))
-    b = z3.Const("b", w.env_prod.domain(0))
-    v = z3.Const("v", w.env_prod.domain(1))
+    b = z3.Const("b", w.env.prod.domain(0))
+    v = z3.Const("v", w.env.prod.domain(1))
     s = z3.Solver()
     for label, expr in bind_ir_assertions(w, ir):
         if label.startswith(("env_", "no_env_edges")):
             s.assert_and_track(expr, label)
-    s.assert_and_track(z3.ForAll([b, v], z3.Implies(w.env_req(b, v), w.env_prod(b, v))), clause)
+    s.assert_and_track(z3.ForAll([b, v], z3.Implies(w.env.req(b, v), w.env.prod(b, v))), clause)
     return s.check(), [str(c) for c in s.unsat_core()]
 
 def test_repo_graph_has_no_unprovided_required_variable() -> None:
@@ -66,7 +66,7 @@ def test_default_world_and_verify_world_share_the_env_sorts() -> None:
     ir = RepoIR(facts={}, priors={})
     extract_env_graph(ir, REPO_ROOT)
     w = build_world("ir_", facts=load_facts())
-    assert (tuple(w.env_boundaries), tuple(w.env_vars)) == (ir.env_boundaries, ir.env_vars)
+    assert (tuple(w.env.boundaries), tuple(w.env.vars)) == (ir.env_boundaries, ir.env_vars)
 
 
 def test_unscoped_job_secret_is_named_by_the_unsat_core(tmp_path: Path) -> None:

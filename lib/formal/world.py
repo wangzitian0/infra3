@@ -10,7 +10,7 @@ import z3
 
 from lib.engine.modules import load_modules
 from lib.engine.paths import REPO_ROOT, load_facts
-from lib.formal.env_world import ENV_FIELD_NAMES, EnvUniverse, env_symbols
+from lib.formal.env_world import EnvSymbols, EnvUniverse, env_symbols
 from lib.formal.extractors.env_graph import env_universe as repo_env_universe
 
 __all__ = [
@@ -49,7 +49,7 @@ _NON_SCALAR_FIELDS = frozenset(
         "unit_healthy",
         "unit_convergeable",
     }
-    | ENV_FIELD_NAMES
+    | {"env"}
 )
 GRAPH_EDGE_FIELDS = (
     "ssh_edge",
@@ -416,14 +416,8 @@ class World:
     unit_healthy: z3.FuncDeclRef
     unit_convergeable: z3.FuncDeclRef
 
-    # 8. Dynamic Z3 EnumSorts for environment-variable boundaries and variables (env_world.py)
-    env_boundaries: dict[str, z3.DatatypeRef]
-    env_vars: dict[str, z3.DatatypeRef]
-    env_prod: z3.FuncDeclRef  # (boundary, var): the boundary's producer provides var
-    env_cons: z3.FuncDeclRef  # (boundary, var): the boundary's consumer uses var
-    env_req: z3.FuncDeclRef  # (boundary, var): the consumer cannot run without var
-    env_sens: z3.FuncDeclRef  # (var): var holds a secret
-    env_plain: z3.FuncDeclRef  # (var): var travels through a plain-text environment channel
+    # 8. Dynamic Z3 EnumSorts and relations of the environment-variable graph (env_world.py)
+    env: EnvSymbols
 
 
 def scalar_world_field_names() -> tuple[str, ...]:
@@ -524,7 +518,7 @@ def build_world(
         "unit_healthy": unit_healthy,
         "unit_convergeable": unit_convergeable,
     }
-    kwargs.update(env_symbols(prefix, env_universe or repo_env_universe(REPO_ROOT), ctx))
+    kwargs["env"] = env_symbols(prefix, env_universe or repo_env_universe(REPO_ROOT), ctx)
     for f in fields(World):
         if f.name in _NON_SCALAR_FIELDS:
             continue

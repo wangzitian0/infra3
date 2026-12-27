@@ -7,7 +7,7 @@ dependencies only, so scripts that run without the [formal] extras can import it
 B1 `B1.<github env>`: names configured as GitHub Environment secrets (laws/live_env_keys.json)
    against the `secrets.X` references of the jobs that run in that environment.
 B3 `B3.<workflow>/<job>/<stack>`: `TF_VAR_*` a job provides against the stack `variable` blocks
-   (extracted in env_workflow.py).
+   (env_workflow.py).
 The consumer truth of the To Do app is the vendored SDK manifest (env_sdk.py).
 """
 
@@ -24,6 +24,8 @@ from lib.formal.extractors.env_sdk import load_sdk_contract
 from lib.formal.extractors.env_workflow import UNSCOPED, add_b3, extract_wf_secret_refs
 
 __all__ = [
+    "ENV_EDGE_KINDS",
+    "ENV_VAR_KINDS",
     "EnvGraph",
     "build_env_graph",
     "env_universe",
@@ -33,7 +35,9 @@ __all__ = [
 ]
 
 _Edges = dict[str, dict[tuple[str, ...], str]]
-_KINDS = ("env_prod", "env_cons", "env_req", "env_sens", "env_plain")
+ENV_EDGE_KINDS = ("env_prod", "env_cons", "env_req")  # keyed (boundary, variable)
+ENV_VAR_KINDS = ("env_sens", "env_plain")  # keyed (variable,)
+_KINDS = (*ENV_EDGE_KINDS, *ENV_VAR_KINDS)
 
 
 @dataclass

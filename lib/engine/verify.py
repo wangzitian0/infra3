@@ -203,22 +203,22 @@ def _gate_assumed_symbols(
 
 def _bind_env_edges(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
     """Assert each extracted env edge by name and negate every other (boundary, variable) pair."""
-    if (tuple(w.env_boundaries), tuple(w.env_vars)) != norm_universe(
+    if (tuple(w.env.boundaries), tuple(w.env.vars)) != norm_universe(
         (ir.env_boundaries, ir.env_vars)
     ):
         raise ValueError("World env sorts do not match the RepoIR env universe")
     tracked: list[tuple[str, z3.BoolRef]] = []
     absent: list[z3.BoolRef] = []
     for kind in (*ENV_EDGE_KINDS, *ENV_VAR_KINDS):
-        fn, true = getattr(w, kind), ir.env_edges_by_kind.get(kind) or {}
+        fn, true = w.env.rel[kind], ir.env_edges_by_kind.get(kind) or {}
         if kind in ENV_EDGE_KINDS:
             cells = [
-                ((b, v), (w.env_boundaries[b], w.env_vars[v]))
-                for b in w.env_boundaries
-                for v in w.env_vars
+                ((b, v), (w.env.boundaries[b], w.env.vars[v]))
+                for b in w.env.boundaries
+                for v in w.env.vars
             ]
         else:
-            cells = [((v,), (w.env_vars[v],)) for v in w.env_vars]
+            cells = [((v,), (w.env.vars[v],)) for v in w.env.vars]
         for key, args in cells:
             if key in true:
                 tracked.append((f"{kind}[{'|'.join(key)}]:{true[key]}", fn(*args)))
