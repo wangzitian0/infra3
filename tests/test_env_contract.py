@@ -13,6 +13,7 @@ from lib.engine.laws import load_laws, load_ratchet
 from lib.engine.paths import REPO_ROOT, load_facts
 from lib.engine.registry import RepoIR
 from lib.engine.verify import _canonical, bind_ir_assertions, verify_repo
+from lib.formal.extractors.compose_and_stack import SDK_REQUIRED_ENV_TOKENS
 from lib.formal.extractors.env_graph import build_env_graph, extract_env_graph, load_env_contract
 from lib.formal.specs.env_clauses import env_contract_clauses, env_secret_clauses
 from lib.formal.world import build_world
@@ -44,13 +45,13 @@ def _errors(root: Path) -> list[str]:
 
 
 def _write_contract(root: Path, allow: list | None = None, aliases: list | None = None) -> None:
-    def fill(items: list, keys: tuple[str, ...]) -> list:
-        return [{**dict.fromkeys(keys, ""), "reason": "a long enough reason", **i} for i in items]
+    def fill(items: list, defaults: dict) -> list:
+        return [{**defaults, "reason": "a long enough reason", **i} for i in items]
 
     doc = {
         "schema_version": 1,
-        "allow": fill(allow or [], ("boundary", "var")),
-        "aliases": fill(aliases or [], ("canonical", "alias")),
+        "allow": fill(allow or [], {"boundary": "", "var": "", "side": "unsupplied"}),
+        "aliases": fill(aliases or [], {"canonical": "", "alias": ""}),
     }
     (root / "laws" / "env_contract.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
 
@@ -65,10 +66,27 @@ def test_i2_dead_producer_is_named_and_an_allow_entry_clears_it(tmp_path: Path) 
     status, core = _solve(root, "env_producer_has_consumer")
     assert status == z3.unsat
     assert any(c.startswith(f"env_prod[{_B4}|UNUSED]") for c in core)
-    allow = [{"boundary": _B4, "var": v} for v in ("UNUSED", "DATABASE_URL")]
-    _write_contract(root, allow=allow)
+    dead = {"boundary": _B4, "var": "UNUSED", "side": "unread"}
+    _write_contract(root, allow=[dead, {"boundary": _B4, "var": "DATABASE_URL"}])
     assert _errors(root) == []
     assert _solve(root, "env_producer_has_consumer")[0] == z3.sat
+
+
+def test_an_allow_entry_excuses_only_the_side_it_declares(tmp_path: Path) -> None:
+    root = _tree(tmp_path, extra=', UNUSED = "3"')
+    rendered = {"boundary": _B4, "var": "DATABASE_URL"}
+    # UNUSED is produced and never read; an entry for "read but not supplied" must not excuse it.
+    _write_contract(root, allow=[{"boundary": _B4, "var": "UNUSED"}, rendered])
+    assert _errors(root) == [f"env_contract:unused_allow:('{_B4}', 'UNUSED'):unsupplied"]
+    status, core = _solve(root, "env_producer_has_consumer")
+    assert status == z3.unsat
+    assert any(c.startswith(f"env_prod[{_B4}|UNUSED]") for c in core)
+    # And the other way round: DATABASE_URL is read and never produced.
+    _write_contract(root, allow=[{**rendered, "side": "unread"}])
+    assert f"env_contract:unused_allow:('{_B4}', 'DATABASE_URL'):unread" in _errors(root)
+    assert _solve(root, "env_optional_consumer_declared")[0] == z3.unsat
+    _write_contract(root, allow=[{**rendered, "side": ""}])
+    assert "a side" in load_env_contract(root)[1][0]
 
 
 def test_i2_unprovided_optional_consumer_must_be_declared(tmp_path: Path) -> None:
@@ -85,6 +103,55 @@ def test_i6_banned_alias_name_on_any_boundary_is_named(tmp_path: Path) -> None:
     status, core = _solve(root, "env_no_alias_names")
     assert status == z3.unsat
     assert any(c.startswith("env_alias[S3_ACCESS_KEY_ID]") for c in core)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '      F: "${S3_ACCESS_KEY_ID:-}"\n',  # defaulted at every use
+        '      S3_ACCESS_KEY_ID: "literal"\n',  # only a key inside the container
+    ],
+)
+def test_i6_sees_an_alias_that_no_producer_or_consumer_edge_carries(
+    tmp_path: Path, line: str
+) -> None:
+    root = _tree(tmp_path, more=line)
+    _write_contract(root, aliases=[{"canonical": "S3_ACCESS_KEY", "alias": "S3_ACCESS_KEY_ID"}])
+    status, core = _solve(root, "env_no_alias_names")
+    assert status == z3.unsat
+    assert any(c.startswith(f"env_cons[{_B5}|S3_ACCESS_KEY_ID]") for c in core)
+
+
+def test_i5_name_to_name_fallbacks_in_workflows_python_and_compose(tmp_path: Path) -> None:
+    nested = '      G: "${NEW_NAME:-${OLD_NAME}}"\n'
+    root = _tree(tmp_path, more=nested + '      H: "${KEPT:-x}${NEXT}"\n')
+    source = root / "services" / "svc" / "main.py"
+    source.parent.mkdir(parents=True)
+    source.write_text(
+        'a = os.getenv("GETENV_A") or os.getenv("GETENV_B")\n'
+        'b = (os.environ.get("STRIP_A") or "").strip() or os.environ["STRIP_B"]\n'
+        'c = getenv("DEFAULT_A", environ.get("DEFAULT_B"))\n'
+        'd = os.getenv("SAME") or os.getenv("SAME") or "literal"\n'
+        'e = os.getenv("LITERAL", "x") or ""\n',
+        encoding="utf-8",
+    )
+    (root / ".github" / "workflows" / "iac.yml").write_text(
+        "jobs:\n  j:\n    environment: e\n    if: env.GATE_A || env.GATE_B\n    env:\n"
+        "      X: ${{ secrets.WF_A || vars.WF_B || secrets.WF_C }}\n",
+        encoding="utf-8",
+    )
+    g = build_env_graph(root, as_of=TODAY)
+    assert sorted(k[0] for k in g.edges["env_fallback"]) == [
+        "DEFAULT_A",
+        "GETENV_A",
+        "NEW_NAME",
+        "STRIP_A",
+        "WF_A",
+        "WF_B",
+    ]
+    assert _solve(root, "env_no_silent_fallback")[0] == z3.unsat
+    source.write_text("def broken(:\n", encoding="utf-8")
+    assert "python:services/svc/main.py:unparsable" in _errors(root)
 
 
 def test_i5_silent_fallbacks_in_the_sidecar_and_in_workflows(tmp_path: Path) -> None:
@@ -109,7 +176,7 @@ def test_i5_silent_fallbacks_in_the_sidecar_and_in_workflows(tmp_path: Path) -> 
 def test_contract_file_is_schema_validated_and_may_only_shrink(tmp_path: Path) -> None:
     root = _tree(tmp_path)
     _write_contract(root, allow=[{"boundary": _B4, "var": "NOPE"}])
-    assert f"env_contract:unused_allow:('{_B4}', 'NOPE')" in _errors(root)
+    assert f"env_contract:unused_allow:('{_B4}', 'NOPE'):unsupplied" in _errors(root)
     _write_contract(root, allow=[{"boundary": "B9.ghost", "var": "A"}])
     assert "env_contract:unknown_boundary:('B9.ghost', 'A')" in _errors(root)
     _write_contract(root, allow=[{"boundary": "B9.ghost", "var": "A", "reason": "short"}])
@@ -149,3 +216,15 @@ def test_real_repo_contract_is_exactly_as_large_as_the_ratchet_allows() -> None:
 @pytest.mark.parametrize("tag", _TAGS)
 def test_real_repo_satisfies_the_clause(tag: str) -> None:
     assert _solve(REPO_ROOT, tag)[0] == z3.sat
+
+
+def test_r015_clause_states_its_key_count_and_the_known_sensitive_gap() -> None:
+    law = next(law for law in load_laws() if law["id"] == "R-015")
+    clause = law["clauses"][0]
+    assert law["params"]["sdk_contract_env_var_count"] == len(SDK_REQUIRED_ENV_TOKENS)
+    assert all(f"`{name}`" in clause for name in SDK_REQUIRED_ENV_TOKENS)
+    edges = build_env_graph(REPO_ROOT, as_of=TODAY).edges
+    # The gap the clause admits is real; closing it must also update the law text.
+    assert ("VAULT_SECRET_ID",) in edges["env_plain"]
+    assert ("VAULT_SECRET_ID",) not in edges["env_sens"]
+    assert "`VAULT_SECRET_ID`" in clause

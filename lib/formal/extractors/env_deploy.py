@@ -1,41 +1,78 @@
 """Stage 1 env-var graph, deployment boundaries B4, B5 and B7 (HCL and YAML AST based).
 
-B4 `B4.<stack>`: keys a stack passes as `sdk_env` / `extra_env` against what `modules/stack`
-   renders into the Dokploy environment (`rendered_env` keys; `extra_env` is a pass-through).
-B5 `B5.<stack>/<app>`: the same keys against the `${VAR}` / `${VAR:?}` references of the app's
-   compose file. Only names the compose reads are recorded as produced, because the stack-level
-   key set is a union over its apps; what a stack sets that nothing reads is judged at B4.
-B7 `B7.<worker>`: Terraform worker bindings against the `env.X` reads of the worker script.
+A deployment is one `compose_stacks` entry of a module call in any directory under `stacks/`.
+Each entry is evaluated on its own (env_hcl.py), so a conditional map is decided per app.
 
-One `for` key expression is modelled (the `*_CONTAINER` keys, resolved against the instance
-containers in names.json); any other `for` key template is an extraction error.
+B4 `B4.<stack>`: keys the stack passes as `sdk_env` / `extra_env` against what the called module
+   consumes. `sdk_env` is a typed object, so OpenTofu drops undeclared attributes: a key counts
+   only if `rendered_env` renders it. Only `extra_env` is a pass-through, counted as consumed
+   when the compose file of an app that receives the key reads it.
+B5 `B5.<stack>/<app>`: the delivered keys against the compose file's interpolations and
+   pass-through `environment` entries. Only names the compose reads are recorded as produced.
+B7 `B7.<worker>`: Terraform worker bindings against the `env` reads of the worker script.
 
-Everything comes from the python-hcl2 rule tree or parsed YAML. The two patterns kept below parse
-syntaxes with no parser dependency in this repository (compose interpolation, JS member access).
+Extraction fails closed: an unmodelled env map, a module without `rendered_env`, an unreadable
+names.json or a compose file that no stack deploys is an error, never an empty boundary. One
+`for` key expression is modelled (the `*_CONTAINER` keys, resolved against the instance
+containers in names.json); any other `for` key template under an env map is an error.
+
+Known limits: a branch of an undecided condition counts; a nested compose reference is not
+required; a JS read through an alias of `env` or a destructured parameter is not seen.
+
+The patterns kept below parse syntaxes with no parser dependency in this repository (compose
+interpolation, JS access to `env`).
 """
 
 from __future__ import annotations
 
-import ast
 import json
+import posixpath
 import re
-from pathlib import Path, PurePosixPath
+from collections import Counter
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import yaml
 
-__all__ = ["add_b4_b5", "add_b7", "python_fallbacks"]
+from lib.formal.extractors.env_hcl import (
+    UNKNOWN,
+    Evaluator,
+    File,
+    Obj,
+    top_blocks,
+)
 
-_COMPOSE_REF_RE = re.compile(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[-?+][^}]*)?\}")
-_JS_ENV_RE = re.compile(r"\benv\.([A-Z][A-Z0-9_]*)\b")
+__all__ = ["add_b4_b5", "add_b7"]
+
+_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_COMPOSE_OPERATORS = (":-", ":?", ":+", "-", "?", "+")
+_JS_MEMBER_RE = re.compile(r"\benv\??\.([A-Z][A-Z0-9_]*)\b")
+_JS_SUBSCRIPT_RE = re.compile(r"\benv\s*(?:\?\.)?\s*\[([^\]]*)\]")
+_JS_LITERAL_RE = re.compile(r"""\s*(["'`])([A-Za-z_][A-Za-z0-9_]*)\1\s*""")
+_JS_DESTRUCTURE_END_RE = re.compile(r"\}\s*=\s*env\b(?![\w$.\[(?])")
+_JS_DESTRUCTURE_RE = re.compile(r"\{([^{}]*)\}\s*=\s*env\b(?![\w$.\[(?])")
 _STACK_ENV_ATTRS = ("sdk_env", "extra_env")
 # The one `for` key expression modelled: one `<UPPER_SNAKE(container key)>_CONTAINER` per entry of
-# the instance store/part containers in names.json. Any other template is an extraction error.
+# the instance store/part containers in names.json.
 _CONTAINER_KEYS = (
     '${{for k, cname in merge(cfg.inst.store_containers, cfg.inst.part_containers) : '
     '"${upper(replace(k, "-", "_"))}_CONTAINER" => cname}}'
 )
-_MODULE = "modules/stack"
+_FROM_CONTAINERS: Any = object()
+_GATE = ("R-013", "V-M2-05")
+
+
+@dataclass(frozen=True)
+class _Deployment:
+    key: str  # the `compose_stacks` key
+    compose: Path
+    rendered: frozenset[str]  # what the module renders from `sdk_env`
+    has_sdk: bool
+    sdk: frozenset[str]
+    extra: frozenset[str]  # literal keys of `extra_env`
+    containers: frozenset[str]  # keys of the container `for` expression in `extra_env`
 
 
 def _walk(node: Any) -> Any:
@@ -60,17 +97,17 @@ def _env_keys(root: Any, names: tuple[str, ...]) -> tuple[set[str], list[str]]:
             key, value = n.identifier.serialize(), n.expression
         else:
             continue
-        if key not in names:
+        if str(key).strip('"') not in names:
             continue
-        static.update(str(k.serialize()) for k in _walk(value) if isinstance(k, ObjectElemKeyRule))
+        static.update(
+            str(k.serialize()).strip('"')
+            for k in _walk(value)
+            if isinstance(k, ObjectElemKeyRule)
+        )
         for f in _walk(value):
             if isinstance(f, ForObjectExprRule):
                 dynamic.append(str(f.serialize()))
     return static, dynamic
-
-
-def _strings(root: Any) -> list[str]:
-    return [str(s.serialize()).strip('"') for s in _walk(root) if type(s).__name__ == "StringRule"]
 
 
 def _parse(path: Path) -> Any:
@@ -79,155 +116,316 @@ def _parse(path: Path) -> Any:
     return hcl2.parses(path.read_text(encoding="utf-8"))
 
 
-def _compose_refs(path: Path) -> tuple[set[str], set[str], set[str]]:
-    """Return (all referenced variables, required ones, ones with a default) of a compose file."""
-
-    def leaves(node: Any) -> list[str]:
-        if isinstance(node, str):
-            return [node]
-        if isinstance(node, dict):
-            return [s for v in node.values() for s in leaves(v)]
-        if isinstance(node, list):
-            return [s for v in node for s in leaves(v)]
-        return []
-
-    refs: set[str] = set()
-    req: set[str] = set()
-    dflt: set[str] = set()
-    for text in leaves(yaml.safe_load(path.read_text(encoding="utf-8"))):
-        for name, op in _COMPOSE_REF_RE.findall(text):
-            refs.add(name)
-            if op.startswith(("?", ":?")):
-                req.add(name)
-            elif op.startswith((":-", "-")):
-                dflt.add(name)
-    return refs, req, dflt
+def _stack_sources(root: Path) -> Iterator[tuple[str, list[Path]]]:
+    """Every directory under `stacks/` with a `compose_stacks` argument, at any depth."""
+    by_dir: dict[Path, list[Path]] = {}
+    for tf in sorted((root / "stacks").rglob("*.tf")):
+        if ".terraform" not in tf.parts:
+            by_dir.setdefault(tf.parent, []).append(tf)
+    for directory, files in by_dir.items():
+        if any("compose_stacks" in f.read_text(encoding="utf-8") for f in files):
+            yield directory.relative_to(root).as_posix(), files
 
 
-def add_b4_b5(g: Any, root: Path) -> None:
-    """Add B4 and B5 for every stack that references `services/<app>/compose.yaml`."""
-    mod_main = root / _MODULE / "main.tf"
-    if not mod_main.is_file():
-        return
-    rendered, _ = _env_keys(_parse(mod_main), ("rendered_env",))
-    names_doc = _read_names(root)
-    for main in sorted((root / "stacks").glob("*/*/main.tf")):
-        tree = _parse(main)
-        stack = main.parent.relative_to(root).as_posix()
-        apps = sorted(
-            {
-                p.parts[1]
-                for s in _strings(tree)
-                if (p := PurePosixPath(s)).parts[:1] == ("services",)
-                and p.name == "compose.yaml"
-                and len(p.parts) == 3
-            }
-        )
-        env_name = main.parent.name
-        apps = [a for a in apps if f"{a}:{env_name}" in (names_doc.get("instances") or {})]
-        if not apps:
-            continue
-        keys, templates = _env_keys(tree, _STACK_ENV_ATTRS)
-        for t in sorted(set(templates) - {_CONTAINER_KEYS}):
-            msg = f"B4:{stack}:unmodelled_for_key_template:{t[:80]}"
-            g.errors.append(("R-013", "V-M2-05", msg))
-        b4 = f"B4.{stack}"
-        g.boundaries.add(b4)
-        read: set[str] = set()
-        dyn_all: set[str] = set()
-        for app in apps:
-            inst = (names_doc.get("instances") or {}).get(f"{app}:{env_name}") or {}
-            dyn = (
-                {
-                    f"{str(k).upper().replace('-', '_')}_CONTAINER"
-                    for field in ("store_containers", "part_containers")
-                    for k in (inst.get(field) or {})
-                }
-                if _CONTAINER_KEYS in templates
-                else set()
-            )
-            dyn_all |= dyn
-            cf = root / "services" / app / "compose.yaml"
-            refs, req, dflt = _compose_refs(cf)
-            read |= refs
-            b5 = f"B5.{stack}/{app}"
-            g.boundaries.add(b5)
-            for v in sorted(refs):
-                provided = v in keys or v in dyn
-                if provided:
-                    g.add("env_prod", (b5, v), f"{stack}:sdk_env/extra_env")
-                if provided or v not in dflt:  # an unset `${V:-default}` is the default
-                    g.add("env_cons", (b5, v), f"{cf.relative_to(root)}")
-                if v in req:
-                    g.add("env_req", (b5, v), f"{cf.relative_to(root)}:${{{v}:?}}")
-        for v in sorted(keys):
-            g.add("env_prod", (b4, v), f"{stack}:{v}")
-            g.add("env_plain", (v,), f"{stack}: set in the Dokploy plain-text environment")
-        for v in sorted(rendered | (keys & read)):
-            g.add("env_cons", (b4, v), f"{_MODULE}:rendered_env")
-        for v in sorted((dyn_all & read) - keys):  # names the container for-expression yields
-            g.add("env_prod", (b4, v), f"{stack}:container key template over names.json")
-            g.add("env_cons", (b4, v), f"{_MODULE}:rendered_env")
+def _module_keys(module: Path) -> tuple[frozenset[str], bool] | None:
+    """(keys `rendered_env` names, whether it merges `extra_env`), or None without one."""
+    main = module / "main.tf"
+    if not main.is_file():
+        return None
+    tree = _parse(main)
+    rendered = [a["rendered_env"] for k, a in top_blocks(tree) if "rendered_env" in a]
+    if not rendered:
+        return None
+    keys, _ = _env_keys(tree, ("rendered_env",))
+    return frozenset(keys), ".extra_env" in str(rendered[0].serialize())
 
 
-def _read_names(root: Path) -> dict[str, Any]:
+def _read_names(root: Path) -> dict[str, Any] | None:
     try:
         doc = json.loads((root / "names.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
-    return doc if isinstance(doc, dict) else {}
+        return None
+    return doc if isinstance(doc, dict) and isinstance(doc.get("instances"), dict) else None
+
+
+def _deployment(
+    root: Path,
+    key: str,
+    entry: Any,
+    ev: Evaluator,
+    names_doc: dict[str, Any] | None,
+    module: tuple[frozenset[str], bool],
+    errors: list[str],
+) -> _Deployment | None:
+    attrs = entry if isinstance(entry, Obj) else Obj()
+    app, env, compose = (
+        attrs[a]() if a in attrs else UNKNOWN for a in ("app", "env", "compose_file")
+    )
+    if not (isinstance(app, str) and isinstance(env, str) and isinstance(compose, File)):
+        errors.append(f"{key}:unmodelled_deployment")
+        return None
+    path = root / compose.path
+    if not (compose.path.startswith("services/") and path.is_file()):
+        errors.append(f"{key}:compose_file_not_found:{compose.path}")
+        return None
+    inst = ((names_doc or {}).get("instances") or {}).get(f"{app}:{env}") or {}
+    containers = [
+        f"{str(k).upper().replace('-', '_')}_CONTAINER"
+        for field in ("store_containers", "part_containers")
+        for k in (inst.get(field) or {})
+    ]
+    ev.special = lambda text: (
+        Obj({n: (lambda: _FROM_CONTAINERS) for n in containers})
+        if text == _CONTAINER_KEYS
+        else None
+    )
+    maps: dict[str, Any] = {}
+    for attr in _STACK_ENV_ATTRS:
+        value = attrs[attr]() if attr in attrs else None
+        if value is not None and not isinstance(value, Obj):
+            errors.append(f"{key}:unmodelled_env_map:{attr}")
+            value = None
+        maps[attr] = value
+    extra = maps["extra_env"] or Obj()
+    literal = frozenset(k for k, t in extra.items() if t() is not _FROM_CONTAINERS)
+    return _Deployment(
+        key=key,
+        compose=path,
+        rendered=module[0],
+        has_sdk=maps["sdk_env"] is not None,
+        sdk=frozenset(maps["sdk_env"] or ()),
+        extra=literal,
+        containers=frozenset(extra) - literal,
+    )
+
+
+def _deployments(
+    root: Path, stack: str, files: list[Path], names_doc: dict[str, Any] | None, errors: list[str]
+) -> list[_Deployment]:
+    trees = []
+    for tf in files:
+        try:
+            trees.append(_parse(tf))
+        except Exception as exc:  # any parser failure fails closed
+            errors.append(f"{tf.name}:unparsable:{type(exc).__name__}")
+    for tree in trees:
+        _, templates = _env_keys(tree, _STACK_ENV_ATTRS)
+        for t in sorted(set(templates) - {_CONTAINER_KEYS}):
+            errors.append(f"unmodelled_for_key_template:{t[:80]}")
+    blocks = [b for tree in trees for b in top_blocks(tree)]
+    locals_ = {n: e for kind, attrs in blocks if kind == "locals" for n, e in attrs.items()}
+    ev = Evaluator(stack, locals_, {"names.json": names_doc} if names_doc else {})
+    out: list[_Deployment] = []
+    for kind, attrs in blocks:
+        if kind != "module" or "compose_stacks" not in attrs:
+            continue
+        source = ev.eval(attrs["source"]) if "source" in attrs else UNKNOWN
+        module = None
+        if isinstance(source, str):
+            module = _module_keys(root / posixpath.normpath(f"{stack}/{source}"))
+        if module is None:
+            errors.append(f"module_without_rendered_env:{source}")
+            continue
+        if not module[1]:
+            errors.append(f"module_does_not_merge_extra_env:{source}")
+        entries = ev.eval(attrs["compose_stacks"])
+        if not isinstance(entries, Obj):
+            errors.append("unmodelled_compose_stacks")
+            continue
+        for key, entry in sorted(entries.items()):
+            dep = _deployment(root, key, entry(), ev, names_doc, module, errors)
+            if dep is not None:
+                out.append(dep)
+    return out
+
+
+def _interpolations(text: str) -> Iterator[tuple[str, str, bool]]:
+    """Yield (name, operator, nested) for every compose interpolation in `text`.
+
+    `$$` is a literal `$`; `$VAR`, `${VAR}` and `${VAR<op>word}` read VAR, and `word` is
+    interpolated too.
+    """
+    i, depth = 0, 0
+    while i < len(text):
+        if text.startswith("$$", i):
+            i += 2
+            continue
+        if text[i] == "$":
+            braced = text.startswith("${", i)
+            m = _NAME_RE.match(text, i + (2 if braced else 1))
+            if m:
+                i = m.end()
+                op = ""
+                if braced:
+                    op = next((o for o in _COMPOSE_OPERATORS if text.startswith(o, i)), "")
+                    i += len(op)
+                yield m.group(), op, depth > 0
+                if op:
+                    depth += 1
+                elif braced and text.startswith("}", i):
+                    i += 1
+                continue
+        elif text[i] == "}" and depth:
+            depth -= 1
+        i += 1
+
+
+def _leaves(node: Any) -> Iterator[str]:
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for v in node.values():
+            yield from _leaves(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _leaves(v)
+
+
+def _passed_through(doc: Any) -> set[str]:
+    """`KEY:` and `- KEY` entries of a service `environment` read KEY from the stack."""
+    out: set[str] = set()
+    services = doc.get("services") if isinstance(doc, dict) else None
+    for service in (services or {}).values():
+        env = service.get("environment") if isinstance(service, dict) else None
+        if isinstance(env, dict):
+            out |= {str(k) for k, v in env.items() if v is None}
+        elif isinstance(env, list):
+            out |= {e for e in env if isinstance(e, str) and "=" not in e}
+    return out
+
+
+def _environment_keys(path: Path) -> set[str]:
+    """Return every key of a service `environment`: the names the container sees."""
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    out: set[str] = set()
+    services = doc.get("services") if isinstance(doc, dict) else None
+    for service in (services or {}).values():
+        env = service.get("environment") if isinstance(service, dict) else None
+        if isinstance(env, dict):
+            out.update(str(k) for k in env)
+        elif isinstance(env, list):
+            out.update(str(item).split("=", 1)[0] for item in env)
+    return out
+
+
+def _compose_refs(path: Path) -> tuple[set[str], set[str], set[str]]:
+    """Return (all read variables, required ones, ones with a default at every use)."""
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    req: set[str] = set()
+    defaulted: set[str] = set()
+    bare = _passed_through(doc)
+    for text in _leaves(doc):
+        for name, op, nested in _interpolations(text):
+            (defaulted if op in ("-", ":-") else bare).add(name)
+            if op in ("?", ":?") and not nested:
+                req.add(name)
+    return bare | defaulted, req, defaulted - bare
+
+
+def _add_stack(g: Any, root: Path, stack: str, deployments: list[_Deployment]) -> None:
+    b4 = f"B4.{stack}"
+    g.boundaries.add(b4)
+    uses = Counter(d.compose for d in deployments)
+    consumed: set[str] = set()
+    containers: set[str] = set()
+    for d in deployments:
+        b5 = f"B5.{stack}/{d.compose.parent.name if uses[d.compose] == 1 else d.key}"
+        g.boundaries.add(b5)
+        refs, req, dflt = _compose_refs(d.compose)
+        rel = d.compose.relative_to(root).as_posix()
+        for name in sorted(refs | _environment_keys(d.compose)):
+            g.mentions.setdefault((name, b5), rel)
+        delivered = (d.sdk & d.rendered) | d.extra | d.containers
+        for v in sorted(refs):
+            if v in delivered:
+                g.add("env_prod", (b5, v), f"{stack}:sdk_env/extra_env")
+            if v in delivered or v not in dflt:  # an unset `${V:-default}` is the default
+                g.add("env_cons", (b5, v), rel)
+            if v in req:
+                g.add("env_req", (b5, v), f"{rel}:${{{v}:?}}")
+        consumed |= d.extra & refs
+        containers |= d.containers & refs
+        if d.has_sdk:
+            consumed |= d.rendered
+    keys = {v for d in deployments for v in d.sdk | d.extra}
+    for v in sorted(keys):
+        g.add("env_prod", (b4, v), f"{stack}:{v}")
+        g.add("env_plain", (v,), f"{stack}: set in the Dokploy plain-text environment")
+    for v in sorted(consumed):
+        g.add("env_cons", (b4, v), f"{stack}: module render or app compose")
+    for v in sorted(containers - keys):  # names the container for-expression yields
+        g.add("env_prod", (b4, v), f"{stack}:container key template over names.json")
+        g.add("env_cons", (b4, v), f"{stack}: module render or app compose")
+
+
+def add_b4_b5(g: Any, root: Path) -> None:
+    """Add B4 and B5 for every deployment; a compose file that none deploys is an error."""
+    if not (root / "stacks").is_dir():
+        return
+    names_doc = _read_names(root)
+    deployed: set[Path] = set()
+    for stack, files in _stack_sources(root):
+        if names_doc is None:
+            g.errors.append((*_GATE, f"B4:{stack}:names.json_unreadable"))
+        errors: list[str] = []
+        deployments = _deployments(root, stack, files, names_doc, errors)
+        g.errors.extend((*_GATE, f"B4:{stack}:{e}") for e in errors)
+        if deployments:
+            _add_stack(g, root, stack, deployments)
+            deployed |= {d.compose for d in deployments}
+    for compose in sorted((root / "services").glob("*/compose.y*ml")):
+        if compose not in deployed:
+            rel = compose.relative_to(root).as_posix()
+            g.errors.append((*_GATE, f"B5:{rel}:not_deployed_by_any_stack"))
+
+
+def _js_env_reads(text: str) -> tuple[set[str], list[str]]:
+    """Return (names read from `env`, forms whose names cannot be known)."""
+    names = set(_JS_MEMBER_RE.findall(text))
+    errors: list[str] = []
+    for inner in _JS_SUBSCRIPT_RE.findall(text):
+        literal = _JS_LITERAL_RE.fullmatch(inner)
+        if literal:
+            names.add(literal.group(2))
+        else:
+            errors.append(f"dynamic_env_read:env[{inner.strip()[:40]}]")
+    patterns = _JS_DESTRUCTURE_RE.findall(text)
+    if len(patterns) != len(_JS_DESTRUCTURE_END_RE.findall(text)):
+        errors.append("unmodelled_env_destructuring")
+    for pattern in patterns:
+        for part in filter(None, (p.strip() for p in pattern.split(","))):
+            name = re.split(r"[:=]", part, maxsplit=1)[0].strip().strip("'\"")
+            if name.startswith("..."):
+                errors.append("env_rest_element")
+            else:
+                names.add(name)
+    return names, errors
 
 
 def add_b7(g: Any, root: Path) -> None:
     """Add one B7 boundary per `cloudflare_workers_script` and the script it embeds."""
     from lib.formal.parsers import extract_hcl_resources, hcl_unquote
 
-    for tf in sorted((root / "stacks").glob("*/*.tf")):
+    for tf in sorted((root / "stacks").rglob("*.tf")):
+        if ".terraform" in tf.parts:
+            continue
         items, _dups, err = extract_hcl_resources(tf, frozenset({"cloudflare_workers_script"}))
         if err:
-            g.errors.append(("R-013", "V-M2-05", f"B7:{err}"))
+            g.errors.append((*_GATE, f"B7:{err}"))
         for _rtype, rname, body in items:
             content = str(body.get("content") or "")
             i = content.find("services/")
             script = content[i : content.find(".js", i) + 3] if i >= 0 else ""
             js = root / script
             if not script or not js.is_file():
-                g.errors.append(("R-013", "V-M2-05", f"B7:{rname}:script_not_found:{script!r}"))
+                g.errors.append((*_GATE, f"B7:{rname}:script_not_found:{script!r}"))
                 continue
             b7 = f"B7.{rname}"
             g.boundaries.add(b7)
             for b in body.get("bindings") or ():
                 if isinstance(b, dict) and b.get("name"):
                     g.add("env_prod", (b7, str(hcl_unquote(b["name"]))), f"{tf.name}:binding")
-            for v in sorted(set(_JS_ENV_RE.findall(js.read_text(encoding="utf-8")))):
+            reads, unknown = _js_env_reads(js.read_text(encoding="utf-8"))
+            g.errors.extend((*_GATE, f"B7:{rname}:{e}") for e in unknown)
+            for v in sorted(reads):
                 g.add("env_cons", (b7, v), f"{script}:env.{v}")
-
-
-def python_fallbacks(root: Path) -> list[tuple[str, str]]:
-    """Return (name, fallback name) for every `cfg.get("A") or cfg.get("B")` in the OTLP sidecar."""
-    path = root / "services" / "otlp" / "alert_runner.py"
-    if not path.is_file():
-        return []
-
-    def key(n: ast.AST) -> str | None:
-        if (
-            isinstance(n, ast.Call)
-            and isinstance(n.func, ast.Attribute)
-            and n.func.attr == "get"
-            and n.args
-            and isinstance(n.args[0], ast.Constant)
-            and isinstance(n.args[0].value, str)
-        ):
-            return n.args[0].value
-        return None
-
-    out: list[tuple[str, str]] = []
-    for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if isinstance(n, ast.BoolOp) and isinstance(n.op, ast.Or):
-            names = [key(v) for v in n.values]
-            out.extend(
-                (a, b)
-                for a, b in zip(names, names[1:], strict=False)
-                if a and b and a.isupper() and b.isupper()  # env-var names, not payload fields
-            )
-    return out

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
@@ -48,6 +48,9 @@ class EnvGraph:
     edges: _Edges = field(default_factory=lambda: {k: {} for k in _KINDS})
     errors: list[tuple[str, str, str]] = field(default_factory=list)  # (law, gate, message)
     stale: bool = False  # the GitHub Environment secret reading is older than MAX_VALID_DAYS
+    # (name, boundary) -> compose file: every name a deployed compose file spells, so a banned
+    # alias is seen even where the name is defaulted or is only a key inside the container.
+    mentions: dict[tuple[str, str], str] = field(default_factory=dict)
 
     def add(self, kind: str, key: tuple[str, ...], reason: str) -> None:
         self.edges[kind].setdefault(key, reason)
@@ -108,6 +111,7 @@ def load_env_contract(root: Path) -> tuple[dict[str, list[dict[str, str]]], list
         var: str = ""
         canonical: str = ""
         alias: str = ""
+        side: Literal["", "unsupplied", "unread"] = ""
         reason: str
 
         @field_validator("reason")
@@ -128,8 +132,10 @@ def load_env_contract(root: Path) -> tuple[dict[str, list[dict[str, str]]], list
     except (OSError, yaml.YAMLError, ValidationError) as exc:
         return {"allow": [], "aliases": []}, [f"invalid:{str(exc)[:200]}"]
     keys = [(e.boundary, e.var) for e in doc.allow]
-    if len(set(keys)) != len(keys) or not all(b and v for b, v in keys):
-        return {"allow": [], "aliases": []}, ["allow entries need a unique boundary and var"]
+    sided = all(e.side for e in doc.allow)
+    if len(set(keys)) != len(keys) or not sided or not all(b and v for b, v in keys):
+        msg = "allow entries need a unique boundary and var, and a side: unsupplied or unread"
+        return {"allow": [], "aliases": []}, [msg]
     if not all(e.alias and e.canonical and e.alias != e.canonical for e in doc.aliases):
         msg = "alias entries need a canonical name and a different alias"
         return {"allow": [], "aliases": []}, [msg]
@@ -140,17 +146,26 @@ def load_env_contract(root: Path) -> tuple[dict[str, list[dict[str, str]]], list
 
 
 def _add_contract(g: EnvGraph, root: Path) -> None:
+    """Bind aliases and allow entries; an entry excuses only the direction it declares."""
     contract, errs = load_env_contract(root)
     g.errors.extend(("R-015", "V-M2-01", f"env_contract:{e}") for e in errs)
     for e in contract["aliases"]:
         g.add("env_alias", (e["alias"],), f"banned alias of {e['canonical']}: {e['reason']}")
+        for (name, boundary), rel in sorted(g.mentions.items()):
+            if name == e["alias"]:
+                g.add("env_cons", (boundary, name), f"{rel}: spells the banned alias")
     for e in contract["allow"]:
         key = (e["boundary"], e["var"])
+        produced, consumed = key in g.edges["env_prod"], key in g.edges["env_cons"]
+        # `unsupplied`: read but never produced. `unread`: produced but never read.
+        want = (False, True) if e["side"] == "unsupplied" else (True, False)
         if e["boundary"] not in g.boundaries:
             g.errors.append(("R-015", "V-M2-01", f"env_contract:unknown_boundary:{key}"))
-        elif (key in g.edges["env_prod"]) == (key in g.edges["env_cons"]):
-            g.errors.append(("R-015", "V-M2-01", f"env_contract:unused_allow:{key}"))
-        g.add("env_allow", key, e["reason"])
+        elif (produced, consumed) != want:
+            msg = f"env_contract:unused_allow:{key}:{e['side']}"
+            g.errors.append(("R-015", "V-M2-01", msg))
+        else:
+            g.add("env_allow", key, e["reason"])
 
 
 def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
@@ -167,6 +182,8 @@ def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
                 g.add("env_sens", (name,), f"shared_env:{sdk.tag}")
     wf_dir = root / ".github" / "workflows"
     if not wf_dir.is_dir():
+        if (root / "stacks").is_dir():  # nothing below is extracted: that must not pass
+            g.errors.append(("R-013", "V-M2-05", "workflow:missing_workflows_directory"))
         return g
     by_env, fallbacks = extract_wf_secret_refs(wf_dir)
     live, fresh, errs = load_live_env_keys(root, as_of or datetime.now(UTC).date())
@@ -184,15 +201,15 @@ def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
             g.add("env_cons", (b, name), "workflow:secrets")
             g.add("env_req", (b, name), "workflow:secrets (GitHub resolves a missing one to '')")
     add_b3(g, root)
-    from lib.formal.extractors.env_deploy import add_b4_b5, add_b7, python_fallbacks
+    from lib.formal.extractors.env_deploy import add_b4_b5, add_b7
+    from lib.formal.extractors.env_fallback import add_named_fallbacks
 
     add_b4_b5(g, root)
     add_b7(g, root)
     for f in fallbacks:
         if "yaml_error" not in f:
             g.add("env_fallback", (f.split(":", 1)[1],), f"{f.split(':', 1)[0]}: secrets.X || ''")
-    for name, other in python_fallbacks(root):
-        g.add("env_fallback", (name,), f"alert_runner.py: cfg.get({name!r}) or cfg.get({other!r})")
+    add_named_fallbacks(g, root)
     _add_contract(g, root)
     return g
 
