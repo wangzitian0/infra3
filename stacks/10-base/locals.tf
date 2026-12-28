@@ -45,23 +45,26 @@ locals {
     }
   }
 
-  # Names already behind an Access app, as the account reports them now.
-  access_covered_hosts = toset(compact(flatten([
+  # Each Access application's hostnames, as the account reports them now.
+  access_app_hosts = [
     for app in data.cloudflare_zero_trust_access_applications.all.result :
-    concat([app.domain], try([for d in app.destinations : d.uri], []))
-  ])))
+    compact(concat([app.domain], try([for d in app.destinations : d.uri], [])))
+  ]
 
   # The control plane under the second zone. This stack creates the Access gate of a TCP name itself.
-  # Every other name is routed only once an Access app covers it (stacks/00-foundation adds it), so
-  # that no control-plane name is ever reachable without a gate. home-health has none and stays out.
+  # Every other name is routed only when the one Access app that lists its first-zone name lists it
+  # too (stacks/00-foundation adds it), so it is never more open than the first-zone name.
+  # home-health has no gate and stays out.
   alias_control_plane_routes = {
     for k, r in local.primary_control_plane_routes : "${k}_alias" => {
       hostname = replace(r.hostname, ".${local.domain}", ".${local.domain_alias}")
       service  = r.service
     }
-    if contains(keys(local.tcp_access_apps), k) || contains(
-      local.access_covered_hosts, replace(r.hostname, ".${local.domain}", ".${local.domain_alias}")
-    )
+    if contains(keys(local.tcp_access_apps), k) || anytrue([
+      for hosts in local.access_app_hosts :
+      contains(hosts, r.hostname) &&
+      contains(hosts, replace(r.hostname, ".${local.domain}", ".${local.domain_alias}"))
+    ])
   }
 
   control_plane_routes = merge(local.primary_control_plane_routes, local.alias_control_plane_routes)
