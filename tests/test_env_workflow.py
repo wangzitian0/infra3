@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import z3
 
-from lib.engine.paths import load_facts
+from lib.engine.paths import REPO_ROOT, load_facts
 from lib.engine.registry import RepoIR
 from lib.engine.verify import bind_ir_assertions
 from lib.formal.extractors.env_graph import build_env_graph, extract_env_graph
@@ -92,8 +92,8 @@ def test_stack_variable_without_default_needs_a_tf_var_in_the_calling_job(tmp_pa
         "TF_VAR_token",
         "TF_VAR_unused",
     ]
-    # Dropping the assignment leaves a required variable with no producer; Z3 names both sides.
-    _write(root, ".github/workflows/iac.yml", wf.replace('export TF_VAR_addr="https', ': "https'))
+    # A shell variable that is not exported never reaches tofu; Z3 names both sides.
+    _write(root, ".github/workflows/iac.yml", wf.replace("export TF_VAR_addr", "TF_VAR_addr"))
     status, core = _unsat_core(root)
     assert status == z3.unsat
     assert any(c.startswith(f"env_req[{b}|TF_VAR_addr]") for c in core)
@@ -101,7 +101,7 @@ def test_stack_variable_without_default_needs_a_tf_var_in_the_calling_job(tmp_pa
 
 def test_each_step_has_its_own_boundary_and_only_tofu_commands_count(tmp_path: Path) -> None:
     wf = _job(
-        "TF_VAR_a=1 bash run_iac_stack.sh plan \\\n  ./stacks/10-base",
+        "export TF_VAR_a=1\nbash run_iac_stack.sh plan \\\n  ./stacks/10-base",
         '# TF_VAR_a=1\nbash "$RUNNER_TEMP/run_iac_stack.sh" "$ACTION" stacks/10-base',
         "cp a/run_iac_stack.sh \"$RUNNER_TEMP/run_iac_stack.sh\"\n"
         "bash run_iac_stack.sh fmt-check\n"
@@ -144,5 +144,18 @@ def test_missing_stack_broken_yaml_and_wrapper_in_an_action_fail_closed(tmp_path
     errs = [m for _l, _g, m in build_env_graph(root, as_of=TODAY).errors]
     assert "B3:stack_missing:stacks/ghost" in errs
     assert "B3:composite_action_not_modelled:.github/actions/x/action.yml" in errs
+    called = "jobs:\n  j:\n    uses: o/r/.github/workflows/x.yml@main\n"
+    reused = build_env_graph(_tree(tmp_path / "r", live={}, workflow=called), as_of=TODAY)
+    assert any("reusable_workflow_job_not_modelled" in m for _l, _g, m in reused.errors)
     bad = _tree(tmp_path / "y", live={}, workflow="jobs: [unclosed\n")
     assert any(m.endswith("yaml_error") for _l, _g, m in build_env_graph(bad).errors)
+
+
+def test_this_repository_binds_every_wrapper_call() -> None:
+    """A workflow edit that hides a call from the search drops its boundary without an error."""
+    stacks = ("10-base", "10-base/nodes", "15-secrets/prod", "20-platform", "30-apps/production")
+    jobs = ("plan_production_pr", "production")
+    expected = {f"B3.iac/{job}/stacks/{s}" for job in jobs for s in stacks}
+    expected.add("B3.iac/staging/stacks/30-apps/staging")
+    g = build_env_graph(REPO_ROOT)
+    assert {b for b in g.boundaries if b.startswith("B3.")} == expected

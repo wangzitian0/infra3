@@ -3,7 +3,7 @@
 Workflow YAML is parsed with PyYAML. Two things in it are not YAML: GitHub expressions (so
 patterns are applied to the string leaves of the parsed tree) and `run:` shell. Shell is not
 parsed: a `run:` block is only searched for the stack each wrapper call names and for
-`TF_VAR_x=` assignments. `tofu` itself rejects a run that misses a required variable. Base
+`export TF_VAR_x`. `tofu` itself rejects a run that misses a required variable. Base
 dependencies only (the HCL parser is imported lazily).
 """
 
@@ -57,7 +57,7 @@ _CALL_RE = re.compile(  # the wrapper, its command (a word or a variable), then 
     r"""(?:[ \t]+["']?(?:\./)?(stacks/[\w./-]+))?""",
     re.MULTILINE,
 )
-_ASSIGN_RE = re.compile(r"(?<![\w$])(TF_VAR_\w+)=")
+_EXPORT_RE = re.compile(r"\bexport[ \t]+(TF_VAR_\w+)")
 _GATE = ("R-013", "V-M2-05")
 
 
@@ -185,7 +185,7 @@ def _tf_var_keys(env: Any) -> set[str]:
 
 
 def _scan_run(run: str) -> tuple[set[str], set[str], list[str]]:
-    """Return (stacks the script runs tofu on, TF_VAR names it assigns, errors)."""
+    """Return (stacks the script runs tofu on, TF_VAR names it exports, errors)."""
     lines = run.replace("\\\n", " ").splitlines()
     script = "\n".join(line for line in lines if not line.lstrip().startswith("#"))
     stacks: set[str] = set()
@@ -197,14 +197,14 @@ def _scan_run(run: str) -> tuple[set[str], set[str], list[str]]:
             stacks.add(stack)
         else:
             errors.append(f"wrapper_call_without_literal_stack:{cmd}")
-    return stacks, set(_ASSIGN_RE.findall(script)), errors
+    return stacks, set(_EXPORT_RE.findall(script)), errors
 
 
 def add_b3(g: Any, root: Path) -> None:
     """Add `B3.<workflow>/<job>/<stack>` for each step that runs the wrapper on a stack.
 
     A step provides the `TF_VAR_*` of its workflow, job and step `env:` and those its script
-    assigns.
+    exports.
     """
     stacks: dict[str, dict[str, bool]] = {}
 
@@ -227,11 +227,11 @@ def add_b3(g: Any, root: Path) -> None:
             per_stack: dict[str, list[set[str]]] = {}
             steps = body.get("steps")
             for step in map(_as_dict, steps if isinstance(steps, list) else []):
-                called, assigned, errors = _scan_run(str(step.get("run") or ""))
+                called, exported, errors = _scan_run(str(step.get("run") or ""))
                 for e in errors:
                     err(f"{wf.name}:{job}:{e}")
                 for stack in called:
-                    names = base | _tf_var_keys(step.get("env")) | assigned
+                    names = base | _tf_var_keys(step.get("env")) | exported
                     per_stack.setdefault(stack, []).append(names)
             for stack, step_sets in sorted(per_stack.items()):
                 if stack not in stacks:
