@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Run an app slot's own journey and ask the telemetry store whether it recorded the run.
+"""Black-box probe of a deployed app slot: its own journey, then whether monitoring recorded it.
 
 What may write comes from the release train model; the checks are `/app/journey.py` of the
-image. Needs a route to the pool and INFRA3_SSH_USER: `app_acceptance.py canary staging`.
+image. Needs a route to the pool and INFRA3_SSH_USER:
+`python -m lib.formal.probes.app_acceptance canary staging`
 Exit 0 pass, 1 fail, 3 a check could not be taken, which is not a pass.
 """
 
@@ -14,12 +15,10 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+from lib.formal.extractors.release_train import RELEASE_TASKS, RELEASE_TRAIN_HOOKS
+from lib.formal.parsers import strict_yaml_load
 
-from lib.formal.extractors.release_train import RELEASE_TASKS, RELEASE_TRAIN_HOOKS  # noqa: E402
-from lib.formal.parsers import strict_yaml_load  # noqa: E402
-
+ROOT = Path(__file__).resolve().parents[3]
 STORE = "sudo -n docker exec otlp-clickhouse clickhouse-client --user telemetry_reader"
 
 
@@ -51,8 +50,7 @@ def stored(ip: str, table: str, trace_id: str) -> int:
     return int(done.stdout.strip())
 
 
-def main(argv: list[str]) -> int:
-    app, env = argv
+def probe(app: str, env: str) -> int:
     tasks = RELEASE_TRAIN_HOOKS[(env, "deploy", "post")]
     writes = any(RELEASE_TASKS[task].writes for task in tasks)
     slot, host_ip, store_ip = slot_of(app, env)
@@ -61,7 +59,7 @@ def main(argv: list[str]) -> int:
     pin, url = f"{slot['domain']}:443:{host_ip}", f"https://{slot['domain']}/health"
     curl = ["curl", "-sk", "-m", "15", "-o", "/dev/null", "-w", "%{http_code}", "--resolve", pin]
     status = run([*curl, url]).stdout.strip()
-    print(f"{'PASS' if status == '200' else 'FAIL'} edge health: HTTP {status}")
+    print(f"{'PASS' if status == '200' else 'FAIL'} health through the host's proxy: HTTP {status}")
 
     journey = (
         f"sudo -n docker exec {slot['container']} python /app/journey.py http://127.0.0.1:8000"
@@ -69,11 +67,12 @@ def main(argv: list[str]) -> int:
     done = on(host_ip, journey + ("" if writes else " --read-only"))
     try:
         report = json.loads(done.stdout.strip().splitlines()[-1])
-        trace_id, steps = report["trace_id"], report["steps"]
-        assert re.fullmatch(r"[0-9a-f]{32}", trace_id)
-    except (AssertionError, IndexError, KeyError, TypeError, ValueError):
+        trace_id, steps = str(report["trace_id"]), report["steps"]
+        if not re.fullmatch(r"[0-9a-f]{32}", trace_id):  # it goes into a command on another host
+            raise ValueError("unusable trace id")
+    except (IndexError, KeyError, TypeError, ValueError):
         print(f"CANNOT TELL journey: {(done.stderr.strip() or 'no report').splitlines()[-1]}")
-        return 3 if status == "200" else 1
+        return 3 if status in ("200", "000") else 1
     for step in steps:
         print(f"{'PASS' if step['ok'] else 'FAIL'} {step['name']}: {step.get('detail', '')}")
     failed = status != "200" or not report["ok"] or done.returncode != 0
@@ -81,16 +80,26 @@ def main(argv: list[str]) -> int:
     try:
         for _ in range(18):  # the collector batches: give the run ninety seconds to arrive
             spans = stored(store_ip, "signoz_traces.signoz_index_v3", trace_id)
-            if spans:
+            logs = stored(store_ip, "signoz_logs.logs_v2", trace_id)
+            if spans and logs:
                 break
             time.sleep(5)
-        logs = stored(store_ip, "signoz_logs.logs_v2", trace_id)
-    except ValueError as exc:
+    except (ValueError, subprocess.TimeoutExpired) as exc:
         print(f"CANNOT TELL monitoring: {exc}")
         return 1 if failed else 3
-    verdict = "PASS" if spans else "FAIL"
+    recorded = bool(spans and logs)
+    verdict = "PASS" if recorded else "FAIL"
     print(f"{verdict} monitoring: {spans} spans, {logs} log lines for trace {trace_id}")
-    return 1 if failed or not spans else 0
+    return 0 if recorded and not failed else 1
+
+
+def main(argv: list[str]) -> int:
+    app, env = argv
+    try:
+        return probe(app, env)
+    except (KeyError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f"CANNOT TELL: {exc!r}")  # no user, slot, address or pinned commit, or no answer
+        return 3
 
 
 if __name__ == "__main__":

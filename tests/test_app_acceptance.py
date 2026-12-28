@@ -2,31 +2,29 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import subprocess
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("app_acceptance", ROOT / "scripts/app_acceptance.py")
-acceptance = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(acceptance)
+from lib.formal.probes import app_acceptance as acceptance
 
 REPORT = {"trace_id": "0" * 31 + "a", "ok": True, "steps": [{"name": "health", "ok": True}]}
 
 
-def _fake(monkeypatch: pytest.MonkeyPatch, spans: int | None) -> list[str]:
+def _fake(
+    monkeypatch: pytest.MonkeyPatch, spans: int | None, logs: int = 2, report: dict = REPORT
+) -> list[str]:
     commands: list[str] = []
 
     def on(ip: str, command: str) -> subprocess.CompletedProcess[str]:
         commands.append(command)
         if "journey.py" in command:
-            return subprocess.CompletedProcess([], 0, json.dumps(REPORT) + "\n", "")
+            return subprocess.CompletedProcess([], 0, json.dumps(report) + "\n", "")
         if spans is None:
             return subprocess.CompletedProcess([], 1, "", "Code: 516. Authentication failed")
-        return subprocess.CompletedProcess([], 0, f"{spans}\n", "")
+        count = logs if "logs_v2" in command else spans
+        return subprocess.CompletedProcess([], 0, f"{count}\n", "")
 
     slot = {"domain": "app.example.invalid", "container": "app-1", "machine": "m"}
     monkeypatch.setattr(acceptance, "on", on)
@@ -48,11 +46,22 @@ def test_only_the_slots_whose_model_tasks_write_are_written_to(
     assert ("--read-only" in journey) is read_only
 
 
-def test_a_run_that_monitoring_never_got_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    _fake(monkeypatch, spans=0)
+@pytest.mark.parametrize(("spans", "logs"), [(0, 2), (3, 0)])
+def test_a_run_that_monitoring_got_only_in_part_fails(
+    monkeypatch: pytest.MonkeyPatch, spans: int, logs: int
+) -> None:
+    _fake(monkeypatch, spans=spans, logs=logs)
     assert acceptance.main(["canary", "staging"]) == 1
 
 
 def test_a_store_that_cannot_be_read_is_not_a_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     _fake(monkeypatch, spans=None)
     assert acceptance.main(["canary", "staging"]) == 3
+
+
+def test_a_trace_id_that_is_not_hex_never_reaches_a_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commands = _fake(monkeypatch, spans=3, report={**REPORT, "trace_id": "$(id)"})
+    assert acceptance.main(["canary", "staging"]) == 3
+    assert not any("clickhouse" in command for command in commands)
