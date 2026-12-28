@@ -1,0 +1,337 @@
+"""Scheduled drift check: exit codes, the issue it files, and its parity with the PR plan job."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+WRAPPER = ROOT / ".github/actions/iac/run_iac_stack.sh"
+REPORT = ROOT / ".github/actions/iac/drift_report.sh"
+TITLE = "drift: a production stack differs from production.json or could not be checked"
+# Text a real plan or diagnostic could carry. None of it may reach the log or the issue.
+LEAK = "hunter2-attribute-value"
+
+FAKE_TOFU = f"""#!/bin/bash
+printf '%s\\n' "$*" >>"$FAKE_LOG"
+case " $* " in
+  *" init "*) exit "${{FAKE_INIT_RC:-0}}" ;;
+  *" plan "*)
+    echo "  ~ password = {LEAK}"
+    printf 'Error: provider failed\\n  on main.tf line 1\\n   1: value = "{LEAK}"\\n' >&2
+    case " $* " in
+      *"$FAKE_DIFFER"*) exit 2 ;;
+      *"$FAKE_BROKEN"*) exit 1 ;;
+    esac
+    exit 0 ;;
+esac
+exit 64
+"""
+
+FAKE_GH = """#!/bin/bash
+case "$1" in
+  api)
+    printf '%s\n' "$*" >>"$FAKE_API_LOG"
+    [ -z "${FAKE_API_FAILS:-}" ] || exit 1
+    while [ "$#" -gt 1 ] && [ "$1" != "--jq" ]; do shift; done
+    jq -r "$2" "$FAKE_ISSUES" ;;
+  issue) printf '%s\\0' "$@" >>"$FAKE_GH_LOG" ;;
+  *) exit 64 ;;
+esac
+"""
+
+
+def _workflow(name: str) -> dict:
+    return yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+
+
+def _steps(workflow: dict, job: str) -> list[dict]:
+    return workflow["jobs"][job]["steps"]
+
+
+def _stack_steps(workflow: dict, job: str, command: str) -> dict[str, dict]:
+    found: dict[str, dict] = {}
+    for step in _steps(workflow, job):
+        for stack in re.findall(rf'run_iac_stack\.sh" {command} (stacks/\S+)', step.get("run", "")):
+            found[stack] = step
+    return found
+
+
+DRIFT = _workflow("drift.yml")
+STACKS = DRIFT["env"]["DRIFT_STACKS"].split()
+
+
+@pytest.fixture()
+def fake(tmp_path: Path) -> dict[str, str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, body in (("tofu", FAKE_TOFU), ("gh", FAKE_GH)):
+        (bin_dir / name).write_text(body, encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    (tmp_path / "issues.json").write_text("[]", encoding="utf-8")
+    # Built from nothing, so no credential of the machine that runs the tests is passed on.
+    return {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "STATE_ENCRYPTION_KEY": "test-only-passphrase-0123456789",
+        "FAKE_LOG": str(tmp_path / "tofu.log"),
+        "FAKE_DIFFER": "no-stack-differs",
+        "FAKE_BROKEN": "no-stack-is-broken",
+        "FAKE_ISSUES": str(tmp_path / "issues.json"),
+        "FAKE_GH_LOG": str(tmp_path / "gh.log"),
+        "FAKE_API_LOG": str(tmp_path / "gh-api.log"),
+        "DRIFT_RESULTS_FILE": str(tmp_path / "results"),
+        "DRIFT_STACKS": " ".join(STACKS),
+        "GITHUB_REPOSITORY": "owner/repo",
+    }
+
+
+def _plan(env: dict[str, str], stack: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(WRAPPER), "drift-plan", stack],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _report(env: dict[str, str], results: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(REPORT)],
+        env={**env, "DRIFT_RESULTS": results},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _results(env: dict[str, str]) -> str:
+    path = Path(env["DRIFT_RESULTS_FILE"])
+    return " ".join(path.read_text(encoding="utf-8").split()) if path.exists() else ""
+
+
+def _gh_calls(env: dict[str, str]) -> list[str]:
+    path = Path(env["FAKE_GH_LOG"])
+    return path.read_text(encoding="utf-8").split("\0")[:-1] if path.exists() else []
+
+
+def _all_pass(**overrides: str) -> str:
+    codes = {stack: "0" for stack in STACKS} | overrides
+    return " ".join(f"{stack}={code}" for stack, code in codes.items())
+
+
+@pytest.mark.parametrize(
+    ("differ", "broken", "code"),
+    [("none", "none", 0), ("secrets", "none", 2), ("none", "secrets", 1)],
+)
+def test_drift_plan_keeps_the_exit_code_and_prints_no_plan(
+    fake: dict[str, str], differ: str, broken: str, code: int
+) -> None:
+    proc = _plan(
+        {**fake, "FAKE_DIFFER": differ, "FAKE_BROKEN": broken}, "stacks/15-secrets/prod"
+    )
+    assert proc.returncode == code, proc.stderr
+    assert _results(fake) == f"stacks/15-secrets/prod={code}"
+    assert LEAK not in proc.stdout + proc.stderr
+    # A failure still says where it failed; a difference says nothing but the code.
+    assert ("Error: provider failed" in proc.stderr) is (code == 1)
+
+    calls = Path(fake["FAKE_LOG"]).read_text(encoding="utf-8").splitlines()
+    plan = next(c for c in calls if " plan " in c)
+    assert "-lock=false" in plan and "-detailed-exitcode" in plan and "-out" not in plan
+    assert [c.split()[1] for c in calls] == ["init", "plan"]
+
+
+@pytest.mark.parametrize(
+    "broken_env", [{"FAKE_INIT_RC": "2"}, {"STATE_ENCRYPTION_KEY": "short"}]
+)
+def test_exit_2_before_the_plan_is_not_read_as_a_difference(
+    fake: dict[str, str], broken_env: dict[str, str]
+) -> None:
+    assert _plan({**fake, **broken_env}, "stacks/15-secrets/prod").returncode == 2
+    assert _results(fake) == ""
+    proc = _report(fake, _results(fake))
+    assert proc.returncode == 1
+    assert "- `stacks/15-secrets/prod`: exit 1" in proc.stdout
+
+
+def test_all_stacks_matching_files_nothing(fake: dict[str, str]) -> None:
+    proc = _report(fake, _all_pass())
+    assert proc.returncode == 0, proc.stderr
+    assert _gh_calls(fake) == []
+
+
+def test_a_difference_and_a_failure_open_one_issue_with_only_names_and_codes(
+    fake: dict[str, str],
+) -> None:
+    env = {**fake, "FAKE_DIFFER": "stacks/10-base ", "FAKE_BROKEN": "stacks/20-platform "}
+    # The fake matches on the -chdir argument, which ends with the stack path and a space.
+    codes = {stack: _plan(env, stack).returncode for stack in STACKS}
+    assert codes == {s: 0 for s in STACKS} | {"stacks/10-base": 2, "stacks/20-platform": 1}
+
+    proc = _report(env, _results(env))
+    assert proc.returncode == 1
+    body = (
+        "Exit 2: the stack differs from production.json. Any other code: it could not be checked."
+        "\n\n- `stacks/10-base`: exit 2\n- `stacks/20-platform`: exit 1"
+    )
+    assert _gh_calls(env) == [
+        "issue", "create", "--repo", "owner/repo", "--title", TITLE, "--body", body,
+    ]
+    assert LEAK not in proc.stdout + proc.stderr
+
+
+def test_a_repeated_finding_updates_the_issue_this_workflow_opened(
+    fake: dict[str, str],
+) -> None:
+    bot = {"login": "github-actions[bot]"}
+    Path(fake["FAKE_ISSUES"]).write_text(
+        json.dumps(
+            [
+                {"number": 3, "title": "some other report", "user": bot},
+                {"number": 5, "title": TITLE, "user": bot, "pull_request": {}},
+                {"number": 7, "title": TITLE, "user": bot},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    proc = _report(fake, _all_pass(**{"stacks/10-base": "2"}))
+    assert proc.returncode == 1, proc.stderr
+    assert _gh_calls(fake)[:5] == ["issue", "comment", "7", "--repo", "owner/repo"]
+    assert "create" not in _gh_calls(fake)
+    # Anyone can open an issue with this title in a public repository.
+    query = Path(fake["FAKE_API_LOG"]).read_text(encoding="utf-8")
+    assert "state=open&creator=github-actions%5Bbot%5D" in query
+
+
+@pytest.mark.parametrize("results", ["", "garbage", "stacks/10-base=", "stacks/10-base=x"])
+def test_a_stack_without_a_result_is_never_a_pass(fake: dict[str, str], results: str) -> None:
+    proc = _report(fake, results)
+    assert proc.returncode == 1
+    assert [f"- `{stack}`: exit 1" in proc.stdout for stack in STACKS] == [True] * len(STACKS)
+
+
+def test_a_later_pass_does_not_hide_a_difference(fake: dict[str, str]) -> None:
+    proc = _report(fake, f"stacks/10-base=2 {_all_pass()}")
+    assert proc.returncode == 1
+    assert proc.stdout.splitlines() == ["- `stacks/10-base`: exit 2"]
+
+
+def test_an_issue_api_failure_is_loud(fake: dict[str, str]) -> None:
+    proc = _report({**fake, "FAKE_API_FAILS": "1"}, _all_pass(**{"stacks/10-base": "2"}))
+    assert proc.returncode != 0
+    assert _gh_calls(fake) == []
+
+
+def test_drift_runs_only_main_with_no_dispatch_input_and_its_own_queue() -> None:
+    triggers = DRIFT[True]  # YAML 1.1 reads the key `on` as true
+    assert set(triggers) == {"schedule", "workflow_dispatch"}
+    assert not triggers["workflow_dispatch"]
+    assert DRIFT["concurrency"]["group"] != _workflow("iac.yml")["concurrency"]["group"]
+    plan, report = DRIFT["jobs"]["drift_plan"], DRIFT["jobs"]["drift_report"]
+    assert plan["if"] == "github.ref == 'refs/heads/main'"
+    assert plan["environment"] == "production-plan"
+    assert report["if"] == "always() && github.ref == 'refs/heads/main'"
+    assert report["permissions"]["issues"] == "write"
+    assert "environment" not in report
+    runs = "\n".join(s.get("run", "") for job in DRIFT["jobs"].values() for s in job["steps"])
+    assert not re.search(r"\b(apply|plan-summary|pr-plan)\b", runs)
+
+
+def test_drift_plans_the_same_stacks_with_the_same_inputs_as_the_pr_plan() -> None:
+    iac = _workflow("iac.yml")
+    reviewed = _stack_steps(iac, "plan_production_pr", "pr-plan")
+    checked = _stack_steps(DRIFT, "drift_plan", "drift-plan")
+    assert sorted(STACKS) == sorted(reviewed) == sorted(checked)
+    for stack, step in checked.items():
+        theirs = reviewed[stack]
+        env = {k: v for k, v in theirs["env"].items() if k != "GITHUB_TOKEN"}
+        assert step["env"] == env, stack
+        assert step["run"] == theirs["run"].replace(" pr-plan ", " drift-plan "), stack
+        assert step["if"] == "${{ !cancelled() && steps.pin.outcome == 'success' }}"
+    ids = [
+        next(s for s in _steps(w, j) if s.get("id") == "nodes")
+        for w, j in ((DRIFT, "drift_plan"), (iac, "plan_production_pr"))
+    ]
+    assert (ids[0]["env"], ids[0]["run"]) == (ids[1]["env"], ids[1]["run"])
+
+    tools = [
+        next(s for s in _steps(w, j) if s.get("uses", "").startswith("opentofu/setup-opentofu@"))
+        for w, j in ((DRIFT, "drift_plan"), (iac, "plan_production_pr"))
+    ]
+    assert tools[0]["uses"] == tools[1]["uses"] and tools[0]["with"] == tools[1]["with"]
+    install = [
+        next(s["run"] for s in _steps(w, j) if "cloudflared-linux-amd64" in s.get("run", ""))
+        for w, j in ((DRIFT, "drift_plan"), (iac, "plan_production_pr"))
+    ]
+    assert set(install[0].splitlines()) <= set(install[1].splitlines())
+
+
+def test_drift_checks_out_the_pinned_commit_and_keeps_the_wrapper_from_main(
+    tmp_path: Path,
+) -> None:
+    repo, runner_temp = tmp_path / "repo", tmp_path / "temp"
+    runner_temp.mkdir()
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path),
+        "RUNNER_TEMP": str(runner_temp),
+        "GITHUB_ENV": str(tmp_path / "github_env"),
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "test-identity",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "test-identity",
+    }
+    wrapper = repo / ".github/actions/iac/run_iac_stack.sh"
+    wrapper.parent.mkdir(parents=True)
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(repo), *args], env=env, capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    def commit(stack: str, pin: str) -> str:
+        (repo / "stack.tf").write_text(stack, encoding="utf-8")
+        wrapper.write_text(stack, encoding="utf-8")
+        (repo / "production.json").write_text(json.dumps({"iac": pin}), encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", stack)
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q", "-b", "main")
+    pinned = commit("pinned", "0" * 40)
+    step = next(s for s in _steps(DRIFT, "drift_plan") if s.get("id") == "pin")
+
+    def check_out() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", "-c", step["run"]],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    commit("main-is-ahead", pinned)
+    proc = check_out()
+    assert proc.returncode == 0, proc.stderr
+    assert git("rev-parse", "HEAD") == pinned
+    assert (repo / "stack.tf").read_text(encoding="utf-8") == "pinned"
+    assert json.loads((repo / "production.json").read_text(encoding="utf-8"))["iac"] == pinned
+    assert (runner_temp / "run_iac_stack.sh").read_text(encoding="utf-8") == "main-is-ahead"
+
+    git("checkout", "-qf", "main")
+    git("checkout", "-qb", "side")
+    stray = commit("not-on-main", pinned)
+    git("checkout", "-q", "main")
+    commit("points-off-main", stray)
+    proc = check_out()
+    assert proc.returncode != 0
+    assert "is not an ancestor" in proc.stderr

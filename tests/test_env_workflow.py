@@ -156,6 +156,7 @@ def test_this_repository_binds_every_wrapper_call() -> None:
     stacks = ("10-base", "10-base/nodes", "15-secrets/prod", "20-platform", "30-apps/production")
     jobs = ("plan_production_pr", "production")
     expected = {f"B3.iac/{job}/stacks/{s}" for job in jobs for s in stacks}
+    expected |= {f"B3.drift/drift_plan/stacks/{s}" for s in stacks}
     expected.add("B3.iac/staging/stacks/30-apps/staging")
     g = build_env_graph(REPO_ROOT)
     assert {b for b in g.boundaries if b.startswith("B3.")} == expected

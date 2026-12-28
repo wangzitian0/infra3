@@ -4,6 +4,7 @@
 #   bash .github/actions/iac/run_iac_stack.sh <fmt-check|validate-all>
 #   bash .github/actions/iac/run_iac_stack.sh plan-summary <stack_dir> [plan_out]
 #   bash .github/actions/iac/run_iac_stack.sh pr-plan <stack_dir> [plan_out]
+#   bash .github/actions/iac/run_iac_stack.sh drift-plan <stack_dir>
 #   bash .github/actions/iac/run_iac_stack.sh apply <stack_dir> <plan_file>
 #   bash .github/actions/iac/run_iac_stack.sh <summarize-plan-json|verify-destroy-targets> <plan_json>
 #   bash .github/actions/iac/run_iac_stack.sh verify-formal-plan <stack_dir> <plan_json>
@@ -718,6 +719,27 @@ case "$CMD" in
         plan --patch --disable-label -- tofu -chdir="$REPO_ROOT/$ARG2" show -no-color "$plan_out" >/dev/null
     fi
     ;;
+  drift-plan)
+    # Read-only check of one stack against its real state: no state lock, no plan file, no plan
+    # output. Exit 0 = matches, 2 = differs, anything else = could not tell. The result line is
+    # written only after `tofu plan` ran, so an earlier failure never reads as a difference.
+    [ -n "$ARG2" ] || { echo "ERROR: drift-plan requires <stack_dir>" >&2; exit 1; }
+    configure_plan_encryption "$ARG2"
+    start_dokploy_tcp_tunnel
+    tmp_dir="$(mktemp -d)"
+    chmod 700 "$tmp_dir"
+    tofu -chdir="$REPO_ROOT/$ARG2" init -input=false -no-color >/dev/null
+    plan_rc=0
+    tofu -chdir="$REPO_ROOT/$ARG2" plan -lock=false -input=false -no-color -detailed-exitcode >/dev/null 2>"$tmp_dir/plan.err" || plan_rc=$?
+    if [ "$plan_rc" -ne 0 ] && [ "$plan_rc" -ne 2 ]; then
+      grep -E '^(Error:|  on )' "$tmp_dir/plan.err" >&2 || true
+    fi
+    if [ -n "${DRIFT_RESULTS_FILE:-}" ]; then
+      printf '%s=%s\n' "$ARG2" "$plan_rc" >>"$DRIFT_RESULTS_FILE"
+    fi
+    echo "DRIFT_PLAN: ${ARG2} exit=${plan_rc}"
+    exit "$plan_rc"
+    ;;
   apply)
     if [ -z "$ARG2" ] || [ ! -s "$ARG3" ]; then
       echo "ERROR: apply requires <stack_dir> <existing_plan_file>" >&2
@@ -772,7 +794,7 @@ case "$CMD" in
     echo "PASS: post-apply zero-change plan verified on ${ARG2}"
     ;;
   *)
-    echo "Usage: bash .github/actions/iac/run_iac_stack.sh <fmt-check|validate-all|plan-summary|pr-plan|apply> [stack_dir] [plan_file]" >&2
+    echo "Usage: bash .github/actions/iac/run_iac_stack.sh <fmt-check|validate-all|plan-summary|pr-plan|drift-plan|apply> [stack_dir] [plan_file]" >&2
     exit 2
     ;;
 esac

@@ -9,3 +9,5 @@ Each stack keeps its own encrypted state file in Cloudflare R2 (see [`backend.tf
 | [`15-secrets`](15-secrets/README.md) | OpenBao KV paths, AppRoles, and policies (no Connect Server, `R-014`) | GitHub-hosted CI |
 | [`20-platform`](20-platform/README.md) | Shared services on `data00` (`otlp`, `analytics`) | GitHub-hosted CI |
 | [`30-apps`](30-apps/README.md) | Per-environment app stacks (`staging` and `production` split into 2 states) | GitHub-hosted CI |
+
+A change made to production around the pipeline is reported daily by [`drift.yml`](../.github/workflows/drift.yml): it plans the production stacks at the pinned `.iac` commit, never applies, and opens an issue. It does not cover `00-foundation`.
