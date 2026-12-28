@@ -351,7 +351,8 @@ def _canonical(expr: z3.ExprRef) -> str:
 def clause_pins() -> dict[str, dict[str, str]]:
     """Return a digest of the gate and expression of every registered clause."""
     ensure_formal_registered()
-    w = build_world("pin_", env_universe=((), ()))
+    # The repository's env universe: a clause that depends on it must change its pin.
+    w = build_world("pin_")
     pins: dict[str, dict[str, str]] = {}
     for lid in sorted(SPECS):
         tags = pins.setdefault(lid, {})

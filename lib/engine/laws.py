@@ -269,7 +269,7 @@ def validate_world_coupling(
 def spec_gates_by_law(facts: dict[str, Any] | None = None) -> dict[str, set[str]]:
     """Return {law_id: {gate_id, ...}} derived strictly from single-source SPECS."""
     ensure_formal_registered()
-    w = build_world("orth_", facts=facts, env_universe=((), ()))  # gate names only
+    w = build_world("orth_", facts=facts)
     return {
         lid: {gate for gate, _tag, _expr in entry.clauses_fn(w)}
         for lid, entry in SPECS.items()
