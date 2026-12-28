@@ -158,6 +158,9 @@ def test_missing_stack_broken_yaml_and_wrapper_in_an_action_fail_closed(tmp_path
         ("on:\n  push:\njobs: {}\n", False),
         (None, False),
         ("on:\n  workflow_call:\njobs:\n  n:\n    uses: ./.github/workflows/x.yml\n", False),
+        # A nested call after a job that has steps is still refused.
+        ("on:\n  workflow_call:\njobs:\n  m:\n    steps:\n      - run: echo\n"
+         "  n:\n    uses: ./.github/workflows/x.yml\n", False),
         ("on:\n  workflow_call:\njobs:\n  n:\n    steps:\n"
          "      - run: bash run_iac_stack.sh plan stacks/10-base\n", True),
     ],

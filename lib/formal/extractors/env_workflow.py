@@ -238,11 +238,11 @@ def add_b3(g: Any, root: Path) -> None:
             doc = _as_dict(yaml.safe_load(wf.read_text(encoding="utf-8")))
         except yaml.YAMLError:
             continue  # reported once by the B1 pass
-        called = "workflow_call" in _as_dict(doc.get("on", doc.get(True)))
+        is_called = "workflow_call" in _as_dict(doc.get("on", doc.get(True)))
         for job, body in _as_dict(doc.get("jobs")).items():
             body = _as_dict(body)
             # A local called workflow is bound as a file of its own; no other call is modelled.
-            if "uses" in body and (called or local_workflow(root, body["uses"]) is None):
+            if "uses" in body and (is_called or local_workflow(root, body["uses"]) is None):
                 err(f"reusable_workflow_job_not_modelled:{wf.name}:{job}")
             base = _tf_var_keys(doc.get("env")) | _tf_var_keys(body.get("env"))
             per_stack: dict[str, list[set[str]]] = {}
