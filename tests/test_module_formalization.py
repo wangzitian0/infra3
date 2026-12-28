@@ -807,12 +807,13 @@ def test_plan_fixtures_match_real_tofu_provider_schemas_and_plan_output(tmp_path
     assert verify_stack_plan("stacks/20-platform", unk_env_plan).status == "FAIL"
 
     # Schema-validated 00-foundation plan + Access/firewall/VM/disposable mutations.
+    data00_mib = load_facts(FACTS_PATH)["machines"]["data00"]["ram_gb"] * 1024
     vm_data = {
         "address": 'proxmox_virtual_environment_vm.persistent["data00"]',
         "type": "proxmox_virtual_environment_vm", "name": "persistent", "index": "data00",
         "values": {
             "name": "data00", "on_boot": True, "protection": True,
-            "cpu": [{"cores": 8}], "memory": [{"dedicated": 14336, "floating": 0}],
+            "cpu": [{"cores": 8}], "memory": [{"dedicated": data00_mib, "floating": 0}],
             "disk": [{"discard": "on"}],
         },
     }
@@ -870,7 +871,7 @@ def test_plan_fixtures_match_real_tofu_provider_schemas_and_plan_output(tmp_path
         ),
         (1, {"vm_id": None}),
         (1, {"ipfilter": False}),
-        (0, {"memory": [{"dedicated": 14336, "floating": 2048}]}),
+        (0, {"memory": [{"dedicated": data00_mib, "floating": 2048}]}),
         (0, {"memory": []}),
         (0, {"cpu": []}),
     ):

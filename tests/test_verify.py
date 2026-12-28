@@ -55,7 +55,7 @@ _CO_PATH = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
 
 def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
     disk = compute_disk_summary(load_facts(FACTS_PATH))
-    assert disk["total_disk_gib"] == 1216
+    assert disk["total_disk_gib"] == 1272
 
     vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet())
     assert vr.hard_errors == []

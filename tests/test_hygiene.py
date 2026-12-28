@@ -50,27 +50,27 @@ def test_repo_validates_clean() -> None:
 
 @pytest.mark.proof
 def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
-    # Net pool budget B_pool = 60 - 4 - 8 = 48 GB -> floor <= 32 GB, ceiling <= 64 GB.
+    # Net pool budget B_pool = 60 - 4 - 16 = 40 GB -> floor <= 26 GB, ceiling <= 53 GB.
     within_ceil = copy.deepcopy(load_facts(FACTS_PATH))
-    within_ceil["machines"]["ubuntu100"]["ram_gb"] = 29  # pool_max = 64 <= 64
+    within_ceil["machines"]["ubuntu100"]["ram_gb"] = 23  # pool_max = 53 <= 53
     assert _validate_capacity(within_ceil) == []
 
-    # 65 GB pool_max fails R-026 ceiling (> 64 GB).
+    # 54 GB pool_max fails R-026 ceiling (> 53 GB).
     over_ceil = copy.deepcopy(load_facts(FACTS_PATH))
-    over_ceil["machines"]["ubuntu100"]["ram_gb"] = 30  # pool_max = 65 > 64
+    over_ceil["machines"]["ubuntu100"]["ram_gb"] = 24  # pool_max = 54 > 53
     assert any("max_ram_le_four_thirds" in e for e in _validate_capacity(over_ceil))
 
-    # 33 GB pool_min fails R-026 floor (> 32 GB).
+    # 27 GB pool_min fails R-026 floor (> 26 GB).
     over_floor = copy.deepcopy(load_facts(FACTS_PATH))
-    over_floor["machines"]["ubuntu100"]["min_ram_gb"] = 3  # pool_min = 33 > 32
+    over_floor["machines"]["ubuntu100"]["min_ram_gb"] = 2  # pool_min = 27 > 26
     assert any("min_ram_le_two_thirds" in e for e in _validate_capacity(over_floor))
 
-    # Non-multiple-of-3 net pool budget uses exact integer floor: B_pool=49 -> floor(98/3)=32.
+    # Non-multiple-of-3 net pool budget uses exact integer floor: B_pool=41 -> floor(82/3)=27.
     non_div3_ok = copy.deepcopy(load_facts(FACTS_PATH))
-    non_div3_ok["capacity"]["host_ram_gb"] = 3  # B_pool = 60 - 3 - 8 = 49, floor(98/3) = 32
+    non_div3_ok["capacity"]["host_ram_gb"] = 3  # B_pool = 60 - 3 - 16 = 41, floor(82/3) = 27
     assert verify_repo(non_div3_ok, load_laws(), load_ratchet()).hard_errors == []
     non_div3_bad = copy.deepcopy(non_div3_ok)
-    non_div3_bad["machines"]["ubuntu100"]["min_ram_gb"] = 3  # pool_min = 33 > floor(98/3)=32
+    non_div3_bad["machines"]["ubuntu100"]["min_ram_gb"] = 3  # pool_min = 28 > floor(82/3)=27
     vr_nd = verify_repo(non_div3_bad, load_laws(), load_ratchet())
     assert any(e.startswith("R-026 ") and "min_ram_le_two_thirds" in e for e in vr_nd.hard_errors)
 
@@ -104,7 +104,7 @@ def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
 
     # Disk overflow includes ops00_disk_gib (40 GiB).
     facts2 = copy.deepcopy(load_facts(FACTS_PATH))
-    facts2["machines"]["prod00"]["disk_gib"] = 360  # 1216 + 200 = 1416 > 1385.5
+    facts2["machines"]["prod00"]["disk_gib"] = 360  # 1272 + 200 = 1472 > 1385.5
     assert any("disk_within_thin_pool_limit" in e for e in _validate_capacity(facts2))
 
 
