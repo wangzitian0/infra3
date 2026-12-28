@@ -12,7 +12,7 @@ import z3
 
 from lib.engine.paths import REPO_ROOT, load_facts
 from lib.engine.registry import RepoIR
-from lib.engine.verify import bind_ir_assertions
+from lib.engine.verify import _reads, _split_env_facts, bind_ir_assertions
 from lib.formal.extractors.env_graph import (
     build_env_graph,
     extract_env_graph,
@@ -211,3 +211,20 @@ def test_stale_reading_cannot_produce_a_pass(monkeypatch: pytest.MonkeyPatch) ->
     checks = (*vr.passed_checks, *vr.assumed_checks)
     assert not [c for c in checks if c.startswith(rest_on_reading)]
     assert any("live_env_keys" in c for c in vr.pending_findings if c.startswith("R-015"))
+
+
+def test_env_facts_stay_out_of_unrelated_gates_unless_an_axiom_reads_them() -> None:
+    facts = load_facts()
+    ir = RepoIR(facts=facts, priors={})
+    extract_env_graph(ir, REPO_ROOT)
+    w = build_world("s_", facts=facts, env_universe=(ir.env_boundaries, ir.env_vars))
+
+    core, env, names = _split_env_facts(w, ir, [])
+    assert env and not any(_reads(expr, names) for _label, expr in core)
+    assert [label for label, _ in core + env] == [label for label, _ in bind_ir_assertions(w, ir)]
+
+    b = z3.Const("b", w.env.prod.domain(0))
+    v = z3.Const("v", w.env.prod.domain(1))
+    reads_env = ("ax_env", z3.ForAll([b, v], z3.Implies(w.env.req(b, v), w.env.prod(b, v))))
+    core_all, env_none, _ = _split_env_facts(w, ir, [reads_env])
+    assert env_none == [] and len(core_all) == len(core) + len(env)
