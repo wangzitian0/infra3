@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -190,8 +191,18 @@ def test_preview_train_generates_zero_secret_compose_overrides_and_pinback(
 ) -> None:
     prod_pin = json.loads((ROOT / "production.json").read_text(encoding="utf-8"))
     work_dir = tmp_path / "infra3-preview-42"
+    # A tree whose compose carries what production pins: staging on main may run ahead of it.
+    repo = tmp_path / "repo"
+    shutil.copytree(ROOT / "services", repo / "services")
+    shutil.copy2(ROOT / "production.json", repo / "production.json")
+    compose = repo / "services" / "canary" / "compose.yaml"
+    pinned = prod_pin["apps"]["canary"]
+    ref = f"infra2-canary-todo:{pinned['version']}@{pinned['images']['app']}"
+    image = r"infra2-canary-todo:v[0-9.]+@sha256:[0-9a-f]{64}"
+    compose.write_text(re.sub(image, ref, compose.read_text(encoding="utf-8")), encoding="utf-8")
     base_env = {
         **os.environ,
+        "REPO_ROOT": str(repo),
         "GITHUB_RUN_ID": "42",
         "PREVIEW_DRY_RUN": "1",
         "PREVIEW_WORK_DIR": str(work_dir),
@@ -204,6 +215,19 @@ def test_preview_train_generates_zero_secret_compose_overrides_and_pinback(
         check=True,
     )
     assert "PREVIEW_NO_DIFF" in no_diff.stdout
+
+    pinned_text = compose.read_text(encoding="utf-8")
+    ahead_ref = "infra2-canary-todo:v9.9.9@sha256:" + "b" * 64
+    compose.write_text(re.sub(image, ahead_ref, pinned_text), encoding="utf-8")
+    ahead = subprocess.run(
+        ["bash", str(WRAPPER), "preview-train"],
+        env={**base_env, "PREVIEW_HEAD_SHA": prod_pin["iac"]},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "PREVIEW_NO_DIFF" not in ahead.stdout and '"v9.9.9"' in ahead.stdout
+    compose.write_text(pinned_text, encoding="utf-8")
 
     all_red = subprocess.run(
         ["bash", str(WRAPPER), "preview-train"],
