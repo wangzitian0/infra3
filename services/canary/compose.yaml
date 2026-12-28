@@ -142,7 +142,7 @@ services:
       start_period: 30s
 
   s3-init:
-    image: &canary_image ghcr.io/wangzitian0/infra2-canary-todo:v4.18.7@sha256:98971ac19be469876a7a3d7e2eeab1d7bd80c4672eaaa25e9a0d79f8bc1ff895
+    image: &canary_image ghcr.io/wangzitian0/infra2-canary-todo:v4.18.8@sha256:04044e13f81c70cbbb7ce38724fffee7a8646525d8f4a857d75cf47bb58faab7
     restart: "no"
     depends_on:
       vault-agent:
