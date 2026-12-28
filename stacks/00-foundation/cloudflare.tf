@@ -36,6 +36,10 @@ resource "cloudflare_zero_trust_access_application" "apps" {
       type = "public"
       uri  = each.value.hostname
     },
+    {
+      type = "public"
+      uri  = each.value.alias_hostname
+    },
   ]
 
   policies = concat(

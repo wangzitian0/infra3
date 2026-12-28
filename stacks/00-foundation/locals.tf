@@ -3,6 +3,7 @@ locals {
   names = jsondecode(file("${path.module}/../../names.json"))
 
   domain             = local.facts.domain
+  domain_alias       = local.facts.domain_alias
   internal_domain    = "in.${local.domain}"
   lan_cidr           = local.facts.networks.lan.cidr
   lan_bridge         = local.facts.networks.lan.bridge
@@ -230,6 +231,7 @@ locals {
     dokploy_prod = {
       name                = "Infra3 Dokploy Production"
       hostname            = "dokploy.${local.domain}"
+      alias_hostname      = "dokploy.${local.domain_alias}"
       type                = "self_hosted"
       allow_ci_staging    = false
       allow_ci_production = true
@@ -237,6 +239,7 @@ locals {
     dokploy_staging = {
       name                = "Infra3 Dokploy Staging"
       hostname            = "dokploy-staging.${local.domain}"
+      alias_hostname      = "dokploy-staging.${local.domain_alias}"
       type                = "self_hosted"
       allow_ci_staging    = true
       allow_ci_production = true
@@ -244,6 +247,7 @@ locals {
     bao = {
       name                = "Infra3 OpenBao"
       hostname            = "bao.${local.domain}"
+      alias_hostname      = "bao.${local.domain_alias}"
       type                = "self_hosted"
       allow_ci_staging    = true
       allow_ci_production = true
@@ -251,6 +255,7 @@ locals {
     ssh_bot = {
       name                = "Infra3 Bot Sandbox SSH"
       hostname            = "ssh-bot.${local.domain}"
+      alias_hostname      = "ssh-bot.${local.domain_alias}"
       type                = "ssh"
       allow_ci_staging    = false
       allow_ci_production = false
