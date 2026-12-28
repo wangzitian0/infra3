@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from lib.engine import (
     detect_untracked_ir_literals,
     load_laws,
@@ -129,6 +131,7 @@ def _check_flows(facts: dict) -> list[str]:
     return errs
 
 
+@pytest.mark.proof
 def test_r003_and_r013_priors_mutations_fail_closed(tmp_path: Path) -> None:
     laws = load_laws()
     facts = load_facts(FACTS_PATH)
@@ -220,6 +223,7 @@ def test_r003_and_r013_priors_mutations_fail_closed(tmp_path: Path) -> None:
         ), new_errors
 
 
+@pytest.mark.proof
 def test_r012_single_point_perturbation() -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
     facts["domain"] = "perturbed.example"
@@ -258,6 +262,7 @@ def test_r012_single_point_perturbation() -> None:
     assert not any(e.startswith("R-026 ") for e in vr.hard_errors)
 
 
+@pytest.mark.proof
 def test_codeowners_10_paths_owners_and_duplicates_enforced(tmp_path: Path) -> None:
     laws, facts, ratchet = load_laws(), load_facts(FACTS_PATH), load_ratchet()
     co_lines = _CO_PATH.read_text(encoding="utf-8").splitlines()
@@ -294,6 +299,7 @@ def test_codeowners_10_paths_owners_and_duplicates_enforced(tmp_path: Path) -> N
     )
 
 
+@pytest.mark.proof
 def test_tristate_ratchet_and_multihop_isolation_checks(tmp_path: Path) -> None:
     laws, limits = load_laws(), load_ratchet()
     facts = copy.deepcopy(load_facts(FACTS_PATH))
@@ -382,6 +388,7 @@ def test_tristate_ratchet_and_multihop_isolation_checks(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.proof
 def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
     facts["flows"].extend([
@@ -604,6 +611,7 @@ def test_production_json_ancestry_check(tmp_path: Path) -> None:
     assert validate_production_json(p_base, repo_root=repo) == []
 
 
+@pytest.mark.proof
 def test_unseal_probe_interval_above_limit_fails_formal_cli(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[1]
     mutated = tmp_path / "repo"
@@ -631,6 +639,7 @@ def test_unseal_probe_interval_above_limit_fails_formal_cli(tmp_path: Path) -> N
     assert "UNSEAL_WAN_PROBE_INTERVAL_SEC=30" in proc.stdout + proc.stderr
 
 
+@pytest.mark.proof
 def test_ci_nonprod_policy_escalation_fails_formal_check_cli(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[1]
     mutated = tmp_path / "repo"
@@ -694,6 +703,7 @@ def test_ci_nonprod_policy_escalation_fails_formal_check_cli(tmp_path: Path) -> 
         assert any(e.startswith("R-011 [V-M2-01]:") for e in vr_case.hard_errors), snippet
 
 
+@pytest.mark.proof
 def test_disabled_or_optional_env_host_backup_timer_fails_r021(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[1]
     mutated = tmp_path / "repo"
@@ -737,6 +747,7 @@ def test_disabled_or_optional_env_host_backup_timer_fails_r021(tmp_path: Path) -
     )
 
 
+@pytest.mark.proof
 def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None:
     """Deliberate mutations to R-020, R-022, and R-025 artifacts fail verify_repo."""
     repo_root = Path(__file__).resolve().parents[1]
@@ -1105,6 +1116,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     dup_sh.unlink()
 
 
+@pytest.mark.proof
 def test_assumed_ratchet_and_untracked_literal_bypass_fail_closed(tmp_path: Path) -> None:
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
 
@@ -1742,6 +1754,7 @@ def _render_d1_worker(
     path.write_text(src, encoding="utf-8")
 
 
+@pytest.mark.proof
 def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Path) -> None:
     """Valid D1 3-table Watchdog proves all 30 R-022 clauses; each breakage fails closed."""
     from copy import deepcopy

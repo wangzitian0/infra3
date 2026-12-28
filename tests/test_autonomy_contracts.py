@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
+import pytest
 import z3
 
 from lib.engine import (
@@ -25,6 +26,7 @@ from lib.formal.world import build_world
 from lib.ssot import FACTS_PATH, load_facts
 
 
+@pytest.mark.proof
 def test_batch4_laws_prove_consistent_and_theorems_non_vacuous() -> None:
     facts, priors, laws = load_facts(FACTS_PATH), load_priors(), load_laws()
     assert validate_priors(priors) == []
@@ -128,6 +130,7 @@ def test_non_cloudflare_https_idp_satisfies_zero_client_rescue_sat() -> None:
     assert s.check() == z3.sat
 
 
+@pytest.mark.proof
 def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> None:
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
 

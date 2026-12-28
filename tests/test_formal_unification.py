@@ -6,6 +6,8 @@ import ast
 import copy
 from pathlib import Path
 
+import pytest
+
 from lib.engine import (
     derive_l1_thresholds,
     load_confirmed_laws,
@@ -23,6 +25,7 @@ from lib.formal.ir import build_repo_ir
 from lib.formal.ir_inventory import compute_ram_summary
 
 
+@pytest.mark.proof
 def test_dynamic_3hop_ssh_pivot_caught_by_z3_transitive_closure() -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
     facts["machines"]["ubuntu103"] = {
@@ -69,6 +72,7 @@ def test_total_min_ram_gb_parity_across_ssot_ir_and_z3() -> None:
     assert ir.scalar_bindings["total_max_ram_gb"] == ram["total_max_ram_gb"]
 
 
+@pytest.mark.proof
 def test_all_survival_theorems_emit_deterministic_drop_witnesses() -> None:
     facts, priors, laws = load_facts(FACTS_PATH), load_priors(), load_laws()
     pr = prove_laws(laws, facts=facts, priors=priors)
@@ -128,6 +132,7 @@ def test_stage0_hygiene_has_zero_formal_imports() -> None:
     assert not (Path(REPO_ROOT) / "lib" / "hygiene.py").exists()
 
 
+@pytest.mark.proof
 def test_gate_audit_regression_guards(tmp_path: Path) -> None:
     facts, priors, laws, ratchet = (
         load_facts(FACTS_PATH),

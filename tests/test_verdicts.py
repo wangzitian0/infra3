@@ -35,18 +35,21 @@ def _verify_without(
     return verify_repo(FACTS, LAWS, ratchet, priors=PRIORS)
 
 
+@pytest.mark.proof
 def test_no_gate_passes_without_facts(monkeypatch: pytest.MonkeyPatch) -> None:
     vr = _verify_without(monkeypatch, None)
     assert vr.passed_checks == [] and vr.assumed_checks == []
     assert {status for _law, _gate, status, _rests in vr.board} == {"FAIL"}
 
 
+@pytest.mark.proof
 def test_one_missing_fact_names_the_law_and_clause(monkeypatch: pytest.MonkeyPatch) -> None:
     errors = _verify_without(monkeypatch, {"worm_lock_enabled"}).hard_errors
     assert len(errors) == 1
     assert errors[0].startswith("R-021 [V-M2-01]:") and "R-021:worm_lock_enabled" in errors[0]
 
 
+@pytest.mark.proof
 def test_undecided_list_matches_exactly(monkeypatch: pytest.MonkeyPatch) -> None:
     listed = RATCHET["undecided_clauses"]
     shorter = {**RATCHET, "undecided_clauses": listed[1:]}
@@ -83,6 +86,7 @@ def test_expired_reading_is_no_evidence_but_keeps_its_value(tmp_path: Path) -> N
     assert errs == [] and not ir.live_facts
 
 
+@pytest.mark.proof
 def test_false_live_reading_breaks_its_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -108,6 +112,7 @@ def test_bad_live_reading_is_an_error(tmp_path: Path, over: dict[str, Any]) -> N
     assert _apply(tmp_path, DAY, **over)[1]
 
 
+@pytest.mark.proof
 def test_expired_readings_do_not_break_unrelated_changes() -> None:
     vr = verify_repo(FACTS, LAWS, RATCHET, priors=PRIORS, as_of=DAY + timedelta(days=3650))
     assert vr.hard_errors == [] and vr.live_facts == {}
@@ -182,6 +187,7 @@ def test_clause_forms_that_the_digest_would_blur_are_rejected() -> None:
             verify_mod._canonical(expr)
 
 
+@pytest.mark.proof
 def test_verify_repo_enforces_the_pins() -> None:
     bare = {**RATCHET, "pinned_clauses": {}, "undecided_clauses": ["R-999:nope"]}
     errors = "\n".join(verify_repo(FACTS, LAWS, bare, priors=PRIORS).hard_errors)

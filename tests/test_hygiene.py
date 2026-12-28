@@ -3,6 +3,8 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
+import pytest
+
 from lib.engine import load_laws, load_priors, load_ratchet, verify_repo
 from lib.engine.hygiene import (
     cjk_file_stats,
@@ -40,11 +42,13 @@ def _validate_flows(facts: dict) -> list[str]:
     return errs
 
 
+@pytest.mark.proof
 def test_repo_validates_clean() -> None:
     vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet())
     assert vr.hard_errors == []
 
 
+@pytest.mark.proof
 def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
     # Net pool budget B_pool = 60 - 4 - 16 = 40 GB -> floor <= 26 GB, ceiling <= 53 GB.
     within_ceil = copy.deepcopy(load_facts(FACTS_PATH))
@@ -104,6 +108,7 @@ def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
     assert any("disk_within_thin_pool_limit" in e for e in _validate_capacity(facts2))
 
 
+@pytest.mark.proof
 def test_capacity_requires_keep_ipfilter_and_prod_pin_invariants() -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
     facts["machines"]["ubuntu100"]["ip"] = facts["networks"]["reserved_egress_vm"]
@@ -136,6 +141,7 @@ def test_capacity_requires_keep_ipfilter_and_prod_pin_invariants() -> None:
     assert any(e.startswith("R-018 ") and "prod00" in e and "follow" in e for e in vr_errors)
 
 
+@pytest.mark.proof
 def test_flows_reject_isolation_violations() -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
     facts["flows"].append({"from": "ubuntu102", "to": "prod00", "ports": [5432]})

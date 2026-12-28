@@ -22,3 +22,5 @@ Apps publish their own self-verified `vX.Y.Z` release tags and immutable image d
 2. `python3 -m lib.engine check`
 3. Verify staging health and version labels match the candidate digest and `iac` commit.
 4. Verify `scripts/ansible_pull_run.sh --resolve-only --source-dir . --host prod00` resolves the expected `iac` commit.
+5. Confirm `ci` succeeded on the commit pinned in `.iac`. Ordinary pull requests skip the `proof` tests, and hosts pull the pin with no check of their own:
+   `gh api 'repos/wangzitian0/infra3/commits/<iac-sha>/check-runs?check_name=ci' --jq '.check_runs[] | "\(.status) \(.conclusion)"'`

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
+import pytest
 import z3
 
 from lib.engine import (
@@ -47,6 +48,7 @@ def _solve_unsat_core(
     return {str(c) for c in s.unsat_core()}
 
 
+@pytest.mark.proof
 def test_laws_prove_consistent_non_redundant_and_necessary() -> None:
     facts = load_facts(FACTS_PATH)
     priors = load_priors()
@@ -74,6 +76,7 @@ def test_laws_prove_consistent_non_redundant_and_necessary() -> None:
         assert pr.proposal_checks[pid]["non_redundant"] is True
 
 
+@pytest.mark.proof
 def test_conflicting_and_text_only_proposals_are_advisory() -> None:
     laws = load_laws()
     laws.append(
@@ -115,6 +118,7 @@ def test_conflicting_and_text_only_proposals_are_advisory() -> None:
     assert "R-011" in pr.proposal_checks["R-998"]["advisory_conflicts"]
 
 
+@pytest.mark.proof
 def test_law_file_status_boundaries_and_schema_guards(tmp_path: Path) -> None:
     bad_confirmed = tmp_path / "confirmed.yaml"
     bad_confirmed.write_text(
@@ -183,6 +187,7 @@ def test_law_file_status_boundaries_and_schema_guards(tmp_path: Path) -> None:
     assert any("nonexistent_prior" in e for e in validate_laws(bad_prior))
 
 
+@pytest.mark.proof
 def test_dead_weight_law_detection_and_r028_promotion_stays_proven() -> None:
     w = build_world("dw_")
     res = prove_non_vacuous(

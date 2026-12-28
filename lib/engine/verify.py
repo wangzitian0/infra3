@@ -230,6 +230,11 @@ def _bind_env_edges(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
 
 def bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
     """Bind scalar RepoIR values and finite graph edges onto the shared Z3 World."""
+    return _bind_core(w, ir) + (_bind_env_edges(w, ir) if ir.env_extracted else [])
+
+
+def _bind_core(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
+    """Every bound fact except the env graph."""
     tracked: list[tuple[str, z3.BoolRef]] = []
     for sym, val in sorted(ir.scalar_bindings.items()):
         if not hasattr(w, sym):
@@ -279,9 +284,42 @@ def bind_ir_assertions(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
                         neg_unit_terms.append(z3.Not(u_edge_fn(su, dv)))
         if neg_unit_terms:
             tracked.append(("no_unit_edges", z3.And(*neg_unit_terms)))
-    if ir.env_extracted:
-        tracked.extend(_bind_env_edges(w, ir))
     return tracked
+
+
+def _reads(expr: z3.ExprRef, names: set[str]) -> bool:
+    """Whether `expr` applies one of the functions called `names`."""
+    todo, seen = [expr], set()
+    while todo:
+        e = todo.pop()
+        if e.get_id() in seen:
+            continue
+        seen.add(e.get_id())
+        if z3.is_quantifier(e):
+            todo.append(e.body())
+        elif z3.is_app(e):
+            if e.decl().name() in names:
+                return True
+            todo.extend(e.children())
+    return False
+
+
+Facts = list[tuple[str, z3.BoolRef]]
+
+
+def _split_env_facts(w: World, ir: RepoIR, axioms: Facts) -> tuple[Facts, Facts, set[str]]:
+    """Return (facts for every gate, facts only for gates that read the env graph, its relations).
+
+    The env graph is thousands of ground atoms about relations that only the env clauses read.
+    Every other gate has the same answer without them, so they stay out of its solver. An axiom
+    that reads one of those relations puts the graph back into every gate.
+    """
+    core = _bind_core(w, ir)
+    env = _bind_env_edges(w, ir) if ir.env_extracted else []
+    names = {fn.name() for fn in w.env.rel.values()}
+    if any(_reads(axiom, names) for _lbl, axiom in axioms):
+        return core + env, [], names
+    return core, env, names
 
 
 def _canonical(expr: z3.ExprRef) -> str:
@@ -313,6 +351,7 @@ def _canonical(expr: z3.ExprRef) -> str:
 def clause_pins() -> dict[str, dict[str, str]]:
     """Return a digest of the gate and expression of every registered clause."""
     ensure_formal_registered()
+    # The repository's env universe: a clause that depends on it must change its pin.
     w = build_world("pin_")
     pins: dict[str, dict[str, str]] = {}
     for lid in sorted(SPECS):
@@ -398,11 +437,12 @@ def verify_repo(
     allowed_undecided = set(ratchet.get("undecided_clauses") or ())
     w = build_world("ir_", facts=facts, env_universe=(ir.env_boundaries, ir.env_vars))
     axioms = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w, facts, ref_priors, laws))]
-    ir_tracked = bind_ir_assertions(w, ir)
+    core_facts, env_facts, env_names = _split_env_facts(w, ir, axioms)
     bound_scalars = set(ir.scalar_bindings)
     inter_deps = _build_intermediate_axiom_deps(w, axioms, bound_scalars)
 
-    premises = premise_solver(axioms + ir_tracked)
+    core_premises = premise_solver(axioms + core_facts)
+    env_premises = premise_solver(axioms + core_facts + env_facts)
 
     result = VerifyResult(
         assumed_facts=dict(sorted(ir.assumed_facts.items())),
@@ -469,6 +509,9 @@ def verify_repo(
                 continue
 
             is_pending = (lid, gate) in ir.pending_gates
+            reads_env = any(_reads(expr, env_names) for _tag, expr in clauses)
+            premises = env_premises if reads_env else core_premises
+            ir_tracked = core_facts + env_facts if reads_env else core_facts
             premises.push()
             premises.add(*[expr for _tag, expr in clauses])
             chk = premises.check()
@@ -615,8 +658,9 @@ def verify_stack_plan(
     axioms = [
         (f"ax_{i}", a) for i, a in enumerate(build_axioms(w, ref_facts, ref_priors, ref_laws))
     ]
-    ir_tracked = bind_ir_assertions(w, ir)
-    premises = premise_solver(axioms + ir_tracked)
+    core_facts, env_facts, env_names = _split_env_facts(w, ir, axioms)
+    core_premises = premise_solver(axioms + core_facts)
+    env_premises = premise_solver(axioms + core_facts + env_facts)
 
     res = StackPlanVerifyResult(stack=norm_stack, status="PASS", applicable_gates=gates)
     for lid, gate in gates:
@@ -625,6 +669,9 @@ def verify_stack_plan(
             res.errors.append(f"{lid} [{gate}]: missing Z3 spec")
             continue
         clauses = [(tag, expr) for g, tag, expr in spec.clauses_fn(w) if g == gate]
+        reads_env = any(_reads(expr, env_names) for _tag, expr in clauses)
+        premises = env_premises if reads_env else core_premises
+        ir_tracked = core_facts + env_facts if reads_env else core_facts
         solver = z3.Solver()
         solver.set("random_seed", 0)
         for lbl, expr in axioms:
