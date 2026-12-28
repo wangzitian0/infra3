@@ -1772,7 +1772,9 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
     from lib.engine.verify import verify_stack_plan
 
     repo_root = Path(__file__).resolve().parents[1]
-    facts = load_facts()
+    # The synthetic watchdog below probes no public route; tests/test_public_routes.py covers
+    # that, and `lib.engine check` proves it on the real tree.
+    facts = {**load_facts(), "public_routes": []}
     laws = load_laws()
     priors = load_priors()
     ratchet = deepcopy(load_ratchet())

@@ -167,6 +167,7 @@ def extract_10_base_plan_ir(
 
     hb_list: Any = []
     hb_errs: list[str] = []
+    route_errs: list[str] = []
     has_kv_binding = False
     has_d1_binding = False
     target_count, route_targets = 1, []
@@ -194,13 +195,13 @@ def extract_10_base_plan_ir(
                 try:
                     route_targets = list(json.loads(str(bind.get("text") or "[]")))
                 except (TypeError, ValueError):
-                    hb_errs.append("the planned WATCHDOG_TARGETS_JSON is not a JSON list")
+                    route_errs.append("the planned WATCHDOG_TARGETS_JSON is not a JSON list")
     ungated, unwatched = route_gaps(active, ir.facts, route_targets)
     bad_access.extend(f"{key}:public_route_without_access_application" for key in ungated)
     if ungated:
         b["access_bypass_outside_vnc_ws"] = True
     if wd_script is not None and unwatched:
-        hb_errs.append(f"public routes without a watchdog target: {unwatched}")
+        route_errs.append(f"public routes without a watchdog target: {unwatched}")
     hb = summarize_watchdog_sources(hb_list, defaults=PLAN_DEFAULTS, errs=hb_errs)
     hb_source_count = hb["hb_source_count"]
     prod_hb_interval_sec = hb["prod_hb_interval_sec"]
@@ -211,7 +212,8 @@ def extract_10_base_plan_ir(
     sched_hb_min_write_sec = hb["sched_hb_min_write_sec"]
     sched_hb_changes = hb["sched_hb_changes"]
 
-    wd_plan_ok = (has_wd_kv or uses_d1) and has_wd_script and cron_sec > 0 and not hb_errs
+    complete = (has_wd_kv or uses_d1) and has_wd_script and cron_sec > 0
+    wd_plan_ok = complete and not (hb_errs or route_errs)
     if wd_plan_ok:
         plan_detect_sec, plan_daily_writes, plan_daily_invocations = derive_watchdog_budget(
             cron_sec=cron_sec,
@@ -330,7 +332,8 @@ def extract_10_base_plan_ir(
         ir.fail_context[("R-022", "V-M2-09")] = (
             "10-base plan disables or omits watchdog state backend, Worker script "
             "(infra3-watchdog), or valid Cron trigger"
-            + (f"; {hb_errs}" if hb_errs else "")
+            + (f"; invalid heartbeat binding: {hb_errs}" if hb_errs else "")
+            + (f"; {route_errs}" if route_errs else "")
         )
     if bad_refs:
         ir.fail_context[("R-005", "V-M2-02")] = f"10-base rescue/host refs: {bad_refs}"
