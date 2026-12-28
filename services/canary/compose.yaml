@@ -142,7 +142,7 @@ services:
       start_period: 30s
 
   s3-init:
-    image: &canary_image ghcr.io/wangzitian0/infra2-canary-todo:v4.18.6@sha256:4af784dcb4a8ffff07f95534cdaff20cfa9879d53d72189e38a8ea0bb17b292b
+    image: &canary_image ghcr.io/wangzitian0/infra2-canary-todo:v4.18.7@sha256:98971ac19be469876a7a3d7e2eeab1d7bd80c4672eaaa25e9a0d79f8bc1ff895
     restart: "no"
     depends_on:
       vault-agent:
@@ -264,7 +264,7 @@ services:
       - egress
 
   reminders:
-    image: ghcr.io/wangzitian0/infra2-canary-todo:v4.18.6@sha256:4af784dcb4a8ffff07f95534cdaff20cfa9879d53d72189e38a8ea0bb17b292b
+    image: *canary_image
     pull_policy: always
     container_name: "${APP_CONTAINER:?APP_CONTAINER is required}-reminders"
     user: "65532:65532"
