@@ -90,12 +90,14 @@ def test_only_a_production_fault_is_pushed_and_counted_as_an_outage() -> None:
     out = _worker("""
 status["https://s.example/h"] = 302;
 await cron();
-const staging = { pushed: [...pushed], outages: outages() };
+const alerts = Object.keys(JSON.parse(kv.get("watchdog:state")).active_alerts);
+const staging = { alerts, pushed: [...pushed], outages: outages() };
 status["https://p.example/h"] = 502;
 await cron();
 console.log(JSON.stringify({ staging, pushed, outages: outages() }));
 """)
-    assert out["staging"] == {"pushed": [], "outages": []}
+    # The redirect reads red and stays in the status; nobody is paged and no outage opens.
+    assert out["staging"] == {"alerts": ["staging:s:entrypoint"], "pushed": [], "outages": []}
     assert len(out["pushed"]) == 1
     assert "https://p.example/h" in out["pushed"][0]
     assert "https://s.example/h" not in out["pushed"][0]

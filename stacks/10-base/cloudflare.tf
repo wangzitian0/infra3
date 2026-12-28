@@ -92,7 +92,7 @@ resource "cloudflare_zero_trust_access_application" "browser_endpoints" {
           {
             service_token = {
               # A staging app admits the staging probe token only.
-              token_id = (each.value.allow_ci_staging
+              token_id = (each.value.environment == "staging"
                 ? cloudflare_zero_trust_access_service_token.watchdog_staging.id
               : cloudflare_zero_trust_access_service_token.watchdog.id)
             }
