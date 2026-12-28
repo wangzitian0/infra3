@@ -142,7 +142,7 @@ shared:
     at: data00
     port: 4318
     internal_label: otlp
-    public_label: signoz
+    public_label: signoz-infra3 # `signoz` is served by another deployment of this domain
     access: human
   analytics:
     at: data00
@@ -151,8 +151,13 @@ shared:
     public_label: openpanel
     access: human
 
-# Opt-in public route keys from names.json exposed via stacks/10-base (kept empty until M3 cutover).
-public_routes: []
+# Opt-in public route keys from names.json exposed via stacks/10-base. Each gets a Cloudflare Access
+# gate unless its access is public, and one watchdog probe. A release is accepted through these links.
+# Names that another deployment of this domain serves move here at the M3 cutover.
+public_routes:
+  - canary:staging
+  - canary:production
+  - otlp
 
 apps:
   finance_report:

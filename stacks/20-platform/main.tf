@@ -41,6 +41,7 @@ module "platform" {
         PUBLIC_DOMAIN                = local.otlp_domain
         INTERNAL_DOMAIN              = "in.${local.facts.domain}"
         EXPECTED_PROD_APP_CONTAINERS = local.expected_prod_app_containers
+        PUBLIC_ROUTE_PROBES          = local.names.public_route_probes
         VAULT_ADDR                   = local.openbao_addr
         VAULT_ROLE_ID                = var.portal_role_id
         VAULT_SECRET_ID              = var.portal_secret_id

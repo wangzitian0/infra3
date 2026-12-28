@@ -14,7 +14,7 @@
       "at": "data00",
       "port": 4318,
       "internal_host": "otlp.in.zitian.party",
-      "public_label": "signoz"
+      "public_label": "signoz-infra3"
     },
     "analytics": {
       "at": "data00",
@@ -886,5 +886,6 @@
       "env": "staging",
       "kind": "secret_path:postgres"
     }
-  }
+  },
+  "public_route_probes": "canary:staging|https://infra3-staging.zitian.party/|staging,canary:production|https://infra3.zitian.party/|production,otlp|https://signoz-infra3.zitian.party/|production"
 }
