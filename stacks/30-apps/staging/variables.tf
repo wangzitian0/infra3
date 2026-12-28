@@ -25,11 +25,11 @@ variable "approle_credentials" {
 variable "canary_version" {
   description = "Staging candidate semver tag for canary (defaults to services/canary/compose.yaml pin)."
   type        = string
-  default     = "v4.18.6"
+  default     = ""
 }
 
 variable "canary_image_digest" {
   description = "Staging candidate sha256 image digest for canary."
   type        = string
-  default     = "sha256:4af784dcb4a8ffff07f95534cdaff20cfa9879d53d72189e38a8ea0bb17b292b"
+  default     = ""
 }
