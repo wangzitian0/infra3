@@ -54,8 +54,8 @@ def slot_of(app: str, env: str) -> tuple[dict, str, str, str]:
     names = json.loads(text)
     facts = strict_yaml_load((ROOT / "facts.yaml").read_text(encoding="utf-8"), "facts.yaml", [])
     slot, machines = names["instances"][f"{app}:{env}"], facts["machines"]
-    stores = (machines[names["shared"][name]["at"]]["ip"] for name in ("otlp", "analytics"))
-    return slot, machines[slot["machine"]]["ip"], *stores
+    otlp, analytics = (machines[names["shared"][s]["at"]]["ip"] for s in ("otlp", "analytics"))
+    return slot, machines[slot["machine"]]["ip"], otlp, analytics
 
 
 def number(ip: str, command: str) -> int:
