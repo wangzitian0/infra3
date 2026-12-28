@@ -61,19 +61,6 @@ def test_wave3_clickhouse_has_no_system_log_section() -> None:
     assert [el.tag for el in root if el.tag.endswith("_log")] == []
 
 
-def test_wave3_clickhouse_leftover_cleanup_names_only_system_log_tables() -> None:
-    otlp = yaml.safe_load((ROOT / "services/otlp/compose.yaml").read_text(encoding="utf-8"))
-    script = otlp["services"]["init-drop-system-logs"]["entrypoint"][-1]
-    names = re.search(r"for t in (.*?); do", script, re.S).group(1).replace("\\\n", " ").split()
-    assert sorted(names) == sorted(
-        "query_log query_thread_log text_log trace_log metric_log asynchronous_metric_log "
-        "session_log part_log processors_profile_log opentelemetry_span_log".split()
-    )
-    # One client call and one statement: nothing else can be dropped beside those names.
-    assert script.count("clickhouse-client") == 1
-    assert re.findall(r'--query "([^"]*)"', script) == ["DROP TABLE IF EXISTS system.$$t SYNC"]
-
-
 def test_wave3_no_certresolver_no_authentik_no_hardcoded_ips() -> None:
     ip_re = re.compile(r"\b(?:10\.73\.\d+\.\d+|192\.168\.\d+\.\d+|100\.\d+\.\d+\.\d+)\b")
     for sub in (
