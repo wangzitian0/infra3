@@ -227,12 +227,13 @@ def test_a_run_that_the_query_api_does_not_show_fails(
     assert _public("staging") == 1
 
 
+@pytest.mark.parametrize("env", ["staging", "production"])  # production has no counter read
 @pytest.mark.parametrize("ignores", ["trace", "service", "all"])
 def test_a_query_api_that_drops_a_filter_term_is_not_a_pass(
-    monkeypatch: pytest.MonkeyPatch, ignores: str
+    monkeypatch: pytest.MonkeyPatch, ignores: str, env: str
 ) -> None:
     _fake_public(monkeypatch, ignores=ignores)
-    assert _public("staging") == 3
+    assert _public(env) == 3
 
 
 def test_an_unreadable_query_api_is_not_a_pass(monkeypatch: pytest.MonkeyPatch) -> None:
