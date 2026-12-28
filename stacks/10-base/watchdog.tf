@@ -17,6 +17,7 @@ locals {
       url         = "https://${r.hostname}${r.health_path}"
       statuses    = [200]
       severity    = r.environment == "production" ? "P0" : "P2"
+      gated       = r.access != "public"
     }
   ])
 }
@@ -67,6 +68,16 @@ resource "cloudflare_workers_script" "watchdog" {
       type = "secret_text"
       name = "CF_ACCESS_CLIENT_SECRET"
       text = cloudflare_zero_trust_access_service_token.watchdog.client_secret
+    },
+    {
+      type = "secret_text"
+      name = "CF_ACCESS_STAGING_CLIENT_ID"
+      text = cloudflare_zero_trust_access_service_token.watchdog_staging.client_id
+    },
+    {
+      type = "secret_text"
+      name = "CF_ACCESS_STAGING_CLIENT_SECRET"
+      text = cloudflare_zero_trust_access_service_token.watchdog_staging.client_secret
     },
     {
       type = "plain_text"

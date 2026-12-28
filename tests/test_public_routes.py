@@ -1,4 +1,4 @@
-"""Public routes: the outside watchdog probes each one through its gate, and R-022 knows it."""
+"""Public routes: the outside watchdog probes each one through its gate, and the gates know it."""
 
 from __future__ import annotations
 
@@ -14,37 +14,56 @@ from lib.formal.extractors.monitoring import (
     _parse_watchdog_tf,
     extract_monitoring_and_watchdog_facts,
 )
+from lib.formal.extractors.plan_10_base import route_gaps
 from lib.formal.parsers import strict_yaml_load
 
 ROOT = Path(__file__).resolve().parents[1]
 WATCHDOG_TF = ROOT / "stacks" / "10-base" / "watchdog.tf"
+TARGETS = [
+    {"name": "p", "environment": "production", "url": "https://p.example/h", "statuses": [200]},
+    {"name": "s", "environment": "staging", "url": "https://s.example/h", "statuses": [200]},
+    {"name": "o", "url": "https://open.example/h", "statuses": [200], "gated": False},
+]
 
 
-def test_the_worker_probes_listed_routes_beside_the_plain_ones_and_a_redirect_is_red() -> None:
+def _worker(script: str) -> dict:
+    """Run the Worker with a fake network and KV. `script` drives it and prints one JSON line."""
     node = shutil.which("node")
     assert node is not None, "node runtime required for the Worker behavioral test"
     harness = f"""
 import worker from {json.dumps((ROOT / "services" / "watchdog" / "worker.js").as_uri())};
 
-const seen = [];
+const seen = [], pushed = [], kv = new Map(), status = {{}};
 globalThis.fetch = async (url, opts = {{}}) => {{
+  if (url === "https://hook.example/") {{
+    pushed.push(JSON.parse(opts.body).content.text);
+    return new Response(JSON.stringify({{ code: 0 }}), {{ status: 200 }});
+  }}
   seen.push({{ url, redirect: opts.redirect, id: (opts.headers || {{}})["CF-Access-Client-Id"] }});
-  return new Response("", {{ status: url.startsWith("https://app.") ? 302 : 200 }});
+  return new Response("", {{ status: status[url] || 200 }});
 }};
 const env = {{
-  WATCHDOG_AUTH_TOKEN: "t",
   WATCHDOG_RETRY_MS: "0",
   WATCHDOG_TARGETS: "https://home.example/",
-  WATCHDOG_TARGETS_JSON: JSON.stringify([
-    {{ name: "app", url: "https://app.example/health", statuses: [200], severity: "P2" }},
-  ]),
-  CF_ACCESS_CLIENT_ID: "watchdog-id",
-  CF_ACCESS_CLIENT_SECRET: "watchdog-secret",
+  WATCHDOG_TARGETS_JSON: JSON.stringify({json.dumps(TARGETS)}),
+  ALERT_WEBHOOK_URL: "https://hook.example/",
+  CF_ACCESS_CLIENT_ID: "prod-id",
+  CF_ACCESS_CLIENT_SECRET: "prod-secret",
+  CF_ACCESS_STAGING_CLIENT_ID: "staging-id",
+  CF_ACCESS_STAGING_CLIENT_SECRET: "staging-secret",
+  WATCHDOG_STATE: {{
+    async get(k) {{ return kv.get(k) ?? null; }},
+    async put(k, v) {{ kv.set(k, v); }},
+    async delete(k) {{ kv.delete(k); }},
+  }},
 }};
-const headers = {{ Authorization: "Bearer t" }};
-const request = new Request("https://w.example/probe", {{ headers }});
-const body = await (await worker.fetch(request, env)).json();
-console.log(JSON.stringify({{ seen, body }}));
+const cron = async () => {{
+  const waited = [];
+  await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
+  await Promise.all(waited);
+}};
+const outages = () => JSON.parse(kv.get("watchdog:state") || "{{}}").outages || [];
+{script}
 """
     done = subprocess.run(
         [node, "--input-type=module", "-e", harness],
@@ -53,14 +72,34 @@ console.log(JSON.stringify({{ seen, body }}));
         check=True,
         timeout=60,
     )
-    out = json.loads(done.stdout.strip().splitlines()[-1])
-    assert [s["url"] for s in out["seen"][:2]] == [
-        "https://home.example/",
-        "https://app.example/health",
-    ]
-    assert {(s["redirect"], s["id"]) for s in out["seen"]} == {("manual", "watchdog-id")}
-    failures = json.dumps(out["body"])
-    assert "https://app.example/health" in failures and "302" in failures
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def test_each_target_gets_its_own_token_and_a_redirect_is_not_followed() -> None:
+    out = _worker("await cron(); console.log(JSON.stringify({ seen }));")
+    assert {s["url"]: s.get("id") for s in out["seen"]} == {
+        "https://home.example/": "prod-id",
+        "https://p.example/h": "prod-id",
+        "https://s.example/h": "staging-id",
+        "https://open.example/h": None,
+    }
+    assert {s["redirect"] for s in out["seen"]} == {"manual"}
+
+
+def test_only_a_production_fault_is_pushed_and_counted_as_an_outage() -> None:
+    out = _worker("""
+status["https://s.example/h"] = 302;
+await cron();
+const staging = { pushed: [...pushed], outages: outages() };
+status["https://p.example/h"] = 502;
+await cron();
+console.log(JSON.stringify({ staging, pushed, outages: outages() }));
+""")
+    assert out["staging"] == {"pushed": [], "outages": []}
+    assert len(out["pushed"]) == 1
+    assert "https://p.example/h" in out["pushed"][0]
+    assert "https://s.example/h" not in out["pushed"][0]
+    assert [o["end"] for o in out["outages"]] == [None]
 
 
 def _unmonitored(public_routes: list[str]) -> int:
@@ -84,6 +123,7 @@ def test_a_route_with_a_hostname_is_watched_and_a_name_without_one_is_not() -> N
         ("statuses    = [200]", "statuses    = [200, 302]"),
         ("text = local.watchdog_route_targets_json", 'text = ""'),
         ("cloudflare_zero_trust_access_service_token.watchdog.client_secret", '""'),
+        ("cloudflare_zero_trust_access_service_token.watchdog_staging.client_id", '""'),
     ],
 )
 def test_broken_wiring_means_the_routes_are_not_watched(
@@ -96,3 +136,25 @@ def test_broken_wiring_means_the_routes_are_not_watched(
         tf.write_text(source, encoding="utf-8")
         parsed = _parse_watchdog_tf(tf, ROOT / SOURCES_REL, [], [])
         assert parsed["probes_public_routes"] is expected
+
+
+def _planned(kind: str, label: str, key: str, **values: str) -> dict:
+    return {"type": kind, "name": label, "index": key, "values": values}
+
+
+def test_a_planned_route_needs_its_access_application_and_its_target() -> None:
+    facts = {"public_routes": ["app:production", "site:production"]}
+    facts["apps"] = {"site": {"access": "public"}}
+    records = [
+        _planned("cloudflare_dns_record", "tunnel_cnames", key, name=host)
+        for key, host in (("app:production", "a.example"), ("site:production", "s.example"))
+    ]
+    gate = _planned(
+        "cloudflare_zero_trust_access_application",
+        "browser_endpoints",
+        "app:production",
+        domain="a.example",
+    )
+    targets = [{"url": "https://a.example/h"}, {"url": "https://s.example/h"}]
+    assert route_gaps([*records, gate], facts, targets) == ([], [])
+    assert route_gaps(records, facts, targets[1:]) == (["app:production"], ["app:production"])

@@ -4,6 +4,12 @@ resource "cloudflare_zero_trust_access_service_token" "watchdog" {
   duration   = "8760h"
 }
 
+resource "cloudflare_zero_trust_access_service_token" "watchdog_staging" {
+  account_id = var.cloudflare_account_id
+  name       = "infra3-watchdog-staging-probe"
+  duration   = "8760h"
+}
+
 resource "cloudflare_zero_trust_access_application" "tcp_endpoints" {
   for_each = local.tcp_access_apps
 
@@ -85,7 +91,10 @@ resource "cloudflare_zero_trust_access_application" "browser_endpoints" {
         [
           {
             service_token = {
-              token_id = cloudflare_zero_trust_access_service_token.watchdog.id
+              # A staging app admits the staging probe token only.
+              token_id = (each.value.allow_ci_staging
+                ? cloudflare_zero_trust_access_service_token.watchdog_staging.id
+              : cloudflare_zero_trust_access_service_token.watchdog.id)
             }
           },
           {

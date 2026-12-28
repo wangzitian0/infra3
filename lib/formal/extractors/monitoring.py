@@ -80,13 +80,16 @@ _HB_BINDING_EXPR = "${local.watchdog_heartbeats_json}"
 _ROUTE_TARGETS_EXPR = (
     "${jsonencode([for k, r in local.enabled_opt_in_routes : {name = k, "
     'environment = r.environment, url = "https://${r.hostname}${r.health_path}", '
-    'statuses = [200], severity = r.environment == "production" ? "P0" : "P2"}])}'
+    'statuses = [200], severity = r.environment == "production" ? "P0" : "P2", '
+    'gated = r.access != "public"}])}'
 )
 _TOKEN = "cloudflare_zero_trust_access_service_token.watchdog"
 _ROUTE_TARGET_BINDINGS = {
     "WATCHDOG_TARGETS_JSON": "${local.watchdog_route_targets_json}",
     "CF_ACCESS_CLIENT_ID": "${" + _TOKEN + ".client_id}",
     "CF_ACCESS_CLIENT_SECRET": "${" + _TOKEN + ".client_secret}",
+    "CF_ACCESS_STAGING_CLIENT_ID": "${" + _TOKEN + "_staging.client_id}",
+    "CF_ACCESS_STAGING_CLIENT_SECRET": "${" + _TOKEN + "_staging.client_secret}",
 }
 _CRON_STEP_MIN_RE = re.compile(r"^\*/(\d+)\s+\*\s+\*\s+\*\s+\*$")
 _CRON_HOURLY_RE = re.compile(r"^\d+\s+\*\s+\*\s+\*\s+\*$")
