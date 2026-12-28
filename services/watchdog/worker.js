@@ -75,25 +75,23 @@ function parseHeartbeats(env) {
 }
 
 function parseTargets(env) {
-  if (env.WATCHDOG_TARGETS_JSON) {
-    const list = parseJson(env.WATCHDOG_TARGETS_JSON, null);
-    if (Array.isArray(list)) {
-      return list
-        .filter((t) => t && typeof t.url === "string")
-        .map((t) => ({
-          name: t.name || t.url,
-          environment: t.environment || "production",
-          url: t.url,
-          statuses: Array.isArray(t.statuses) ? t.statuses : null,
-          severity: t.severity || "P0",
-        }));
-    }
-  }
-  return String(env.WATCHDOG_TARGETS || "")
+  const plain = String(env.WATCHDOG_TARGETS || "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean)
     .map((u) => ({ name: u, environment: "production", url: u, statuses: null, severity: "P0" }));
+  const list = parseJson(env.WATCHDOG_TARGETS_JSON, null);
+  if (!Array.isArray(list)) return plain;
+  const listed = list
+    .filter((t) => t && typeof t.url === "string")
+    .map((t) => ({
+      name: t.name || t.url,
+      environment: t.environment || "production",
+      url: t.url,
+      statuses: Array.isArray(t.statuses) ? t.statuses : null,
+      severity: t.severity || "P0",
+    }));
+  return [...plain, ...listed];
 }
 
 function hbKvKey(environment, name) {

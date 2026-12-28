@@ -135,7 +135,7 @@ def extract_10_base_plan_ir(
     hb_errs: list[str] = []
     has_kv_binding = False
     has_d1_binding = False
-    target_count = 1
+    target_count, route_targets = 1, 0
     if wd_script is not None:
         for bind in (wd_script["values"] or {}).get("bindings") or ():
             if not isinstance(bind, dict):
@@ -156,6 +156,11 @@ def extract_10_base_plan_ir(
                     hb_list = json.loads(str(bind.get("text") or "[]"))
                 except (TypeError, ValueError):
                     hb_list = []
+            if bname == "WATCHDOG_TARGETS_JSON":
+                try:
+                    route_targets = len(json.loads(str(bind.get("text") or "[]")))
+                except (TypeError, ValueError):
+                    hb_errs.append("the planned WATCHDOG_TARGETS_JSON is not a JSON list")
     hb = summarize_watchdog_sources(hb_list, defaults=PLAN_DEFAULTS, errs=hb_errs)
     hb_source_count = hb["hb_source_count"]
     prod_hb_interval_sec = hb["prod_hb_interval_sec"]
@@ -188,7 +193,7 @@ def extract_10_base_plan_ir(
             0, 0, 0, 0
         )
 
-    plan_max_subrequests = max(1, target_count) + 4
+    plan_max_subrequests = max(1, target_count) + route_targets + 4
     if (root / "services" / "watchdog" / "worker.js").is_file():
         mon = extract_monitoring_and_watchdog_facts(
             root, ir.facts, production_path=root / "production.json"

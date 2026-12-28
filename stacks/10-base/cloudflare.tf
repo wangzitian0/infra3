@@ -117,6 +117,12 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "gateway00" {
   account_id = var.cloudflare_account_id
   tunnel_id  = var.gateway00_tunnel_id
 
+  # A route opens only after its Access gate exists.
+  depends_on = [
+    cloudflare_zero_trust_access_application.browser_endpoints,
+    cloudflare_zero_trust_access_application.tcp_endpoints,
+  ]
+
   config = {
     ingress = concat(
       [
@@ -159,6 +165,12 @@ resource "cloudflare_dns_record" "tunnel_cnames" {
   content = "${var.gateway00_tunnel_id}.cfargotunnel.com"
   proxied = true
   ttl     = 1
+
+  # A route opens only after its Access gate exists.
+  depends_on = [
+    cloudflare_zero_trust_access_application.browser_endpoints,
+    cloudflare_zero_trust_access_application.tcp_endpoints,
+  ]
 
   lifecycle {
     precondition {

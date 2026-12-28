@@ -14,7 +14,7 @@
       "at": "data00",
       "port": 4318,
       "internal_host": "otlp.in.zitian.party",
-      "public_label": "signoz"
+      "public_label": "signoz-infra3"
     },
     "analytics": {
       "at": "data00",

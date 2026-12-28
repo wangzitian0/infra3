@@ -8,6 +8,17 @@ locals {
   watchdog_heartbeats_json = jsonencode(
     jsondecode(file("${path.module}/../../services/watchdog/sources.json"))
   )
+  # Every public route is probed from outside, through its Access gate. Only 200 passes: a
+  # redirect is the gate or a login page, not the app.
+  watchdog_route_targets_json = jsonencode([
+    for k, r in local.enabled_opt_in_routes : {
+      name        = k
+      environment = r.environment
+      url         = "https://${r.hostname}${r.health_path}"
+      statuses    = [200]
+      severity    = r.environment == "production" ? "P0" : "P2"
+    }
+  ])
 }
 
 resource "cloudflare_workers_kv_namespace" "watchdog" {
@@ -41,6 +52,21 @@ resource "cloudflare_workers_script" "watchdog" {
       type = "plain_text"
       name = "WATCHDOG_TARGETS"
       text = "https://${local.control_plane_routes.home_health.hostname}/"
+    },
+    {
+      type = "plain_text"
+      name = "WATCHDOG_TARGETS_JSON"
+      text = local.watchdog_route_targets_json
+    },
+    {
+      type = "secret_text"
+      name = "CF_ACCESS_CLIENT_ID"
+      text = cloudflare_zero_trust_access_service_token.watchdog.client_id
+    },
+    {
+      type = "secret_text"
+      name = "CF_ACCESS_CLIENT_SECRET"
+      text = cloudflare_zero_trust_access_service_token.watchdog.client_secret
     },
     {
       type = "plain_text"

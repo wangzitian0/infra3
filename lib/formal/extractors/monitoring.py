@@ -76,6 +76,18 @@ _HB_LOCAL_EXPR = (
     '${jsonencode(jsondecode(file("${path.module}/../../' + SOURCES_REL.as_posix() + '")))}'
 )
 _HB_BINDING_EXPR = "${local.watchdog_heartbeats_json}"
+# The only accepted wiring from the public routes to the outside watchdog (python-hcl2 text).
+_ROUTE_TARGETS_EXPR = (
+    "${jsonencode([for k, r in local.enabled_opt_in_routes : {name = k, "
+    'environment = r.environment, url = "https://${r.hostname}${r.health_path}", '
+    'statuses = [200], severity = r.environment == "production" ? "P0" : "P2"}])}'
+)
+_TOKEN = "cloudflare_zero_trust_access_service_token.watchdog"
+_ROUTE_TARGET_BINDINGS = {
+    "WATCHDOG_TARGETS_JSON": "${local.watchdog_route_targets_json}",
+    "CF_ACCESS_CLIENT_ID": "${" + _TOKEN + ".client_id}",
+    "CF_ACCESS_CLIENT_SECRET": "${" + _TOKEN + ".client_secret}",
+}
 _CRON_STEP_MIN_RE = re.compile(r"^\*/(\d+)\s+\*\s+\*\s+\*\s+\*$")
 _CRON_HOURLY_RE = re.compile(r"^\d+\s+\*\s+\*\s+\*\s+\*$")
 _CRON_DAILY_RE = re.compile(r"^\d+\s+\d+\s+\*\s+\*\s+\*$")
@@ -205,7 +217,7 @@ def _parse_watchdog_tf(
     out: dict[str, Any] = {
         "cron_sec": 0, "cron_trigger_count": 0,
         "uses_d1": False, "has_kv_binding": False, "has_d1_binding": False,
-        "targets_home_health": False, "target_count": 0,
+        "targets_home_health": False, "target_count": 0, "probes_public_routes": False,
         **summarize_watchdog_sources([], defaults=REPO_DEFAULTS, errs=cfg_errs),
     }
     if not tf_path.is_file():
@@ -217,6 +229,7 @@ def _parse_watchdog_tf(
         errs.append(f"stacks/10-base/watchdog.tf: {exc}")
         return out
     hb_bindings: list[Any] = []
+    route_bindings: dict[str, Any] = {}
     for blk in ast.get("resource") or ():
         if not isinstance(blk, dict):
             continue
@@ -241,6 +254,8 @@ def _parse_watchdog_tf(
                     out["has_d1_binding"] = True
                 if bname == "WATCHDOG_HEARTBEATS_JSON":
                     hb_bindings.append(bind.get("text"))
+                if bname in _ROUTE_TARGET_BINDINGS:
+                    route_bindings[bname] = bind.get("text")
                 if bname == "WATCHDOG_TARGETS":
                     raw_t = str(bind.get("text") or "")
                     if "home_health" in raw_t:
@@ -258,6 +273,14 @@ def _parse_watchdog_tf(
             "local.watchdog_heartbeats_json, defined as jsonencode(jsondecode(file(...))) of "
             f"{SOURCES_REL.as_posix()}"
         )
+    route_locals = [
+        loc["watchdog_route_targets_json"]
+        for loc in ast.get("locals") or ()
+        if "watchdog_route_targets_json" in loc
+    ]
+    out["probes_public_routes"] = (
+        route_locals == [_ROUTE_TARGETS_EXPR] and route_bindings == _ROUTE_TARGET_BINDINGS
+    )
     out.update(
         summarize_watchdog_sources(
             load_watchdog_sources(sources_path, cfg_errs), defaults=REPO_DEFAULTS, errs=cfg_errs
@@ -356,6 +379,17 @@ def _check_monitor_write_creds(root: Path) -> bool:
     return False
 
 
+def _routes_with_a_host(facts: dict[str, Any]) -> set[str]:
+    """Route keys that get a hostname, as stacks/10-base/locals.tf picks them."""
+    names, machines = build_names_table(facts), facts.get("machines") or {}
+    shared = {k for k, s in (names.get("shared") or {}).items() if s.get("public_label")}
+    return shared | {
+        k
+        for k, inst in (names.get("instances") or {}).items()
+        if inst.get("domain") and not (machines.get(inst.get("machine")) or {}).get("external")
+    }
+
+
 def _count_topology_gaps(
     root: Path,
     facts: dict[str, Any],
@@ -409,9 +443,11 @@ def _count_topology_gaps(
     for shared_probe in ("openbao", "clickhouse-otlp", "signoz", "openpanel", "rustfs", "portal"):
         if shared_probe not in probe_names:
             missing_terminals += 1
+    watched = _routes_with_a_host(facts) if tf["probes_public_routes"] else set()
+    if tf["targets_home_health"]:
+        watched.add("home_health")
     for route_key in facts.get("public_routes") or ():
-        rkey = str(route_key)
-        if rkey not in probe_names and not (rkey == "home_health" and tf["targets_home_health"]):
+        if str(route_key) not in probe_names | watched:
             missing_terminals += 1
 
     vps_triggers_home = bool(external_hosts & (expected_hosts | optional_hosts))
@@ -524,6 +560,8 @@ def extract_monitoring_and_watchdog_facts(
         hb_source_count=hb_src_count,
     )
     target_cnt = max(1, int(tf["target_count"] or (1 if tf["targets_home_health"] else 0)))
+    if tf["probes_public_routes"]:
+        target_cnt += len(facts.get("public_routes") or ())
     max_subrequests = target_cnt + 4
     static_chain_wired = all(
         (
