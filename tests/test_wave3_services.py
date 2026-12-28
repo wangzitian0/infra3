@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from xml.etree import ElementTree
 
 import yaml
 
@@ -52,6 +53,12 @@ def test_wave3_service_composes_db_swap_and_clickhouse_caps() -> None:
     server_cap = int(re.search(r"<max_server_memory_usage>(\d+)<", conf).group(1))
     assert server_cap <= ch_mb * 1024 * 1024 * 0.85
     assert _mem_mb(an["services"]["op-ch"]["mem_limit"]) == 2048
+
+
+def test_wave3_clickhouse_has_no_system_log_section() -> None:
+    # The file replaces the image's config.xml, so any *_log section turns that log on.
+    root = ElementTree.parse(ROOT / "services/otlp/clickhouse-config.xml").getroot()
+    assert [el.tag for el in root if el.tag.endswith("_log")] == []
 
 
 def test_wave3_no_certresolver_no_authentik_no_hardcoded_ips() -> None:
