@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import http.server
 import json
 import subprocess
+import threading
 
 import pytest
 
@@ -94,6 +96,10 @@ def _fake_public(
     points: int = 3,
     answer: Exception | None = None,
     ignores_filter: bool = False,
+    declared: tuple = ("canary:staging", "canary:production", "otlp"),
+    bare: str = "",
+    version: str = "4.0.0",
+    stamp: int = 10**15,
 ) -> dict:
     """The public mode with its two outsides replaced: the journey process and the query API."""
     seen: dict = {"queries": []}
@@ -109,7 +115,7 @@ def _fake_public(
         seen["queries"].append((url, headers, spec))
         asked = spec["filter"]["expression"]
         mine = ignores_filter or REPORT["trace_id"] in asked or "infra3-canary-" in asked
-        series = [{"values": [{}] * points}] if points and mine else []
+        series = [{"values": [{"timestamp": stamp}] * points}] if points and mine else []
         result = {"rows": [{}] * rows} if rows and mine else {"rows": None}
         if spec["signal"] == "metrics":
             result = {"aggregations": [{"series": series}]}
@@ -121,7 +127,19 @@ def _fake_public(
     monkeypatch.setattr(acceptance, "query_store", query_store)
     monkeypatch.setattr(acceptance, "slot_of", lambda app, env: (slot, "", "", ""))
     monkeypatch.setattr(acceptance, "names_of", lambda env: names)
-    monkeypatch.setattr(acceptance, "inventory", lambda: {"domain": "example.invalid"})
+    facts = {"domain": "example.invalid", "public_routes": list(declared)}
+    monkeypatch.setattr(acceptance, "facts_of", lambda env: facts)
+    monkeypatch.setattr(acceptance, "gated", lambda url: not (bare and bare in url))
+    def released(app: str, env: str) -> str:
+        seen["slot_env"] = env
+        return "v4.0.0"
+
+    def health_of(url: str, gate: dict[str, str]) -> dict:
+        seen["health"] = url
+        return {"sdk_version": version, "environment": seen["slot_env"], "domain": slot["domain"]}
+
+    monkeypatch.setattr(acceptance, "released", released)
+    monkeypatch.setattr(acceptance, "health_of", health_of)
     monkeypatch.setattr(acceptance.time, "sleep", lambda seconds: None)
     monkeypatch.setenv("CF_ACCESS_CLIENT_ID", "gate-id")
     monkeypatch.setenv("CF_ACCESS_CLIENT_SECRET", "gate-secret")
@@ -158,9 +176,41 @@ def test_the_journey_gets_the_gate_headers_and_no_store_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen = _fake_public(monkeypatch)
+    monkeypatch.setenv("SOME_OTHER_TOKEN", "unrelated")
     assert _public("staging") == 0
     assert json.loads(seen["env"]["JOURNEY_HEADERS"])["CF-Access-Client-Id"] == "gate-id"
-    assert not {"SIGNOZ_API_KEY", "CF_ACCESS_CLIENT_SECRET"} & set(seen["env"])
+    assert set(seen["env"]) <= {*acceptance.CHILD_ENV, "JOURNEY_HEADERS"}
+    of_run = [spec["filter"]["expression"] for _, _, spec in seen["queries"][:2]]
+    assert all("service.name = 'infra3-canary-staging'" in one for one in of_run)
+
+
+@pytest.mark.parametrize("bare", ["app.example.invalid", "monitor.example.invalid"])
+def test_nothing_secret_goes_to_a_host_without_the_access_gate(
+    monkeypatch: pytest.MonkeyPatch, bare: str
+) -> None:
+    seen = _fake_public(monkeypatch, bare=bare)
+    assert _public("staging") == 3
+    assert "health" not in seen and "argv" not in seen and not seen["queries"]
+
+
+@pytest.mark.parametrize("declared", [(), ("canary:staging",), ("otlp",)])
+def test_a_link_that_the_stack_does_not_declare_is_not_used(
+    monkeypatch: pytest.MonkeyPatch, declared: tuple
+) -> None:
+    seen = _fake_public(monkeypatch, declared=declared)
+    assert _public("staging") == 3
+    assert "health" not in seen and "argv" not in seen and not seen["queries"]
+
+
+def test_another_release_behind_the_link_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _fake_public(monkeypatch, version="3.9.9")
+    assert _public("staging") == 1
+    assert "argv" not in seen
+
+
+def test_counter_points_from_before_the_run_do_not_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fake_public(monkeypatch, stamp=1)
+    assert _public("staging") == 1
 
 
 @pytest.mark.parametrize(("rows", "points"), [(0, 3), (2, 0)])
@@ -196,3 +246,39 @@ def test_a_refused_credential_is_not_repeated_in_the_message() -> None:
     assert "store-key" not in str(refused.value)
     assert refused.value.__suppress_context__
 
+
+
+@pytest.mark.parametrize(
+    ("status", "location", "answer"),
+    [
+        (302, "https://team.cloudflareaccess.com/cdn-cgi/access/login", True),
+        (302, "https://login.example.invalid/", False),
+        (200, "", False),
+        (404, "", False),
+    ],
+)
+def test_only_an_access_login_counts_as_a_gate(status: int, location: str, answer: bool) -> None:
+    class Host(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(status)
+            if location:
+                self.send_header("Location", location)
+            self.end_headers()
+
+        def log_message(self, *_a: object) -> None:
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Host)
+    threading.Thread(target=server.handle_request, daemon=True).start()
+    try:
+        assert acceptance.gated(f"http://127.0.0.1:{server.server_address[1]}/") is answer
+    finally:
+        server.server_close()
+
+
+def test_the_release_that_a_slot_should_run_is_read_from_its_pin() -> None:
+    pins = json.loads((acceptance.ROOT / "production.json").read_text(encoding="utf-8"))
+    assert acceptance.released("canary", "production") == pins["apps"]["canary"]["version"]
+    staging = acceptance.released("canary", "staging")
+    compose = (acceptance.ROOT / "services" / "canary" / "compose.yaml").read_text(encoding="utf-8")
+    assert f"infra2-canary-todo:{staging}@sha256:" in compose
