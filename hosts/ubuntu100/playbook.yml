@@ -175,6 +175,7 @@
       vars:
         guard_path: /
         guard_is_weekly: true
+        guard_traefik_boot: true
 
     - name: Install backup verification script on ubuntu100
       ansible.builtin.copy:
