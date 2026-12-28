@@ -686,6 +686,7 @@ def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) ->
     assert "FORMAL_PLAN_CHECK: NOT_COVERED (stacks/99-enc)" in res_bare.stdout
 
 
+@pytest.mark.proof
 def test_15_secrets_stateful_mounts_prevent_destroy_and_exhaustive_check(tmp_path: Path) -> None:
     from lib.engine import load_laws, load_ratchet, verify_repo
     from lib.ssot import FACTS_PATH, load_facts

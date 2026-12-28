@@ -63,4 +63,11 @@ jobs:
           for pb in hosts/*/playbook.yml; do
             .venv/bin/ansible-playbook -i localhost, --syntax-check "$pb"
           done
-          .venv/bin/pytest -q -n auto --dist worksteal
+          # A pull request proves the tree above (`engine check`) and runs the fast tests. The
+          # `proof` tests re-run the whole verifier on mutated trees: they run on main, and a
+          # production apply waits for that run.
+          if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+            .venv/bin/pytest -q -n auto --dist worksteal --durations=15 -m "not proof"
+          else
+            .venv/bin/pytest -q -n auto --dist worksteal --durations=15
+          fi

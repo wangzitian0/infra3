@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
+import pytest
+
 from lib.engine import load_laws, load_priors, load_ratchet, validate_priors, verify_repo
 from lib.engine.derivation import (
     derive_retry_breaker_k,
@@ -78,6 +80,7 @@ def test_priors_derivations_and_cross_field_guards() -> None:
     assert any("no retry count" in e for e in validate_priors(bad_glitch))
 
 
+@pytest.mark.proof
 def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
     root = _copy_base_tree(tmp_path)
     facts, laws, base_ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
@@ -147,6 +150,7 @@ def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.proof
 def test_r021_capability_interval_and_pr29_compatibility(tmp_path: Path) -> None:
     root = _copy_base_tree(tmp_path)
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()

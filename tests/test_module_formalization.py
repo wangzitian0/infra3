@@ -6,6 +6,8 @@ import copy
 import shutil
 from pathlib import Path
 
+import pytest
+
 from lib.engine.laws import load_laws, load_ratchet
 from lib.engine.modules import (
     REQUIRED_MODULES,
@@ -45,6 +47,7 @@ def test_modules_yaml_covers_all_eight_modules_and_valid_poset() -> None:
     assert any("cycle" in e for e in validate_modules_doc(bad_cycle))
 
 
+@pytest.mark.proof
 def test_unowned_file_fails_r016_partition(tmp_path: Path) -> None:
     _copy_minimal_repo(tmp_path)
     (tmp_path / "scripts" / "stray_unowned_helper.sh").write_text("#!/bin/sh\n", encoding="utf-8")
@@ -53,6 +56,7 @@ def test_unowned_file_fails_r016_partition(tmp_path: Path) -> None:
     assert r16 and "unowned:scripts/stray_unowned_helper.sh" in r16[0]
 
 
+@pytest.mark.proof
 def test_10_base_depending_on_home_ctrl_fails_stratified_poset(tmp_path: Path) -> None:
     _copy_minimal_repo(tmp_path)
     (tmp_path / "stacks" / "10-base" / "bad_dep.tf").write_text(
@@ -64,6 +68,7 @@ def test_10_base_depending_on_home_ctrl_fails_stratified_poset(tmp_path: Path) -
     assert r16 and "unit_converge_dep[MOD-04.edge->MOD-04.ctrl]" in r16[0]
 
 
+@pytest.mark.proof
 def test_ext_vps_referencing_home_internal_dns_fails_r016(tmp_path: Path) -> None:
     _copy_minimal_repo(tmp_path)
     vps_compose = tmp_path / "services" / "canary_vps"
@@ -78,6 +83,7 @@ def test_ext_vps_referencing_home_internal_dns_fails_r016(tmp_path: Path) -> Non
     assert r16 and "unit_run_dep[MOD-06.vps->MOD-04.ctrl]" in r16[0]
 
 
+@pytest.mark.proof
 def test_app_depends_on_observer_fails_r016(tmp_path: Path) -> None:
     _copy_minimal_repo(tmp_path)
     canary = tmp_path / "services" / "canary" / "compose.yaml"
@@ -94,6 +100,7 @@ def test_app_depends_on_observer_fails_r016(tmp_path: Path) -> None:
     assert r16 and "unit_run_dep[MOD-06.prod->MOD-05.obs]" in r16[0]
 
 
+@pytest.mark.proof
 def test_verifier_without_env_i_fails_r017(tmp_path: Path) -> None:
     _copy_minimal_repo(tmp_path)
     wrapper = tmp_path / ".github" / "actions" / "iac" / "run_iac_stack.sh"
@@ -108,6 +115,7 @@ def test_verifier_without_env_i_fails_r017(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.proof
 def test_extra_ci_secret_and_clean_o1_convergence(tmp_path: Path) -> None:
     _copy_minimal_repo(tmp_path)
     iac = tmp_path / ".github" / "workflows" / "iac.yml"
@@ -209,6 +217,7 @@ def test_extra_ci_secret_and_clean_o1_convergence(tmp_path: Path) -> None:
     assert any(m.startswith("R-017 [V-M2-05]:") for m in vr_ok.passed_checks)
 
 
+@pytest.mark.proof
 def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
     expected = {
         "stacks/00-foundation",
@@ -401,6 +410,7 @@ def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
     assert verify_stack_plan("stacks/30-apps/staging", stg_compose_bad).status == "FAIL"
 
 
+@pytest.mark.proof
 def test_verify_10_base_plan_in_slim_formal_root(monkeypatch, tmp_path: Path) -> None:
     """Matches iac.yml $RUNNER_TEMP/formal_root (no services/ directory)."""
     from lib.formal import plan_verify
@@ -460,6 +470,7 @@ def test_verify_10_base_plan_in_slim_formal_root(monkeypatch, tmp_path: Path) ->
         assert any("R-022 [V-M2-09]:" in e for e in res_bad.errors)
 
 
+@pytest.mark.proof
 def test_ci_plan_gate_and_dependency_closure_breakages_fail_closed(tmp_path: Path) -> None:
     """Deliberate breakages in dep closure, iac_gate, and PR-head binding fail closed."""
     from scripts.probe_live_facts import (
@@ -634,6 +645,7 @@ def _load_provider_schemas(tmp_path: Path) -> dict[str, dict]:
     return rschemas
 
 
+@pytest.mark.proof
 def test_plan_fixtures_match_real_tofu_provider_schemas_and_plan_output(tmp_path: Path) -> None:
     import http.server
     import json
