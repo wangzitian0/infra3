@@ -145,6 +145,37 @@ services:
     labels:
       - "traefik.enable=false"
 
+  init-drop-system-logs:
+    # ClickHouse keeps a system log table after its section leaves config.xml, and goes on
+    # merging it. This removes the ten that config.xml used to turn on. It runs on every
+    # deploy and does nothing once they are gone.
+    image: clickhouse/clickhouse-server:25.5.6@sha256:4536143e22dc9bddb217c7e610f6b7ed5e6efd8fefdbc61acdeadb5d8022213a
+    container_name: otlp-init-drop-system-logs
+    restart: on-failure:5
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    cpu_shares: 256
+    depends_on:
+      vault-agent: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        . /secrets/app.env
+        export CLICKHOUSE_PASSWORD="$${OTLP_CLICKHOUSE_PASSWORD:-$${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}}"
+        for t in query_log query_thread_log text_log trace_log metric_log asynchronous_metric_log \
+          session_log part_log processors_profile_log opentelemetry_span_log; do
+          clickhouse-client --host otlp-clickhouse --query "DROP TABLE IF EXISTS system.$$t SYNC"
+        done
+        echo "system log tables: none left"
+    volumes:
+      - secrets:/secrets:ro
+    networks:
+      - backend
+
   schema-migrator:
     image: signoz/signoz-schema-migrator:v0.129.12@sha256:43044b0666c60ad9c0e8c1240d478f846d0c2b7fccfea142fa043f327c8be279
     container_name: otlp-schema-migrator
