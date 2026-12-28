@@ -8,15 +8,23 @@ action is instrumented is proven where the app is built (infra2-sdk canary/todo/
 What may write comes from the release train model; the checks are `/app/journey.py` of the
 image. Needs a route to the pool and INFRA3_SSH_USER:
 `python -m lib.formal.probes.app_acceptance canary staging`
+
+With `--public <journey.py>` it uses only the links that users and the monitoring UI use, from
+anywhere: the journey of the given script against the slot's public link, then the monitoring
+query API. Needs CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET and SIGNOZ_API_KEY. Product events
+have no public query yet: that mode says they were not checked.
 Exit 0 pass, 1 fail, 3 a check could not be taken, which is not a pass.
 """
 
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from lib.formal.extractors.release_train import RELEASE_TASKS, RELEASE_TRAIN_HOOKS
@@ -34,10 +42,12 @@ ANALYTICS = (
 )
 # The counter the Todo adds to for each action of a user.
 OPERATION_METRIC = "canary.todo.operations"
+ACCESS = ("CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET")
+STORE_KEY = "SIGNOZ_API_KEY"
 
 
-def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, capture_output=True, text=True, timeout=240, check=False)
+def run(argv: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(argv, capture_output=True, text=True, timeout=240, check=False, env=env)
 
 
 def on(ip: str, command: str) -> subprocess.CompletedProcess[str]:
@@ -45,14 +55,22 @@ def on(ip: str, command: str) -> subprocess.CompletedProcess[str]:
     return run([*ssh, f"{os.environ['INFRA3_SSH_USER']}@{ip}", command])
 
 
-def slot_of(app: str, env: str) -> tuple[dict, str, str, str]:
-    """The slot and the addresses of its machine and of the two stores, as `env` runs them."""
+def names_of(env: str) -> dict:
+    """The names as `env` runs them: production runs the pinned commit, which may differ."""
     text = (ROOT / "names.json").read_text(encoding="utf-8")
-    if env == "production":  # production runs the pinned commit, which may name things differently
+    if env == "production":
         pin = json.loads((ROOT / "production.json").read_text(encoding="utf-8"))["iac"]
         text = run(["git", "-C", str(ROOT), "show", f"{pin}:names.json"]).stdout
-    names = json.loads(text)
-    facts = strict_yaml_load((ROOT / "facts.yaml").read_text(encoding="utf-8"), "facts.yaml", [])
+    return json.loads(text)
+
+
+def inventory() -> dict:
+    return strict_yaml_load((ROOT / "facts.yaml").read_text(encoding="utf-8"), "facts.yaml", [])
+
+
+def slot_of(app: str, env: str) -> tuple[dict, str, str, str]:
+    """The slot and the addresses of its machine and of the two stores, as `env` runs them."""
+    names, facts = names_of(env), inventory()
     slot, machines = names["instances"][f"{app}:{env}"], facts["machines"]
     otlp, analytics = (machines[names["shared"][s]["at"]]["ip"] for s in ("otlp", "analytics"))
     return slot, machines[slot["machine"]]["ip"], otlp, analytics
@@ -89,6 +107,155 @@ def events(ip: str, trace_id: str) -> int:
     return number(ip, f'echo "{query}" | {ANALYTICS}')
 
 
+def report_of(done: subprocess.CompletedProcess[str]) -> tuple[str, list, bool] | None:
+    """The trace id, steps and verdict of the journey's one line, or None when it gave none."""
+    try:
+        report = json.loads(done.stdout.strip().splitlines()[-1])
+        trace_id, steps = str(report["trace_id"]), report["steps"]
+        if not re.fullmatch(r"[0-9a-f]{32}", trace_id):  # it goes into a query elsewhere
+            raise ValueError("unusable trace id")
+    except (IndexError, KeyError, TypeError, ValueError):
+        print(f"CANNOT TELL journey: {(done.stderr.strip() or 'no report').splitlines()[-1]}")
+        return None
+    for step in steps:
+        print(f"{'PASS' if step['ok'] else 'FAIL'} {step['name']}: {step.get('detail', '')}")
+    return trace_id, steps, bool(report["ok"]) and done.returncode == 0
+
+
+def arrived(reads: dict, trace_id: str) -> int:
+    """0 when each read found something within ninety seconds, 1 when not, 3 when unreadable."""
+    seen = dict.fromkeys(reads, 0)
+    try:
+        for _ in range(18):  # the collector batches: give the run ninety seconds to arrive
+            seen = {name: count or reads[name]() for name, count in seen.items()}
+            if all(seen.values()):
+                break
+            time.sleep(5)
+    except (ValueError, KeyError, IndexError, TypeError, subprocess.TimeoutExpired) as exc:
+        print(f"CANNOT TELL monitoring: {exc!r}")
+        return 3
+    found = ", ".join(f"{count} {name}" for name, count in seen.items())
+    print(f"{'PASS' if all(seen.values()) else 'FAIL'} monitoring of trace {trace_id}: {found}")
+    return 0 if all(seen.values()) else 1
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_a):  # a login wall answers with its status, not its page
+        return None
+
+
+def query_store(url: str, headers: dict[str, str], body: dict) -> dict:
+    """One query to the monitoring API. Anything but a JSON answer is not a measurement."""
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode(),
+        headers={**headers, "Content-Type": "application/json", "User-Agent": "infra3-acceptance"},
+        method="POST",
+    )
+    try:
+        with urllib.request.build_opener(_NoRedirect()).open(request, timeout=20) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        raise ValueError(f"the monitoring API answered HTTP {exc.code}") from None
+    # http.client names a header value it refuses in its message, and these hold secrets.
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"the monitoring API: {type(exc).__name__}") from None
+
+
+def found(url: str, headers: dict, since_ms: int, signal: str, filter_: str, **spec) -> int:
+    """Rows, or for `metrics` points, that the store holds for this filter since `since_ms`."""
+    query = {"name": "A", "signal": signal, "filter": {"expression": filter_}, **spec}
+    body = {
+        "start": since_ms,
+        "end": int(time.time() * 1000) + 60_000,
+        "requestType": "time_series" if signal == "metrics" else "raw",
+        "compositeQuery": {"queries": [{"type": "builder_query", "spec": query}]},
+    }
+    result = query_store(url, headers, body)["data"]["data"]["results"][0]
+    if signal != "metrics":
+        return len(result["rows"] or [])
+    series = [one for agg in result["aggregations"] or [] for one in agg["series"] or []]
+    return sum(len(one["values"]) for one in series)
+
+
+def filtered(reads: dict) -> int:
+    """0 when the reads for a run that does not exist find nothing. Without that, the store may
+    have ignored the filter, and then what the run's reads found proves nothing."""
+    try:
+        stray = [name for name, read in reads.items() if read()]
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        print(f"CANNOT TELL monitoring control: {exc!r}")
+        return 3
+    if stray:
+        names = ", ".join(stray)
+        print(f"CANNOT TELL monitoring: {names} also found for a run that does not exist")
+        return 3
+    return 0
+
+
+def public_probe(app: str, env: str, journey: str) -> int:
+    tasks = RELEASE_TRAIN_HOOKS[(env, "deploy", "post")]
+    writes = any(RELEASE_TASKS[task].writes for task in tasks)
+    missing = [name for name in ACCESS if not os.environ.get(name)]
+    if missing:
+        print(f"CANNOT TELL: {', '.join(missing)} is not set")
+        return 3
+    slot = slot_of(app, env)[0]
+    names, facts = names_of(env), inventory()
+    store = f"https://{names['shared']['otlp']['public_label']}.{facts['domain']}"
+    print(f"{app} {env} via https://{slot['domain']} ({'writes' if writes else 'read-only'})")
+
+    gate = {
+        "CF-Access-Client-Id": os.environ[ACCESS[0]],
+        "CF-Access-Client-Secret": os.environ[ACCESS[1]],
+    }
+    child = {k: v for k, v in os.environ.items() if k not in (*ACCESS, STORE_KEY)}
+    child["JOURNEY_HEADERS"] = json.dumps(gate)
+    # The object store is inside the network: the app forwards the download.
+    argv = [sys.executable, journey, f"https://{slot['domain']}", "--no-presigned-fetch"]
+    since_ms = int(time.time() * 1000)
+    report = report_of(run(argv + ([] if writes else ["--read-only"]), env=child))
+    if report is None:
+        return 3
+    trace_id, _, passed = report
+
+    if not os.environ.get(STORE_KEY):
+        print(f"CANNOT TELL monitoring: {STORE_KEY} is not set")
+        return 3 if passed else 1
+    url = f"{store}/api/v5/query_range"
+    headers = {**gate, "SIGNOZ-API-KEY": os.environ[STORE_KEY]}
+    counter = {"metricName": OPERATION_METRIC, "timeAggregation": "increase"}
+    counter["spaceAggregation"] = "sum"
+
+    def reads_of(trace: str, service: str) -> dict:
+        since = since_ms - 60_000  # the trace id already picks the run; the clocks may differ
+        of_trace = f"trace_id = '{trace}'"
+        reads = {
+            "spans": lambda: found(url, headers, since, "traces", of_trace, limit=100),
+            "log lines": lambda: found(url, headers, since, "logs", of_trace, limit=100),
+        }
+        if writes:
+            reads["counter points (any run)"] = lambda: found(
+                url,
+                headers,
+                since_ms,
+                "metrics",
+                f"service.name = '{service}'",
+                stepInterval=60,
+                aggregations=[counter],
+            )
+        return reads
+
+    if writes:
+        print("NOT CHECKED product events: no public query for them yet")
+    monitored = arrived(reads_of(trace_id, f"infra3-{app}-{env}"), trace_id)
+    if monitored == 0:
+        nobody = reads_of(secrets.token_hex(16), f"infra3-nobody-{secrets.token_hex(4)}")
+        monitored = filtered(nobody)
+    return 1 if not passed or monitored == 1 else monitored
+
+
 def probe(app: str, env: str) -> int:
     tasks = RELEASE_TRAIN_HOOKS[(env, "deploy", "post")]
     writes = any(RELEASE_TASKS[task].writes for task in tasks)
@@ -105,17 +272,11 @@ def probe(app: str, env: str) -> int:
     )
     since_ms = int(time.time() * 1000)
     done = on(host_ip, journey + ("" if writes else " --read-only"))
-    try:
-        report = json.loads(done.stdout.strip().splitlines()[-1])
-        trace_id, steps = str(report["trace_id"]), report["steps"]
-        if not re.fullmatch(r"[0-9a-f]{32}", trace_id):  # it goes into a command on another host
-            raise ValueError("unusable trace id")
-    except (IndexError, KeyError, TypeError, ValueError):
-        print(f"CANNOT TELL journey: {(done.stderr.strip() or 'no report').splitlines()[-1]}")
+    report = report_of(done)
+    if report is None:
         return 3 if status in ("200", "000") else 1
-    for step in steps:
-        print(f"{'PASS' if step['ok'] else 'FAIL'} {step['name']}: {step.get('detail', '')}")
-    failed = status != "200" or not report["ok"] or done.returncode != 0
+    trace_id, _, passed = report
+    failed = status != "200" or not passed
 
     reads = {
         "spans": lambda: stored(store_ip, "signoz_traces.signoz_index_v3", trace_id),
@@ -125,26 +286,18 @@ def probe(app: str, env: str) -> int:
         service = f"infra3-{app}-{env}"  # OTEL_SERVICE_NAME, as stacks/30-apps sets it
         reads["counter samples (any run)"] = lambda: counted(store_ip, service, since_ms)
         reads["product events"] = lambda: events(events_ip, trace_id)
-    seen = dict.fromkeys(reads, 0)
-    try:
-        for _ in range(18):  # the collector batches: give the run ninety seconds to arrive
-            seen = {name: count or reads[name]() for name, count in seen.items()}
-            if all(seen.values()):
-                break
-            time.sleep(5)
-    except (ValueError, subprocess.TimeoutExpired) as exc:
-        print(f"CANNOT TELL monitoring: {exc}")
-        return 1 if failed else 3
-    recorded = all(seen.values())
-    verdict = "PASS" if recorded else "FAIL"
-    found = ", ".join(f"{count} {name}" for name, count in seen.items())
-    print(f"{verdict} monitoring of trace {trace_id}: {found}")
-    return 0 if recorded and not failed else 1
+    monitored = arrived(reads, trace_id)
+    return 1 if failed or monitored == 1 else monitored
 
 
 def main(argv: list[str]) -> int:
-    app, env = argv
+    app, env, *options = argv
     try:
+        if options:
+            flag, journey = options
+            if flag != "--public":
+                raise ValueError(f"unknown option {flag}")
+            return public_probe(app, env, journey)
         return probe(app, env)
     except (KeyError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"CANNOT TELL: {exc!r}")  # no user, slot, address or pinned commit, or no answer
