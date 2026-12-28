@@ -276,7 +276,8 @@ def public_probe(app: str, env: str, journey: str) -> int:
     }
     version = released(app, env)
     release = health_of(link, gate)
-    expected = {"sdk_version": version.lstrip("v"), "environment": env, "domain": slot["domain"]}
+    expected = {"version": version, "sdk_version": version.lstrip("v")}
+    expected |= {"environment": env, "domain": slot["domain"]}
     other = [
         f"{name}={release.get(name)!r}, not {value!r}"
         for name, value in expected.items()
@@ -306,31 +307,42 @@ def public_probe(app: str, env: str, journey: str) -> int:
     counter = {"metricName": OPERATION_METRIC, "timeAggregation": "increase"}
     counter["spaceAggregation"] = "sum"
 
-    def reads_of(trace: str, service: str) -> dict:
+    def of_trace(trace: str, service: str) -> dict:
         since = since_ms - 60_000  # the trace id already picks the run; the clocks may differ
         # The service ties the telemetry to this slot's web process, not its workers.
         of_run = f"service.name = '{service}' AND trace_id = '{trace}'"
-        reads = {
+        return {
             "spans": lambda: found(url, headers, since, "traces", of_run, limit=100),
             "log lines": lambda: found(url, headers, since, "logs", of_run, limit=100),
         }
-        if writes:
-            reads["counter points (any run)"] = lambda: found(
-                url,
-                headers,
-                since_ms,
-                "metrics",
-                f"service.name = '{service}'",
-                stepInterval=60,
-                aggregations=[counter],
-            )
-        return reads
 
+    def of_counter(service: str) -> dict:
+        if not writes:
+            return {}
+        of_service = f"service.name = '{service}'"
+        counted_after = lambda: found(  # noqa: E731
+            url,
+            headers,
+            since_ms,
+            "metrics",
+            of_service,
+            stepInterval=60,
+            aggregations=[counter],
+        )
+        return {"counter points (any run)": counted_after}
+
+    service = f"infra3-{app}-{env}"
     # A counter point needs a whole step after the run began, then the next export: 150 s.
-    monitored = arrived(reads_of(trace_id, f"infra3-{app}-{env}"), trace_id, tries=30)
+    monitored = arrived(of_trace(trace_id, service) | of_counter(service), trace_id, tries=30)
     if monitored == 0:
-        nobody = reads_of(secrets.token_hex(16), f"infra3-nobody-{secrets.token_hex(4)}")
-        monitored = filtered(nobody)
+        # One term of the filters is wrong at a time: a store that ignores either one still finds
+        # something here, and then what the reads above found proves nothing.
+        nobody = f"infra3-nobody-{secrets.token_hex(4)}"
+        other_trace = of_trace(secrets.token_hex(16), service)
+        other_service = of_trace(trace_id, nobody) | of_counter(nobody)
+        wrong = {f"{name} of another trace": read for name, read in other_trace.items()}
+        wrong |= {f"{name} of another service": read for name, read in other_service.items()}
+        monitored = filtered(wrong)
     code = 1 if not passed or monitored == 1 else monitored
     if writes:
         print("NOT CHECKED product events: no public query, so this verdict does not cover them")
