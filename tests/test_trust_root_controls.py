@@ -18,8 +18,7 @@ from pathlib import Path
 
 import pytest
 
-import formal.engine
-import formal.model
+from formal import engine, model
 from formal.engine import registry
 from formal.engine.paths import (
     CODEOWNERS_PATH,
@@ -36,8 +35,8 @@ from formal.model import ci_gate_ir, modules_ir
 from formal.model.extractors.env_graph import load_env_contract, load_live_env_keys
 from formal.model.extractors.env_sdk import PIN_PATH, load_sdk_contract
 
-ENGINE_DIR = Path(formal.engine.__file__).resolve().parent
-MODEL_DIR = Path(formal.model.__file__).resolve().parent
+ENGINE_DIR = Path(engine.__file__).resolve().parent
+MODEL_DIR = Path(model.__file__).resolve().parent
 LAW_DIRS = tuple(
     sorted(
         {
@@ -168,10 +167,10 @@ def test_ci_path_lists_cover_the_formal_directories() -> None:
 def test_packaging_and_plan_wrapper_name_the_engine_package() -> None:
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     include = project["tool"]["setuptools"]["packages"]["find"]["include"]
-    for package in (formal.engine.__name__, formal.model.__name__):
+    for package in (engine.__name__, model.__name__):
         assert any(fnmatch.fnmatchcase(package, pattern) for pattern in include), package
     wrapper = REPO_ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"
-    assert f"-m {formal.engine.__name__} verify-plan" in wrapper.read_text(encoding="utf-8")
+    assert f"-m {engine.__name__} verify-plan" in wrapper.read_text(encoding="utf-8")
 
 
 def test_link_check_reads_the_law_directories_and_fails_on_none(tmp_path: Path) -> None:

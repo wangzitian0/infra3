@@ -41,7 +41,8 @@ def test_no_gate_passes_without_facts(monkeypatch: pytest.MonkeyPatch) -> None:
     assert vr.passed_checks == [] and vr.assumed_checks == []
     by_row = {(law, gate): status for law, gate, status, _rests in vr.board}
     not_built = {("R-005", "V-M2-05"), ("R-016", "V-M2-10"), ("R-020", "V-M2-10")}
-    assert {by_row.pop(row) for row in not_built} == {"PENDING"}
+    popped = {by_row.pop(row) for row in not_built}
+    assert popped == {"PENDING"}
     assert set(by_row.values()) == {"FAIL"}
 
 
