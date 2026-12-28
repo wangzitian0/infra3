@@ -4,7 +4,7 @@ domain: zitian.party
 capacity:
   host_ram_gb: 4
   ops00_ram_gb: 16
-  ops00_disk_gib: 40
+  ops00_disk_gib: 256
   total_ram_gb: 60
   cluster_vcpu_limit: 8
   thin_pool_gib: 1630
@@ -94,7 +94,7 @@ machines:
     ram_gb: 9
     min_ram_gb: 1
     balloon: true
-    disk_gib: 160
+    disk_gib: 40
     swap_gib: 4
     weight: 50
     keep: false
@@ -109,7 +109,7 @@ machines:
     ram_gb: 6
     min_ram_gb: 1
     balloon: true
-    disk_gib: 80
+    disk_gib: 40
     swap_gib: 4
     weight: 100
     keep: false
