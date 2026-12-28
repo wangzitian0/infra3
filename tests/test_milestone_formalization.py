@@ -6,6 +6,8 @@ import copy
 import shutil
 from pathlib import Path
 
+import pytest
+
 from lib.engine.laws import load_laws, load_ratchet, spec_gates_by_law
 from lib.engine.milestones import (
     REQUIRED_V22_GATES,
@@ -50,6 +52,7 @@ def test_milestones_yaml_covers_all_23_v22_gates_and_barriers() -> None:
     assert any("V-M2-10" in e for e in validate_milestones_doc(skip_barrier))
 
 
+@pytest.mark.proof
 def test_milestone_orthogonality_catches_blank_drift_and_bad_ratchet() -> None:
     ensure_formal_registered()
     doc = load_milestones()
@@ -137,6 +140,7 @@ def test_module_consumes_and_enforces_orthogonality() -> None:
     )
 
 
+@pytest.mark.proof
 def test_upward_inventory_runtime_flow_fails_r016_poset() -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
     facts["flows"].append(
@@ -147,6 +151,7 @@ def test_upward_inventory_runtime_flow_fails_r016_poset() -> None:
     assert r16 and "unit_run_dep[MOD-03->MOD-04.ctrl]" in r16[0]
 
 
+@pytest.mark.proof
 def test_m3_gates_fail_on_break_it_mutations(tmp_path: Path) -> None:
     facts_base = load_facts(FACTS_PATH)
     laws = load_laws()

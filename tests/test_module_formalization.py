@@ -6,6 +6,8 @@ import copy
 import shutil
 from pathlib import Path
 
+import pytest
+
 from lib.engine.laws import load_laws, load_ratchet
 from lib.engine.modules import (
     REQUIRED_MODULES,
@@ -45,6 +47,7 @@ def test_modules_yaml_covers_all_eight_modules_and_valid_poset() -> None:
     assert any("cycle" in e for e in validate_modules_doc(bad_cycle))
 
 
+@pytest.mark.proof
 def test_unowned_file_fails_r016_partition(tmp_path: Path) -> None:
     _copy_minimal_repo(tmp_path)
     (tmp_path / "scripts" / "stray_unowned_helper.sh").write_text("#!/bin/sh\n", encoding="utf-8")
@@ -53,6 +56,7 @@ def test_unowned_file_fails_r016_partition(tmp_path: Path) -> None:
     assert r16 and "unowned:scripts/stray_unowned_helper.sh" in r16[0]
 
 
+@pytest.mark.proof
 def test_10_base_depending_on_home_ctrl_fails_stratified_poset(tmp_path: Path) -> None:
     _copy_minimal_repo(tmp_path)
     (tmp_path / "stacks" / "10-base" / "bad_dep.tf").write_text(
@@ -64,6 +68,7 @@ def test_10_base_depending_on_home_ctrl_fails_stratified_poset(tmp_path: Path) -
     assert r16 and "unit_converge_dep[MOD-04.edge->MOD-04.ctrl]" in r16[0]
 
 
+@pytest.mark.proof
 def test_ext_vps_referencing_home_internal_dns_fails_r016(tmp_path: Path) -> None:
     _copy_minimal_repo(tmp_path)
     vps_compose = tmp_path / "services" / "canary_vps"
@@ -78,6 +83,7 @@ def test_ext_vps_referencing_home_internal_dns_fails_r016(tmp_path: Path) -> Non
     assert r16 and "unit_run_dep[MOD-06.vps->MOD-04.ctrl]" in r16[0]
 
 
+@pytest.mark.proof
 def test_app_depends_on_observer_fails_r016(tmp_path: Path) -> None:
     _copy_minimal_repo(tmp_path)
     canary = tmp_path / "services" / "canary" / "compose.yaml"
@@ -94,6 +100,7 @@ def test_app_depends_on_observer_fails_r016(tmp_path: Path) -> None:
     assert r16 and "unit_run_dep[MOD-06.prod->MOD-05.obs]" in r16[0]
 
 
+@pytest.mark.proof
 def test_verifier_without_env_i_fails_r017(tmp_path: Path) -> None:
     _copy_minimal_repo(tmp_path)
     wrapper = tmp_path / ".github" / "actions" / "iac" / "run_iac_stack.sh"
@@ -108,6 +115,7 @@ def test_verifier_without_env_i_fails_r017(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.proof
 def test_extra_ci_secret_and_clean_o1_convergence(tmp_path: Path) -> None:
     _copy_minimal_repo(tmp_path)
     iac = tmp_path / ".github" / "workflows" / "iac.yml"
@@ -460,13 +468,9 @@ def test_verify_10_base_plan_in_slim_formal_root(monkeypatch, tmp_path: Path) ->
         assert any("R-022 [V-M2-09]:" in e for e in res_bad.errors)
 
 
+@pytest.mark.proof
 def test_ci_plan_gate_and_dependency_closure_breakages_fail_closed(tmp_path: Path) -> None:
     """Deliberate breakages in dep closure, iac_gate, and PR-head binding fail closed."""
-    from scripts.probe_live_facts import (
-        main_requires_checks,
-        production_locked_to_owner_on_main,
-    )
-
     _copy_minimal_repo(tmp_path)
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
     iac = tmp_path / ".github" / "workflows" / "iac.yml"
@@ -520,7 +524,15 @@ def test_ci_plan_gate_and_dependency_closure_breakages_fail_closed(tmp_path: Pat
         for e in vr_cs.hard_errors
     )
 
-    # 5. Live probe helpers enforce Single-Approval Merge-to-Apply and {ci, iac_gate}.
+
+def test_live_probe_helpers_require_owner_review_and_both_checks() -> None:
+    """Single-Approval Merge-to-Apply and {ci, iac_gate}, as the live probe reads them."""
+    from scripts.probe_live_facts import (
+        main_grants_admin_bypass,
+        main_requires_checks,
+        production_locked_to_owner_on_main,
+    )
+
     rs = [
         {
             "enforcement": "active",
@@ -539,8 +551,6 @@ def test_ci_plan_gate_and_dependency_closure_breakages_fail_closed(tmp_path: Pat
     assert main_requires_checks(rs) is False
     rs[0]["rules"][1]["parameters"]["required_status_checks"].append({"context": "iac_gate"})
     assert main_requires_checks(rs) is True
-    from scripts.probe_live_facts import main_grants_admin_bypass
-
     assert main_grants_admin_bypass(rs) is False
     rs[0]["bypass_actors"] = [
         {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"}

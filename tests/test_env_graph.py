@@ -199,6 +199,7 @@ def test_stale_reading_leaves_the_gates_that_rest_on_it_unproved(tmp_path: Path)
         assert not ir.pass_summaries and not ir.extraction_errors  # violations stay judgeable
 
 
+@pytest.mark.proof
 def test_stale_reading_cannot_produce_a_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     from lib.engine.laws import load_laws, load_ratchet
     from lib.engine.verify import verify_repo

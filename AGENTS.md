@@ -34,7 +34,7 @@ All non-production changes (feature and scaffolding code, `facts.yaml`, unlocked
 
 ## Merge gate
 
-- Every PR must pass the `ci` check on the current `head SHA` (`ruff check .`, `python3 -m lib.engine.hygiene`, `python3 -m lib.names --check`, `python3 -m lib.engine check`, `python3 -m lib.engine --check-wiki`, `bash -n scripts/*.sh`, `pytest -q`).
+- Every PR must pass the `ci` check on the current `head SHA` (`ruff check .`, `python3 -m lib.engine.hygiene`, `python3 -m lib.names --check`, `python3 -m lib.engine check`, `python3 -m lib.engine --check-wiki`, `bash -n scripts/*.sh`, `pytest -q -m "not proof"`). Tests marked `proof` re-run the whole verifier on mutated trees: they run in `ci` on `main` after merge and on a pull request that changes `production.json`; the production apply waits for the run on `main`, and whoever merged checks that it is green.
 - Resolve review findings weighted by literal `severity: <level>` tags (`>= 1.0` blocks merge; use `ws-pr-gate --merge`).
 - Gate, workflow, and rule edits require an independent read-only audit of the head SHA stating whether the gate is `stricter`, `equal`, or `looser`. Outside `Production reservation` (`Self-guard`) and ratified `laws/confirmed.yaml` contracts, retiring wrong-layer static text checks is an intentional non-blocking convergence when contract coverage holds.
 
