@@ -277,7 +277,7 @@ laws:
       - "Every operational repository file belongs to exactly one single-stratum unit in `formal/pinned/modules.yaml`, respects declared module encapsulation boundaries, and satisfies stratified downward fault immunity (`upper/parallel crash + fault => lower Healthy and Convergeable`) across `unit_run_dep`, `unit_converge_dep`, and `unit_can_damage`."
 
   - id: R-017
-    title: Public-Repository Anti-Poisoning, Hygiene, and 10-Path Engine Trust Root
+    title: Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root
     status: Confirmed
     priority: P0
     depends_on: [R-001]
