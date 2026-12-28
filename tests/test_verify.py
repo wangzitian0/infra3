@@ -762,6 +762,20 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     prod_path = mutated / "production.json"
     orig_prod = prod_path.read_text(encoding="utf-8")
 
+    # The copy has no git, so R-020 reads its compose as the pinned commit. Staging on main may
+    # run ahead of production: give the copy's canary what production pins.
+    prod_app = json.loads(orig_prod)["apps"]["canary"]
+    prod_tag, pinned_digest = prod_app["version"], prod_app["images"]["app"]
+    canary_compose = mutated / "services" / "canary" / "compose.yaml"
+    cand_tag, cand_digest = re.search(
+        r"infra2-canary-todo:(v[0-9.]+)@(sha256:[0-9a-f]{64})",
+        canary_compose.read_text(encoding="utf-8"),
+    ).groups()
+    for path in (canary_compose, mutated / "stacks" / "30-apps" / "staging" / "variables.tf"):
+        text = path.read_text(encoding="utf-8")
+        text = text.replace(cand_tag, prod_tag).replace(cand_digest, pinned_digest)
+        path.write_text(text, encoding="utf-8")
+
     # Baseline copy passes cleanly.
     vr_base = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
     assert vr_base.hard_errors == []
@@ -815,12 +829,10 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     assert rt_unknown["dual_mode_triggers_all_envs"] is False
     assert rt_unknown["preview_ephemeral_destroyed_after_run"] is False
 
-    canary_compose = mutated / "services" / "canary" / "compose.yaml"
     orig_canary = canary_compose.read_text(encoding="utf-8")
-    pinned_digest = "sha256:10ad105ca374b6c6fa9e9022cc7c30c1c2842480c13796ea0fdfd172d5dc1b7a"
     canary_compose.write_text(
-        f"# spoofed :v4.18.4@{pinned_digest}\n"
-        + orig_canary.replace(f":v4.18.4@{pinned_digest}", ":v9.9.9@sha256:" + ("b" * 64)),
+        f"# spoofed :{prod_tag}@{pinned_digest}\n"
+        + orig_canary.replace(f":{prod_tag}@{pinned_digest}", ":v9.9.9@sha256:" + ("b" * 64)),
         encoding="utf-8",
     )
     vr_comment_spoof = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
@@ -863,11 +875,11 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     orig_stg_vars = stg_vars.read_text(encoding="utf-8")
     next_dig = "sha256:" + ("a" * 64)
     canary_compose.write_text(
-        orig_canary.replace(f":v4.18.4@{pinned_digest}", f":v4.19.0@{next_dig}"),
+        orig_canary.replace(f":{prod_tag}@{pinned_digest}", f":v4.19.0@{next_dig}"),
         encoding="utf-8",
     )
     stg_vars.write_text(
-        orig_stg_vars.replace('"v4.18.4"', '"v4.19.0"').replace(pinned_digest, next_dig),
+        orig_stg_vars.replace(f'"{prod_tag}"', '"v4.19.0"').replace(pinned_digest, next_dig),
         encoding="utf-8",
     )
     # Give mutated a minimal git repo with production.json's .iac snapshot so .iac lookup succeeds.
@@ -892,19 +904,19 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     git_prod = git_dir / "production.json"
     git_prod.write_text(orig_prod.replace(iac_sha, pinned_sha), encoding="utf-8")
     (git_dir / "services" / "canary" / "compose.yaml").write_text(
-        orig_canary.replace(f":v4.18.4@{pinned_digest}", f":v4.19.0@{next_dig}"),
+        orig_canary.replace(f":{prod_tag}@{pinned_digest}", f":v4.19.0@{next_dig}"),
         encoding="utf-8",
     )
     vr_stg_bump = verify_repo(facts, laws, ratchet, production_path=git_prod, root=git_dir)
     assert vr_stg_bump.hard_errors == []
 
-    # Downgrading candidate to v4.17.0 (< v4.18.4 prod pin) fails red_rollback_ge_prod_pin.
+    # Downgrading the candidate below the production pin fails red_rollback_ge_prod_pin.
     (git_dir / "services" / "canary" / "compose.yaml").write_text(
-        orig_canary.replace(f":v4.18.4@{pinned_digest}", f":v4.17.0@{next_dig}"),
+        orig_canary.replace(f":{prod_tag}@{pinned_digest}", f":v4.17.0@{next_dig}"),
         encoding="utf-8",
     )
     (git_dir / "stacks" / "30-apps" / "staging" / "variables.tf").write_text(
-        orig_stg_vars.replace('"v4.18.4"', '"v4.17.0"').replace(pinned_digest, next_dig),
+        orig_stg_vars.replace(f'"{prod_tag}"', '"v4.17.0"').replace(pinned_digest, next_dig),
         encoding="utf-8",
     )
     vr_downgrade = verify_repo(facts, laws, ratchet, production_path=git_prod, root=git_dir)
