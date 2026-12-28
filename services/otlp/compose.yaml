@@ -98,8 +98,8 @@ services:
     restart: unless-stopped
     init: true
     pids_limit: 2048
-    mem_limit: 2048m
-    memswap_limit: 2048m
+    mem_limit: 3072m
+    memswap_limit: 3072m
     cpus: 2.0
     cpu_shares: 512
     depends_on:
