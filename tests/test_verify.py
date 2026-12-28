@@ -49,6 +49,7 @@ from lib.formal.parsers import extract_hcl_disks, extract_hcl_vm_resources
 from lib.names import build_names_table
 from lib.remote_dev import build_probe_script
 from lib.ssot import get_internal_domain
+from tests.pinned_copy import pin_canary_to_production
 
 _CO_PATH = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
 
@@ -621,6 +622,7 @@ def test_unseal_probe_interval_above_limit_fails_formal_cli(tmp_path: Path) -> N
         symlinks=True,
         ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc", ".pytest_cache"),
     )
+    pin_canary_to_production(mutated)
     pb_path = mutated / "hosts" / "dokploy00" / "playbook.yml"
     pb_text = pb_path.read_text(encoding="utf-8")
     assert "UNSEAL_WAN_PROBE_INTERVAL_SEC=5" in pb_text
@@ -649,6 +651,7 @@ def test_ci_nonprod_policy_escalation_fails_formal_check_cli(tmp_path: Path) -> 
         symlinks=True,
         ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc", ".pytest_cache"),
     )
+    pin_canary_to_production(mutated)
     prod_tf = mutated / "stacks" / "15-secrets" / "prod" / "main.tf"
     old_text = prod_tf.read_text(encoding="utf-8")
     target = '    path "sys/policies/*" {\n      capabilities = ["deny"]\n    }'
@@ -713,6 +716,7 @@ def test_disabled_or_optional_env_host_backup_timer_fails_r021(tmp_path: Path) -
         symlinks=True,
         ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc", ".pytest_cache"),
     )
+    pin_canary_to_production(mutated)
     data_pb = mutated / "hosts" / "data00" / "playbook.yml"
     orig_text = data_pb.read_text(encoding="utf-8")
     live_ratchet = load_ratchet()
@@ -762,19 +766,8 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     prod_path = mutated / "production.json"
     orig_prod = prod_path.read_text(encoding="utf-8")
 
-    # The copy has no git, so R-020 reads its compose as the pinned commit. Staging on main may
-    # run ahead of production: give the copy's canary what production pins.
-    prod_app = json.loads(orig_prod)["apps"]["canary"]
-    prod_tag, pinned_digest = prod_app["version"], prod_app["images"]["app"]
     canary_compose = mutated / "services" / "canary" / "compose.yaml"
-    cand_tag, cand_digest = re.search(
-        r"infra2-canary-todo:(v[0-9.]+)@(sha256:[0-9a-f]{64})",
-        canary_compose.read_text(encoding="utf-8"),
-    ).groups()
-    for path in (canary_compose, mutated / "stacks" / "30-apps" / "staging" / "variables.tf"):
-        text = path.read_text(encoding="utf-8")
-        text = text.replace(cand_tag, prod_tag).replace(cand_digest, pinned_digest)
-        path.write_text(text, encoding="utf-8")
+    prod_tag, pinned_digest = pin_canary_to_production(mutated)
 
     # Baseline copy passes cleanly.
     vr_base = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
@@ -926,6 +919,9 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     )
 
     # Onboarding a new app in production.json without advancing .iac fails closed.
+    (git_dir / "services" / "canary" / "compose.yaml").write_text(orig_canary, encoding="utf-8")
+    staging_tf = git_dir / "stacks" / "30-apps" / "staging" / "variables.tf"
+    staging_tf.write_text(orig_stg_vars, encoding="utf-8")  # undo the downgrade above
     new_app_dir = git_dir / "services" / "newapp"
     new_app_dir.mkdir(parents=True)
     (new_app_dir / "compose.yaml").write_text(orig_canary, encoding="utf-8")
@@ -941,9 +937,11 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     )
     vr_uncommitted_app = verify_repo(facts, laws, ratchet, production_path=git_prod, root=git_dir)
     assert any(
-        e.startswith("R-020 [V-M2-07]:") and "same_manifest_and_digest_across_envs" in e
+        e.startswith("R-020 [V-M2-07]:")
+        and "same_manifest_and_digest_across_envs" in e
+        and "newapp" in e
         for e in vr_uncommitted_app.hard_errors
-    )
+    ), vr_uncommitted_app.hard_errors
     canary_compose.write_text(orig_canary, encoding="utf-8")
     stg_vars.write_text(orig_stg_vars, encoding="utf-8")
 

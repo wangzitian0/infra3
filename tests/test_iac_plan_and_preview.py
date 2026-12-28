@@ -10,6 +10,7 @@ import subprocess
 from pathlib import Path
 
 from lib.formal.extractors.release_train import extract_release_train_facts
+from tests.pinned_copy import CANARY_IMAGE, pin_canary_to_production
 
 ROOT = Path(__file__).resolve().parents[1]
 WRAPPER = ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"
@@ -195,11 +196,8 @@ def test_preview_train_generates_zero_secret_compose_overrides_and_pinback(
     repo = tmp_path / "repo"
     shutil.copytree(ROOT / "services", repo / "services")
     shutil.copy2(ROOT / "production.json", repo / "production.json")
+    pin_canary_to_production(repo)
     compose = repo / "services" / "canary" / "compose.yaml"
-    pinned = prod_pin["apps"]["canary"]
-    ref = f"infra2-canary-todo:{pinned['version']}@{pinned['images']['app']}"
-    image = r"infra2-canary-todo:v[0-9.]+@sha256:[0-9a-f]{64}"
-    compose.write_text(re.sub(image, ref, compose.read_text(encoding="utf-8")), encoding="utf-8")
     base_env = {
         **os.environ,
         "REPO_ROOT": str(repo),
@@ -218,7 +216,7 @@ def test_preview_train_generates_zero_secret_compose_overrides_and_pinback(
 
     pinned_text = compose.read_text(encoding="utf-8")
     ahead_ref = "infra2-canary-todo:v9.9.9@sha256:" + "b" * 64
-    compose.write_text(re.sub(image, ahead_ref, pinned_text), encoding="utf-8")
+    compose.write_text(re.sub(CANARY_IMAGE, ahead_ref, pinned_text), encoding="utf-8")
     ahead = subprocess.run(
         ["bash", str(WRAPPER), "preview-train"],
         env={**base_env, "PREVIEW_HEAD_SHA": prod_pin["iac"]},

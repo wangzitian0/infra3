@@ -18,6 +18,7 @@ from lib.engine.modules import (
 from lib.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
 from lib.engine.priors import load_priors
 from lib.engine.verify import COVERED_PLAN_STACKS, verify_repo, verify_stack_plan
+from tests.pinned_copy import pin_canary_to_production
 
 
 def _copy_minimal_repo(dst: Path) -> None:
@@ -29,6 +30,7 @@ def _copy_minimal_repo(dst: Path) -> None:
             dst / d,
             ignore=shutil.ignore_patterns("__pycache__", ".terraform", "*.pyc"),
         )
+    pin_canary_to_production(dst)
 
 
 def test_modules_yaml_covers_all_eight_modules_and_valid_poset() -> None:
