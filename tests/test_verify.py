@@ -53,7 +53,6 @@ from lib.ssot import get_internal_domain
 _CO_PATH = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
 
 
-@pytest.mark.proof
 def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
     disk = compute_disk_summary(load_facts(FACTS_PATH))
     assert disk["total_disk_gib"] == 1216
@@ -1182,7 +1181,6 @@ def test_assumed_ratchet_and_untracked_literal_bypass_fail_closed(tmp_path: Path
     )
 
 
-@pytest.mark.proof
 def test_per_stack_plan_verifier_15_secrets_foundation_and_uncovered(
     tmp_path: Path, capsys: object
 ) -> None:

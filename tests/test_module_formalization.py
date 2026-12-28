@@ -217,7 +217,6 @@ def test_extra_ci_secret_and_clean_o1_convergence(tmp_path: Path) -> None:
     assert any(m.startswith("R-017 [V-M2-05]:") for m in vr_ok.passed_checks)
 
 
-@pytest.mark.proof
 def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
     expected = {
         "stacks/00-foundation",
@@ -410,7 +409,6 @@ def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
     assert verify_stack_plan("stacks/30-apps/staging", stg_compose_bad).status == "FAIL"
 
 
-@pytest.mark.proof
 def test_verify_10_base_plan_in_slim_formal_root(monkeypatch, tmp_path: Path) -> None:
     """Matches iac.yml $RUNNER_TEMP/formal_root (no services/ directory)."""
     from lib.formal import plan_verify
@@ -473,11 +471,6 @@ def test_verify_10_base_plan_in_slim_formal_root(monkeypatch, tmp_path: Path) ->
 @pytest.mark.proof
 def test_ci_plan_gate_and_dependency_closure_breakages_fail_closed(tmp_path: Path) -> None:
     """Deliberate breakages in dep closure, iac_gate, and PR-head binding fail closed."""
-    from scripts.probe_live_facts import (
-        main_requires_checks,
-        production_locked_to_owner_on_main,
-    )
-
     _copy_minimal_repo(tmp_path)
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
     iac = tmp_path / ".github" / "workflows" / "iac.yml"
@@ -531,7 +524,15 @@ def test_ci_plan_gate_and_dependency_closure_breakages_fail_closed(tmp_path: Pat
         for e in vr_cs.hard_errors
     )
 
-    # 5. Live probe helpers enforce Single-Approval Merge-to-Apply and {ci, iac_gate}.
+
+def test_live_probe_helpers_require_owner_review_and_both_checks() -> None:
+    """Single-Approval Merge-to-Apply and {ci, iac_gate}, as the live probe reads them."""
+    from scripts.probe_live_facts import (
+        main_grants_admin_bypass,
+        main_requires_checks,
+        production_locked_to_owner_on_main,
+    )
+
     rs = [
         {
             "enforcement": "active",
@@ -550,8 +551,6 @@ def test_ci_plan_gate_and_dependency_closure_breakages_fail_closed(tmp_path: Pat
     assert main_requires_checks(rs) is False
     rs[0]["rules"][1]["parameters"]["required_status_checks"].append({"context": "iac_gate"})
     assert main_requires_checks(rs) is True
-    from scripts.probe_live_facts import main_grants_admin_bypass
-
     assert main_grants_admin_bypass(rs) is False
     rs[0]["bypass_actors"] = [
         {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"}
@@ -645,7 +644,6 @@ def _load_provider_schemas(tmp_path: Path) -> dict[str, dict]:
     return rschemas
 
 
-@pytest.mark.proof
 def test_plan_fixtures_match_real_tofu_provider_schemas_and_plan_output(tmp_path: Path) -> None:
     import http.server
     import json

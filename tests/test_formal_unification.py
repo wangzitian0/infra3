@@ -91,7 +91,6 @@ def test_all_survival_theorems_emit_deterministic_drop_witnesses() -> None:
     assert derive_l1_thresholds(priors).cold_restore_hours == 24
 
 
-@pytest.mark.proof
 def test_tofu_show_json_plan_hook_catches_violations_via_z3() -> None:
     bad_plan = {
         "planned_values": {

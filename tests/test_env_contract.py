@@ -210,7 +210,6 @@ def test_clause_text_does_not_move_when_a_variable_is_added() -> None:
     assert texts[0] == texts[1] and len(texts[0]) == 6
 
 
-@pytest.mark.proof
 def test_real_repo_contract_is_exactly_as_large_as_the_ratchet_allows() -> None:
     g = build_env_graph(REPO_ROOT, as_of=TODAY)
     assert g.errors == []
