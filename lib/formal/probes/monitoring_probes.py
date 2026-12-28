@@ -86,8 +86,7 @@ fault_checks = {
 }
 
 specs = ar["build_probe_specs"](
-    {"INTERNAL_DOMAIN": "in.example.invalid", "OTLP_CLICKHOUSE_PASSWORD": "x",
-     "PUBLIC_ROUTE_PROBES": job["public_route_probes"]}
+    {"INTERNAL_DOMAIN": "in.example.invalid", "OTLP_CLICKHOUSE_PASSWORD": "x"}
 )
 rg, fg = ar["evaluate_probes_with_deps"](
     specs, runner=lambda s: (s["name"] != "gateway-dns", "down")
@@ -170,17 +169,13 @@ def _file_digest(path: Path) -> str:
 
 
 def probe_python_monitoring_modules(
-    alert_runner_py: Path,
-    watchdog_report_py: Path,
-    alerts_yaml: Path,
-    public_route_probes: str = "",
+    alert_runner_py: Path, watchdog_report_py: Path, alerts_yaml: Path
 ) -> dict[str, Any]:
     """Run alert_runner.py and watchdog_report.py in an isolated Python -I subprocess."""
     key = (
         _file_digest(alert_runner_py),
         _file_digest(watchdog_report_py),
         _file_digest(alerts_yaml),
-        public_route_probes,
     )
     if key in _PY_PROBE_CACHE:
         return _PY_PROBE_CACHE[key]
@@ -189,7 +184,6 @@ def probe_python_monitoring_modules(
             "alert_runner_src": alert_runner_py.read_text(encoding="utf-8"),
             "watchdog_report_src": watchdog_report_py.read_text(encoding="utf-8"),
             "alerts": yaml.safe_load(alerts_yaml.read_text(encoding="utf-8")),
-            "public_route_probes": public_route_probes,
             "now": 1_700_000_000,
         }
         with tempfile.TemporaryDirectory() as empty:

@@ -339,19 +339,6 @@ def _platform_wires_expected_prod_apps(root: Path) -> bool:
     )
 
 
-def _platform_wires_public_routes(root: Path) -> bool:
-    """The probes generated for the public routes reach the alert runner."""
-    plat_tf = root / "stacks" / "20-platform" / "main.tf"
-    otlp_compose = root / "services" / "otlp" / "compose.yaml"
-    if not (plat_tf.is_file() and otlp_compose.is_file()):
-        return False
-    comp = strict_yaml_load(otlp_compose.read_text(encoding="utf-8"), "otlp/compose.yaml", [])
-    ab_env = (((comp or {}).get("services") or {}).get("alert-bridge") or {}).get("environment")
-    return "local.names.public_route_probes" in plat_tf.read_text(encoding="utf-8") and (
-        isinstance(ab_env, dict) and "PUBLIC_ROUTE_PROBES" in ab_env
-    )
-
-
 def _check_monitor_write_creds(root: Path) -> bool:
     wd_yml = root / ".github" / "workflows" / "watchdog.yml"
     otlp_compose = root / "services" / "otlp" / "compose.yaml"
@@ -488,12 +475,7 @@ def extract_monitoring_and_watchdog_facts(
     errs: list[str] = []
     cfg_errs: list[str] = []
     tf = _parse_watchdog_tf(watchdog_tf, root / SOURCES_REL, errs, cfg_errs)
-    route_probes = (
-        build_names_table(facts)["public_route_probes"]
-        if _platform_wires_public_routes(root)
-        else ""
-    )
-    py = probe_python_monitoring_modules(runner_py, report_py, alerts_yaml, route_probes)
+    py = probe_python_monitoring_modules(runner_py, report_py, alerts_yaml)
     if not py.get("ok"):
         errs.append(str(py.get("error") or "python monitoring probe failed"))
     d1_mode = bool(tf["uses_d1"] or tf["has_d1_binding"])

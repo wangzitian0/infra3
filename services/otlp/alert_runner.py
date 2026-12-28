@@ -293,13 +293,13 @@ def build_probe_specs(cfg: dict[str, str]) -> list[dict[str, Any]]:
     for entry in (cfg.get("PUBLIC_ROUTE_PROBES") or "").split(","):
         if "|" not in entry:
             continue
-        pname, purl, penv = [*(s.strip() for s in entry.split("|", 2)), "production"][:3]
+        pname, purl = (s.strip() for s in entry.split("|", 1))
         if pname and purl:
             specs.append(
                 {
                     "name": pname,
-                    "env": penv,
-                    "severity": "P0" if penv == "production" else "P2",
+                    "env": "production",
+                    "severity": "P0",
                     "kind": "http",
                     "url": purl,
                     "statuses": (200, 302, 307, 308),

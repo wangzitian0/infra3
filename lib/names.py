@@ -456,23 +456,7 @@ def build_names_table(facts: dict[str, Any]) -> dict[str, Any]:
         "shared": shared,
         "instances": instances,
         "reverse": dict(sorted(reverse.items())),
-        "public_route_probes": _public_route_probes(facts, instances, shared),
     }
-
-
-def _public_route_probes(
-    facts: dict[str, Any], instances: dict[str, Any], shared: dict[str, Any]
-) -> str:
-    """One watchdog probe per enabled public route, as `name|url|env` joined by commas."""
-    probes = []
-    for route in facts.get("public_routes") or ():
-        label = (shared.get(route) or {}).get("public_label")
-        inst = instances.get(route) or {}
-        host = f"{label}.{facts['domain']}" if label else inst.get("domain")
-        if not host:
-            raise ValueError(f"public route {route!r} names no shared service or app with a host")
-        probes.append(f"{route}|https://{host}/|{inst.get('env') or 'production'}")
-    return ",".join(probes)
 
 
 def render_json(table: dict[str, Any]) -> str:
