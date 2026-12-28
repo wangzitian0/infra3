@@ -60,13 +60,13 @@ locals {
   }
 
   # Candidate public routes derived strictly from names.json; enabled via facts.yaml public_routes (+ var.enabled_public_route_keys).
+  # allow_ci_staging: the staging acceptance run reads the shared monitoring store through `otlp`.
   candidate_shared_routes = {
     for k, s in local.names.shared : k => {
       name             = "Infra3 Shared ${k}"
       hostname         = "${s.public_label}.${local.domain}"
       service          = "https://${s.at}.${local.internal_domain}:443"
       access           = lookup(local.facts.shared[k], "access", "human")
-      # The staging acceptance run reads the shared monitoring store through this link.
       allow_ci_staging = k == "otlp"
       environment      = "production"
       health_path      = lookup(local.facts.shared[k], "health_path", "/")
