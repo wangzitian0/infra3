@@ -5,7 +5,7 @@ name: Drift
 on:
   schedule:
     - cron: "41 3 * * *" # daily
-  # No inputs: the only code that runs with production secrets is main and the pinned .iac commit.
+  # No inputs: a dispatch cannot pick the code or the commit that this file runs with secrets.
   workflow_dispatch:
 
 permissions:

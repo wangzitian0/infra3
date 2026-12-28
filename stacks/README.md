@@ -10,4 +10,4 @@ Each stack keeps its own encrypted state file in Cloudflare R2 (see [`backend.tf
 | [`20-platform`](20-platform/README.md) | Shared services on `data00` (`otlp`, `analytics`) | GitHub-hosted CI |
 | [`30-apps`](30-apps/README.md) | Per-environment app stacks (`staging` and `production` split into 2 states) | GitHub-hosted CI |
 
-A change made to production around the pipeline is reported daily by [`drift.yml`](../.github/workflows/drift.yml): it plans the production stacks at the pinned `.iac` commit, never applies, and opens an issue. It does not cover `00-foundation`.
+[`drift.yml`](../.github/workflows/drift.yml) plans the production stacks daily at the pinned `.iac` commit, never applies, and opens an issue when one differs or could not be checked. It sees only settings that a stack sets and its provider reads back: not objects added by hand, not `00-foundation`, not host configuration.

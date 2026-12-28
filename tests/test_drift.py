@@ -218,6 +218,12 @@ def test_a_stack_without_a_result_is_never_a_pass(fake: dict[str, str], results:
     assert [f"- `{stack}`: exit 1" in proc.stdout for stack in STACKS] == [True] * len(STACKS)
 
 
+def test_a_stack_list_over_several_lines_is_read_whole(fake: dict[str, str]) -> None:
+    proc = _report({**fake, "DRIFT_STACKS": "\n".join(STACKS)}, _all_pass(**{STACKS[-1]: "2"}))
+    assert proc.returncode == 1
+    assert proc.stdout.splitlines() == [f"- `{STACKS[-1]}`: exit 2"]
+
+
 def test_a_later_pass_does_not_hide_a_difference(fake: dict[str, str]) -> None:
     proc = _report(fake, f"stacks/10-base=2 {_all_pass()}")
     assert proc.returncode == 1

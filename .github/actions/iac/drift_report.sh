@@ -9,7 +9,8 @@ set -euo pipefail
 ISSUE_TITLE="drift: a production stack differs from production.json or could not be checked"
 
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
-read -ra stacks <<<"${DRIFT_STACKS:-}"
+# `read` stops at the first newline, and a stack it drops would pass unchecked.
+read -ra stacks <<<"$(printf '%s' "${DRIFT_STACKS:-}" | tr '\n' ' ')"
 [ "${#stacks[@]}" -gt 0 ] || { echo "ERROR: DRIFT_STACKS is empty" >&2; exit 1; }
 read -ra results <<<"$(printf '%s' "${DRIFT_RESULTS:-}" | tr '\n' ' ')"
 
