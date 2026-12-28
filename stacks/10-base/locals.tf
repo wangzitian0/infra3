@@ -67,6 +67,8 @@ locals {
       service          = "https://${s.at}.${local.internal_domain}:443"
       access           = lookup(local.facts.shared[k], "access", "human")
       allow_ci_staging = false
+      environment      = "production"
+      health_path      = lookup(local.facts.shared[k], "health_path", "/")
     } if s.public_label != null
   }
 
@@ -77,6 +79,8 @@ locals {
       service          = "https://${inst.machine}.${local.internal_domain}:443"
       access           = inst.env == "staging" ? "human" : lookup(local.facts.apps[inst.app], "access", "human")
       allow_ci_staging = inst.env == "staging"
+      environment      = inst.env
+      health_path      = lookup(local.facts.apps[inst.app], "health_path", "/health")
     } if inst.domain != null && !try(local.facts.machines[inst.machine].external, false)
   }
 

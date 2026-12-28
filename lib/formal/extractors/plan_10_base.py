@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from lib.formal.extractors.infra_hcl import (
     FORBIDDEN_FOUNDATION_TOKENS,
@@ -43,6 +44,39 @@ _CLOUD_EDGE_RESOURCE_TYPES = frozenset(
 )
 _DESTRUCTIVE_ACTIONS = frozenset({"delete", "forget"})
 _BASELINE_KV_FAIL_MSG = "baseline KV watchdog awaits Slice 2 Cloudflare D1 3-table migration"
+
+
+def route_gaps(
+    active: list[dict[str, Any]], facts: dict[str, Any], targets: list[Any]
+) -> tuple[list[str], list[str]]:
+    """Planned public routes that lack an Access application, and those no target probes."""
+    public = {str(k) for k in facts.get("public_routes") or ()}
+    hosts = {
+        str(r.get("index")): str((r["values"] or {}).get("name") or "")
+        for r in active
+        if r["type"] == "cloudflare_dns_record"
+        and r["name"] == "tunnel_cnames"
+        and str(r.get("index")) in public
+    }
+    gated = {
+        str((r["values"] or {}).get("domain") or "")
+        for r in active
+        if r["type"] == "cloudflare_zero_trust_access_application"
+        and r["name"] == "browser_endpoints"
+    }
+    watched = {
+        urlsplit(str(t.get("url") or "")).hostname for t in targets if isinstance(t, dict)
+    }
+
+    def access(key: str) -> str:
+        name, _, env = key.partition(":")
+        if env == "staging":
+            return "human"
+        spec = (facts.get("apps" if env else "shared") or {}).get(name) or {}
+        return str(spec.get("access") or "human")
+
+    ungated = sorted(k for k, h in hosts.items() if access(k) != "public" and h not in gated)
+    return ungated, sorted(k for k, h in hosts.items() if h not in watched)
 
 
 def extract_10_base_plan_ir(
@@ -135,7 +169,7 @@ def extract_10_base_plan_ir(
     hb_errs: list[str] = []
     has_kv_binding = False
     has_d1_binding = False
-    target_count = 1
+    target_count, route_targets = 1, []
     if wd_script is not None:
         for bind in (wd_script["values"] or {}).get("bindings") or ():
             if not isinstance(bind, dict):
@@ -156,6 +190,17 @@ def extract_10_base_plan_ir(
                     hb_list = json.loads(str(bind.get("text") or "[]"))
                 except (TypeError, ValueError):
                     hb_list = []
+            if bname == "WATCHDOG_TARGETS_JSON":
+                try:
+                    route_targets = list(json.loads(str(bind.get("text") or "[]")))
+                except (TypeError, ValueError):
+                    hb_errs.append("the planned WATCHDOG_TARGETS_JSON is not a JSON list")
+    ungated, unwatched = route_gaps(active, ir.facts, route_targets)
+    bad_access.extend(f"{key}:public_route_without_access_application" for key in ungated)
+    if ungated:
+        b["access_bypass_outside_vnc_ws"] = True
+    if wd_script is not None and unwatched:
+        hb_errs.append(f"public routes without a watchdog target: {unwatched}")
     hb = summarize_watchdog_sources(hb_list, defaults=PLAN_DEFAULTS, errs=hb_errs)
     hb_source_count = hb["hb_source_count"]
     prod_hb_interval_sec = hb["prod_hb_interval_sec"]
@@ -188,7 +233,7 @@ def extract_10_base_plan_ir(
             0, 0, 0, 0
         )
 
-    plan_max_subrequests = max(1, target_count) + 4
+    plan_max_subrequests = max(1, target_count) + len(route_targets) + 4
     if (root / "services" / "watchdog" / "worker.js").is_file():
         mon = extract_monitoring_and_watchdog_facts(
             root, ir.facts, production_path=root / "production.json"
@@ -285,7 +330,7 @@ def extract_10_base_plan_ir(
         ir.fail_context[("R-022", "V-M2-09")] = (
             "10-base plan disables or omits watchdog state backend, Worker script "
             "(infra3-watchdog), or valid Cron trigger"
-            + (f"; invalid heartbeat binding: {hb_errs}" if hb_errs else "")
+            + (f"; {hb_errs}" if hb_errs else "")
         )
     if bad_refs:
         ir.fail_context[("R-005", "V-M2-02")] = f"10-base rescue/host refs: {bad_refs}"
