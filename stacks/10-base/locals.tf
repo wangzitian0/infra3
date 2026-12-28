@@ -53,7 +53,8 @@ locals {
 
   # The control plane under the second zone. This stack creates the Access gate of a TCP name itself.
   # Every other name is routed only when the one Access app that lists its first-zone name lists it
-  # too (stacks/00-foundation adds it), so it is never more open than the first-zone name.
+  # too (stacks/00-foundation adds it), so both names share one gate. A separate path-scoped app on a
+  # second-zone name would still take precedence there, and nothing checks for one.
   # home-health has no gate and stays out.
   alias_control_plane_routes = {
     for k, r in local.primary_control_plane_routes : "${k}_alias" => {

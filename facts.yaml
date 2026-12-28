@@ -2,8 +2,9 @@ schema_version: 1
 domain: zitian.party
 # A second zone that answers for the control plane and the internal network while the platform
 # moves to it. Apply stacks/00-foundation before the release that carries it. To take it away,
-# release stacks/10-base without it first (that release has to confirm the DNS deletes) and apply
-# the foundation after: the other order leaves second-zone names routed with no Access gate.
+# remove the key together with the code that reads it in both stacks, release stacks/10-base first
+# by a manual dispatch that confirms the DNS deletes (a push release confirms none), and apply the
+# foundation after: the other order leaves second-zone names routed with no Access gate.
 domain_alias: xiaozai.win
 
 capacity:
