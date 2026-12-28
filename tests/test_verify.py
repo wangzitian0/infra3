@@ -37,7 +37,6 @@ from lib.formal.extractors.release_train import (
     RELEASE_TRAIN_HOOKS,
     extract_release_train_facts,
 )
-from lib.formal.extractors.rescue_boundary import NOT_BUILT
 from lib.formal.ir_inventory import (
     RepoIR,
     compute_disk_summary,
@@ -61,8 +60,10 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
 
     vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet())
     assert vr.hard_errors == []
-    not_built = [f"{law} [{gate}]: {why}" for (law, gate), why in NOT_BUILT.items()]
-    assert sorted(vr.pending_findings) == sorted(not_built)
+    # Written out here, not imported: a new not-built row has to show up in this diff.
+    not_built = {("R-005", "V-M2-05"), ("R-016", "V-M2-10"), ("R-020", "V-M2-10")}
+    pending = {(m.split()[0], m.split("[")[1].split("]")[0]) for m in vr.pending_findings}
+    assert pending == not_built
     assert len(vr.assumed_facts) == vr.max_assumed_facts
     for real_gate in (
         "R-002 [V-M2-07]:",

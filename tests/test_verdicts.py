@@ -14,7 +14,6 @@ import z3
 from lib.engine import load_laws, load_priors, load_ratchet, verify_repo
 from lib.engine import verify as verify_mod
 from lib.engine.live import LIVE_FACTS_REL, MAX_VALID_DAYS, apply_live_facts
-from lib.formal.extractors.rescue_boundary import NOT_BUILT
 from lib.formal.ir import build_repo_ir
 from lib.formal.probes.monitoring_probes import probe_python_monitoring_modules
 from lib.ssot import FACTS_PATH, REPO_ROOT, load_facts
@@ -41,7 +40,8 @@ def test_no_gate_passes_without_facts(monkeypatch: pytest.MonkeyPatch) -> None:
     vr = _verify_without(monkeypatch, None)
     assert vr.passed_checks == [] and vr.assumed_checks == []
     by_row = {(law, gate): status for law, gate, status, _rests in vr.board}
-    assert {by_row.pop(row) for row in NOT_BUILT} == {"PENDING"}
+    not_built = {("R-005", "V-M2-05"), ("R-016", "V-M2-10"), ("R-020", "V-M2-10")}
+    assert {by_row.pop(row) for row in not_built} == {"PENDING"}
     assert set(by_row.values()) == {"FAIL"}
 
 
