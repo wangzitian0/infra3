@@ -45,7 +45,12 @@ def test_wave3_service_composes_db_swap_and_clickhouse_caps() -> None:
                 )
     otlp = yaml.safe_load((ROOT / "services/otlp/compose.yaml").read_text(encoding="utf-8"))
     an = yaml.safe_load((ROOT / "services/analytics/compose.yaml").read_text(encoding="utf-8"))
-    assert _mem_mb(otlp["services"]["clickhouse"]["mem_limit"]) == 2048
+    ch_mb = _mem_mb(otlp["services"]["clickhouse"]["mem_limit"])
+    assert ch_mb == 3072
+    # The server's own cap must fit inside the container, with room for what it does not track.
+    conf = (ROOT / "services/otlp/clickhouse-config.xml").read_text(encoding="utf-8")
+    server_cap = int(re.search(r"<max_server_memory_usage>(\d+)<", conf).group(1))
+    assert server_cap <= ch_mb * 1024 * 1024 * 0.85
     assert _mem_mb(an["services"]["op-ch"]["mem_limit"]) == 2048
 
 
