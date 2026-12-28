@@ -290,6 +290,7 @@ def test_public_hygiene_catches_leaks(tmp_path: Path) -> None:
     fake_ops_rescue = "ops00" + ".zitian.party"
     fake_cat_rescue = "cat01" + ".zitian.party"
     fake_ap_rescue = "ap1" + ".zitian.party"
+    fake_alias_rescue = "pve" + ".in.xiaozai.win"
     fake_home = "/Users" + "/someone/secret"
     fake_pub_ip = "1.1" + ".1.1"
     fake_ts_ip = "100.76" + ".20.101"
@@ -317,7 +318,7 @@ def test_public_hygiene_catches_leaks(tmp_path: Path) -> None:
     assert any("public IPv4 address" in e for e in errors)
     assert any("Tailscale IPv4 address" in e for e in errors)
 
-    for host in (fake_ops_rescue, fake_cat_rescue, fake_ap_rescue):
+    for host in (fake_ops_rescue, fake_cat_rescue, fake_ap_rescue, fake_alias_rescue):
         probe = tmp_path / f"{host}.md"
         probe.write_text(f"https://{host}\n", encoding="utf-8")
         assert any("rescue_host" in e and host in e for e in validate_public_hygiene(tmp_path))
