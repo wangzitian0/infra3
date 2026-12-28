@@ -1,5 +1,8 @@
 schema_version: 1
 domain: zitian.party
+# A second zone that answers for the control plane and the internal network while the platform
+# moves to it. The control-plane names and every internal name resolve under both.
+domain_alias: xiaozai.win
 
 capacity:
   host_ram_gb: 4

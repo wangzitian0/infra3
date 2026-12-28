@@ -58,9 +58,18 @@
                 if ih and not facts["machines"][inst["machine"]].get("external"):
                     ip = facts["machines"][inst["machine"]]["ip"]
                     records.append((ih, ip))
+            # While the platform moves to another domain, every internal name answers under both.
+            zones = [f"in.{domain}"]
+            alias = facts.get("domain_alias")
+            if alias:
+                zones.append(f"in.{alias}")
+                records += [
+                    (h[: -len(zones[0])] + zones[1], i) for h, i in records if h.endswith(f".{zones[0]}")
+                ]
             dedup = sorted(dict.fromkeys(records))
             print(json.dumps({
                 "domain": domain,
+                "internal_zones": zones,
                 "gateway_int_ip": gw["ip"],
                 "gateway_lan_ip": gw["lan_ip"],
                 "lan_cidr": facts["networks"]["lan"]["cidr"],
@@ -306,7 +315,9 @@
           resolv-file=/etc/dnsmasq-upstream.conf
           domain-needed
           bogus-priv
-          local=/in.{{ gw_cfg.domain }}/
+          {% for zone in gw_cfg.internal_zones %}
+          local=/{{ zone }}/
+          {% endfor %}
           {% for rec in gw_cfg.dns_records %}
           address=/{{ rec.host }}/{{ rec.ip }}
           {% endfor %}
@@ -325,7 +336,7 @@
         content: |
           [Resolve]
           DNS=127.0.0.1
-          Domains=~in.{{ gw_cfg.domain }}
+          Domains=~{{ gw_cfg.internal_zones | join(' ~') }}
       notify: Restart systemd-resolved
 
     - name: Enable and start dnsmasq service
