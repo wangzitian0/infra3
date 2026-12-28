@@ -349,6 +349,7 @@
       ansible.builtin.import_tasks: ../common/runtime_guards.yml
       vars:
         guard_path: /
+        guard_traefik_boot: true
 
     - name: Install backup verification script on dokploy00
       ansible.builtin.copy:

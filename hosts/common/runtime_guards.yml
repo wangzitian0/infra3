@@ -62,3 +62,55 @@
     daemon_reload: true
     enabled: true
     state: started
+
+# Installed by hand on both Dokploy control planes on 2026-12-25; kept here so a rebuild does not lose it.
+- name: Install dokploy-traefik boot recovery service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/dokploy-traefik.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Start dokploy-traefik when Docker failed to start it
+      After=docker.service
+      Requisite=docker.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/bin/sh -c 'for i in $$(seq 1 90); do [ -z "$$(docker inspect -f "{{ '{{' }}.State.Error{{ '}}' }}" dokploy-traefik 2>/dev/null)" ] && exit 0; docker start dokploy-traefik >/dev/null 2>&1 && exit 0; sleep 2; done; exit 1'
+
+      [Install]
+      WantedBy=multi-user.target
+  when: guard_traefik_boot | default(false) | bool
+  notify: Reload systemd daemon
+
+- name: Install dokploy-traefik boot recovery timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/dokploy-traefik.timer
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Check dokploy-traefik every minute
+
+      [Timer]
+      OnBootSec=1min
+      OnUnitActiveSec=1min
+
+      [Install]
+      WantedBy=timers.target
+  when: guard_traefik_boot | default(false) | bool
+  notify: Reload systemd daemon
+
+- name: Enable dokploy-traefik boot recovery service
+  ansible.builtin.systemd:
+    name: dokploy-traefik.service
+    daemon_reload: true
+    enabled: true
+  when: guard_traefik_boot | default(false) | bool
+
+- name: Enable dokploy-traefik boot recovery timer
+  ansible.builtin.systemd:
+    name: dokploy-traefik.timer
+    daemon_reload: true
+    enabled: true
+    state: started
+  when: guard_traefik_boot | default(false) | bool
