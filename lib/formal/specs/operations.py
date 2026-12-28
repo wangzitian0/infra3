@@ -122,6 +122,8 @@ def r016_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ("V-M2-07", "module_partition_clean", w.module_partition_clean),
         ("V-M2-07", "module_encapsulation_clean", w.module_encapsulation_clean),
         ("V-M2-07", "stratified_downward_fault_immunity", z3.And(*immunity_terms)),
+        ("V-M2-10", "machines_have_converge_code", z3.Not(w.machine_without_converge_code)),
+        ("V-M2-10", "planes_rebuild_demonstrated", w.plane_rebuild_demonstrated),
     ]
 
 
@@ -452,6 +454,7 @@ def r020_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
             w.staging_reset_sec <= w.derived_staging_reset_sla_sec,
         ),
         ("V-M2-07", "prod_hooks_strictly_readonly", w.prod_hook_mutating_task_count == 0),
+        ("V-M2-10", "agent_runs_todo_routine", w.agent_todo_routine_demonstrated),
         (
             "V-M3-04",
             "staging_seed_benchmark_and_reset_ready",

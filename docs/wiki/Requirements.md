@@ -8,7 +8,7 @@ Active ratcheted gates: V-M1-01.
 
 ## Status Board
 
-proved: 25 · assumed: 21 · not built: 0 · broken: 0
+proved: 25 · assumed: 21 · not built: 3 · broken: 0
 
 Assumed literals: 45 (limit 45), of which 4 have a live reading. Judged as of 2026-12-26; `python3 -m lib.engine check` uses today's date.
 
@@ -22,6 +22,7 @@ Assumed literals: 45 (limit 45), of which 4 have a live reading. Judged as of 20
 | `R-004` | `V-M1-01` | assumed | `cf_local_audtag_enforced`, `host_outbound_cf`, `host_outbound_ts`, `inbound_wan_port_count` |
 | `R-005` | `V-M2-01` | assumed | `host_manual_edit_logged_to_drive`, `host_rollback_timer_minutes`, `workstation_fw_restricted_to_host` |
 | `R-005` | `V-M2-02` | proved | - |
+| `R-005` | `V-M2-05` | not built | - |
 | `R-008` | `V-M1-01` | assumed | `access_browser_app_count` |
 | `R-008` | `V-M2-05` | proved | - |
 | `R-009` | `V-M2-01` | proved | - |
@@ -39,6 +40,7 @@ Assumed literals: 45 (limit 45), of which 4 have a live reading. Judged as of 20
 | `R-015` | `V-M3-02` | proved | - |
 | `R-016` | `V-M2-04` | assumed | `component_swap_touch_points`, `external_rebuild_source_count`, `irreplaceable_local_only_state`, `platform_swap_exceptions` |
 | `R-016` | `V-M2-07` | proved | - |
+| `R-016` | `V-M2-10` | not built | - |
 | `R-017` | `V-M1-01` | assumed | `collaborators_only_pr`, `external_wf_approval_required` |
 | `R-017` | `V-M2-05` | assumed | `R-017:pre_merge_zero_write_creds` |
 | `R-018` | `V-M1-01` | proved | `gh_prod_env_requires_owner_on_main`, `repo_secrets_hold_prod_creds`, `ruleset_requires_codeowner` |
@@ -47,6 +49,7 @@ Assumed literals: 45 (limit 45), of which 4 have a live reading. Judged as of 20
 | `R-019` | `V-M2-03` | proved | - |
 | `R-019` | `V-M2-10` | proved | - |
 | `R-020` | `V-M2-07` | proved | - |
+| `R-020` | `V-M2-10` | not built | - |
 | `R-020` | `V-M3-04` | proved | - |
 | `R-021` | `V-M2-01` | assumed | `backup_mount_verified_before_write`, `deploy_uses_cf_tcp_tunnel_forwarder`, `reject_wan_write_coupling`, `worm_lock_enabled`, `worm_machine_token_can_delete` |
 | `R-021` | `V-M2-02` | proved | - |
@@ -87,7 +90,7 @@ Sources: https://docs.github.com/en/repositories/managing-your-repositorys-setti
 
 Depends on: R-001 · Enforced by: MOD-07, MOD-08
 Verification: predicate `r002_reversion_sla` · Repo check: unified Z3 spec
-Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_snapshot_rollback_sec=10`, `code_egress_recall_delay_sec=600`, `derived_recall_min_sec=600` (+3 more)
+Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_snapshot_rollback_sec=0`, `code_egress_recall_delay_sec=600`, `derived_recall_min_sec=600` (+3 more)
 Priors: measured_baselines
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
@@ -100,7 +103,7 @@ Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
 Depends on: - · Enforced by: MOD-08
 Verification: predicate `r003_downtime_budget` · Repo check: unified Z3 spec
-Omission witness (without `R-003`): `annual_downtime_budget_c_hr=1`, `baseline_expected_downtime_c_hr=1`, `black_swan_fiber_c_hr=2000`, `mitigation_downtime_only=False`, `mitigation_has_cost=False` (+3 more)
+Omission witness (without `R-003`): `annual_downtime_budget_c_hr=1`, `baseline_expected_downtime_c_hr=2`, `black_swan_fiber_c_hr=2000`, `mitigation_downtime_only=False`, `mitigation_has_cost=False` (+3 more)
 Priors: sla, outage_priors, rejected_mitigations
 Sources: https://controlplane.com/blog/post/cloud-outage-tracker, https://www.tomshardware.com/news/backblaze-ssd-annual-stats-for-2022
 
@@ -124,12 +127,13 @@ Sources: https://tailscale.com/pricing, https://developers.cloudflare.com/cloudf
 
 Depends on: R-004 · Enforced by: MOD-02, MOD-03
 Verification: predicate `r005_rescue_outside_iac` · Repo check: unified Z3 spec
-Omission witness (without `R-005`): `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=0`, `iac_token_scoped_to_pool=False`, `rescue_managed_by_iac=False` (+1 more)
+Omission witness (without `R-005`): `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=11`, `iac_declares_rescue_reach=False`, `iac_grants_exclude_rescue=False` (+3 more)
 Sources: https://pve.proxmox.com/wiki/User_Management, https://pve.proxmox.com/wiki/Firewall, https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html
 
 1. `$HOST_NODE_NAME` networking (`host.fw`), dual rescue channels, and out-of-pool `ops00` at `$OPS_LAN_IP` (`<ops00-vmid>.fw` allowing inbound `$HOST_LAN_IP` `TCP 22/8443` and `ICMP` only) stay excluded from automated IaC management.
-2. OpenTofu virtualization API tokens are scoped strictly to the `infra3` resource pool with zero permission to alter host networking or out-of-pool `ops00`.
-3. Before any manual network, firewall, or rescue edit on `$HOST_NODE_NAME`, an unconfirmed `10`-minute `systemd-run --on-active=10m` rollback timer must be armed first and the operation logged (timestamp, summary, verification) in `$GDRIVE_OPS_LOG_DOC`.
+2. Owner intent: IaC must not even be able to touch the rescue layer (board `V-M2-05`). IaC holds no credential that can change the rescue layer (the host, both rescue channels, `ops00`), so exclusion never rests on code that merely leaves it out: OpenTofu virtualization API tokens are scoped strictly to the `infra3` resource pool with zero permission to alter host networking or out-of-pool `ops00`.
+3. Owner intent: the rest of the network and firewall, and each new container or machine, is taken over by IaC (board `R-016` `V-M2-10`). All other network and firewall configuration, including that of every new container and machine, is IaC-managed. One exception is derived, not mandated: the internal bridge and the datacenter firewall switch are not rescue surfaces, but PVE permissions cannot separate them from the host uplink and host firewall, so they stay with the host scripts.
+4. Before any manual network, firewall, or rescue edit on `$HOST_NODE_NAME`, an unconfirmed `10`-minute `systemd-run --on-active=10m` rollback timer must be armed first and the operation logged (timestamp, summary, verification) in `$GDRIVE_OPS_LOG_DOC`.
 
 ### `R-006` Retire Dedicated Fourth Entry Google Account (`Deprecated`, P0, `V-M1-01`: ratcheted)
 
@@ -162,7 +166,7 @@ Sources: https://developers.cloudflare.com/cloudflare-one/applications/configure
 
 Depends on: R-003 · Enforced by: MOD-02
 Verification: predicate `r009_single_center_vps_decoupled` · Repo check: unified Z3 spec
-Omission witness (without `R-009`): `home_runtime_depends_on_vps=True`, `vps_federation_enabled_in_facts=False`, `vps_min_offline_autonomy_days=7`, `vps_offline_days=0`
+Omission witness (without `R-009`): `home_runtime_depends_on_vps=False`, `vps_federation_enabled_in_facts=False`, `vps_min_offline_autonomy_days=7`, `vps_offline_days=0`
 Priors: sla
 Sources: https://controlplane.com/blog/post/cloud-outage-tracker
 
@@ -186,7 +190,7 @@ Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
 Depends on: R-001 · Enforced by: MOD-03, MOD-04, MOD-05
 Verification: predicate `r011_isolation` · Repo check: unified Z3 spec
-Omission witness (without `R-011`): `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=False`, `bot_reaches_prod_multihop=True`, `bot_reaches_prod_s3_multihop=True`, `gw_inner_ipfilter_enabled=False` (+14 more)
+Omission witness (without `R-011`): `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=False`, `bot_reaches_prod_multihop=False`, `bot_reaches_prod_s3_multihop=False`, `gw_inner_ipfilter_enabled=False` (+14 more)
 Sources: https://pve.proxmox.com/wiki/Firewall, https://tailscale.com/kb/1337/policy-syntax
 
 1. Pool VMs inside `$INTERNAL_LAN_CIDR` (single-hop, multi-hop pivot, or spoofed IP) are blocked from initiating connections to any `$HOME_LAN_CIDR` address, and household LAN devices are blocked from directly reaching `$OPS_LAN_IP`.
@@ -244,7 +248,7 @@ Sources: https://12factor.net/config, https://developers.cloudflare.com/cloudfla
 
 Depends on: R-012, R-013 · Enforced by: MOD-04
 Verification: predicate `r016_replaceability_and_rebuild` · Repo check: unified Z3 spec
-Omission witness (without `R-016`): `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=4`, `irreplaceable_local_only_state=False`, `max_external_rebuild_sources=3` (+6 more)
+Omission witness (without `R-016`): `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1`, `irreplaceable_local_only_state=False`, `machine_without_converge_code=False` (+8 more)
 Sources: https://docs.docker.com/reference/compose-file/configs/, https://opentofu.org/docs/language/modules/develop/
 
 1. Outside at most `3` declared platform exceptions (OpenBao, Traefik, OpenPanel), replacing any service component edits at most `2` locations (`services/<component>/` and one `facts.yaml` entry).
@@ -252,7 +256,9 @@ Sources: https://docs.docker.com/reference/compose-file/configs/, https://opento
 3. Sidecar configuration files are inlined into Compose `configs:` blocks by `modules/stack` (escaping literal `$` as `$$`) so services stay single-file declarative artifacts.
 4. The entire infrastructure must be rebuildable from bare metal using at most `3` external authorities: GitHub (`$INFRA_REPO`), 1Password (`4` vaults), and Google Drive cold backups (plus immutable R2 backups).
 5. No persistent server stores irreplaceable state solely on local VM disks outside declarative IaC and the `3` external rebuild sources.
-6. Every operational repository file belongs to exactly one single-stratum unit in `laws/modules.yaml`, respects declared module encapsulation boundaries, and satisfies stratified downward fault immunity (`upper/parallel crash + fault => lower Healthy and Convergeable`) across `unit_run_dep`, `unit_converge_dep`, and `unit_can_damage`.
+6. Owner intent: PVE is installed on site, the Cloudflare and Tailscale doors open, `ops00` is set up by script, and the rest is IaC (board `V-M2-10`). The bootstrap chain is scripted, not IaC: `$OWNER_GITHUB` installs PVE on site, Cloudflare makes the host reachable from the web, Tailscale gives SSH from other machines, and `ops00` is built by the `cornerstone` repository (environment install and skill sync only) plus a separate VM build step; apart from the `R-005` host-script exception, everything after it, including every new container and machine, is IaC.
+7. Owner intent: rescue by hand from a clear document, management `100%` by script, business `100%` by IaC (board `V-M2-10`). Rebuild follows three planes: the rescue plane is restored by hand plus scripts with no IaC, following one clear document that names the link to open at each step (held privately, `R-017`); the management plane is restored `100%` by scripts, keeping IaC where it already is IaC; the business plane is `100%` IaC with no manual operation.
+8. Every operational repository file belongs to exactly one single-stratum unit in `laws/modules.yaml`, respects declared module encapsulation boundaries, and satisfies stratified downward fault immunity (`upper/parallel crash + fault => lower Healthy and Convergeable`) across `unit_run_dep`, `unit_converge_dep`, and `unit_can_damage`.
 
 ### `R-017` Public-Repository Anti-Poisoning, Hygiene, and 10-Path Engine Trust Root (`Confirmed`, P0, `V-M1-01`: ratcheted)
 
@@ -284,7 +290,7 @@ Sources: https://docs.ansible.com/ansible/latest/cli/ansible-pull.html, https://
 
 Depends on: R-013 · Enforced by: MOD-02, MOD-04
 Verification: predicate `r019_cold_boot_self_healing` · Repo check: unified Z3 spec
-Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=1` (+1 more)
+Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=576` (+1 more)
 Priors: measured_baselines, component_capabilities
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
@@ -296,19 +302,20 @@ Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
 Depends on: R-012, R-018 · Enforced by: MOD-04, MOD-06
 Verification: predicate `r020_declarative_release_train` · Repo check: unified Z3 spec
-Omission witness (without `R-020`): `derived_staging_reset_sla_sec=180`, `dokploy_provider_outside_stack_module=0`, `dual_mode_triggers_all_envs=False`, `preview_ephemeral_destroyed_after_run=False`, `prod_hook_mutating_task_count=1` (+8 more)
+Omission witness (without `R-020`): `agent_todo_routine_demonstrated=False`, `derived_staging_reset_sla_sec=180`, `dokploy_provider_outside_stack_module=0`, `dual_mode_triggers_all_envs=False`, `preview_ephemeral_destroyed_after_run=False` (+9 more)
 Priors: measured_baselines
 Sources: https://docs.github.com/en/actions/using-jobs/using-concurrency, https://docs.docker.com/reference/compose-file/services/#image
 
 1. Every service deploys through one declarative `modules/stack` invocation, and `preview`, `staging`, and `production` each support both passive event/batch scheduling and active on-demand dispatch.
 2. `preview` advances strictly serially (`active_runs <= 1`, `cancel-in-progress: false`) from `train_prev -> train_next`, running upstream `app_verify` on ephemeral empty stores, destroying temporary containers and volumes afterward regardless of outcome (`> 2h` orphan sweep), and minting immutable `train-X.Y.Z` tags only after all-green runs (`diff == 0` exits without minting; red apps pin back to `last_green >= prod_pin`).
-3. All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `staging` holds representative small-sample seeds (`staging-reset <= 180s`, never full production dumps) and runs `app_benchmark`, while on `production` only the named `stack_converge` task on `Hook(production, deploy, op)` may mutate state to apply the approved manifest and every `pre`, `post`, and `audit` hook task satisfies `writes == false`.
+3. Owner intent: the real `M2` goal is that the agent uses the To Do app itself and checks monitoring (board `V-M2-10`). The `M2` goal is that the agent itself, as a standard routine, creates, reads, updates and deletes items in the deployed To Do app (`canary`), uploads a file to it, and checks that monitoring recorded the run; its writes go to non-production slots only (derived from the read-only `production` hooks).
+4. All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `staging` holds representative small-sample seeds (`staging-reset <= 180s`, never full production dumps) and runs `app_benchmark`, while on `production` only the named `stack_converge` task on `Hook(production, deploy, op)` may mutate state to apply the approved manifest and every `pre`, `post`, and `audit` hook task satisfies `writes == false`.
 
 ### `R-021` Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups (`Confirmed`, P0, `V-M3-03`: pending)
 
 Depends on: R-003, R-013 · Enforced by: MOD-05, MOD-08
 Verification: predicate `r021_worm_backup_protection` · Repo check: unified Z3 spec
-Omission witness (without `R-021`): `alert_daily_backup_stale_hours=3`, `alert_weekly_backup_stale_hours=339`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
+Omission witness (without `R-021`): `alert_daily_backup_stale_hours=3`, `alert_weekly_backup_stale_hours=1`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
 Priors: replication_topologies, component_capabilities, measured_baselines
 Sources: https://developers.cloudflare.com/r2/buckets/object-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
 
@@ -336,7 +343,7 @@ Sources: https://developers.cloudflare.com/workers/configuration/cron-triggers/,
 
 Depends on: R-002 · Enforced by: MOD-07, MOD-08
 Verification: predicate `r023_circuit_breakers` · Repo check: unified Z3 spec
-Omission witness (without `R-023`): `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1`, `code_egress_recall_delay_sec=600`, `code_same_error_retry_max=2` (+9 more)
+Omission witness (without `R-023`): `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1`, `code_egress_recall_delay_sec=600`, `code_same_error_retry_max=4` (+9 more)
 Priors: measured_baselines, proxmox_memory_and_lvm_thin
 Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html
 
@@ -471,12 +478,12 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `F-R013-COLD-BOOT-OUTAGE-QUOTA` | enforced | SAT | PROVEN (UNSAT) | `R-013` | drop `R-013`: `ci_secrets_o1_bounded=False`, `ci_secrets_ratchet_held=False`, `connect_server_deployed=False` (+10 more) |
 | `F-R003-PRIORS-SHOCK-AND-PRUNING` | enforced | SAT | PROVEN (UNSAT) | `R-003` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=1655`, `black_swan_fiber_c_hr=2000` (+5 more) |
 | `F-R026-CONCURRENT-BURST-NO-DOUBLE-PAGING` | enforced | SAT | PROVEN (UNSAT) | `R-026` | drop `R-026`: `all_disks_discard_enabled=False`, `burst_balloon=True`, `burst_container_dynamic_overcommit=False` (+21 more) |
-| `F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED` | enforced | SAT | PROVEN (UNSAT) | `R-016` | drop `R-016`: `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1` (+8 more) |
+| `F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED` | enforced | SAT | PROVEN (UNSAT) | `R-016` | drop `R-016`: `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1` (+10 more) |
 | `F-MONITOR-UPPER-CRASH-NO-SILENT-FAILURE` | enforced | SAT | PROVEN (UNSAT) | `R-009`, `R-022` | drop `R-009`: `home_runtime_depends_on_vps=True`, `p0_fault_silently_missed=False`, `vps_federation_enabled_in_facts=True` (+3 more); drop `R-022`: `alert_channels_isolated_by_env_and_kind=False`, `alert_fallback_channel_independent=False`, `d1_single_db_byte_quota=500000000` (+60 more) |
 | `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_up=True`, `gw_up=False` (+7 more) |
 | `F-R004-EDGE-ACCESS-DELETED` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_rescue_unauthed_exposed=True`, `cf_up=False` (+7 more) |
 | `F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN` | enforced | SAT | PROVEN (UNSAT) | `R-004`, `R-008` | drop `R-004`: `access_browser_app_count=5`, `browser_rescue_locally_verified=False`, `cf_local_audtag_enforced=False` (+12 more); drop `R-008`: `access_browser_app_count=0`, `access_bypass_outside_vnc_ws=False`, `browser_rescue_locally_verified=True` (+5 more) |
-| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=False`, `total_expected_downtime_c_hr=0` (+3 more) |
+| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=True`, `total_expected_downtime_c_hr=5190` (+3 more) |
 
 ## Three-Hop Impact Closure
 
@@ -496,21 +503,21 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `R-012` | R-012, R-015, R-016, R-020, R-024, R-030 | MOD-03, MOD-04, MOD-05, MOD-06, MOD-07, MOD-08 | V-M1-01, V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-08, V-M2-09, V-M2-10, V-M3-00, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M3-07, V-M4-04 |
 | `R-013` | R-013, R-014, R-016, R-019, R-021, R-026, R-029 | MOD-01, MOD-02, MOD-04, MOD-05, MOD-06, MOD-08 | V-M1-01, V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-08, V-M2-09, V-M2-10, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M3-07, V-M4-03 |
 | `R-014` | R-014 | MOD-01, MOD-04 | V-M1-01, V-M2-01, V-M2-03, V-M2-04, V-M2-05, V-M2-07 |
-| `R-015` | R-015 | MOD-06 | V-M2-01, V-M2-06, V-M2-07, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06 |
+| `R-015` | R-015 | MOD-06 | V-M2-01, V-M2-06, V-M2-07, V-M2-10, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06 |
 | `R-016` | R-016 | MOD-04 | V-M2-01, V-M2-03, V-M2-04, V-M2-05, V-M2-07, V-M2-10 |
 | `R-017` | R-007, R-017, R-018, R-020, R-022 | MOD-01, MOD-03, MOD-04, MOD-06, MOD-08 | V-M1-01, V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-08, V-M2-09, V-M2-10, V-M3-00, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06, V-M3-07 |
-| `R-018` | R-018, R-020 | MOD-01, MOD-04, MOD-06 | V-M1-01, V-M2-01, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06 |
+| `R-018` | R-018, R-020 | MOD-01, MOD-04, MOD-06 | V-M1-01, V-M2-01, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-10, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06 |
 | `R-019` | R-019 | MOD-02, MOD-04 | V-M1-01, V-M2-01, V-M2-03, V-M2-04, V-M2-05, V-M2-07, V-M2-10 |
-| `R-020` | R-020 | MOD-04, MOD-06 | V-M2-01, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06 |
+| `R-020` | R-020 | MOD-04, MOD-06 | V-M2-01, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-10, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06 |
 | `R-021` | R-021, R-026, R-029 | MOD-05, MOD-06, MOD-08 | V-M2-01, V-M2-02, V-M2-06, V-M2-07, V-M2-08, V-M2-09, V-M2-10, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M3-07, V-M4-03 |
 | `R-022` | R-022 | MOD-08 | V-M1-01, V-M2-08, V-M2-09, V-M2-10, V-M3-06, V-M3-07 |
 | `R-023` | R-023 | MOD-07, MOD-08 | V-M2-02, V-M2-06, V-M2-08, V-M2-09, V-M2-10, V-M3-06, V-M3-07 |
 | `R-024` | R-024 | MOD-03, MOD-07, MOD-08 | V-M1-01, V-M2-02, V-M2-05, V-M2-06, V-M2-08, V-M2-09, V-M2-10, V-M3-00, V-M3-06, V-M3-07 |
-| `R-025` | R-025 | MOD-06 | V-M2-06, V-M2-07, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06, V-M3-07 |
-| `R-026` | R-026, R-029 | MOD-05, MOD-06 | V-M2-01, V-M2-02, V-M2-06, V-M2-07, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M4-03 |
+| `R-025` | R-025 | MOD-06 | V-M2-06, V-M2-07, V-M2-10, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06, V-M3-07 |
+| `R-026` | R-026, R-029 | MOD-05, MOD-06 | V-M2-01, V-M2-02, V-M2-06, V-M2-07, V-M2-10, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M4-03 |
 | `R-027` | R-027 | MOD-02 | V-M1-01, V-M2-01, V-M2-10, V-M4-02 |
 | `R-028` | R-028 | MOD-03, MOD-04, MOD-06 | V-M1-01, V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-10, V-M3-00, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06, V-M4-01 |
-| `R-029` | R-029 | MOD-05, MOD-06 | V-M2-06, V-M2-07, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M4-03 |
+| `R-029` | R-029 | MOD-05, MOD-06 | V-M2-06, V-M2-07, V-M2-10, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M4-03 |
 | `R-030` | R-030 | MOD-03, MOD-04 | V-M1-01, V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-07, V-M2-10, V-M3-00, V-M4-04 |
 
 ## Architectural Modules & Stratified Poset (`laws/modules.yaml`)
@@ -537,7 +544,7 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | Phase | Kind | Title | Goal |
 | --- | --- | --- | --- |
 | `M1` | `active` | L1 Rescue Foundation | Lock down the bare-metal PVE host, out-of-pool ops00 workstation, and two independent rescue channels without touching any application workloads. |
-| `M2` | `active` | Home Scaffolding & Digital-Worker Loop | Stand up the six pool VMs, zero-trust firewall, secrets/deploy control plane, serial release train, bot_os sandbox, backups, and alerting, then pass the cold-boot disaster drill without touching the live VPS. |
+| `M2` | `active` | Home Scaffolding & Digital-Worker Loop | Stand up the six pool VMs, zero-trust firewall, secrets/deploy control plane, serial release train, bot_os sandbox, backups, and alerting, then pass the cold-boot disaster drill without touching the live VPS. The goal is met when the agent itself runs the To Do routine as standard practice: create, read, update and delete items, upload a file, and check that monitoring recorded it. |
 | `M3` | `active` | Production Migration & Old-VPS Retirement | Migrate live VPS workloads and production data one by one to the home host with checksum parity, soak observation, and dual restore drills before retiring the old VPS. |
 | `M4` | `proposal` | Threshold-Triggered Expansion Proposals | Hold optional horizontal-scale and federation designs dormant until monitored thresholds justify ratifying their proposal laws. |
 
@@ -548,12 +555,12 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `V-M2-02` | `M2` | `V-M2-01` | `MOD-03`, `MOD-07` | `R-005`, `R-021`, `R-024`, `R-026` | pending |
 | `V-M2-03` | `M2` | `V-M2-02` | `MOD-04` | `R-013`, `R-019` | pending |
 | `V-M2-04` | `M2` | `V-M2-02`, `V-M2-03` | `MOD-01`, `MOD-04` | `R-016` | pending |
-| `V-M2-05` | `M2` | `V-M2-01`, `V-M2-02`, `V-M2-03`, `V-M2-04` | `MOD-01`, `MOD-03`, `MOD-04` | `R-008`, `R-013`, `R-017` | pending |
+| `V-M2-05` | `M2` | `V-M2-01`, `V-M2-02`, `V-M2-03`, `V-M2-04` | `MOD-01`, `MOD-03`, `MOD-04` | `R-005`, `R-008`, `R-013`, `R-017` | pending |
 | `V-M2-06` | `M2` | `V-M2-05` | `MOD-05`, `MOD-06`, `MOD-07` | `R-026` | pending |
 | `V-M2-07` | `M2` | `V-M2-04`, `V-M2-05`, `V-M2-06` | `MOD-04`, `MOD-06` | `R-002`, `R-015`, `R-016`, `R-020` | pending |
 | `V-M2-08` | `M2` | `V-M2-07` | `MOD-07`, `MOD-08` | `R-002` | pending |
 | `V-M2-09` | `M2` | `V-M2-06`, `V-M2-07`, `V-M2-08` | `MOD-07`, `MOD-08` | `R-003`, `R-022`, `R-023` | pending |
-| `V-M2-10` | `M2` | `V-M2-01`, `V-M2-02`, `V-M2-03`, `V-M2-04`, `V-M2-05`, `V-M2-06`, `V-M2-07`, `V-M2-08`, `V-M2-09` | `MOD-02`, `MOD-03`, `MOD-07`, `MOD-08` | `R-019` | pending |
+| `V-M2-10` | `M2` | `V-M2-01`, `V-M2-02`, `V-M2-03`, `V-M2-04`, `V-M2-05`, `V-M2-06`, `V-M2-07`, `V-M2-08`, `V-M2-09` | `MOD-02`, `MOD-03`, `MOD-06`, `MOD-07`, `MOD-08` | `R-016`, `R-019`, `R-020` | pending |
 | `V-M3-00` | `M3` | `V-M2-10` | `MOD-03` | `R-011` | pending |
 | `V-M3-01` | `M3` | `V-M3-00` | `MOD-06` | `R-012` | pending |
 | `V-M3-02` | `M3` | `V-M3-01` | `MOD-06` | `R-015` | pending |

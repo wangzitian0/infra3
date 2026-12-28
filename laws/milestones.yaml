@@ -8,7 +8,7 @@ phases:
   M2:
     kind: active
     title: "Home Scaffolding & Digital-Worker Loop"
-    goal: "Stand up the six pool VMs, zero-trust firewall, secrets/deploy control plane, serial release train, bot_os sandbox, backups, and alerting, then pass the cold-boot disaster drill without touching the live VPS."
+    goal: "Stand up the six pool VMs, zero-trust firewall, secrets/deploy control plane, serial release train, bot_os sandbox, backups, and alerting, then pass the cold-boot disaster drill without touching the live VPS. The goal is met when the agent itself runs the To Do routine as standard practice: create, read, update and delete items, upload a file, and check that monitoring recorded it."
   M3:
     kind: active
     title: "Production Migration & Old-VPS Retirement"
@@ -81,9 +81,9 @@ gates:
 
   - id: V-M2-10
     phase: M2
-    title: "Triple cold-boot outage drill and full rebuild barrier for M3"
+    title: "Cold-boot drills, three-plane rebuild, and agent-run To Do routine: barrier for M3"
     exec_after: [V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-08, V-M2-09]
-    delivers_modules: [MOD-02, MOD-03, MOD-07, MOD-08]
+    delivers_modules: [MOD-02, MOD-03, MOD-06, MOD-07, MOD-08]
 
   - id: V-M3-00
     phase: M3

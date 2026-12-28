@@ -85,7 +85,8 @@ laws:
       - "https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html"
     clauses:
       - "`$HOST_NODE_NAME` networking (`host.fw`), dual rescue channels, and out-of-pool `ops00` at `$OPS_LAN_IP` (`<ops00-vmid>.fw` allowing inbound `$HOST_LAN_IP` `TCP 22/8443` and `ICMP` only) stay excluded from automated IaC management."
-      - "OpenTofu virtualization API tokens are scoped strictly to the `infra3` resource pool with zero permission to alter host networking or out-of-pool `ops00`."
+      - "Owner intent: IaC must not even be able to touch the rescue layer (board `V-M2-05`). IaC holds no credential that can change the rescue layer (the host, both rescue channels, `ops00`), so exclusion never rests on code that merely leaves it out: OpenTofu virtualization API tokens are scoped strictly to the `infra3` resource pool with zero permission to alter host networking or out-of-pool `ops00`."
+      - "Owner intent: the rest of the network and firewall, and each new container or machine, is taken over by IaC (board `R-016` `V-M2-10`). All other network and firewall configuration, including that of every new container and machine, is IaC-managed. One exception is derived, not mandated: the internal bridge and the datacenter firewall switch are not rescue surfaces, but PVE permissions cannot separate them from the host uplink and host firewall, so they stay with the host scripts."
       - "Before any manual network, firewall, or rescue edit on `$HOST_NODE_NAME`, an unconfirmed `10`-minute `systemd-run --on-active=10m` rollback timer must be armed first and the operation logged (timestamp, summary, verification) in `$GDRIVE_OPS_LOG_DOC`."
 
   - id: R-006
@@ -271,6 +272,8 @@ laws:
       - "Sidecar configuration files are inlined into Compose `configs:` blocks by `modules/stack` (escaping literal `$` as `$$`) so services stay single-file declarative artifacts."
       - "The entire infrastructure must be rebuildable from bare metal using at most `3` external authorities: GitHub (`$INFRA_REPO`), 1Password (`4` vaults), and Google Drive cold backups (plus immutable R2 backups)."
       - "No persistent server stores irreplaceable state solely on local VM disks outside declarative IaC and the `3` external rebuild sources."
+      - "Owner intent: PVE is installed on site, the Cloudflare and Tailscale doors open, `ops00` is set up by script, and the rest is IaC (board `V-M2-10`). The bootstrap chain is scripted, not IaC: `$OWNER_GITHUB` installs PVE on site, Cloudflare makes the host reachable from the web, Tailscale gives SSH from other machines, and `ops00` is built by the `cornerstone` repository (environment install and skill sync only) plus a separate VM build step; apart from the `R-005` host-script exception, everything after it, including every new container and machine, is IaC."
+      - "Owner intent: rescue by hand from a clear document, management `100%` by script, business `100%` by IaC (board `V-M2-10`). Rebuild follows three planes: the rescue plane is restored by hand plus scripts with no IaC, following one clear document that names the link to open at each step (held privately, `R-017`); the management plane is restored `100%` by scripts, keeping IaC where it already is IaC; the business plane is `100%` IaC with no manual operation."
       - "Every operational repository file belongs to exactly one single-stratum unit in `laws/modules.yaml`, respects declared module encapsulation boundaries, and satisfies stratified downward fault immunity (`upper/parallel crash + fault => lower Healthy and Convergeable`) across `unit_run_dep`, `unit_converge_dep`, and `unit_can_damage`."
 
   - id: R-017
@@ -352,6 +355,7 @@ laws:
     clauses:
       - "Every service deploys through one declarative `modules/stack` invocation, and `preview`, `staging`, and `production` each support both passive event/batch scheduling and active on-demand dispatch."
       - "`preview` advances strictly serially (`active_runs <= 1`, `cancel-in-progress: false`) from `train_prev -> train_next`, running upstream `app_verify` on ephemeral empty stores, destroying temporary containers and volumes afterward regardless of outcome (`> 2h` orphan sweep), and minting immutable `train-X.Y.Z` tags only after all-green runs (`diff == 0` exits without minting; red apps pin back to `last_green >= prod_pin`)."
+      - "Owner intent: the real `M2` goal is that the agent uses the To Do app itself and checks monitoring (board `V-M2-10`). The `M2` goal is that the agent itself, as a standard routine, creates, reads, updates and deletes items in the deployed To Do app (`canary`), uploads a file to it, and checks that monitoring recorded the run; its writes go to non-production slots only (derived from the read-only `production` hooks)."
       - "All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `staging` holds representative small-sample seeds (`staging-reset <= 180s`, never full production dumps) and runs `app_benchmark`, while on `production` only the named `stack_converge` task on `Hook(production, deploy, op)` may mutate state to apply the approved manifest and every `pre`, `post`, and `audit` hook task satisfies `writes == false`."
 
   - id: R-021

@@ -8,7 +8,7 @@ strata:
   L1_Rescue:
     below: [L0_Cloud]
     plane: rescue
-    description: "Bare-metal PVE host, direct Rescue Tunnel, Tailscale (<=3 nodes), out-of-pool ops00"
+    description: "Bare-metal PVE host, direct Rescue Tunnel, Tailscale (<=3 nodes), out-of-pool ops00. No IaC. Boundary rule (derived): a change that needs node or datacenter permission is hand or host-script work; one that needs only resource-pool permission, or is a business object, is IaC"
   L2_CloudEdge:
     below: [L0_Cloud]
     plane: cloud
@@ -118,7 +118,7 @@ units:
       compute: "Host reserved 4 GB + out-of-pool ops00 8 GB"
       secrets: "AI vault held solely on ops00; zero owner credentials on machines"
       telemetry: "Manual Drive L0/L1 operations log and rollback timer verification"
-      ci: "Manual operator-only changes with 10-minute systemd-run auto-rollback"
+      ci: "No IaC: PVE install and both channels by hand plus scripts; ops00 by the cornerstone repository plus a VM build step; manual changes arm a 10-minute systemd-run auto-rollback"
 
   - id: MOD-03
     module: MOD-03
@@ -142,7 +142,7 @@ units:
       compute: "gateway00 pinned RAM, balloon=false, swap=0, highest CPU weight"
       secrets: "Applied from ops00 via op run; Tunnel token out-of-band"
       telemetry: "Static-range ARP conflict and gateway reachability health probes"
-      ci: "ops00-only stacks/00-foundation wrapper with AES-GCM encrypted plans"
+      ci: "IaC: ops00-only stacks/00-foundation wrapper with AES-GCM encrypted plans; the internal bridge and datacenter firewall switch stay with host scripts"
 
   - id: MOD-04.edge
     module: MOD-04
@@ -208,7 +208,7 @@ units:
       compute: "dokploy00 pinned 3 GB RAM + 2 GB swap, balloon=false"
       secrets: "op read backoff unseal retries; KV v2 prod/staging deny isolation"
       telemetry: "Formal IR/plan extractors and post-apply zero-drift verification"
-      ci: "Single-approval production.json Merge-to-Apply + staging auto-apply"
+      ci: "IaC: single-approval production.json Merge-to-Apply + staging auto-apply; the first bootstrap is to be scripted"
 
   - id: MOD-05.store
     module: MOD-05

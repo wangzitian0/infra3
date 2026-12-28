@@ -52,6 +52,8 @@ def r005_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ),
         ("V-M2-01", "host_manual_edit_logged", w.host_manual_edit_logged_to_drive),
         ("V-M2-02", "rescue_outside_iac", z3.Not(w.rescue_managed_by_iac)),
+        ("V-M2-05", "iac_declares_no_rescue_reach", z3.Not(w.iac_declares_rescue_reach)),
+        ("V-M2-05", "iac_grants_exclude_rescue", w.iac_grants_exclude_rescue),
     ]
 
 

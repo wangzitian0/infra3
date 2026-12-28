@@ -25,6 +25,7 @@ from lib.formal.extractors.ir_phases import (
     bind_runtime_and_monitoring_ir,
 )
 from lib.formal.extractors.openbao_policy import extract_staging_secret_escalation_errors
+from lib.formal.extractors.rescue_boundary import extract_rescue_boundary
 from lib.formal.ir_inventory import (
     EDGE_KINDS,
     OUT_OF_POOL_HOSTS,
@@ -406,4 +407,5 @@ def build_repo_ir(
         net_gws=net_gws,
         reset_sla_state=reset_sla_state,
     )
+    extract_rescue_boundary(ir, facts, root)
     return ir

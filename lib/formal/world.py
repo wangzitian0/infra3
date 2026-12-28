@@ -172,6 +172,11 @@ class World:
     host_rollback_timer_minutes: z3.ArithRef
     host_rollback_max_minutes: z3.ArithRef
     host_manual_edit_logged_to_drive: z3.BoolRef
+    iac_declares_rescue_reach: z3.BoolRef
+    iac_grants_exclude_rescue: z3.BoolRef
+    machine_without_converge_code: z3.BoolRef
+    plane_rebuild_demonstrated: z3.BoolRef
+    agent_todo_routine_demonstrated: z3.BoolRef
     non_gw_ipfilter_enabled: z3.BoolRef
     gw_inner_ipfilter_enabled: z3.BoolRef
     gw_outer_ipfilter_enabled: z3.BoolRef

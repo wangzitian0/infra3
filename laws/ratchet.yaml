@@ -52,6 +52,8 @@ pinned_clauses:
     host_rollback_timer_cap: "343d6696fd7e3b37"
     host_manual_edit_logged: "9dab86f3fc9c8639"
     rescue_outside_iac: "36f7f732ff63403b"
+    iac_declares_no_rescue_reach: "7a5b71750dc5ec82"
+    iac_grants_exclude_rescue: "5a05939c48f54a0c"
   R-008:
     no_fourth_entry_account: "53e70266363fbcae"
     web_desktop_and_tty: "60ab440821d12210"
@@ -124,6 +126,8 @@ pinned_clauses:
     module_partition_clean: "5b7a2bfa0b8cb858"
     module_encapsulation_clean: "94a96329de287e81"
     stratified_downward_fault_immunity: "6c5d4c4d479a1cf6"
+    machines_have_converge_code: "ea107066e2ea451d"
+    planes_rebuild_demonstrated: "94ca1977b43c3c16"
   R-017:
     collaborators_only_pr: "d985b2009c21d550"
     external_wf_approval_required: "db0b8dbca71570ba"
@@ -161,6 +165,7 @@ pinned_clauses:
     staging_reset_le_derived_sla: "a9f2e519dc4bbf98"
     prod_hooks_strictly_readonly: "c394d0ca8f246234"
     staging_seed_benchmark_and_reset_ready: "77bb06e36c369b0b"
+    agent_runs_todo_routine: "19fe1a8f12154877"
   R-021:
     reject_wan_write_coupling: "9445d7ff91858fe2"
     worm_lock_enabled: "f70c0d2e78a44771"
