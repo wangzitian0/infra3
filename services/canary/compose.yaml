@@ -273,8 +273,8 @@ services:
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
-    mem_limit: 256m
-    cpus: 0.25
+    mem_limit: 512m # measured: 224 MiB with one run and the healthcheck, 372 MiB with three due together
+    cpus: 0.5 # the healthcheck imports Prefect: 8 to 14 s of it at 0.25
     cpu_shares: 256
     depends_on:
       prefect:

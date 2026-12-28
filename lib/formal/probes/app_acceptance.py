@@ -70,9 +70,11 @@ def stored(ip: str, table: str, trace_id: str) -> int:
 
 
 def counted(ip: str, service: str, since_ms: int) -> int:
-    """Samples of the action counter that this service's processes sent since `since_ms`."""
+    """Samples of the app's action counter that reached the store since `since_ms`. The counter is
+    cumulative and sent again each minute: this shows that it arrives, not that it counted this
+    run. The run's own actions are in its spans, log lines and product events."""
     named = f"WHERE metric_name = '{OPERATION_METRIC}'"
-    of = f"resource_attrs['service.name'] IN ('{service}', '{service}-reminder')"
+    of = f"resource_attrs['service.name'] = '{service}'"
     series = f"SELECT fingerprint FROM signoz_metrics.distributed_time_series_v4 {named} AND {of}"
     query = (
         f"SELECT count() FROM signoz_metrics.distributed_samples_v4 {named} "
@@ -121,7 +123,7 @@ def probe(app: str, env: str) -> int:
     }
     if writes:  # a run that only reads takes no action, so it counts none and sends no event
         service = f"infra3-{app}-{env}"  # OTEL_SERVICE_NAME, as stacks/30-apps sets it
-        reads["counter samples"] = lambda: counted(store_ip, service, since_ms)
+        reads["counter samples (any run)"] = lambda: counted(store_ip, service, since_ms)
         reads["product events"] = lambda: events(events_ip, trace_id)
     seen = dict.fromkeys(reads, 0)
     try:
@@ -136,7 +138,7 @@ def probe(app: str, env: str) -> int:
     recorded = all(seen.values())
     verdict = "PASS" if recorded else "FAIL"
     found = ", ".join(f"{count} {name}" for name, count in seen.items())
-    print(f"{verdict} monitoring: {found} for trace {trace_id}")
+    print(f"{verdict} monitoring of trace {trace_id}: {found}")
     return 0 if recorded and not failed else 1
 
 
