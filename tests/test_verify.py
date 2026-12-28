@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -924,21 +925,45 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     stg_vars.write_text(orig_stg_vars, encoding="utf-8")
 
     # 4. R-022: decoupled topological monitoring deliberate breakages fail closed.
-    wd_tf = mutated / "stacks" / "10-base" / "watchdog.tf"
-    orig_tf = wd_tf.read_text(encoding="utf-8")
-    wd_tf.write_text(
-        orig_tf.replace(
-            "maxAgeSeconds            = 900",
-            "maxAgeSeconds            = 5400",
-            1,
-        ),
-        encoding="utf-8",
-    )
+    wd_sources = mutated / "services" / "watchdog" / "sources.json"
+    orig_sources = wd_sources.read_text(encoding="utf-8")
+    mutated_sources = orig_sources.replace('"maxAgeSeconds": 900', '"maxAgeSeconds": 5400', 1)
+    assert mutated_sources != orig_sources
+    wd_sources.write_text(mutated_sources, encoding="utf-8")
     vr_age = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
     assert any(
         e.startswith("R-022 [V-M2-09]:") and "p0_detect_plus_human_le_recovery" in e
         for e in vr_age.hard_errors
     )
+    # A value the Worker's Number() cannot read is a reported violation, not a traceback.
+    for seconds, bad in (("900", "null"), ("93600", '"26h"')):
+        old = f'"maxAgeSeconds": {seconds}'
+        assert old in orig_sources
+        wd_sources.write_text(
+            orig_sources.replace(old, f'"maxAgeSeconds": {bad}', 1), encoding="utf-8"
+        )
+        vr_type = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+        assert any(
+            e.startswith("R-022 [V-M2-09]:") and "must be a non-negative integer" in e
+            for e in vr_type.hard_errors
+        ), (bad, vr_type.hard_errors)
+    wd_sources.write_text(orig_sources, encoding="utf-8")
+
+    # The Worker binding must stay fed from sources.json, the file the extractor reads.
+    wd_tf = mutated / "stacks" / "10-base" / "watchdog.tf"
+    orig_tf = wd_tf.read_text(encoding="utf-8")
+    for old, new in (
+        ('jsondecode(file("${path.module}/../../services/watchdog/sources.json"))', "[]"),
+        ("services/watchdog/sources.json", "services/watchdog/other.json"),
+        ("text = local.watchdog_heartbeats_json", 'text = "[]"'),
+    ):
+        assert old in orig_tf
+        wd_tf.write_text(orig_tf.replace(old, new, 1), encoding="utf-8")
+        vr_wiring = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+        assert any(
+            e.startswith("R-022 [V-M2-09]:") and "WATCHDOG_HEARTBEATS_JSON must be" in e
+            for e in vr_wiring.hard_errors
+        ), (new, vr_wiring.hard_errors)
     wd_tf.write_text(orig_tf, encoding="utf-8")
 
     runner_py = mutated / "services" / "otlp" / "alert_runner.py"
@@ -1037,12 +1062,11 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     # 6. R-017: tag-pinned workflow action and leaked local path fail R-017.
     ci_yml = mutated / ".github" / "workflows" / "ci.yml"
     orig_ci = ci_yml.read_text(encoding="utf-8")
+    # Whatever commit is pinned today, so that an action bump cannot make the mutation a no-op.
+    pinned = re.search(r"actions/checkout@[0-9a-f]{40}", orig_ci)
+    assert pinned
     ci_yml.write_text(
-        orig_ci.replace(
-            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-            "actions/checkout@v4",
-            1,
-        ),
+        orig_ci.replace(pinned.group(0), "actions/checkout@v4", 1),
         encoding="utf-8",
     )
     vr_unpin = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
@@ -1051,11 +1075,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         for e in vr_unpin.hard_errors
     )
     ci_yml.write_text(
-        orig_ci.replace(
-            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
-            "docker://alpine:3.20",
-            1,
-        ),
+        orig_ci.replace(pinned.group(0), "docker://alpine:3.20", 1),
         encoding="utf-8",
     )
     vr_docker = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
@@ -1639,36 +1659,31 @@ def _write_d1_watchdog_tf(
         if include_kv
         else ""
     )
-    extra_hbs = "".join(
-        f"""    {{
-      environment = "production"
-      name        = "extra-source-{i}"
-      severity    = "P2"
-    }},
-"""
-        for i in range(extra_hb_sources)
-    )
+    sources = [
+        {
+            "environment": "production", "name": "platform-alerting-probes",
+            "intervalSeconds": hb_interval, "missMultiplier": hb_mult,
+            "maxAgeSeconds": hb_interval * hb_mult, "severity": "P0",
+        },
+        {
+            "environment": "production", "name": "ops-checks-scheduler",
+            "maxAgeSeconds": 93600, "minWriteIntervalSeconds": 43200,
+            "statusChangeWritesPerDay": 2, "severity": "P0",
+        },
+        *(
+            {"environment": "production", "name": f"extra-source-{i}", "severity": "P2"}
+            for i in range(extra_hb_sources)
+        ),
+    ]
+    sources_path = path.parents[2] / "services" / "watchdog" / "sources.json"
+    sources_path.parent.mkdir(parents=True, exist_ok=True)
+    sources_path.write_text(json.dumps(sources), encoding="utf-8")
     path.write_text(
         f"""
 locals {{
-  watchdog_heartbeats_json = jsonencode([
-    {{
-      environment     = "production"
-      name            = "platform-alerting-probes"
-      intervalSeconds = {hb_interval}
-      missMultiplier  = {hb_mult}
-      maxAgeSeconds   = {hb_interval * hb_mult}
-      severity        = "P0"
-    }},
-    {{
-      environment              = "production"
-      name                     = "ops-checks-scheduler"
-      maxAgeSeconds            = 93600
-      minWriteIntervalSeconds  = 43200
-      statusChangeWritesPerDay = 2
-      severity                 = "P0"
-    }},
-{extra_hbs}  ])
+  watchdog_heartbeats_json = jsonencode(
+    jsondecode(file("${{path.module}}/../../services/watchdog/sources.json"))
+  )
 }}
 resource "cloudflare_d1_database" "watchdog" {{
   account_id = "acct"
@@ -1687,6 +1702,11 @@ resource "cloudflare_workers_script" "watchdog" {{
       type = "plain_text"
       name = "WATCHDOG_TARGETS"
       text = "https://${{local.control_plane_routes.home_health.hostname}}/"
+    }},
+    {{
+      type = "plain_text"
+      name = "WATCHDOG_HEARTBEATS_JSON"
+      text = local.watchdog_heartbeats_json
     }},
   ]
 }}
@@ -1903,6 +1923,13 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
         "resource_changes": [],
     }
     assert verify_stack_plan("stacks/10-base", d1_plan).status == "PASS"
+    bad_hb_plan = deepcopy(d1_plan)
+    hb_bind = bad_hb_plan["planned_values"]["root_module"]["resources"][1]["values"]["bindings"][1]
+    assert '"maxAgeSeconds":180' in hb_bind["text"]
+    hb_bind["text"] = hb_bind["text"].replace('"maxAgeSeconds":180', '"maxAgeSeconds":"3m"')
+    res_bad_hb = verify_stack_plan("stacks/10-base", bad_hb_plan)
+    assert res_bad_hb.status == "FAIL"
+    assert any("invalid heartbeat binding" in e for e in res_bad_hb.errors), res_bad_hb.errors
     kv_leak_plan = deepcopy(d1_plan)
     kv_leak_plan["planned_values"]["root_module"]["resources"][1]["values"]["bindings"].append(
         {"type": "kv_namespace", "name": "WATCHDOG_STATE", "namespace_id": "kv"}

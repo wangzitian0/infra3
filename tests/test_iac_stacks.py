@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -15,39 +16,25 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-_SDK_REQUIRED_ENV_KEYS = (
-    "DATABASE_URL",
-    "REDIS_URL",
-    "S3_ENDPOINT",
-    "S3_BUCKET",
-    "S3_REGION",
-    "OTEL_EXPORTER_OTLP_ENDPOINT",
-    "OTEL_SERVICE_NAME",
-    "OPENPANEL_API_URL",
-    "OPENPANEL_CLIENT_ID",
-    "LLM_API_KEY",
-    "LLM_BASE_URL",
-    "PORT",
-    "ENVIRONMENT",
-    "SERVICE_VERSION",
-    "GIT_COMMIT_SHA",
-    "IMAGE_DIGEST",
-    "CONFIGURATION_SHA256",
-    "RELEASE_ID",
-    "INFRA_SERVICE_ID",
-)
-
-
 def _all_tf_text(rel_dir: str) -> str:
     base = ROOT / rel_dir
     return "\n".join(p.read_text(encoding="utf-8") for p in sorted(base.rglob("*.tf")))
 
 
-def test_modules_stack_declares_full_sdk_env_and_dollar_escaping() -> None:
+def test_modules_stack_sdk_env_is_the_sdk_contract_and_escapes_dollars() -> None:
+    from lib.formal.extractors.env_deploy import _env_keys, _parse
+    from lib.formal.extractors.env_sdk import load_sdk_contract
+
+    sdk, errs = load_sdk_contract(ROOT)
+    assert errs == [] and sdk is not None
+    known = set(sdk.fields) | set(sdk.shared_sensitive)  # the vendored SDK schema, not a copy
+    declared, _ = _env_keys(_parse(ROOT / "modules" / "stack" / "variables.tf"), ("sdk_env",))
+    rendered, _ = _env_keys(_parse(ROOT / "modules" / "stack" / "main.tf"), ("rendered_env",))
+    assert declared == rendered, "variables.tf and rendered_env must list the same keys"
+    assert sorted(declared - known) == [], "sdk_env declares a key the SDK schema does not know"
+    must = {n for n, f in sdk.fields.items() if f["required"] or f["group"] == "runtime_identity"}
+    assert sorted(must - declared) == [], "modules/stack dropped a required or identity SDK key"
     mod_text = _all_tf_text("modules/stack")
-    missing = [key for key in _SDK_REQUIRED_ENV_KEYS if key not in mod_text]
-    assert missing == [], f"modules/stack missing SDK env keys: {missing}"
-    assert "S3_ACCESS_KEY_ID" not in mod_text and "S3_SECRET_ACCESS_KEY" not in mod_text
     assert 'replace(cfg_body, "$", "$$")' in mod_text
     assert 'certificate_type = "none"' in mod_text
 
@@ -1037,3 +1024,37 @@ def test_tfcmt_merge_to_apply_contracts() -> None:
     assert "git/ref/tags/" in iac_wf
     assert "workflow_run" not in iac_wf
     assert "pull_request_target" not in iac_wf
+
+
+@pytest.mark.parametrize("command", ["print-tf-encryption", "plan-summary", "pr-plan", "apply"])
+def test_wrapper_requires_its_own_state_encryption_key_and_never_falls_back(
+    tmp_path: Path, command: str
+) -> None:
+    """A strong R2 key must not stand in for a missing STATE_ENCRYPTION_KEY (see #174)."""
+    wrapper = ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"
+    bin_dir, called = tmp_path / "bin", tmp_path / "tofu-was-called"
+    bin_dir.mkdir()
+    (bin_dir / "tofu").write_text(f"#!/bin/sh\ntouch '{called}'\n", encoding="utf-8")
+    (bin_dir / "tofu").chmod(0o755)
+    plan = tmp_path / "plan.tfplan"
+    plan.write_bytes(b"plan")
+    # The runs below do not take every branch of the wrapper, so its text is checked too.
+    fallback = r"""\$\{STATE_ENCRYPTION_KEY:-["']?\$(?:\{|[_A-Z])"""
+    assert not re.search(fallback, wrapper.read_text(encoding="utf-8"))
+    args = [command, "stacks/10-base", *([str(plan)] if command == "apply" else [])]
+    base = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "AWS_SECRET_ACCESS_KEY": "r" * 40,
+        "EXPECTED_PLAN_SHA256": hashlib.sha256(plan.read_bytes()).hexdigest(),
+    }
+    for extra in ({}, {"STATE_ENCRYPTION_KEY": "short"}):
+        p = subprocess.run(
+            ["bash", str(wrapper), *args],
+            env={**base, **extra},
+            capture_output=True,
+            text=True,
+            cwd=tmp_path,
+        )
+        assert p.returncode == 2 and "STATE_ENCRYPTION_KEY" in p.stderr, p.stderr
+        assert p.stdout == "" and not called.exists()

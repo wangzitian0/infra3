@@ -485,7 +485,7 @@ def test_host_playbooks_validate_yaml_and_ip_hygiene(tmp_path: Path) -> None:
 
 
 def test_compute_gh_env_key_diffs() -> None:
-    from lib.formal.env_ir import compute_gh_env_key_diffs
+    from lib.formal.extractors.env_workflow import compute_gh_env_key_diffs
 
     orphans, unpopulated = compute_gh_env_key_diffs(
         {"staging": ["A", "OLD"], "production": ["P"]},

@@ -9,7 +9,9 @@ from typing import Any
 import z3
 
 from lib.engine.modules import load_modules
-from lib.engine.paths import load_facts
+from lib.engine.paths import REPO_ROOT, load_facts
+from lib.formal.env_world import EnvSymbols, EnvUniverse, env_symbols
+from lib.formal.extractors.env_graph import env_universe as repo_env_universe
 
 __all__ = [
     "GRAPH_EDGE_FIELDS",
@@ -47,6 +49,7 @@ _NON_SCALAR_FIELDS = frozenset(
         "unit_healthy",
         "unit_convergeable",
     }
+    | {"env"}
 )
 GRAPH_EDGE_FIELDS = (
     "ssh_edge",
@@ -413,6 +416,9 @@ class World:
     unit_healthy: z3.FuncDeclRef
     unit_convergeable: z3.FuncDeclRef
 
+    # 8. Dynamic Z3 EnumSorts and relations of the environment-variable graph (env_world.py)
+    env: EnvSymbols
+
 
 def scalar_world_field_names() -> tuple[str, ...]:
     """Return all scalar Z3 BoolRef/ArithRef field names declared on World."""
@@ -449,6 +455,7 @@ def build_world(
     facts: dict[str, Any] | None = None,
     *,
     ctx: z3.Context | None = None,
+    env_universe: EnvUniverse | None = None,
 ) -> World:
     """Instantiate scalar Z3 symbols and dynamic EnumSort/TransitiveClosure graph relations."""
     ref_facts = facts if facts is not None else load_facts()
@@ -511,6 +518,7 @@ def build_world(
         "unit_healthy": unit_healthy,
         "unit_convergeable": unit_convergeable,
     }
+    kwargs["env"] = env_symbols(prefix, env_universe or repo_env_universe(REPO_ROOT), ctx)
     for f in fields(World):
         if f.name in _NON_SCALAR_FIELDS:
             continue

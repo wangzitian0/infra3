@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 import z3
 
+from lib.engine.env_kinds import ENV_EDGE_KINDS, ENV_VAR_KINDS
 from lib.engine.paths import REPO_ROOT, load_facts
 from lib.engine.priors import load_priors
 
@@ -65,6 +66,12 @@ class RepoIR:
     )
     unit_edges_by_kind: dict[str, dict[tuple[str, str], str]] = field(
         default_factory=lambda: {k: {} for k in UNIT_EDGE_KINDS}
+    )
+    env_extracted: bool = False  # the env graph was extracted (an empty graph is still bound)
+    env_boundaries: tuple[str, ...] = ()
+    env_vars: tuple[str, ...] = ()
+    env_edges_by_kind: dict[str, dict[tuple[str, ...], str]] = field(
+        default_factory=lambda: {k: {} for k in (*ENV_EDGE_KINDS, *ENV_VAR_KINDS)}
     )
     pending_gates: dict[tuple[str, str], str] = field(default_factory=dict)
     extraction_errors: dict[tuple[str, str], list[str]] = field(default_factory=dict)
@@ -215,6 +222,11 @@ def collect_symbol_names(exprs: list[z3.ExprRef]) -> set[str]:
         if eid in visited:
             continue
         visited.add(eid)
+        if z3.is_quantifier(cur):
+            stack.append(cur.body())
+            continue
+        if z3.is_var(cur):
+            continue
         decl = cur.decl()
         if decl.kind() == z3.Z3_OP_UNINTERPRETED:
             names.add(decl.name())

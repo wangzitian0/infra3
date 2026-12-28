@@ -110,7 +110,10 @@ def probe_gh_env_key_names() -> dict[str, list[str]]:
 def write_env_keys(today: str, root: Path = ROOT, out: Path = ENV_KEYS_OUT) -> dict[str, list[str]]:
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from lib.formal.env_ir import compute_gh_env_key_diffs, extract_wf_secret_refs
+    from lib.formal.extractors.env_workflow import (
+        compute_gh_env_key_diffs,
+        extract_wf_secret_refs,
+    )
 
     env_key_names = probe_gh_env_key_names()
     env_lines = ",\n".join(

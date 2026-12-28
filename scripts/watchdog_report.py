@@ -240,7 +240,10 @@ def _check_gh_governance(
             ok_adm = il_ok and fp_ok
             detail = "ok" if ok_adm else f"collab={il_ok},fork_approval={fp_ok}"
             checks.append(("gh_admin_switches", ok_adm, detail))
-        from lib.formal.env_ir import compute_gh_env_key_diffs, extract_wf_secret_refs
+        from lib.formal.extractors.env_workflow import (
+            compute_gh_env_key_diffs,
+            extract_wf_secret_refs,
+        )
         from scripts.probe_live_facts import GH_ENVS
 
         env_keys: dict[str, list[str]] = {}
