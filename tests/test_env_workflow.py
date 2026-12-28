@@ -151,12 +151,35 @@ def test_missing_stack_broken_yaml_and_wrapper_in_an_action_fail_closed(tmp_path
     assert any(m.endswith("yaml_error") for _l, _g, m in build_env_graph(bad).errors)
 
 
+@pytest.mark.parametrize(
+    ("called", "modelled"),
+    [
+        ("on: workflow_call\njobs: {}\n", False),  # the trigger must be a mapping key
+        ("on:\n  push:\njobs: {}\n", False),
+        (None, False),
+        ("on:\n  workflow_call:\njobs:\n  n:\n    uses: ./.github/workflows/x.yml\n", False),
+        ("on:\n  workflow_call:\njobs:\n  n:\n    steps:\n"
+         "      - run: bash run_iac_stack.sh plan stacks/10-base\n", True),
+    ],
+)  # fmt: skip
+def test_only_a_call_of_a_local_called_workflow_is_modelled(
+    tmp_path: Path, called: str | None, modelled: bool
+) -> None:
+    caller = "jobs:\n  j:\n    uses: ./.github/workflows/x.yml\n"
+    root = _tree(tmp_path, live={}, workflow=caller, stack_tf=_TF_A)
+    if called is not None:
+        _write(root, ".github/workflows/x.yml", called)
+    g = build_env_graph(root, as_of=TODAY)
+    assert (g.errors == []) is modelled, g.errors
+    # What the called job runs is bound under the file that holds it.
+    assert ("B3.x/n/stacks/10-base" in g.boundaries) is modelled
+
+
 def test_this_repository_binds_every_wrapper_call() -> None:
     """A workflow edit that hides a call from the search drops its boundary without an error."""
     stacks = ("10-base", "10-base/nodes", "15-secrets/prod", "20-platform", "30-apps/production")
-    jobs = ("plan_production_pr", "production")
-    expected = {f"B3.iac/{job}/stacks/{s}" for job in jobs for s in stacks}
-    expected |= {f"B3.drift/drift_plan/stacks/{s}" for s in stacks}
+    jobs = ("iac-plan/plan", "iac/production")
+    expected = {f"B3.{job}/stacks/{s}" for job in jobs for s in stacks}
     expected.add("B3.iac/staging/stacks/30-apps/staging")
     g = build_env_graph(REPO_ROOT)
     assert {b for b in g.boundaries if b.startswith("B3.")} == expected

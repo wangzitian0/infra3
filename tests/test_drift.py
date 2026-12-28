@@ -1,4 +1,4 @@
-"""Scheduled drift check: exit codes, the issue it files, and its parity with the PR plan job."""
+"""Scheduled drift check: exit codes, the issue it files, and the plan job it shares."""
 
 from __future__ import annotations
 
@@ -51,20 +51,11 @@ def _workflow(name: str) -> dict:
     return yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
 
 
-def _steps(workflow: dict, job: str) -> list[dict]:
-    return workflow["jobs"][job]["steps"]
-
-
-def _stack_steps(workflow: dict, job: str, command: str) -> dict[str, dict]:
-    found: dict[str, dict] = {}
-    for step in _steps(workflow, job):
-        for stack in re.findall(rf'run_iac_stack\.sh" {command} (stacks/\S+)', step.get("run", "")):
-            found[stack] = step
-    return found
-
-
 DRIFT = _workflow("drift.yml")
 STACKS = DRIFT["env"]["DRIFT_STACKS"].split()
+CALL = "./.github/workflows/iac-plan.yml"
+PLAN = _workflow("iac-plan.yml")
+PLAN_STEPS = PLAN["jobs"]["plan"]["steps"]
 
 
 @pytest.fixture()
@@ -241,43 +232,59 @@ def test_drift_runs_only_main_with_no_dispatch_input_and_its_own_queue() -> None
     assert set(triggers) == {"schedule", "workflow_dispatch"}
     assert not triggers["workflow_dispatch"]
     assert DRIFT["concurrency"]["group"] != _workflow("iac.yml")["concurrency"]["group"]
+    assert DRIFT["permissions"] == {"contents": "read"}
     plan, report = DRIFT["jobs"]["drift_plan"], DRIFT["jobs"]["drift_report"]
     assert plan["if"] == "github.ref == 'refs/heads/main'"
-    assert plan["environment"] == "production-plan"
+    assert plan["uses"] == CALL and plan["with"] == {"drift": True}
+    assert "permissions" not in plan
     assert report["if"] == "always() && github.ref == 'refs/heads/main'"
     assert report["permissions"]["issues"] == "write"
     assert "environment" not in report
-    runs = "\n".join(s.get("run", "") for job in DRIFT["jobs"].values() for s in job["steps"])
-    assert not re.search(r"\b(apply|plan-summary|pr-plan)\b", runs)
+    assert "run_iac_stack" not in "\n".join(s.get("run", "") for s in report["steps"])
 
 
-def test_drift_plans_the_same_stacks_with_the_same_inputs_as_the_pr_plan() -> None:
-    iac = _workflow("iac.yml")
-    reviewed = _stack_steps(iac, "plan_production_pr", "pr-plan")
-    checked = _stack_steps(DRIFT, "drift_plan", "drift-plan")
-    assert sorted(STACKS) == sorted(reviewed) == sorted(checked)
-    for stack, step in checked.items():
-        theirs = reviewed[stack]
-        env = {k: v for k, v in theirs["env"].items() if k != "GITHUB_TOKEN"}
-        assert step["env"] == env, stack
-        assert step["run"] == theirs["run"].replace(" pr-plan ", " drift-plan "), stack
-        assert step["if"] == "${{ !cancelled() && steps.pin.outcome == 'success' }}"
-    ids = [
-        next(s for s in _steps(w, j) if s.get("id") == "nodes")
-        for w, j in ((DRIFT, "drift_plan"), (iac, "plan_production_pr"))
-    ]
-    assert (ids[0]["env"], ids[0]["run"]) == (ids[1]["env"], ids[1]["run"])
+def test_the_shared_plan_job_has_no_way_to_apply() -> None:
+    job = PLAN["jobs"]["plan"]
+    assert set(PLAN[True]) == {"workflow_call"}  # nothing starts it but a caller
+    assert set(PLAN["jobs"]) == {"plan"} and job["environment"] == "production-plan"
+    assert "permissions" not in PLAN and "permissions" not in job  # the caller's grant holds
+    assert job["env"]["PLAN_CMD"] == "${{ inputs.drift && 'drift-plan' || 'pr-plan' }}"
+    runs = "\n".join(s.get("run", "") for s in job["steps"])
+    commands = re.findall(r'run_iac_stack\.sh" (\S+)', runs)
+    assert set(commands) == {'"$PLAN_CMD"', "print-tf-encryption"}
+    assert not re.search(r"\bapply\b", runs)
 
-    tools = [
-        next(s for s in _steps(w, j) if s.get("uses", "").startswith("opentofu/setup-opentofu@"))
-        for w, j in ((DRIFT, "drift_plan"), (iac, "plan_production_pr"))
+
+def test_drift_and_the_pr_plan_call_one_job_that_plans_every_drift_stack() -> None:
+    caller = _workflow("iac.yml")["jobs"]["plan_production_pr"]
+    assert caller["uses"] == CALL and "drift" not in caller["with"]
+    planned = {
+        stack: step
+        for step in PLAN_STEPS
+        for stack in re.findall(r'"\$PLAN_CMD" (stacks/\S+)', step.get("run", ""))
+    }
+    assert sorted(STACKS) == sorted(planned)
+
+    # In a drift run a stack step goes on after an earlier one, but never off the pin, and its
+    # own failure leaves the job green so that the exit codes reach the report.
+    carries_on = [*planned.values(), *(s for s in PLAN_STEPS if s.get("id") == "nodes")]
+    for step in carries_on:
+        assert step["if"] == "${{ success() || (!cancelled() && steps.pin.outcome == 'success') }}"
+        assert step["continue-on-error"] == "${{ inputs.drift }}"
+    # No other step may: a failed pin or setup step fails the job.
+    assert [s for s in PLAN_STEPS if "continue-on-error" in s] == [
+        s for s in PLAN_STEPS if s in carries_on
     ]
-    assert tools[0]["uses"] == tools[1]["uses"] and tools[0]["with"] == tools[1]["with"]
-    install = [
-        next(s["run"] for s in _steps(w, j) if "cloudflared-linux-amd64" in s.get("run", ""))
-        for w, j in ((DRIFT, "drift_plan"), (iac, "plan_production_pr"))
-    ]
-    assert set(install[0].splitlines()) <= set(install[1].splitlines())
+    conditions = {s["name"]: s.get("if") for s in PLAN_STEPS if s not in carries_on}
+    assert {n: c for n, c in conditions.items() if c} == {
+        "Set up formal plan verifier environment": "${{ !inputs.drift }}",
+        "Snapshot formal verifier from PR head": "${{ !inputs.drift }}",
+        "Resolve target commit and tfcmt environment": "${{ !inputs.drift }}",
+        "Check out the pinned production.json .iac commit while keeping main wrapper": (
+            "${{ inputs.drift }}"
+        ),
+        "Publish exit codes": "${{ always() && inputs.drift }}",
+    }
 
 
 def test_drift_checks_out_the_pinned_commit_and_keeps_the_wrapper_from_main(
@@ -313,7 +320,7 @@ def test_drift_checks_out_the_pinned_commit_and_keeps_the_wrapper_from_main(
 
     git("init", "-q", "-b", "main")
     pinned = commit("pinned", "0" * 40)
-    step = next(s for s in _steps(DRIFT, "drift_plan") if s.get("id") == "pin")
+    step = next(s for s in PLAN_STEPS if s.get("id") == "pin")
 
     def check_out() -> subprocess.CompletedProcess[str]:
         return subprocess.run(

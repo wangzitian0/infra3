@@ -141,8 +141,9 @@ def test_extra_ci_secret_and_clean_o1_convergence(tmp_path: Path) -> None:
             ),
             encoding="utf-8",
         )
-    # The drift check reads the same secrets as the PR plan, so it converges with iac.yml.
-    (tmp_path / ".github" / "workflows" / "drift.yml").unlink()
+    # The drift check and the plan job it shares with iac.yml converge with it.
+    for name in ("drift.yml", "iac-plan.yml"):
+        (tmp_path / ".github" / "workflows" / name).unlink()
     header = orig.split("jobs:", 1)[0].replace(
         "  pull_request:\n", "  pull_request:\n", 1
     )
