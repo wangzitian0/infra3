@@ -95,7 +95,7 @@ def _fake_public(
     rows: int = 2,
     points: int = 3,
     answer: Exception | None = None,
-    ignores_filter: bool = False,
+    ignores: str = "",
     declared: tuple = ("canary:staging", "canary:production", "otlp"),
     bare: str = "",
     version: str = "4.0.0",
@@ -114,7 +114,11 @@ def _fake_public(
         spec = body["compositeQuery"]["queries"][0]["spec"]
         seen["queries"].append((url, headers, spec))
         asked = spec["filter"]["expression"]
-        mine = ignores_filter or REPORT["trace_id"] in asked or "infra3-canary-" in asked
+        # The store holds this run's telemetry only; `ignores` names the filter term it drops.
+        trace_ok = ignores in ("trace", "all") or "trace_id" not in asked
+        trace_ok = trace_ok or REPORT["trace_id"] in asked
+        service_ok = ignores in ("service", "all") or "infra3-canary-" in asked
+        mine = trace_ok and service_ok
         series = [{"values": [{"timestamp": stamp}] * points}] if points and mine else []
         result = {"rows": [{}] * rows} if rows and mine else {"rows": None}
         if spec["signal"] == "metrics":
@@ -136,7 +140,8 @@ def _fake_public(
 
     def health_of(url: str, gate: dict[str, str]) -> dict:
         seen["health"] = url
-        return {"sdk_version": version, "environment": seen["slot_env"], "domain": slot["domain"]}
+        says = {"version": f"v{version}", "sdk_version": version}
+        return says | {"environment": seen["slot_env"], "domain": slot["domain"]}
 
     monkeypatch.setattr(acceptance, "released", released)
     monkeypatch.setattr(acceptance, "health_of", health_of)
@@ -169,7 +174,8 @@ def test_the_public_run_goes_through_the_links_and_writes_only_where_the_model_d
     assert headers["CF-Access-Client-Secret"] == "gate-secret"
     signals = [spec["signal"] for _, _, spec in seen["queries"]]
     once = ["traces", "logs"] if read_only else ["traces", "logs", "metrics"]
-    assert signals == once * 2  # the run's reads, then the same for a run that does not exist
+    # The run's reads, then another trace of this service, then this trace of another service.
+    assert signals == once + ["traces", "logs"] + once
 
 
 def test_the_journey_gets_the_gate_headers_and_no_store_key(
@@ -221,10 +227,11 @@ def test_a_run_that_the_query_api_does_not_show_fails(
     assert _public("staging") == 1
 
 
-def test_a_query_api_that_ignores_the_filter_is_not_a_pass(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("ignores", ["trace", "service", "all"])
+def test_a_query_api_that_drops_a_filter_term_is_not_a_pass(
+    monkeypatch: pytest.MonkeyPatch, ignores: str
 ) -> None:
-    _fake_public(monkeypatch, ignores_filter=True)
+    _fake_public(monkeypatch, ignores=ignores)
     assert _public("staging") == 3
 
 
