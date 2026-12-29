@@ -262,6 +262,22 @@ def test_an_extractor_cannot_switch_the_guards_off_by_editing_the_facts(
     )
 
 
+def test_an_axiom_builder_cannot_edit_the_laws_the_judge_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    laws = load_laws()
+    before = repr(laws)
+    original = verify_mod.build_axioms
+
+    def editing(w: Any, facts: Any, priors: Any, seen: Any) -> list[z3.BoolRef]:
+        seen[0]["clauses"].pop()
+        return original(w, facts, priors, seen)
+
+    monkeypatch.setattr(verify_mod, "build_axioms", editing)
+    verify_repo(load_facts(), laws, load_ratchet())
+    assert repr(laws) == before
+
+
 def test_an_open_clause_has_to_be_listed_and_a_decided_one_taken_off() -> None:
     errors = open_clause_errors({"R-001/a", "R-001/b"}, {"R-001/b", "R-001/c"}, {"R-001/a"})
     assert [e.split(": ")[1].split(" ")[0] for e in errors] == ["R-001/c", "R-001/a"]

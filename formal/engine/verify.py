@@ -579,14 +579,14 @@ def verify_repo(
     """Bind Stage 1 RepoIR onto the single Stage 2b Z3 specs and solve every clause."""
     ensure_formal_registered()
     ref_priors = priors if priors is not None else load_priors()
-    # Decided before any unlocked code runs, and that code gets its own copy of the facts: an
-    # extractor or an axiom that edited the shared dict would otherwise switch the guards off.
+    # Decided before any unlocked code runs, and that code gets its own copies: an extractor or
+    # an axiom that edited a shared object would switch a guard off or drop a sentence.
     on_repo = root == REPO_ROOT
     on_repo_facts = on_repo and facts == load_facts()
     ir = build_repo_ir(
         copy.deepcopy(facts),
-        ref_priors,
-        laws,
+        copy.deepcopy(ref_priors),
+        copy.deepcopy(laws),
         codeowners_path=codeowners_path,
         production_path=production_path,
         root=root,
@@ -595,8 +595,9 @@ def verify_repo(
     ir.live_facts.clear()  # only the locked file of readings may fill this
     live_errs = apply_live_facts(ir, root / LIVE_FACTS_REL, today)
     open_assumptions = {k: v for k, v in ir.assumed_facts.items() if k not in ir.live_facts}
-    w = build_world("ir_", facts=facts, env_universe=(ir.env_boundaries, ir.env_vars))
-    built = build_axioms(w, copy.deepcopy(facts), ref_priors, laws)
+    universe = (ir.env_boundaries, ir.env_vars)
+    w = build_world("ir_", facts=copy.deepcopy(facts), env_universe=universe)
+    built = build_axioms(w, copy.deepcopy(facts), copy.deepcopy(ref_priors), copy.deepcopy(laws))
     axioms = [(f"ax_{i}", a) for i, a in enumerate(built)]
     core_facts, env_facts, env_names = _split_env_facts(w, ir, axioms)
     bound_scalars = set(ir.scalar_bindings)
