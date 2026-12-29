@@ -32,7 +32,6 @@ laws:
       - "`ubuntu102` LVM-thin golden snapshot rollback stays within `measured_p50_sec * jitter_multiplier` (`3s * 3 = 9s <= 15s` sync wait ceiling) without discarding externalized memory."
       - "Externalized agent memory (independent Git repository and versioned `$R2_BOT_BUCKET`) supports reversible history rollback independent of `ubuntu102` local disk state."
       - "`staging-reset` restores `ubuntu100` within `measured_p50_sec * jitter_multiplier` (`60s * 3 = 180s`)."
-      - "Outbound actions to untrusted third parties enforce a recall delay `>= human_async_interception` (`200s * 3 = 600s`), shared with `R-023`."
 
   - id: R-003
     title: Downtime Budget, Empirical Priors, and Anti-Overengineering Floor
@@ -407,7 +406,7 @@ laws:
       - "Notification routing physically isolates `production` real-time root-cause fault transitions, non-production alerts, and periodic summary reports by `env` and message kind, proves backup email channel liveness via a scheduled weekly Resend heartbeat (`[1d, 7d]` cadence in `schedules`, surfacing delivery failure immediately and capping daily emails within Resend free quota), and derives probe debounce (`k`), DAG cascade suppression, read-only privilege, D1/Worker daily read-write-invocation-subrequest-cron bounds, and public-surface enum sanitization from priors and parent laws."
 
   - id: R-023
-    title: Storage Watermarks and L4 Runaway Circuit Breakers
+    title: Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps
     status: Confirmed
     priority: P1
     depends_on: [R-002]
@@ -417,10 +416,11 @@ laws:
     prior_refs: [measured_baselines, proxmox_memory_and_lvm_thin]
     sources:
       - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
+      - "https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt"
     clauses:
-      - "Alert storage warning precedes the code crawler-halt threshold with growth lead time (`alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= code_halt_pct <= thin_pool_max_pct`)."
-      - "Automated container restart checks (excluding ephemeral jobs) and static-address ARP conflict sweeps run continuously alongside out-of-band OOM tracking."
-      - "Digital-worker (`ubuntu102`) tasks enforce hard upstream API quotas, bound retries to the derived `k` (`p^k <= 0.1%`, `k <= 3`), page only once retries reach the breaker threshold (`alert_error_page_threshold >= code_same_error_retry_max`), and share `R-002`'s derived egress recall delay."
+      - "Alert storage warning precedes the host auto-prune ceiling with growth lead time (`alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= storage_halt_pct <= thin_pool_max_pct`), and per-host storage guards prune stale Docker images and verify required mountpoints."
+      - "Long-running services declare Docker restart policies, per-host runtime guards export failed systemd units, unhealthy containers, and OOM-kill counts continuously, and managed hosts enforce multi-interface kernel ARP isolation (`net.ipv4.conf.all.arp_ignore = 1`, `net.ipv4.conf.all.arp_announce = 2`) alongside PVE `ipfilter`/`macfilter` (`R-011`)."
+      - "Digital-worker (`ubuntu102`) tasks enforce hard upstream API/LLM spend quotas configured in vendor consoles."
 
   - id: R-024
     title: Zero-Intrusion Internal VM Expansion and Single-Layer Control

@@ -1563,10 +1563,13 @@ def test_r023_probe_uses_this_interpreter_not_a_broken_shim(
     scripts = Path(__file__).resolve().parents[1] / "scripts"
     shim_dir = _failing_python3(tmp_path / "bin")
     monkeypatch.setenv("PATH", f"{shim_dir}{os.pathsep}{os.environ['PATH']}")
-    probe = runtime_probes.probe_circuit_breaker_scripts(
-        scripts / "runtime_guards.sh", scripts / "bot_os_guardian.py"
-    )
-    assert probe == {"storage_toggle_ok": True, "arp_ok": True, "snap_ok": True}
+    probe = runtime_probes.probe_circuit_breaker_scripts(scripts / "runtime_guards.sh")
+    assert probe == {
+        "storage_prune_ok": True,
+        "mount_ok": True,
+        "systemd_ok": True,
+        "snap_ok": True,
+    }
 
 
 def test_r024_vm_public_dns_coupling_rejected(tmp_path: Path) -> None:

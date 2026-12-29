@@ -36,6 +36,24 @@
       SystemMaxUse=200M
   notify: Restart journald
 
+- name: Configure kernel ARP isolation for multi-interface hosts
+  when: not (infra3_converge_reloads_phase | default(false) | bool)
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/50-infra3-arp.conf
+    mode: "0644"
+    content: |
+      # Prevent cross-bridge ARP flux on multi-interface hosts (R-023).
+      net.ipv4.conf.all.arp_ignore = 1
+      net.ipv4.conf.all.arp_announce = 2
+  register: infra3_arp_sysctl
+
+- name: Apply kernel ARP isolation sysctl immediately when changed
+  when:
+    - not (infra3_converge_reloads_phase | default(false) | bool)
+    - infra3_arp_sysctl.changed
+  ansible.builtin.command:
+    cmd: sysctl -p /etc/sysctl.d/50-infra3-arp.conf
+
 - name: Install infra3 ansible-pull wrapper
   when: not (infra3_converge_reloads_phase | default(false) | bool)
   ansible.builtin.copy:
@@ -117,7 +135,7 @@
         changed=1
       fi
       check_and_run journald "systemctl restart systemd-journald" /etc/systemd/journald.conf.d/50-infra3-size.conf
-      check_and_run sysctl "sysctl --system" /etc/sysctl.d/50-infra3-gateway.conf /etc/sysctl.d/50-infra3-bot-os.conf
+      check_and_run sysctl "sysctl --system" /etc/sysctl.d/50-infra3-arp.conf /etc/sysctl.d/50-infra3-gateway.conf /etc/sysctl.d/50-infra3-bot-os.conf
       check_and_run dnsmasq "systemctl restart dnsmasq" /etc/default/dnsmasq /etc/dnsmasq-upstream.conf /etc/dnsmasq.d/10-infra3-internal.conf
       check_and_run systemd-resolved "systemctl restart systemd-resolved" /etc/systemd/resolved.conf.d/10-infra3-internal.conf
       check_and_run ssh "systemctl try-reload-or-restart ssh" /etc/ssh/sshd_config.d/00-infra3-remote-dev.conf

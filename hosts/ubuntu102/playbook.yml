@@ -383,21 +383,15 @@
         enabled: true
         state: started
 
-    - name: Install bot_os circuit breaker and egress recall guardian
-      ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../../scripts/bot_os_guardian.py"
-        dest: /usr/local/bin/infra3-bot-guardian
-        mode: "0755"
-
-    - name: Ensure bot_os guardian state directory exists
+    - name: Remove retired bot_os guardian binary and state directory
       ansible.builtin.file:
-        path: /var/lib/infra3-bot-guardian
-        state: directory
-        owner: "{{ dev_user }}"
-        group: "{{ dev_user }}"
-        mode: "0755"
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /usr/local/bin/infra3-bot-guardian
+        - /var/lib/infra3-bot-guardian
 
-    - name: Run the runtime and guardian guards every minute
+    - name: Run the runtime guards every minute
       ansible.builtin.import_tasks: ../common/runtime_guards.yml
       vars:
         guard_path: /

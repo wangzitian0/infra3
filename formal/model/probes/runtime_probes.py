@@ -183,50 +183,105 @@ def _run_cmd(
     return subprocess.run(cmd, capture_output=True, text=True, check=check, timeout=timeout, **kw)
 
 
-def probe_circuit_breaker_scripts(
-    guard_sh: Path, guardian_py: Path
-) -> dict[str, bool]:
-    """Run runtime_guards.sh and bot_os_guardian.py in an isolated temp dir (black-box I/O)."""
+def probe_circuit_breaker_scripts(guard_sh: Path) -> dict[str, bool]:
+    """Run runtime_guards.sh in an isolated temp dir (black-box I/O)."""
+    retired_keys = {"arp_conflicts", "open_breakers", "retry_errors"}
+    required_keys = {
+        "generated_at_unix",
+        "host",
+        "disk_pct",
+        "oom_count",
+        "daily_backup_age_hours",
+        "weekly_backup_age_hours",
+        "unhealthy_containers",
+        "running_containers",
+        "cf_rescue_ok",
+        "ts_rescue_ok",
+    }
     with tempfile.TemporaryDirectory() as tmp:
         tdir = Path(tmp)
-        halt_flag = tdir / "halt.flag"
-        r_hi = _run_cmd(
-            ["bash", str(guard_sh), "--check-storage", "--mock-pct", "90", "--halt-flag",
-             str(halt_flag)]
-        )
-        created = r_hi.returncode == 0 and halt_flag.is_file()
-        r_lo = _run_cmd(
-            ["bash", str(guard_sh), "--check-storage", "--mock-pct", "40", "--halt-flag",
-             str(halt_flag)]
-        )
-        storage_toggle_ok = created and r_lo.returncode == 0 and not halt_flag.exists()
-
-        neigh = tdir / "neigh.txt"
-        neigh.write_text(
-            "198.51.100.10 dev eth0 lladdr aa:bb:cc:dd:ee:01 REACHABLE\n"
-            "198.51.100.10 dev eth0 lladdr aa:bb:cc:dd:ee:02 STALE\n",
+        bin_dir = tdir / "bin"
+        bin_dir.mkdir()
+        docker_log = tdir / "docker.log"
+        docker_stub = bin_dir / "docker"
+        docker_stub.write_text(
+            f"#!/bin/sh\necho \"$*\" >> {str(docker_log)!r}\n"
+            'if [ "$1" = "info" ]; then exit 0; fi\n'
+            'if [ "$1" = "image" ] && [ "$2" = "prune" ]; then exit 0; fi\n'
+            "exit 0\n",
             encoding="utf-8",
         )
-        r_arp = _run_cmd(["bash", str(guard_sh), "--check-arp", "--neigh-file", str(neigh)])
-        arp_ok = r_arp.returncode == 0 and "ARP_CONFLICTS=1" in r_arp.stdout
+        docker_stub.chmod(0o755)
+        systemctl_stub = bin_dir / "systemctl"
+        systemctl_stub.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = "--failed" ]; then '
+            'echo "infra3-test.service loaded failed failed test"; fi\n'
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        systemctl_stub.chmod(0o755)
+        stub_env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{_probe_path()}"}
 
-        g_state = tdir / "guardian.json"
-        for _ in range(3):
-            _run_cmd([
-                sys.executable, str(guardian_py), "--state-file", str(g_state),
-                "record-error", "--task", "t", "--error", "boom",
-            ])
+        r_hi = subprocess.run(
+            ["bash", str(guard_sh), "--check-storage", "--mock-pct", "90"],
+            env=stub_env, capture_output=True, text=True, check=False, timeout=15,
+        )
+        hi_log = docker_log.read_text(encoding="utf-8") if docker_log.is_file() else ""
+        docker_log.unlink(missing_ok=True)
+        r_lo = subprocess.run(
+            ["bash", str(guard_sh), "--check-storage", "--mock-pct", "40"],
+            env=stub_env, capture_output=True, text=True, check=False, timeout=15,
+        )
+        lo_log = docker_log.read_text(encoding="utf-8") if docker_log.is_file() else ""
+        storage_prune_ok = (
+            r_hi.returncode == 0
+            and "STATUS=PRUNE " in r_hi.stdout
+            and "image prune -f --filter until=72h" in hi_log
+            and r_lo.returncode == 0
+            and "STATUS=OK " in r_lo.stdout
+            and "prune" not in lo_log
+        )
+
+        mount_snap = tdir / "mount_snap.json"
+        r_mnt = _run_cmd([
+            "bash", str(guard_sh), "--mock-pct", "20", "--path", "/srv/test",
+            "--require-mountpoint", "--mock-unmounted", "--no-backup",
+            "--snapshot-out", str(mount_snap),
+        ])
+        mount_ok = False
+        if r_mnt.returncode == 0 and mount_snap.is_file():
+            mdoc = json.loads(mount_snap.read_text(encoding="utf-8"))
+            mount_ok = "mount:/srv/test:unmounted" in (mdoc.get("unhealthy_containers") or [])
+
+        sysd_snap = tdir / "sysd_snap.json"
+        r_sysd = subprocess.run(
+            [
+                "bash", str(guard_sh), "--mock-pct", "20", "--no-backup",
+                "--check-systemd", "--snapshot-out", str(sysd_snap),
+            ],
+            env=stub_env, capture_output=True, text=True, check=False, timeout=15,
+        )
+        systemd_ok = False
+        if r_sysd.returncode == 0 and sysd_snap.is_file():
+            ydoc = json.loads(sysd_snap.read_text(encoding="utf-8"))
+            systemd_ok = "systemd:infra3-test.service" in (ydoc.get("unhealthy_containers") or [])
+
         snap_file = tdir / "snap.json"
         r_snap = _run_cmd([
             "bash", str(guard_sh), "--mock-pct", "20", "--no-backup",
-            "--guardian-state-file", str(g_state), "--snapshot-out", str(snap_file),
+            "--snapshot-out", str(snap_file),
         ])
-        snap_ok = (
-            r_snap.returncode == 0
-            and snap_file.is_file()
-            and json.loads(snap_file.read_text(encoding="utf-8")).get("open_breakers") == 1
-        )
-    return {"storage_toggle_ok": storage_toggle_ok, "arp_ok": arp_ok, "snap_ok": snap_ok}
+        snap_ok = False
+        if r_snap.returncode == 0 and snap_file.is_file():
+            sdoc = json.loads(snap_file.read_text(encoding="utf-8"))
+            snap_ok = required_keys <= set(sdoc) and not (retired_keys & set(sdoc))
+    return {
+        "storage_prune_ok": storage_prune_ok,
+        "mount_ok": mount_ok,
+        "systemd_ok": systemd_ok,
+        "snap_ok": snap_ok,
+    }
 
 
 def _file_digest(path: Path) -> str:
@@ -259,9 +314,8 @@ def probe_runtime_policy_facts(
     scripts = root / "scripts"
     backup_sh = scripts / "backup_and_verify.sh"
     guard_sh = scripts / "runtime_guards.sh"
-    guardian_py = scripts / "bot_os_guardian.py"
-    key = (_file_digest(backup_sh), _file_digest(guard_sh), _file_digest(guardian_py))
-    if key == ("", "", ""):
+    key = (_file_digest(backup_sh), _file_digest(guard_sh))
+    if key == ("", ""):
         return {}, {}, []
     if key in _POLICY_PROBE_CACHE:
         cached_vals, cached_srcs, cached_errs = _POLICY_PROBE_CACHE[key]
@@ -282,34 +336,6 @@ def probe_runtime_policy_facts(
             errs.append(f"{rel}: policy probe exited {proc.returncode}: {proc.stderr.strip()}")
             continue
         _parse_kv_policy_stdout(proc.stdout, rel, vals, srcs, errs)
-
-    if guardian_py.is_file():
-        rel = f"scripts/{guardian_py.name}"
-        with tempfile.TemporaryDirectory() as tmp:
-            proc = _run_cmd(
-                [sys.executable, str(guardian_py), "--state-file", f"{tmp}/state.json", "status"]
-            )
-        if proc.returncode != 0:
-            errs.append(f"{rel}: status probe exited {proc.returncode}: {proc.stderr.strip()}")
-        else:
-            try:
-                doc = json.loads(proc.stdout)
-            except json.JSONDecodeError as exc:
-                errs.append(f"{rel}: invalid status JSON: {exc}")
-            else:
-                for json_key, cfg_key in (
-                    ("retry_breaker_limit", "RETRY_BREAKER_LIMIT"),
-                    ("egress_recall_delay_sec", "EGRESS_RECALL_DELAY_SEC"),
-                ):
-                    raw = doc.get(json_key)
-                    if isinstance(raw, bool) or not isinstance(raw, int):
-                        errs.append(f"{rel}: missing integer {json_key}")
-                        continue
-                    if cfg_key in vals and vals[cfg_key] != raw:
-                        errs.append(
-                            f"conflicting {cfg_key}: {srcs[cfg_key]}={vals[cfg_key]} vs {rel}={raw}"
-                        )
-                    vals[cfg_key], srcs[cfg_key] = raw, rel
 
     _POLICY_PROBE_CACHE[key] = (dict(vals), dict(srcs), list(errs))
     return vals, srcs, errs

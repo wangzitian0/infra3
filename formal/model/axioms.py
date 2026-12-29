@@ -345,7 +345,6 @@ def operations_and_causal_axioms(
         w.derived_rollback_sla_sec == d.rollback_sla_sec,
         w.staging_reset_sec >= 0,
         w.derived_staging_reset_sla_sec == d.staging_reset_sla_sec,
-        w.code_egress_recall_delay_sec >= 0,
         w.derived_recall_min_sec == d.recall_min_sec,
         w.ont_cold_sync_derived_sec == d.ont_cold_sync_sec,
         w.post_wan_recovery_ceiling_sec == d.rollback_sync_ceiling_sec,
@@ -380,8 +379,6 @@ def operations_and_causal_axioms(
         w.alert_storage_warn_pct >= 1,
         w.max_daily_ingest_growth_pct >= 1,
         w.operator_reaction_days >= 1,
-        w.code_same_error_retry_max >= 1,
-        w.alert_error_page_threshold >= 1,
         z3.Implies(
             z3.And(w.reject_wan_write_coupling, w.prod_data_reproducible_in_diurnal_cycle),
             z3.Not(w.prod_uses_sync_replication),
