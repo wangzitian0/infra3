@@ -1,0 +1,148 @@
+name: accept-release
+description: Drive the To Do app of one environment through its public link and read its telemetry
+
+inputs:
+  environment:
+    description: staging or production
+    required: true
+  cf-access-client-id:
+    required: true
+  cf-access-client-secret:
+    required: true
+  openbao-token:
+    description: A token that reads kv/ci/<environment>/monitoring
+    required: false
+  openbao-role-id:
+    description: AppRole used when no token is given
+    required: false
+  openbao-secret-id:
+    required: false
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        enable-cache: false
+
+    - name: Check out the code that may run, and install what it imports
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+      run: |
+        set -euo pipefail
+        case "$ENVIRONMENT" in
+          staging) code="$PWD" ;;
+          production)
+            # Only what the owner approved runs with production access: the code of the commit
+            # that production.json pins, the app image that it names, and this action.
+            code="$RUNNER_TEMP/pinned"
+            git worktree add --quiet --detach "$code" "$(jq -er .iac production.json)"
+            cp production.json "$code/production.json"
+            ;;
+          *) echo "FAIL: unknown environment: $ENVIRONMENT" >&2; exit 1 ;;
+        esac
+        # Build and configure from that code alone, from a directory outside the checkout.
+        cd "$RUNNER_TEMP"
+        uv venv --no-config --python 3.12 "$RUNNER_TEMP/accept_venv"
+        uv pip install --no-config --python "$RUNNER_TEMP/accept_venv/bin/python" "$code[formal]"
+
+    - name: Accept the release through its public link
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        CF_ACCESS_CLIENT_ID: ${{ inputs.cf-access-client-id }}
+        CF_ACCESS_CLIENT_SECRET: ${{ inputs.cf-access-client-secret }}
+        BAO_TOKEN: ${{ inputs.openbao-token }}
+        BAO_ROLE_ID: ${{ inputs.openbao-role-id }}
+        BAO_SECRET_ID: ${{ inputs.openbao-secret-id }}
+      run: |
+        set -euo pipefail
+        fail() { echo "FAIL: $*" >&2; exit 1; }
+        python="$RUNNER_TEMP/accept_venv/bin/python"
+        case "$ENVIRONMENT" in
+          staging) code="$PWD" ;;
+          *)
+            code="$RUNNER_TEMP/pinned"
+            pin="$(git -C "$code" rev-parse HEAD)"
+            ;;
+        esac
+        probe="$(git -C "$code" ls-files '*/probes/app_acceptance.py' | head -n 1)"
+        [ -n "$probe" ] || fail "no acceptance probe in $code"
+        grep -q '^def released' "$code/$probe" \
+          || fail "the probe of ${pin:-this commit} cannot accept through the public link"
+        module="${probe%.py}"
+        module="${module//\//.}"
+        inside() { (cd "$code" && env -i PATH="$PATH" HOME="$HOME" PYTHONPATH="$code" "$python" "$@"); }
+        read -r host version image < <(inside - "$module" "$ENVIRONMENT" <<'PY'
+        import importlib, json, sys
+
+        import yaml
+
+        probe = importlib.import_module(sys.argv[1])
+        env = sys.argv[2]
+        with open("services/canary/compose.yaml", encoding="utf-8") as file:
+            ref, digest = yaml.safe_load(file)["services"]["app"]["image"].split("@")
+        if env == "production":
+            with open("production.json", encoding="utf-8") as file:
+                digest = json.load(file)["apps"]["canary"]["images"]["app"]
+        repository = ref.rsplit(":", 1)[0]
+        domain = probe.slot_of("canary", env)[0]["domain"]
+        print(domain, probe.released("canary", env), f"{repository}@{digest}")
+        PY
+        )
+        [ -n "${image:-}" ] || fail "cannot read the release of $ENVIRONMENT"
+
+        # The journey is the one inside the released image: the bytes that its digest approves.
+        journey="$RUNNER_TEMP/journey"
+        mkdir -p "$journey"
+        container="$(docker create "$image")" || fail "cannot pull $image"
+        for name in journey.py demo_data.py; do
+          docker cp "$container:/app/$name" "$journey/$name"
+        done
+        docker rm "$container" >/dev/null
+
+        bao="https://bao.$(jq -er '.shared.bao.internal_host | split(".in.")[1]' "$code/names.json")"
+        app="https://$host"
+        # Nothing secret goes to a host that answers without the Access gate.
+        for url in "$bao/v1/sys/health" "$app/api/health"; do
+          inside -c 'import importlib, sys; sys.exit(not importlib.import_module(sys.argv[1]).gated(sys.argv[2]))' \
+            "$module" "$url" || fail "no Access gate answers at $url; nothing secret was sent there"
+        done
+
+        access=(-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET")
+        token="$BAO_TOKEN"
+        if [ -z "$token" ]; then
+          [ -n "$BAO_ROLE_ID" ] && [ -n "$BAO_SECRET_ID" ] || fail "no OpenBao credential for $ENVIRONMENT"
+          token="$(jq -n '{role_id: env.BAO_ROLE_ID, secret_id: env.BAO_SECRET_ID}' \
+            | curl -fsS --max-time 30 "${access[@]}" --data @- "$bao/v1/auth/approle/login" \
+            | jq -er .auth.client_token)" || fail "OpenBao AppRole login failed"
+          echo "::add-mask::$token"
+        fi
+        key="$(curl -fsS --max-time 30 "${access[@]}" -H "X-Vault-Token: $token" \
+          "$bao/v1/kv/data/ci/$ENVIRONMENT/monitoring" | jq -er .data.data.signoz_api_key)" \
+          || fail "no monitoring read key at kv/ci/$ENVIRONMENT/monitoring (field signoz_api_key)"
+        echo "::add-mask::$key"
+
+        # The deployment returns before the new container serves: wait for the released build.
+        # Production also names the pinned commit, so a redeploy of the same image is told apart.
+        expected="$version ${image#*@}"
+        [ "$ENVIRONMENT" != production ] || expected="$expected $pin"
+        served() {
+          curl -fsS --max-time 15 "${access[@]}" "$app/api/health" 2>/dev/null \
+            | jq -r --arg env "$ENVIRONMENT" \
+              '[.version, .image_digest] + (if $env == "production" then [.git_sha] else [] end)
+               | join(" ")' 2>/dev/null
+        }
+        deadline=$((SECONDS + ${ACCEPT_WAIT_SECONDS:-300}))
+        until [ "$(served)" = "$expected" ]; do
+          [ "$SECONDS" -lt "$deadline" ] || fail "$app does not serve $expected"
+          sleep 10
+        done
+
+        cd "$code"
+        # exec replaces this shell, so the probe and the journey inherit no OpenBao credential.
+        exec env -i PATH="$PATH" HOME="$HOME" PYTHONPATH="$code" \
+          CF_ACCESS_CLIENT_ID="$CF_ACCESS_CLIENT_ID" CF_ACCESS_CLIENT_SECRET="$CF_ACCESS_CLIENT_SECRET" \
+          SIGNOZ_API_KEY="$key" \
+          "$python" -m "$module" canary "$ENVIRONMENT" --public "$journey/journey.py"

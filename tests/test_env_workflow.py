@@ -15,7 +15,7 @@ from formal.engine.verify import bind_ir_assertions
 from formal.model.extractors.env_graph import build_env_graph, extract_env_graph
 from formal.model.world import build_world
 
-TODAY = date(2026, 12, 26)
+TODAY = date(2026, 12, 29)
 
 
 def _write(root: Path, rel: str, text: str) -> None:

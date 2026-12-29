@@ -974,3 +974,53 @@ jobs:
             echo "FAIL: unexpected HTTP ${http_code} checking tag ${train_tag}" >&2
             exit 1
           fi
+
+  staging-accept:
+    name: staging-accept
+    needs: [staging]
+    if: >-
+      github.ref == 'refs/heads/main' && needs.staging.result == 'success' &&
+      (github.event_name == 'push' || inputs.action == 'apply')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    environment: staging
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/accept
+        with:
+          environment: staging
+          cf-access-client-id: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          cf-access-client-secret: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          openbao-role-id: ${{ secrets.VAULT_ROLE_ID }}
+          openbao-secret-id: ${{ secrets.VAULT_SECRET_ID }}
+
+  production-accept:
+    name: production-accept
+    needs: [production]
+    if: >-
+      github.ref == 'refs/heads/main' && needs.production.result == 'success' &&
+      (github.event_name == 'push' || inputs.action == 'apply')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: ./.github/actions/accept
+        with:
+          environment: production
+          cf-access-client-id: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          cf-access-client-secret: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          openbao-token: ${{ secrets.OPENBAO_TOKEN }}

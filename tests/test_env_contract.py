@@ -19,7 +19,7 @@ from formal.model.specs.env_clauses import env_contract_clauses, env_secret_clau
 from formal.model.world import build_world
 from tests.test_env_deploy import _B4, _B5, _tree
 
-TODAY = date(2026, 12, 26)
+TODAY = date(2026, 12, 29)
 _TAGS = (
     "env_producer_has_consumer",
     "env_optional_consumer_declared",

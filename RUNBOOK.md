@@ -70,3 +70,14 @@ Check: `systemctl start infra3-backup-verify` succeeds, and `/var/lib/infra3/bac
 4. Apply `stacks/10-base`, `15-secrets`, `20-platform`, and `30-apps` via GitHub-hosted CI with Cloudflare Access service tokens (after verifying Section 1 locks).
 5. Restore latest verified service backups from R2/Google Drive and verify row counts/checksums.
 6. Cut over public domains via `stacks/10-base`.
+
+## 6. Release acceptance
+
+After a staging apply and after a production release, `iac.yml` drives the To Do app through its public link and reads its telemetry (`.github/actions/accept/`). Production runs the code of the commit that `production.json` pins with the journey inside the image that it names, and only reads.
+
+It needs, per environment:
+
+- A read-only monitoring API key in OpenBao at `kv/ci/<environment>/monitoring`, field `signoz_api_key`. The environment's 1Password vault holds the source copy.
+- For staging, `VAULT_ROLE_ID` and `VAULT_SECRET_ID` of the non-production AppRole in the GitHub `staging` environment. Production uses `OPENBAO_TOKEN`.
+
+A rebuilt monitoring store holds no API key: an administrator signs in once and creates them.

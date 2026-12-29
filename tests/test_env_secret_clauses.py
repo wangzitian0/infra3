@@ -17,7 +17,7 @@ from formal.model.specs.env_clauses import env_secret_clauses
 from formal.model.world import build_world
 from tests.test_env_deploy import _B5, _tree
 
-TODAY = date(2026, 12, 26)
+TODAY = date(2026, 12, 29)
 
 
 def _solve(root: Path, tag: str) -> tuple[z3.CheckSatResult, list[str]]:
