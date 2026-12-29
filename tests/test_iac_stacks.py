@@ -585,6 +585,7 @@ else:
         "PLAN_BIND_SHA": bind,
         # A value from the environment must not stand in for the release PR.
         "EXPECTED_CHANGESET_SHA256": actual,
+        "EXPECTED_PR_HEAD_SHA": "e" * 40,
     }
 
     for recorded, applies in (("0" * 64, False), (actual, True)):

@@ -106,7 +106,9 @@ def test_manual_plan_summary_applies_nothing(tmp_path: Path, stack: str) -> None
 
 
 def test_production_takes_no_plan_file_from_another_run() -> None:
-    assert not [s for s in _production_steps() if "download-artifact" in str(s.get("uses", ""))]
+    for step in _production_steps():
+        assert "download-artifact" not in str(step.get("uses", ""))
+        assert "gh run download" not in str(step.get("run", ""))
 
 
 def _git(repo: Path, *args: str) -> str:
