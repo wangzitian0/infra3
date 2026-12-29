@@ -1,4 +1,4 @@
-# Owner-locked env-var contract (laws/). Read by formal/model/extractors/env_graph.py.
+# Owner-locked env-var contract (formal/pinned/). Read by formal/model/extractors/env_graph.py.
 # allow:   a (boundary, variable) pair the repository wires on one side only. Each entry declares
 #          a degraded or defaulted feature and carries its reason and its side: `unsupplied`
 #          (read but never produced) or `unread` (produced but never read). It excuses that

@@ -32,7 +32,7 @@ jobs:
           uv venv --python 3.12 .venv
           uv pip install --python .venv/bin/python pyyaml
 
-      - name: Probe all external source URLs in laws/
+      - name: Probe all external source URLs in formal/
         id: probe
         run: |
           set -euo pipefail
@@ -60,7 +60,7 @@ jobs:
                   for item in obj:
                       collect(item)
 
-          law_dirs = ("laws",)
+          law_dirs = ("formal/intent", "formal/pinned")
           for law_dir in law_dirs:
               law_files = sorted(Path(law_dir).glob("*.yaml"))
               if not law_files:
@@ -105,7 +105,7 @@ jobs:
           existing="$(gh issue list --repo "$REPO" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
           body_file="$(mktemp)"
           {
-            echo "Scheduled weekly check detected unreachable URL(s) in \`laws/*.yaml\`:"
+            echo "Scheduled weekly check detected unreachable URL(s) in the law files under \`formal/\`:"
             echo ""
             echo '```text'
             cat broken_links.txt

@@ -677,7 +677,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--status-file", type=Path)
     parser.add_argument("--outages-file", type=Path)
     parser.add_argument("--bootstrap-skip-if-unconfigured", action="store_true")
-    parser.add_argument("--priors", type=Path, default=REPO_ROOT / "formal" / "pinned" / "priors.yaml")
+    parser.add_argument("--priors", type=Path, default=REPO_ROOT / "formal/pinned/priors.yaml")
     args = parser.parse_args(argv)
 
     try:

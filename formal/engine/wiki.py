@@ -80,7 +80,8 @@ def render_wiki(
         "# Formal Requirements Matrix (`R-*` × `MOD-*` × `V-*`)",
         "",
         "This page is deterministically generated from `formal/intent/confirmed.yaml`, "
-        + "`formal/model/proposals.yaml`, `formal/pinned/priors.yaml`, and `formal/pinned/ratchet.yaml`. "
+        + "`formal/model/proposals.yaml`, `formal/pinned/priors.yaml`, "
+        + "and `formal/pinned/ratchet.yaml`. "
         + "The status board also judges the files of this repository.",
         "",
         f"Active ratcheted gates: {', '.join(sorted(ratcheted)) or 'none'}.",

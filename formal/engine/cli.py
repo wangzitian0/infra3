@@ -104,7 +104,7 @@ def _cmd_render_wiki(check_only: bool) -> int:
         if actual != rendered:
             print(f"{WIKI_PATH} is out of date; run python3 -m formal.engine render-wiki")
             return 1
-        print(f"OK: {WIKI_PATH} matches laws/")
+        print(f"OK: {WIKI_PATH} matches formal/")
         return 0
     WIKI_PATH.parent.mkdir(parents=True, exist_ok=True)
     WIKI_PATH.write_text(rendered, encoding="utf-8")
@@ -129,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check-wiki",
         action="store_true",
-        help="Verify docs/wiki/Requirements.md matches laws/.",
+        help="Verify docs/wiki/Requirements.md matches formal/.",
     )
     args = parser.parse_args(argv)
     if args.check_wiki:

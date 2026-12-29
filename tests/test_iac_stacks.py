@@ -640,9 +640,12 @@ def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) ->
     assert res.returncode == 0, res.stderr
     assert f"-chdir={ROOT / 'stacks/15-secrets/prod'}" in log_file.read_text(encoding="utf-8")
 
-    # Poisoned cwd/formal/model (detached .iac checkout) must not shadow INFRA3_FORMAL_ROOT.
+    # Poisoned cwd/formal (detached .iac checkout) must not shadow INFRA3_FORMAL_ROOT.
     detached_cwd = tmp_path / "detached_iac"
     (detached_cwd / "formal" / "model").mkdir(parents=True)
+    (detached_cwd / "formal" / "__init__.py").write_text(
+        'raise RuntimeError("cwd shadowed INFRA3_FORMAL_ROOT")\n', encoding="utf-8"
+    )
     (detached_cwd / "formal" / "model" / "__init__.py").write_text(
         'raise RuntimeError("cwd shadowed INFRA3_FORMAL_ROOT")\n', encoding="utf-8"
     )

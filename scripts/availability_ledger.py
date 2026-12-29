@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Monthly and trailing-365d availability ledger against formal/pinned/priors.yaml SLA budget (R-003)."""
+"""Monthly and trailing-365d availability ledger against the priors SLA budget (R-003)."""
 
 from __future__ import annotations
 

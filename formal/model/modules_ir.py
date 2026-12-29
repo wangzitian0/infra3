@@ -1,4 +1,4 @@
-"""Stage 1 six-facet extractor over formal/pinned/modules.yaml, stacks, composes, and CI workflows."""
+"""Stage 1 six-facet extractor over formal/pinned/modules.yaml, stacks, composes and workflows."""
 
 from __future__ import annotations
 

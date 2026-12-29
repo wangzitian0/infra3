@@ -184,7 +184,7 @@ _SYNTH = "stacks/30-apps/staging/main.tf"
 def _repo_copy(tmp: Path, *, workflows: bool = True, module: str = "stack") -> Path:
     """The parts of the real repository the deployment boundaries read."""
     skip = shutil.ignore_patterns(".terraform", "__pycache__")
-    trees = ["stacks", "services", "laws", *([".github/workflows"] if workflows else [])]
+    trees = ["stacks", "services", "formal", *([".github/workflows"] if workflows else [])]
     for rel in trees:
         shutil.copytree(REPO_ROOT / rel, tmp / rel, ignore=skip)
     shutil.copytree(REPO_ROOT / "modules" / "stack", tmp / "modules" / module, ignore=skip)

@@ -75,8 +75,10 @@ def build_repo_ir(
     req_r01 = {
         "/production.json",
         "/.github/CODEOWNERS",
-        "/laws/",
+        "/formal/__init__.py",
         "/formal/engine/",
+        "/formal/intent/",
+        "/formal/pinned/",
     }
     req_r17 = set((by_id.get("R-017") or {}).get("required_codeowners") or ())
     gh_gov = priors["vendor_and_platform_priors"]["github_public_repo_governance"]

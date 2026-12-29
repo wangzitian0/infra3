@@ -168,7 +168,7 @@ def test_extra_ci_secret_and_clean_o1_convergence(tmp_path: Path) -> None:
         + "  plan_production_pr:\n    needs: [validate]\n    runs-on: ubuntu-latest\n"
         + "    env:\n      PR_BRANCH_HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n"
         + "    steps:\n      - run: echo PR_HEAD_SHA=x pyproject.toml facts.yaml names.json "
-        + "laws lib\n"
+        + "formal lib\n"
         + "  iac_gate:\n    needs: [validate, plan_production_pr]\n"
         + "    if: always() && github.event_name == 'pull_request'\n"
         + "    runs-on: ubuntu-latest\n    steps:\n      - run: |\n"

@@ -71,7 +71,8 @@ def test_i3_sensitive_variable_in_the_plain_channel_is_named(tmp_path: Path) -> 
     root = _tree(tmp_path / "bad", sdk=', DATABASE_URL = "postgres://x"')
     shutil.copytree(REPO_ROOT / "services" / "canary", root / "services" / "canary")
     shutil.copy(REPO_ROOT / "production.json", root / "production.json")
-    shutil.copy(REPO_ROOT / "formal" / "pinned" / "env_sdk_pin.yaml", root / "formal" / "pinned" / "env_sdk_pin.yaml")
+    pin = Path("formal") / "pinned" / "env_sdk_pin.yaml"
+    shutil.copy(REPO_ROOT / pin, root / pin)
     status, core = _solve(root, "env_sensitive_not_plain")
     assert status == z3.unsat
     assert {"env_sens[DATABASE_URL]", "env_plain[DATABASE_URL]"} <= {c.split(":")[0] for c in core}

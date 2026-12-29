@@ -4,7 +4,8 @@ Every boundary is a pair (producer set, consumer set) of variable names. This mo
 facts; the policy (which pairs must hold) lives in Z3 spec clauses. Top-level imports are base
 dependencies only, so scripts that run without the [formal] extras can import it.
 
-B1 `B1.<github env>`: names configured as GitHub Environment secrets (formal/pinned/live_env_keys.json)
+B1 `B1.<github env>`: names configured as GitHub Environment secrets
+   (formal/pinned/live_env_keys.json)
    against the `secrets.X` references of the jobs that run in that environment.
 B3 `B3.<workflow>/<job>/<stack>`: `TF_VAR_*` a job provides against the stack `variable` blocks
    (env_workflow.py). B4, B5 and B7 are in env_deploy.py.
@@ -37,8 +38,8 @@ __all__ = [
 
 _Edges = dict[str, dict[tuple[str, ...], str]]
 _KINDS = (*ENV_EDGE_KINDS, *ENV_VAR_KINDS)
-# Gates whose verdict rests on formal/pinned/live_env_keys.json: R-013 through the B1 edges, R-015 through
-# the producer/consumer clauses over those edges.
+# Gates whose verdict rests on formal/pinned/live_env_keys.json: R-013 through the B1 edges,
+# R-015 through the producer/consumer clauses over those edges.
 _LIVE_KEY_GATES = (("R-013", "V-M2-05"), ("R-015", "V-M2-01"))
 
 

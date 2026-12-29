@@ -369,7 +369,8 @@ def clause_pin_errors(pinned: dict[str, dict[str, str]], undecided: list[str]) -
     have = {f"{lid}:{t}": d for lid, tags in clause_pins().items() for t, d in tags.items()}
     want = {f"{lid}:{t}": d for lid, tags in pinned.items() for t, d in tags.items()}
     return [
-        f"CLAUSE_PIN: {c} differs from formal/pinned/ratchet.yaml (code {have.get(c)}, pin {want.get(c)})"
+        f"CLAUSE_PIN: {c} differs from formal/pinned/ratchet.yaml "
+        f"(code {have.get(c)}, pin {want.get(c)})"
         for c in sorted(have.keys() | want.keys())
         if have.get(c) != want.get(c)
     ] + [f"CLAUSE_PIN: undecided {c} is not a clause" for c in undecided if c not in have]
@@ -473,8 +474,8 @@ def verify_repo(
     max_allow = int(ratchet.get("max_env_allow", 0))
     if len(ir.env_edges_by_kind["env_allow"]) > max_allow:
         result.hard_errors.append(
-            f"ENV_ALLOW_RATCHET: {len(ir.env_edges_by_kind['env_allow'])} formal/pinned/env_contract.yaml "
-            f"allow entries exceed ratchet ceiling {max_allow}"
+            f"ENV_ALLOW_RATCHET: {len(ir.env_edges_by_kind['env_allow'])} "
+            f"formal/pinned/env_contract.yaml allow entries exceed ratchet ceiling {max_allow}"
         )
     if len(ir.assumed_facts) > max_assumed:
         result.hard_errors.append(

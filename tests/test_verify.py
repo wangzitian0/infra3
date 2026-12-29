@@ -271,11 +271,13 @@ def test_r012_single_point_perturbation() -> None:
 
 
 @pytest.mark.proof
-def test_codeowners_10_paths_owners_and_duplicates_enforced(tmp_path: Path) -> None:
+def test_codeowners_12_paths_owners_and_duplicates_enforced(tmp_path: Path) -> None:
     laws, facts, ratchet = load_laws(), load_facts(FACTS_PATH), load_ratchet()
     co_lines = _CO_PATH.read_text(encoding="utf-8").splitlines()
-    assert len(co_lines) == 10
-    assert "/laws/ @wangzitian0" in co_lines
+    assert len(co_lines) == 12
+    assert "/formal/__init__.py @wangzitian0" in co_lines
+    assert "/formal/intent/ @wangzitian0" in co_lines
+    assert "/formal/pinned/ @wangzitian0" in co_lines
     assert "/lib/__init__.py @wangzitian0" in co_lines
     assert "/formal/engine/ @wangzitian0" in co_lines
     assert "/pyproject.toml @wangzitian0" in co_lines

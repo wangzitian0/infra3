@@ -53,7 +53,8 @@ def _write_contract(root: Path, allow: list | None = None, aliases: list | None 
         "allow": fill(allow or [], {"boundary": "", "var": "", "side": "unsupplied"}),
         "aliases": fill(aliases or [], {"canonical": "", "alias": ""}),
     }
-    (root / "formal" / "pinned" / "env_contract.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    path = root / "formal" / "pinned" / "env_contract.yaml"
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
 
 
 def _declare_rendered_db_url(root: Path) -> None:

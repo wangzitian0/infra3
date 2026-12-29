@@ -44,7 +44,8 @@ def env_secret_clauses(w: World) -> list[Clause]:
 def env_contract_clauses(w: World) -> list[Clause]:
     e, (b, v) = w.env, _bv(w)
     return [
-        # I2: a produced variable is consumed, unless formal/pinned/env_contract.yaml declares why not.
+        # I2: a produced variable is consumed,
+        # unless formal/pinned/env_contract.yaml declares why not.
         (
             "V-M2-01",
             "env_producer_has_consumer",

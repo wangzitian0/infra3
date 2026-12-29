@@ -189,3 +189,8 @@ def test_link_check_reads_the_law_directories_and_fails_on_none(tmp_path: Path) 
     )
     assert proc.returncode != 0
     assert "no law files found" in proc.stderr
+
+
+def test_nothing_is_tracked_at_the_former_locations() -> None:
+    former = ("laws/", "lib/engine/", "lib/formal/")
+    assert [f for f in _tracked() if f.startswith(former)] == []

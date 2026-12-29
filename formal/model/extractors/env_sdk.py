@@ -3,10 +3,11 @@
 `services/canary/` holds `env.manifest.json` and `sdk_shared_env.yaml` copied byte for byte from
 the infra2-sdk tag in `sdk.lock`. The files decide which variables are sensitive (invariant I3),
 and `services/` is not CODEOWNERS-locked, so their hashes are also pinned in the owner-locked
-`formal/pinned/env_sdk_pin.yaml`: changing them is an owner decision. The tag is not pinned there, so a
-version bump with unchanged files needs no law edit. The loader fails closed on a hash mismatch
-with either file, on a lock tag that differs from `production.json apps.canary.version`, and on a
-deleted directory while the pin exists or `production.json` pins the app. Base dependencies only.
+`formal/pinned/env_sdk_pin.yaml`: changing them is an owner decision. The tag is not pinned
+there, so a version bump with unchanged files needs no law edit. The loader fails closed on a hash
+mismatch with either file, on a lock tag that differs from `production.json apps.canary.version`,
+and on a deleted directory while the pin exists or `production.json` pins the app. Base
+dependencies only.
 """
 
 from __future__ import annotations

@@ -82,9 +82,11 @@ units:
       - .claude/skills
       - AGENTS.md
       - CLAUDE.md
-      - laws/
-      - lib/__init__.py
+      - formal/__init__.py
       - formal/engine/
+      - formal/intent/
+      - formal/pinned/
+      - lib/__init__.py
       - production.json
       - pyproject.toml
     provides:
@@ -94,11 +96,11 @@ units:
     consumes: []
     facets:
       network: "GitHub-hosted runners only; zero in-pool persistent runner (R-007)"
-      storage: "Immutable git history and owner-locked laws/ trust root"
+      storage: "Immutable git history and owner-locked formal/intent and formal/pinned trust root"
       compute: "Ephemeral GitHub Actions runners"
       secrets: "Four 1Password vaults; O(1) CI bootstrap contract; env -i verifier scrubbing"
       telemetry: "PR checks, sanitized tfcmt summaries, dated live_facts.json"
-      ci: "CODEOWNERS 10-path gate; pre-merge zero-write-creds ratchet"
+      ci: "CODEOWNERS 12-path gate; pre-merge zero-write-creds ratchet"
 
   - id: MOD-02
     module: MOD-02
