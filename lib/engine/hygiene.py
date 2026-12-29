@@ -106,13 +106,14 @@ def _tool_bin(name: str) -> str | None:
 
 
 def _build_domain_privacy_rules(facts: dict[str, Any]) -> tuple[tuple[str, re.Pattern[str]], ...]:
-    domain_label = re.escape(str(facts["domain"]).split(".", 1)[0])
+    domains = [d for d in (facts["domain"], facts.get("domain_alias")) if d]
+    domain_labels = "|".join(re.escape(str(d).split(".", 1)[0]) for d in domains)
     return (
         ("local_home_path", re.compile(r"/(?:Users|home)/[A-Za-z0-9._-]+/")),
         (
             "rescue_host",
             re.compile(
-                rf"\b(?:pve|router|ont|ops\d*|xiaozai\d*|ap\d*|cat\d+|rescue)\.(?:in\.)?{domain_label}\."
+                rf"\b(?:pve|router|ont|ops\d*|xiaozai\d*|ap\d*|cat\d+|rescue)\.(?:in\.)?(?:{domain_labels})\."
             ),
         ),
         ("op_reference", re.compile(r"(?:op://|[?&][avi]=)[a-z0-9]{26}\b")),

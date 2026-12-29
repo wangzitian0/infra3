@@ -75,26 +75,37 @@ function parseHeartbeats(env) {
 }
 
 function parseTargets(env) {
-  if (env.WATCHDOG_TARGETS_JSON) {
-    const list = parseJson(env.WATCHDOG_TARGETS_JSON, null);
-    if (Array.isArray(list)) {
-      return list
-        .filter((t) => t && typeof t.url === "string")
-        .map((t) => ({
-          name: t.name || t.url,
-          environment: t.environment || "production",
-          url: t.url,
-          statuses: Array.isArray(t.statuses) ? t.statuses : null,
-          severity: t.severity || "P0",
-        }));
-    }
-  }
-  return String(env.WATCHDOG_TARGETS || "")
+  const plain = String(env.WATCHDOG_TARGETS || "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean)
     .map((u) => ({ name: u, environment: "production", url: u, statuses: null, severity: "P0" }));
+  const list = parseJson(env.WATCHDOG_TARGETS_JSON, null);
+  if (!Array.isArray(list)) return plain;
+  const listed = list
+    .filter((t) => t && typeof t.url === "string")
+    .map((t) => ({
+      name: t.name || t.url,
+      environment: t.environment || "production",
+      url: t.url,
+      statuses: Array.isArray(t.statuses) ? t.statuses : null,
+      severity: t.severity || "P0",
+      gated: t.gated !== false,
+    }));
+  return [...plain, ...listed];
 }
+
+// Staging has its own token, so no request hands the production one to a staging origin.
+function accessHeaders(env, target) {
+  if (target.gated === false) return {};
+  const staging = target.environment === "staging";
+  const id = staging ? env.CF_ACCESS_STAGING_CLIENT_ID : env.CF_ACCESS_CLIENT_ID;
+  const secret = staging ? env.CF_ACCESS_STAGING_CLIENT_SECRET : env.CF_ACCESS_CLIENT_SECRET;
+  return id && secret ? { "CF-Access-Client-Id": id, "CF-Access-Client-Secret": secret } : {};
+}
+
+// R-022: only production is an outage and only production reaches the production channel.
+const isProduction = (alertId) => alertId.startsWith("production:");
 
 function hbKvKey(environment, name) {
   return `hb:${environment}:${name}`;
@@ -467,12 +478,6 @@ async function runWatchdog(env, options) {
     return { notFound: true, checked: 0, failures: [], suppressed: [], notified: 0 };
   }
   const hbDefs = parseHeartbeats(env);
-  const probeHeaders = {};
-  if (env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET) {
-    probeHeaders["CF-Access-Client-Id"] = env.CF_ACCESS_CLIENT_ID;
-    probeHeaders["CF-Access-Client-Secret"] = env.CF_ACCESS_CLIENT_SECRET;
-  }
-
   let kvState = {};
   let prevUrls = [];
   if (evalHeartbeats && env.WATCHDOG_STATE) {
@@ -511,12 +516,13 @@ async function runWatchdog(env, options) {
   const suppressed = [];
 
   for (const t of targets) {
-    let failure = await probe(t.url, probeHeaders, t.statuses);
+    const headers = accessHeaders(env, t);
+    let failure = await probe(t.url, headers, t.statuses);
     if (failure) {
       const retryMs = Number(env.WATCHDOG_RETRY_MS ?? (hbDefs.length > 0 ? 0 : 5000));
       if (retryMs > 0) {
         await new Promise((done) => setTimeout(done, retryMs));
-        failure = await probe(t.url, probeHeaders, t.statuses);
+        failure = await probe(t.url, headers, t.statuses);
       }
     }
     if (failure) {
@@ -599,8 +605,9 @@ async function runWatchdog(env, options) {
 
   const isOutage = allCurrent.some(
     (f) =>
-      f.id === "production:platform-alerting-probes:heartbeat-stale" ||
-      !f.id.includes("heartbeat"),
+      isProduction(f.id) &&
+      (f.id === "production:platform-alerting-probes:heartbeat-stale" ||
+        !f.id.includes("heartbeat")),
   );
   const prevSet = new Set(Array.isArray(prevUrls) ? prevUrls : []);
   const renotifyMs = Number(env.WATCHDOG_RENOTIFY_SECONDS || 21600) * 1000;
@@ -614,11 +621,12 @@ async function runWatchdog(env, options) {
         return false;
       });
 
+  const pushed = failures.filter((f) => isProduction(f.id));
   let deliveryOk = true;
   let deliveryErr = null;
   let nextActive = activeAlerts;
   try {
-    await sendAlert(env, failures, allCurrent, prevUrls, sendCronAlerts);
+    await sendAlert(env, pushed, allCurrent, prevUrls, sendCronAlerts);
     nextActive = {};
     for (const item of allCurrent) {
       const old = activeAlerts[item.id];
@@ -690,7 +698,7 @@ async function runWatchdog(env, options) {
     checked: targets.length,
     failures: allCurrent,
     suppressed,
-    notified: deliveryOk ? failures.length : 0,
+    notified: deliveryOk ? pushed.length : 0,
     delivery_ok: deliveryOk,
   };
 }

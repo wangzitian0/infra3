@@ -1,6 +1,22 @@
+data "cloudflare_zone" "alias" {
+  filter = {
+    name = local.domain_alias
+  }
+}
+
+data "cloudflare_zero_trust_access_applications" "all" {
+  account_id = var.cloudflare_account_id
+}
+
 resource "cloudflare_zero_trust_access_service_token" "watchdog" {
   account_id = var.cloudflare_account_id
   name       = "infra3-watchdog-probe"
+  duration   = "8760h"
+}
+
+resource "cloudflare_zero_trust_access_service_token" "watchdog_staging" {
+  account_id = var.cloudflare_account_id
+  name       = "infra3-watchdog-staging-probe"
   duration   = "8760h"
 }
 
@@ -16,6 +32,10 @@ resource "cloudflare_zero_trust_access_application" "tcp_endpoints" {
     {
       type = "public"
       uri  = each.value.hostname
+    },
+    {
+      type = "public"
+      uri  = each.value.alias_hostname
     },
   ]
 
@@ -85,7 +105,10 @@ resource "cloudflare_zero_trust_access_application" "browser_endpoints" {
         [
           {
             service_token = {
-              token_id = cloudflare_zero_trust_access_service_token.watchdog.id
+              # A staging app admits the staging probe token only.
+              token_id = (each.value.environment == "staging"
+                ? cloudflare_zero_trust_access_service_token.watchdog_staging.id
+              : cloudflare_zero_trust_access_service_token.watchdog.id)
             }
           },
           {
@@ -116,6 +139,12 @@ resource "cloudflare_zero_trust_access_application" "browser_endpoints" {
 resource "cloudflare_zero_trust_tunnel_cloudflared_config" "gateway00" {
   account_id = var.cloudflare_account_id
   tunnel_id  = var.gateway00_tunnel_id
+
+  # A route opens only after its Access gate exists.
+  depends_on = [
+    cloudflare_zero_trust_access_application.browser_endpoints,
+    cloudflare_zero_trust_access_application.tcp_endpoints,
+  ]
 
   config = {
     ingress = concat(
@@ -159,6 +188,12 @@ resource "cloudflare_dns_record" "tunnel_cnames" {
   content = "${var.gateway00_tunnel_id}.cfargotunnel.com"
   proxied = true
   ttl     = 1
+
+  # A route opens only after its Access gate exists.
+  depends_on = [
+    cloudflare_zero_trust_access_application.browser_endpoints,
+    cloudflare_zero_trust_access_application.tcp_endpoints,
+  ]
 
   lifecycle {
     precondition {

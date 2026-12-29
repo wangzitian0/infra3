@@ -28,6 +28,9 @@ def _copy_base_tree(tmp_path: Path) -> Path:
     (tmp_path / "scripts").mkdir()
     src_script = Path(__file__).resolve().parents[1] / "scripts" / "ansible_pull_run.sh"
     (tmp_path / "scripts" / "ansible_pull_run.sh").write_bytes(src_script.read_bytes())
+    # facts.yaml lists public routes, and each one is resolved in names.json.
+    names = Path(__file__).resolve().parents[1] / "names.json"
+    (tmp_path / "names.json").write_bytes(names.read_bytes())
     return tmp_path
 
 

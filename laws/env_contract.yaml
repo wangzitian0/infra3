@@ -80,16 +80,6 @@ allow:
   reason: Optional webhook delivery; guarded by an if on line 718 of worker.js, no binding means the webhook
     channel is off.
 - boundary: B7.watchdog
-  var: CF_ACCESS_CLIENT_ID
-  side: unsupplied
-  reason: Optional Cloudflare Access headers for probes; sent only when both id and secret are bound (worker.js
-    line 471).
-- boundary: B7.watchdog
-  var: CF_ACCESS_CLIENT_SECRET
-  side: unsupplied
-  reason: Optional Cloudflare Access headers for probes; sent only when both id and secret are bound (worker.js
-    line 471).
-- boundary: B7.watchdog
   var: WATCHDOG_AUTH_TOKEN
   side: unsupplied
   reason: Optional override of the trigger bearer token; worker.js line 332 falls back to WATCHDOG_STATUS_TOKEN,
@@ -118,10 +108,6 @@ allow:
   var: WATCHDOG_STATUS_MAX_AGE_SECONDS
   side: unsupplied
   reason: In-code default 1200 seconds (worker.js line 255).
-- boundary: B7.watchdog
-  var: WATCHDOG_TARGETS_JSON
-  side: unsupplied
-  reason: Optional JSON target list; worker.js line 78 falls back to the bound WATCHDOG_TARGETS list.
 aliases:
 - canonical: S3_ACCESS_KEY
   alias: S3_ACCESS_KEY_ID
