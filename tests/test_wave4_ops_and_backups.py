@@ -2011,3 +2011,142 @@ def test_gateway00_guarded_without_backup_and_converge_reloads_wired() -> None:
         txt = (ROOT / "hosts" / h / "playbook.yml").read_text(encoding="utf-8")
         assert "../common/runtime_guards.yml" in txt
         assert "infra3_converge_reloads_phase: true" in txt
+
+
+def test_issue159_watchdog_e2e_closure_and_ledger_clipping(tmp_path: Path, monkeypatch) -> None:
+    import scripts.availability_ledger as al
+    import scripts.watchdog_report as wr
+    import services.otlp.alert_runner as ar
+
+    # 1. Cross-month outage clips accurately into calendar December (744h) and trailing 365d.
+    inc = tmp_path / "inc.jsonl"
+    inc.write_text(
+        json.dumps({"timestamp": "2026-11-30T23:00:00Z", "duration_minutes": 120}) + "\n",
+        encoding="utf-8",
+    )
+    led = al.compute_ledger(
+        ROOT / "formal/pinned/priors.yaml", inc, now=datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+    )
+    assert led["current_month_downtime_hours"] == 1.0
+    assert led["trailing_365d_downtime_hours"] == 2.0
+    assert led["current_month_availability_pct"] == round(100.0 * (744.0 - 1.0) / 744.0, 4)
+
+    # 2. watchdog_report rejects UNKNOWN tri_state, uses 180s SSOT, and renders D1 sla_rollups.
+    assert wr.MAX_PROD_HB_AGE_SEC == 180
+    assert wr.MAX_WORKER_AGE_SEC == 480
+    unk_status = {
+        "ok": True,
+        "age_sec": 10,
+        "tri_state": "UNKNOWN",
+        "heartbeats": {
+            "production:platform-alerting-probes": {
+                "ok": None, "tri_state": "UNKNOWN", "age_sec": 10,
+            }
+        },
+        "active_alerts": {},
+    }
+    probs = wr.assess_watchdog_health(unk_status)
+    assert probs and "prod_probe_heartbeat_unknown" in wr.sanitize_public_problems(probs)
+    card = wr.build_report_card(
+        "daily",
+        {
+            **unk_status,
+            "sla_rollups": {
+                "production:platform-alerting-probes": {
+                    "hours_7d": {"buckets": 2, "expected": 120, "received": 118, "healthy": 117},
+                    "hours_30d": {"buckets": 4, "expected": 240, "received": 230, "healthy": 229},
+                }
+            },
+        },
+        led,
+        [],
+        "in sync",
+    )
+    assert "117/120" in card["elements"][0]["text"]["content"]
+    assert "(D1 hourly)" in card["elements"][0]["text"]["content"]
+
+    # 3. alert_runner short-circuits fetch_host_snapshots & suppresses host stale on CH outage.
+    ch_calls = 0
+
+    def fake_fetch(*_a, **_k):
+        nonlocal ch_calls
+        ch_calls += 1
+        return {}
+
+    monkeypatch.setattr(ar, "load_env_file", lambda _p: {})
+    monkeypatch.setattr(
+        ar, "build_probe_specs",
+        lambda _c: [{"name": "clickhouse-otlp", "env": "production", "severity": "P0",
+                     "kind": "http", "url": "http://x", "statuses": (200,),
+                     "depends_on": None, "is_public": False}],
+    )
+    monkeypatch.setattr(ar, "run_probe", lambda _s: (False, "timeout"))
+    monkeypatch.setattr(ar, "fetch_host_snapshots", fake_fetch)
+    st_file = tmp_path / "runner_state.json"
+    st_file.write_text(json.dumps({
+        "items": {"host:prod00:disk": {"fails": 3, "passes": 0, "active": True, "paged": True}},
+        "last_delivery_ok_at": None,
+    }), encoding="utf-8")
+    ar.run_cycle(state_file=st_file, ledger_file=tmp_path / "ledger.json")
+    assert ch_calls == 0
+    saved = json.loads(st_file.read_text(encoding="utf-8"))
+    assert "host:prod00:stale" not in saved["items"]
+    assert saved["items"]["host:prod00:disk"]["active"] is True
+
+    # 4. worker.js /status exposes sla_rollups + schedules and falls back on webhook failure.
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+    worker_url = (ROOT / "services" / "watchdog" / "worker.js").as_uri()
+    shim_url = (ROOT / "tests" / "helpers" / "d1_shim.mjs").as_uri()
+    js_check = f"""
+import worker from {json.dumps(worker_url)};
+import {{ createD1Shim }} from {json.dumps(shim_url)};
+const shim = createD1Shim();
+let resend = 0;
+globalThis.fetch = async (u) => {{
+  const s = String(u);
+  if (s.includes("hooks.example")) return new Response("err", {{ status: 500 }});
+  if (s.includes("resend.com/emails")) {{ resend++; return new Response('{{"id":"e"}}'); }}
+  return new Response("down", {{ status: 503 }});
+}};
+const env = {{
+  WATCHDOG_DB: shim.d1,
+  WATCHDOG_TARGETS: "https://t.example/",
+  WATCHDOG_HEARTBEATS_JSON: JSON.stringify([
+    {{ environment: "production", name: "platform-alerting-probes",
+       intervalSeconds: 60, missMultiplier: 3, maxAgeSeconds: 180, severity: "P0" }},
+    {{ environment: "production", name: "ops-checks-scheduler",
+       maxAgeSeconds: 93600, severity: "P0" }},
+  ]),
+  HEARTBEAT_TOKEN: "hb", WATCHDOG_STATUS_TOKEN: "st",
+  ALERT_WEBHOOK_URL: "https://hooks.example/",
+  RESEND_API_KEY: "re", ALERT_EMAIL_TO: ["a", "example.invalid"].join("@"),
+  ALERT_EMAIL_FROM: ["b", "example.invalid"].join("@"),
+}};
+const w = [];
+await worker.scheduled({{}}, env, {{ waitUntil: (p) => w.push(p) }});
+await Promise.all(w);
+await worker.fetch(new Request("https://w.example/heartbeat", {{
+  method: "POST",
+  headers: {{ Authorization: "Bearer hb", "Content-Type": "application/json" }},
+  body: JSON.stringify({{
+    schema: 2, environment: "production", name: "ops-checks-scheduler",
+    ok: true, report_mode: "weekly", detail: "weekly_report_sent",
+  }}),
+}}), env);
+const st = await (await worker.fetch(new Request("https://w.example/status", {{
+  headers: {{ Authorization: "Bearer st" }},
+}}), env)).json();
+console.log(JSON.stringify({{
+  resend,
+  weeklySent: Number(st.schedules?.weekly_report?.last_sent_sec || 0) > 0,
+  exp7d: Number(
+    st.sla_rollups?.["production:platform-alerting-probes"]?.hours_7d?.expected || 0
+  ),
+}}));
+"""
+    proc = subprocess.run(
+        [node_bin, "--input-type=module", "-e", js_check],
+        capture_output=True, text=True, check=True,
+    )
+    assert json.loads(proc.stdout.strip()) == {"resend": 1, "weeklySent": True, "exp7d": 60}

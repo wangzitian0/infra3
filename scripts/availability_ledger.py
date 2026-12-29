@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import calendar
 import json
 import sys
 from datetime import UTC, datetime, timedelta
@@ -53,22 +54,26 @@ def compute_ledger(
     incidents = _load_incidents(incidents_path)
     cutoff_365 = now_dt - timedelta(days=365)
     month_key = now_dt.strftime("%Y-%m")
+    month_total_hr = calendar.monthrange(now_dt.year, now_dt.month)[1] * 24.0
+    month_start = datetime(now_dt.year, now_dt.month, 1, tzinfo=UTC)
+    month_end = month_start + timedelta(hours=month_total_hr)
 
     year_minutes = 0.0
     month_minutes = 0.0
     for inc in incidents:
         mins = float(inc.get("duration_minutes", 0.0))
-        ts_raw = str(inc.get("timestamp", ""))
-        ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
-        if ts >= cutoff_365:
-            year_minutes += mins
-        if ts.strftime("%Y-%m") == month_key:
-            month_minutes += mins
+        inc_start = datetime.fromisoformat(str(inc.get("timestamp", "")).replace("Z", "+00:00"))
+        inc_end = inc_start + timedelta(minutes=mins)
+        if inc_end > cutoff_365:
+            year_minutes += max(0.0, (inc_end - max(inc_start, cutoff_365)).total_seconds() / 60.0)
+        overlap = (min(inc_end, month_end) - max(inc_start, month_start)).total_seconds() / 60.0
+        if overlap > 0:
+            month_minutes += overlap
 
     year_hr = year_minutes / 60.0
     month_hr = month_minutes / 60.0
     year_avail_pct = max(0.0, round(100.0 * (8760.0 - year_hr) / 8760.0, 4))
-    month_avail_pct = max(0.0, round(100.0 * (720.0 - month_hr) / 720.0, 4))
+    month_avail_pct = max(0.0, round(100.0 * (month_total_hr - month_hr) / month_total_hr, 4))
     return {
         "month": month_key,
         "generated_at": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
