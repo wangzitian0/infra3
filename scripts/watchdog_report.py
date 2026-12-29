@@ -64,6 +64,7 @@ REQUEST_TYPES = (
     "worker_evaluate",
     "worker_run",
     "notify_test",
+    "email_heartbeat",
 )
 
 
@@ -190,8 +191,15 @@ def _check_gh_governance(
     if token:
         hdrs["Authorization"] = f"Bearer {token}"
     base = f"https://api.github.com/repos/{repo}"
+    admin_tok = str(gov.get("gh_admin_ro_token") or "").strip()
+    ahdrs = (
+        {"Authorization": f"Bearer {admin_tok}", "Accept": "application/vnd.github+json"}
+        if admin_tok
+        else {}
+    )
+    rs_hdrs = ahdrs if admin_tok else hdrs
     checks: list[tuple[str, bool, str]] = []
-    rs_code, rs_list = _http_json(f"{base}/rulesets", headers=hdrs)
+    rs_code, rs_list = _http_json(f"{base}/rulesets", headers=rs_hdrs)
     if rs_code != 200 or not isinstance(rs_list, list):
         checks.append(("gh_main_ruleset", False, f"cannot_tell:http_{rs_code}"))
     else:
@@ -207,7 +215,7 @@ def _check_gh_governance(
         for item in rs_list:
             if not isinstance(item, dict) or item.get("enforcement") != "active":
                 continue
-            d_code, rs = _http_json(f"{base}/rulesets/{item.get('id')}", headers=hdrs)
+            d_code, rs = _http_json(f"{base}/rulesets/{item.get('id')}", headers=rs_hdrs)
             if d_code != 200 or not isinstance(rs, dict):
                 rs_err = f"cannot_tell:ruleset_http_{d_code}"
                 continue
@@ -241,9 +249,7 @@ def _check_gh_governance(
         ok_ep = bps == [("branch", "main")]
         checks.append(("gh_prod_env_lock", ok_ep, "main_only" if ok_ep else f"policies={bps}"))
 
-    admin_tok = str(gov.get("gh_admin_ro_token") or "").strip()
     if admin_tok:
-        ahdrs = {"Authorization": f"Bearer {admin_tok}", "Accept": "application/vnd.github+json"}
         il_code, il_data = _http_json(f"{base}/interaction-limits", headers=ahdrs)
         fp_code, fp_data = _http_json(
             f"{base}/actions/permissions/fork-pr-contributor-approval", headers=ahdrs
@@ -560,11 +566,11 @@ def _run_worker_trigger(
     force_notify: bool,
     dry_run: bool,
 ) -> int:
-    if request_type == "notify_test" and dry_run:
+    if request_type in ("notify_test", "email_heartbeat") and dry_run:
         print(
             json.dumps(
                 {
-                    "request_type": "notify_test",
+                    "request_type": request_type,
                     "dry_run": True,
                     "ok": True,
                     "skipped_delivery": True,
@@ -578,6 +584,7 @@ def _run_worker_trigger(
         "worker_evaluate": "evaluate",
         "worker_run": "evaluate" if dry_run else "run",
         "notify_test": "notify_test",
+        "email_heartbeat": "email_heartbeat",
     }
     worker_type = worker_map[request_type]
     base_url = str(cfg.get("worker_base_url") or "").rstrip("/")
@@ -597,6 +604,28 @@ def _run_worker_trigger(
         body=body,
     )
     ok = 200 <= code < 300
+    safe_resp: dict[str, Any] = {}
+    if isinstance(resp_body, dict):
+        for key in (
+            "type",
+            "ok",
+            "delivery_ok",
+            "tri_state",
+            "checked",
+            "notified",
+            "channels",
+            "error",
+        ):
+            if key in resp_body:
+                safe_resp[key] = resp_body[key]
+        for list_key, count_key in (
+            ("failures", "failure_count"),
+            ("target_failures", "target_failure_count"),
+            ("heartbeat_failures", "heartbeat_failure_count"),
+            ("suppressed", "suppressed_count"),
+        ):
+            if isinstance(resp_body.get(list_key), list):
+                safe_resp[count_key] = len(resp_body[list_key])
     print(
         json.dumps(
             {
@@ -604,7 +633,7 @@ def _run_worker_trigger(
                 "dry_run": dry_run,
                 "ok": ok,
                 "worker_http_status": code,
-                "worker_response": resp_body,
+                "worker_response": safe_resp,
             },
             indent=2,
         )
@@ -717,7 +746,9 @@ def main(argv: list[str] | None = None) -> int:
 
     cfg = load_config()
     offline = bool(args.status_file and args.outages_file)
-    if not offline and not cfg and not (request_type == "notify_test" and args.dry_run):
+    if not offline and not cfg and not (
+        request_type in ("notify_test", "email_heartbeat") and args.dry_run
+    ):
         if args.dry_run and args.bootstrap_skip_if_unconfigured:
             print("SKIP: WATCHDOG_REPORT_CONFIG_JSON not configured during dry-run bootstrap")
             return 0
@@ -726,7 +757,13 @@ def main(argv: list[str] | None = None) -> int:
 
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     gh_token = os.environ.get("GITHUB_TOKEN", "")
-    if request_type in ("worker_probe", "worker_evaluate", "worker_run", "notify_test"):
+    if request_type in (
+        "worker_probe",
+        "worker_evaluate",
+        "worker_run",
+        "notify_test",
+        "email_heartbeat",
+    ):
         return _run_worker_trigger(
             cfg,
             request_type=request_type,
@@ -865,6 +902,13 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     if hb_ok and not delivery_err:
+        status_tok = str(cfg.get("status_token") or "").strip()
+        if not offline and base_url and status_tok:
+            st_code, st_body = _http_json(
+                f"{base_url}/status", headers={"Authorization": f"Bearer {status_tok}"}
+            )
+            if 200 <= st_code < 300 and isinstance(st_body, dict):
+                status = st_body
         problems = [
             *assess_watchdog_health(
                 status,

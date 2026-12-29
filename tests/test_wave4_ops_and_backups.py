@@ -1589,20 +1589,84 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
     assert any(p.startswith("governance_drift(cf_r2_backups_worm:") for p in gprobs_drift)
     assert wr.sanitize_public_problems(gprobs_drift) == ["governance_policy_drift"]
 
-    # 3b. With gh_admin_ro_token, environment secret key drift is audited in sync vs missing.
+    # 3b. With gh_admin_ro_token, rulesets use admin token and env secrets are audited.
     from formal.model.extractors.env_workflow import extract_wf_secret_refs
     from scripts.probe_live_facts import GH_ENVS
 
     wf_refs, _ = extract_wf_secret_refs(ROOT / ".github" / "workflows")
     synced_env = {k: sorted(v) for k, v in wf_refs.items() if k in GH_ENVS}
     adm_cfg = {"governance": {**gov_cfg["governance"], "gh_admin_ro_token": "tok_adm"}}
-    monkeypatch.setattr(wr, "_http_json", make_fake(env_secrets=synced_env))
+    seen_rs_auth: list[str | None] = []
+    base_adm_fake = make_fake(env_secrets=synced_env)
+
+    def tracking_adm_http(url, method="GET", headers=None, body=None, timeout=15.0):
+        if "/rulesets" in url:
+            seen_rs_auth.append((headers or {}).get("Authorization"))
+        return base_adm_fake(url, method=method, headers=headers, body=body, timeout=timeout)
+
+    monkeypatch.setattr(wr, "_http_json", tracking_adm_http)
     _, gprobs_adm_ok = wr.assess_governance(adm_cfg, repo="wangzitian0/infra3", gh_token="t")
     assert gprobs_adm_ok == []
+    assert seen_rs_auth and all(h == "Bearer tok_adm" for h in seen_rs_auth)
     drifted_env = {**synced_env, "staging": []}
     monkeypatch.setattr(wr, "_http_json", make_fake(env_secrets=drifted_env))
     _, gprobs_env_drift = wr.assess_governance(adm_cfg, repo="wangzitian0/infra3", gh_token="t")
     assert any(p.startswith("governance_drift(gh_env_secrets_drift:") for p in gprobs_env_drift)
+
+    # 3c. Cold-start post-heartbeat /status refresh clears transient worker_unhealthy_or_stale.
+    orig_status = {
+        "ok": True,
+        "age_sec": 10,
+        "tri_state": "UNKNOWN",
+        "active_alerts": {},
+        "heartbeats": {
+            "production:platform-alerting-probes": {"ok": True, "tri_state": "OK", "age_sec": 10},
+            "production:ops-checks-scheduler": {
+                "ok": None,
+                "tri_state": "UNKNOWN",
+                "age_sec": None,
+            },
+        },
+    }
+    fresh_status = {
+        **orig_status,
+        "tri_state": "OK",
+        "heartbeats": {
+            **orig_status["heartbeats"],
+            "production:ops-checks-scheduler": {"ok": True, "tri_state": "OK", "age_sec": 0},
+        },
+    }
+    seen_issues: list[list[str]] = []
+
+    def fake_report_http(url, method="GET", headers=None, body=None, timeout=15.0):
+        del headers, body, timeout
+        if url.endswith("/heartbeat") and method == "POST":
+            return 200, {"ok": True}
+        if url.endswith("/status"):
+            use_orig = not seen_issues and method == "GET" and len(calls) == 1
+            return 200, (orig_status if use_orig else fresh_status)
+        if url.endswith("/outages"):
+            return 200, {"outages": []}
+        return 200, {"success": True, "result": []}
+
+    calls: list[str] = []
+
+    def counted_report_http(url, method="GET", headers=None, body=None, timeout=15.0):
+        calls.append(url)
+        return fake_report_http(url, method=method, headers=headers, body=body, timeout=timeout)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(wr, "_http_json", counted_report_http)
+        mp.setattr(wr, "send_feishu_report", lambda _c, _card: None)
+        mp.setattr(wr, "assess_governance", lambda *_a, **_k: ([], []))
+        mp.setattr(
+            wr, "sync_fallback_issue", lambda probs, **_k: seen_issues.append(list(probs))
+        )
+        mp.setenv("WATCHDOG_REPORT_CONFIG_JSON", json.dumps({
+            "worker_base_url": "https://wd.invalid", "status_token": "st", "heartbeat_token": "hb",
+        }))
+        assert wr.main(["--request-type", "report", "--mode", "daily"]) == 0
+    assert seen_issues == [[]]
 
     # 4. Production repo missing governance block -> fail closed.
     _, gprobs_missing = wr.assess_governance({}, repo="wangzitian0/infra3", gh_token="t")
@@ -1636,6 +1700,9 @@ globalThis.fetch = async (url, opts = {{}}) => {{
   if (s === "https://hooks.example/alert") {{
     webhookTexts.push(JSON.parse(opts.body)?.content?.text || "");
     return new Response(JSON.stringify({{ code: 0 }}), {{ status: 200 }});
+  }}
+  if (s.includes("https://api.resend.com/emails")) {{
+    return new Response(JSON.stringify({{ id: "e-1" }}), {{ status: 200 }});
   }}
   return new Response("ok", {{ status: targetStatus[s] ?? 500 }});
 }};
@@ -1698,6 +1765,9 @@ const evalMissingBody = await evalMissing.json();
 // notify_test delivers blue INFO card + webhook with zero D1 writes.
 const ntResp = await trig("POST", "", {{ type: "notify_test" }});
 const ntBody = await ntResp.json();
+// Unconfigured email_heartbeat returns 503 with zero D1 writes.
+const emailUnconf = await trig("POST", "", {{ type: "email_heartbeat" }});
+const emailUnconfBody = await emailUnconf.json();
 const kvAfterReadAndTest = shim.getWrites();
 
 // Seed healthy heartbeat via /heartbeat and verify manual run coalesces healthy no-op writes.
@@ -1723,6 +1793,28 @@ const runFault2 = await (await trig("POST", "", {{ type: "run" }})).json();
 const runFaultForce = await (await trig("POST", "", {{ type: "run", force_notify: true }})).json();
 
 const statusTrig = await (await trig("POST", "", {{ type: "status" }})).json();
+const cronBeforeEmail = Number(statusTrig.schedules?.watchdog_cron?.last_sent_sec || 0);
+const emailEnv = {{
+  ...env,
+  RESEND_API_KEY: "re_test",
+  ALERT_EMAIL_TO: ["ops", "example.invalid"].join("@"),
+  ALERT_EMAIL_FROM: ["wd", "example.invalid"].join("@"),
+}};
+const emailOkResp = await worker.fetch(new Request("https://w.example/trigger", {{
+  method: "POST",
+  headers: {{ Authorization: "Bearer auth-tok", "Content-Type": "application/json" }},
+  body: JSON.stringify({{ type: "email_heartbeat" }}),
+}}), emailEnv);
+const emailOkBody = await emailOkResp.json();
+const statusAfterEmail = await (await worker.fetch(new Request("https://w.example/status", {{
+  headers: {{ Authorization: "Bearer st-tok" }},
+}}), emailEnv)).json();
+const emailSentAfter = Number(
+  statusAfterEmail.schedules?.weekly_email_heartbeat?.last_sent_sec || 0
+) > 0;
+const cronUnchangedAfterEmail = Number(
+  statusAfterEmail.schedules?.watchdog_cron?.last_sent_sec || 0
+) === cronBeforeEmail;
 
 console.log(JSON.stringify({{
   unauth, badJson, badType, runWithTarget, badTarget,
@@ -1734,6 +1826,8 @@ console.log(JSON.stringify({{
   ntStatus: ntResp.status,
   ntChannels: ntBody.channels,
   ntCardTemplate: sentCards[0]?.header?.template,
+  emailUnconfStatus: emailUnconf.status,
+  emailUnconfErr: emailUnconfBody.error,
   kvAfterReadAndTest,
   run1Status: run1.status,
   run2Status: run2.status,
@@ -1743,6 +1837,10 @@ console.log(JSON.stringify({{
   runFaultForceNotified: runFaultForce.notified,
   statusTrigType: statusTrig.type,
   statusTrigTri: statusTrig.tri_state,
+  emailOkStatus: emailOkResp.status,
+  emailOkChannels: emailOkBody.channels,
+  emailSentAfter,
+  cronUnchangedAfterEmail,
   webhookCount: webhookTexts.length,
 }}));
 """
@@ -1767,6 +1865,8 @@ console.log(JSON.stringify({{
         "ntStatus": 200,
         "ntChannels": ["webhook", "feishu_app"],
         "ntCardTemplate": "blue",
+        "emailUnconfStatus": 503,
+        "emailUnconfErr": "email_channel_unconfigured",
         "kvAfterReadAndTest": 0,
         "run1Status": 200,
         "run2Status": 200,
@@ -1776,6 +1876,10 @@ console.log(JSON.stringify({{
         "runFaultForceNotified": 1,
         "statusTrigType": "status",
         "statusTrigTri": "FAULT",
+        "emailOkStatus": 200,
+        "emailOkChannels": ["resend"],
+        "emailSentAfter": True,
+        "cronUnchangedAfterEmail": True,
         "webhookCount": 3,
     }
 
@@ -1945,12 +2049,43 @@ def test_watchdog_report_multi_type_requests_and_wildcard_token_rejection(
         {"type": "run", "force_notify": True},
     )
 
-    # 4. notify_test --dry-run skips HTTP delivery completely.
+    # 4. notify_test & email_heartbeat --dry-run skip HTTP delivery completely.
     before_nt = len(seen_triggers)
     assert wr.main(["--request-type", "notify_test", "--dry-run"]) == 0
     nt_out = json.loads(capsys.readouterr().out)
     assert nt_out["skipped_delivery"] is True
+    assert wr.main(["--request-type", "email_heartbeat", "--dry-run"]) == 0
+    eh_dry = json.loads(capsys.readouterr().out)
+    assert eh_dry["skipped_delivery"] is True
     assert len(seen_triggers) == before_nt
+
+    # 4b. live email_heartbeat & sanitized worker_response stdout (no raw failure URLs).
+    assert wr.main(["--request-type", "email_heartbeat"]) == 0
+    eh_live = json.loads(capsys.readouterr().out)
+    assert eh_live["ok"] is True
+    assert seen_triggers[-1] == ("https://wd.invalid/trigger", {"type": "email_heartbeat"})
+
+    def fake_trigger_urls(url, method="GET", headers=None, body=None, timeout=15.0):
+        del url, method, headers, body, timeout
+        return 503, {
+            "type": "evaluate",
+            "tri_state": "FAULT",
+            "checked": 2,
+            "failures": [{"url": "https://secret-host.example/health"}],
+            "target_failures": [{"url": "https://secret-host.example/health"}],
+            "heartbeat_failures": [],
+            "suppressed": ["other"],
+        }
+
+    monkeypatch.setattr(wr, "_http_json", fake_trigger_urls)
+    assert wr.main(["--request-type", "worker_evaluate"]) == 1
+    raw_eval = capsys.readouterr().out
+    assert "secret-host.example" not in raw_eval
+    eval_json = json.loads(raw_eval)
+    assert eval_json["worker_response"]["failure_count"] == 1
+    assert eval_json["worker_response"]["target_failure_count"] == 1
+    assert eval_json["worker_response"]["suppressed_count"] == 1
+    monkeypatch.setattr(wr, "_http_json", fake_trigger)
 
     # 5. WATCHDOG_TRIGGER_JSON valid & invalid payloads.
     monkeypatch.setenv(
