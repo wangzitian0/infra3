@@ -171,7 +171,7 @@ def test_real_repo_deployment_boundaries() -> None:
         "B7.watchdog",
     } <= g.boundaries
     assert [k for k in e["env_req"] if k not in e["env_prod"]] == []
-    assert ("B7.watchdog", "WATCHDOG_STATE") in e["env_prod"]  # a KV binding is a producer
+    assert ("B7.watchdog", "WATCHDOG_DB") in e["env_prod"]  # a D1 binding is a producer
     assert ("B5.stacks/30-apps/production/canary", "POSTGRES_CONTAINER") in e["env_prod"]
     assert [k for k in e["env_sens"] if k in e["env_plain"]] == []
 

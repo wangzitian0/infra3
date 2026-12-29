@@ -547,6 +547,7 @@ def test_cloudflare_watchdog_worker_scheduled_and_fault_only_webhook() -> None:
     worker_url = (ROOT / "services" / "watchdog" / "worker.js").as_uri()
     harness = f"""
 import worker from {json.dumps(worker_url)};
+import {{ createD1Shim }} from {json.dumps((ROOT / "tests" / "helpers" / "d1_shim.mjs").as_uri())};
 
 const webhookCalls = [];
 const seenProbeOpts = [];
@@ -563,7 +564,7 @@ globalThis.fetch = async (url, opts = {{}}) => {{
   return new Response("probe", {{ status: code }});
 }};
 
-const kvStore = new Map();
+const shim = createD1Shim();
 const env = {{
   WATCHDOG_TARGETS: "https://a.example/health, https://b.example/access",
   ALERT_WEBHOOK_URL: "https://hooks.example/alert",
@@ -571,11 +572,7 @@ const env = {{
   CF_ACCESS_CLIENT_ID: "cid-watchdog",
   WATCHDOG_RETRY_MS: "0",
   CF_ACCESS_CLIENT_SECRET: "csec-watchdog",
-  WATCHDOG_STATE: {{
-    async get(k) {{ return kvStore.get(k) ?? null; }},
-    async put(k, v) {{ kvStore.set(k, v); }},
-    async delete(k) {{ kvStore.delete(k); }},
-  }},
+  WATCHDOG_DB: shim.d1,
 }};
 
 // 0. Unauthenticated "/" and unknown paths fail closed (401 / 404).
@@ -595,7 +592,7 @@ let waited = [];
 await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
 await Promise.all(waited);
 
-// 3. Repeated identical outage on next Cron tick sends 0 duplicate webhooks via WATCHDOG_STATE KV.
+// 3. Repeated identical outage on next Cron tick sends 0 duplicate webhooks via WATCHDOG_DB D1.
 waited = [];
 await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
 await Promise.all(waited);
@@ -606,13 +603,17 @@ const failResp = await worker.fetch(new Request("https://watchdog.example/", {{
 }}), env);
 const failBody = await failResp.json();
 
-// 5. Recovery writes one finished outage for the availability ledger.
-kvStore.set("outage_since_ms", String(Date.now() - 6 * 60000));
+// 5. Recovery closes the open outage edge in schedules.watchdog_cron.meta_json.outages.
+const openMeta = shim.readCronMeta();
+openMeta.outages[0].start = Date.now() - 6 * 60000;
+shim.db.prepare("UPDATE schedules SET meta_json = ? WHERE name = 'watchdog_cron'")
+  .run(JSON.stringify(openMeta));
 statusMap = {{ "https://a.example/health": 200, "https://b.example/access": 200 }};
 waited = [];
 await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
 await Promise.all(waited);
-const incident = JSON.parse(kvStore.get("incidents").trim());
+const closedOutage = shim.readCronMeta().outages[0];
+const incidentMinutes = Math.round((closedOutage.end - closedOutage.start) / 60000);
 
 // 6. A message that Feishu rejects (HTTP 200, code != 0) is retried on the next tick.
 statusMap = {{ "https://a.example/health": 530, "https://b.example/access": 200 }};
@@ -624,13 +625,18 @@ for (const code of [19001, 0, 0]) {{
   waited = [];
   await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
   await Promise.allSettled(waited);
-  keptAfterReject ??= kvStore.has("outage_since_ms");
+  keptAfterReject ??= (shim.readCronMeta().outages || []).some((o) => o.end === null);
 }}
 const sentAfterReject = webhookCalls.length - sentBefore;
 
 // 7. A storage fault does not hold back the alert.
-const broken = async () => {{ throw new Error("kv_down"); }};
-const brokenEnv = {{ ...env, WATCHDOG_STATE: {{ get: broken, put: broken, delete: broken }} }};
+const broken = async () => {{ throw new Error("d1_down"); }};
+const brokenDb = {{
+  prepare() {{ return {{ bind() {{ return this; }}, run: broken, first: broken, all: broken }}; }},
+  batch: broken,
+  exec: broken,
+}};
+const brokenEnv = {{ ...env, WATCHDOG_DB: brokenDb }};
 const sentBeforeKvFault = webhookCalls.length;
 waited = [];
 await worker.scheduled({{}}, brokenEnv, {{ waitUntil: (p) => waited.push(p) }});
@@ -649,7 +655,7 @@ console.log(JSON.stringify({{
   scheduledPlusFetchWebhooks: sentBefore,
   firstWebhookType: webhookCalls[0]?.msg_type,
   firstFailureCount: webhookCalls[0]?.content?.text.split("\\n").length - 1,
-  incidentMinutes: incident.duration_minutes,
+  incidentMinutes,
   sentAfterReject,
   sentWithBrokenKv,
   outageKeptAfterReject: keptAfterReject,
@@ -687,6 +693,7 @@ def test_cloudflare_watchdog_worker_v2_heartbeat_and_fallbacks() -> None:
     worker_url = (ROOT / "services" / "watchdog" / "worker.js").as_uri()
     harness = f"""
 import worker from {json.dumps(worker_url)};
+import {{ createD1Shim }} from {json.dumps((ROOT / "tests" / "helpers" / "d1_shim.mjs").as_uri())};
 
 const calls = [];
 let feishuCode = 0;
@@ -708,7 +715,7 @@ globalThis.fetch = async (url, opts = {{}}) => {{
   return new Response("ok", {{ status: 503 }});
 }};
 
-const kv = new Map();
+const shim = createD1Shim();
 const env = {{
   WATCHDOG_TARGETS_JSON: JSON.stringify([
     {{
@@ -722,17 +729,15 @@ const env = {{
     {{
       environment: "production",
       name: "platform-alerting-probes",
-      maxAgeSeconds: 900,
-      minWriteIntervalSeconds: 300,
-      statusChangeWritesPerDay: 24,
+      intervalSeconds: 60,
+      missMultiplier: 3,
+      maxAgeSeconds: 180,
       severity: "P0",
     }},
     {{
       environment: "production",
       name: "ops-checks-scheduler",
       maxAgeSeconds: 93600,
-      minWriteIntervalSeconds: 43200,
-      statusChangeWritesPerDay: 2,
       severity: "P0",
     }},
   ]),
@@ -744,11 +749,7 @@ const env = {{
   RESEND_API_KEY: "re_test",
   ALERT_EMAIL_TO: ["ops", "example.invalid"].join("@"),
   ALERT_EMAIL_FROM: ["watchdog", "example.invalid"].join("@"),
-  WATCHDOG_STATE: {{
-    async get(k) {{ return kv.get(k) ?? null; }},
-    async put(k, v) {{ kv.set(k, v); }},
-    async delete(k) {{ kv.delete(k); }},
-  }},
+  WATCHDOG_DB: shim.d1,
 }};
 
 const postHb = (payload, tok = "hb-secret") =>
@@ -758,14 +759,14 @@ const postHb = (payload, tok = "hb-secret") =>
     body: JSON.stringify(payload),
   }}), env);
 
-// Unknown heartbeat rejected 404 without writing KV; bad auth rejected 401.
+// Unknown heartbeat rejected 404 without writing D1; bad auth rejected 401.
 const unauth = await postHb(
   {{ environment: "production", name: "platform-alerting-probes" }},
   "wrong",
 );
 const unknown = await postHb({{ environment: "production", name: "rogue" }});
 
-// First v2 heartbeat stores; immediate repeat coalesces; liveness never flips ok=false -> true.
+// First v2 heartbeat stores; repeat updates the single PK row (no row explosion).
 const nowSec = Math.floor(Date.now() / 1000);
 const hb1 = await (await postHb({{
   schema: 2, environment: "production", name: "platform-alerting-probes",
@@ -775,6 +776,9 @@ const hb2 = await (await postHb({{
   schema: 2, environment: "production", name: "platform-alerting-probes",
   ok: true, failing_public_routes: ["portal"], last_delivery_ok_at: nowSec, detail: "ok",
 }})).json();
+const prodHbRows = shim.db.prepare(
+  "SELECT COUNT(*) AS n FROM heartbeats WHERE source = 'production:platform-alerting-probes'"
+).get().n;
 await postHb({{
   schema: 2,
   environment: "production",
@@ -804,11 +808,41 @@ for (let i = 0; i < 2; i++) {{
 }}
 const imAfterPipeline = calls.filter((c) => c.url.includes("/im/v1/messages")).length;
 
+// #159: schema: 1 or ok: null never clears active heartbeat-stale / heartbeat-unhealthy alerts.
+const metaBeforeV1 = shim.readCronMeta();
+metaBeforeV1.active_alerts = {{
+  ...(metaBeforeV1.active_alerts || {{}}),
+  "production:platform-alerting-probes:heartbeat-stale": {{ since_ms: Date.now(), severity: "P0" }},
+  "production:platform-alerting-probes:heartbeat-unhealthy": {{
+    since_ms: Date.now(), severity: "P1",
+  }},
+}};
+shim.db.prepare("UPDATE schedules SET meta_json = ? WHERE name = 'watchdog_cron'")
+  .run(JSON.stringify(metaBeforeV1));
+await postHb({{ schema: 1, environment: "production", name: "platform-alerting-probes" }});
+const afterV1 = shim.readCronMeta().active_alerts;
+const v1KeptBoth =
+  "production:platform-alerting-probes:heartbeat-stale" in afterV1 &&
+  "production:platform-alerting-probes:heartbeat-unhealthy" in afterV1;
+await postHb({{
+  schema: 2, environment: "production", name: "platform-alerting-probes", ok: null,
+}});
+const afterNull = shim.readCronMeta().active_alerts;
+const nullKeptBoth =
+  "production:platform-alerting-probes:heartbeat-stale" in afterNull &&
+  "production:platform-alerting-probes:heartbeat-unhealthy" in afterNull;
+await postHb({{
+  schema: 2, environment: "production", name: "platform-alerting-probes", ok: true,
+}});
+const afterV2Ok = shim.readCronMeta().active_alerts;
+const v2OkClearedBoth =
+  !("production:platform-alerting-probes:heartbeat-stale" in afterV2Ok) &&
+  !("production:platform-alerting-probes:heartbeat-unhealthy" in afterV2Ok);
+
 // When Feishu returns code != 0, Resend email fallback fires.
 feishuCode = 19001;
-kv.delete("watchdog:state");
-kv.delete("failing_urls");
-kv.delete("hb:production:platform-alerting-probes");
+shim.db.prepare("UPDATE schedules SET meta_json = '{{}}' WHERE name = 'watchdog_cron'").run();
+shim.db.prepare("DELETE FROM heartbeats").run();
 waited = [];
 await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
 await Promise.all(waited);
@@ -829,6 +863,10 @@ console.log(JSON.stringify({{
   unknownStatus: unknown.status,
   hb1Stored: hb1.stored,
   hb2Stored: hb2.stored,
+  singleHbRow: prodHbRows === 1,
+  v1KeptBoth,
+  nullKeptBoth,
+  v2OkClearedBoth,
   suppressedPortal: suppressedStatus.suppressed.includes("portal"),
   imAfterSuppressed,
   imAfterPipeline,
@@ -847,7 +885,11 @@ console.log(JSON.stringify({{
         "unauthStatus": 401,
         "unknownStatus": 404,
         "hb1Stored": True,
-        "hb2Stored": False,
+        "hb2Stored": True,
+        "singleHbRow": True,
+        "v1KeptBoth": True,
+        "nullKeptBoth": True,
+        "v2OkClearedBoth": True,
         "suppressedPortal": True,
         "imAfterSuppressed": 0,
         "imAfterPipeline": 2,
@@ -1583,7 +1625,9 @@ globalThis.fetch = async (url, opts = {{}}) => {{
   return new Response("ok", {{ status: targetStatus[s] ?? 500 }});
 }};
 
-const kv = new Map();
+import {{ createD1Shim }} from {json.dumps((ROOT / "tests" / "helpers" / "d1_shim.mjs").as_uri())};
+
+const shim = createD1Shim();
 const env = {{
   WATCHDOG_TARGETS_JSON: JSON.stringify([
     {{ name: "alpha", environment: "production", url: "https://a.example/", statuses: [200] }},
@@ -1593,9 +1637,9 @@ const env = {{
     {{
       environment: "production",
       name: "platform-alerting-probes",
-      maxAgeSeconds: 900,
-      minWriteIntervalSeconds: 300,
-      statusChangeWritesPerDay: 24,
+      intervalSeconds: 60,
+      missMultiplier: 3,
+      maxAgeSeconds: 180,
       severity: "P0",
     }},
   ]),
@@ -1606,11 +1650,7 @@ const env = {{
   FEISHU_APP_ID: "cli_t",
   FEISHU_APP_SECRET: "sec_t",
   FEISHU_CHAT_ID: "oc_t",
-  WATCHDOG_STATE: {{
-    async get(k) {{ return kv.get(k) ?? null; }},
-    async put(k, v) {{ kvPuts++; kv.set(k, v); }},
-    async delete(k) {{ kv.delete(k); }},
-  }},
+  WATCHDOG_DB: shim.d1,
 }};
 const trig = (method, qs, body, tok = "auth-tok") =>
   worker.fetch(new Request(`https://w.example/trigger${{qs}}`, {{
@@ -1630,30 +1670,36 @@ const badType = (await trig("POST", "", {{ type: "bogus" }})).status;
 const runWithTarget = (await trig("POST", "", {{ type: "run", target: "alpha" }})).status;
 const badTarget = (await trig("GET", "?type=probe&target=missing")).status;
 
-// target-filtered probe checks only alpha and never writes KV or sends alerts.
+// target-filtered probe checks only alpha and never writes D1 or sends alerts.
 targetStatus["https://b.example/"] = 503;
 const probeAlpha = await trig("GET", "?type=probe&target=alpha");
 const probeAlphaBody = await probeAlpha.json();
 
-// evaluate detects missing production heartbeat without writing KV or sending alerts.
+// evaluate detects missing production heartbeat without writing D1 or sending alerts.
 targetStatus["https://b.example/"] = 200;
 const evalMissing = await trig("POST", "", {{ type: "evaluate" }});
 const evalMissingBody = await evalMissing.json();
 
-// notify_test delivers blue INFO card + webhook with zero KV writes.
+// notify_test delivers blue INFO card + webhook with zero D1 writes.
 const ntResp = await trig("POST", "", {{ type: "notify_test" }});
 const ntBody = await ntResp.json();
-const kvAfterReadAndTest = kvPuts;
+const kvAfterReadAndTest = shim.getWrites();
 
-// Seed healthy heartbeat and verify manual run coalesces redundant healthy no-op writes.
-kv.set("hb:production:platform-alerting-probes", JSON.stringify({{
-  schema: 2, environment: "production", name: "platform-alerting-probes",
-  ok: true, failing_public_routes: [], ts_ms: Date.now(),
-}}));
+// Seed healthy heartbeat via /heartbeat and verify manual run coalesces healthy no-op writes.
+const hbEnv = {{ ...env, HEARTBEAT_TOKEN: "hb-tok" }};
+const seedHb = await worker.fetch(new Request("https://w.example/heartbeat", {{
+  method: "POST",
+  headers: {{ Authorization: "Bearer hb-tok", "Content-Type": "application/json" }},
+  body: JSON.stringify({{
+    schema: 2, environment: "production", name: "platform-alerting-probes",
+    ok: true, failing_public_routes: [], detail: "ok",
+  }}),
+}}), hbEnv);
+void seedHb;
 const run1 = await trig("POST", "", {{ type: "run" }});
-const putsAfterRun1 = kvPuts;
+const putsAfterRun1 = shim.getWrites();
 const run2 = await trig("POST", "", {{ type: "run" }});
-const putsAfterRun2 = kvPuts;
+const putsAfterRun2 = shim.getWrites();
 
 // force_notify re-sends active fault even when already alerted.
 targetStatus["https://a.example/"] = 503;

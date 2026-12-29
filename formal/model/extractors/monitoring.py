@@ -16,7 +16,6 @@ from formal.model.extractors.watchdog_sources import (
 from formal.model.parsers import hcl_unquote, load_hcl_file, strict_yaml_load
 from formal.model.probes.monitoring_probes import (
     probe_python_monitoring_modules,
-    probe_watchdog_worker,
     probe_watchdog_worker_d1,
 )
 from lib.names import build_names_table, encode
@@ -29,7 +28,7 @@ __all__ = [
     "extract_monitoring_and_watchdog_facts",
     "parse_cron_interval_sec",
     "probe_python_monitoring_modules",
-    "probe_watchdog_worker",
+    "probe_watchdog_worker_d1",
 ]
 
 R022_DIRECT_SCALAR_KEYS: tuple[str, ...] = (
@@ -158,13 +157,8 @@ def derive_watchdog_budget(
     return detect, writes, invocations
 
 
-def derive_watchdog_daily_reads(
-    *,
-    uses_d1: bool,
-    cron_sec: int,
-    loop_sec: int = 60,
-    hb_source_count: int = 2,
-) -> int:
+def derive_watchdog_daily_reads(*, uses_d1: bool, cron_sec: int, loop_sec: int = 60,
+                                hb_source_count: int = 2) -> int:
     """Estimate daily indexed KV/D1 reads including one daily 365d hourly-bucket rollup."""
     srcs = max(1, hb_source_count)
     if uses_d1:
@@ -189,29 +183,25 @@ def bind_r022_monitoring_ir(ir: Any, mon: dict[str, Any]) -> None:
 
 
 def bind_r022_slim_plan_ir(
-    ir: Any,
-    *,
-    wd_plan_ok: bool,
-    uses_d1: bool,
-    plan_detect_sec: int,
-    plan_daily_writes: int,
-    plan_daily_reads: int,
-    plan_daily_invocations: int,
-    cron_trigger_count: int,
+    ir: Any, *, wd_plan_ok: bool, uses_d1: bool, plan_detect_sec: int, plan_daily_writes: int,
+    plan_daily_reads: int, plan_daily_invocations: int, cron_trigger_count: int,
     max_subrequests_per_run: int,
 ) -> None:
     """Assume out-of-plan R-022 signals in slim formal_root snapshots."""
     reason = "out-of-plan R-022 repo artifact omitted from formal snapshot"
     for sym, val in _SLIM_PLAN_ASSUMPTIONS:
         ir.assume(sym, val, reason)
-    ir.scalar_bindings["oob_deadman_chain_live_verified"] = wd_plan_ok
-    ir.scalar_bindings["monitor_quota_tier_is_d1"] = uses_d1
-    ir.scalar_bindings["p0_worst_case_detect_sec"] = plan_detect_sec
-    ir.scalar_bindings["monitor_daily_writes"] = plan_daily_writes
-    ir.scalar_bindings["monitor_daily_reads"] = plan_daily_reads
-    ir.scalar_bindings["monitor_daily_invocations"] = plan_daily_invocations
-    ir.scalar_bindings["watchdog_cron_trigger_count"] = cron_trigger_count
-    ir.scalar_bindings["watchdog_max_subrequests_per_run"] = max_subrequests_per_run
+    for sym, val in (
+        ("oob_deadman_chain_live_verified", wd_plan_ok),
+        ("monitor_quota_tier_is_d1", uses_d1),
+        ("p0_worst_case_detect_sec", plan_detect_sec),
+        ("monitor_daily_writes", plan_daily_writes),
+        ("monitor_daily_reads", plan_daily_reads),
+        ("monitor_daily_invocations", plan_daily_invocations),
+        ("watchdog_cron_trigger_count", cron_trigger_count),
+        ("watchdog_max_subrequests_per_run", max_subrequests_per_run),
+    ):
+        ir.scalar_bindings[sym] = val
 
 
 def _parse_watchdog_tf(
@@ -253,7 +243,7 @@ def _parse_watchdog_tf(
                 bname = hcl_unquote(str(bind.get("name") or ""))
                 if btype == "kv_namespace" or bname == "WATCHDOG_STATE":
                     out["has_kv_binding"] = True
-                if btype == "d1" and bname == "WATCHDOG_DB":
+                if btype == "d1" and bname == "WATCHDOG_DB" and bool(bind.get("id")):
                     out["has_d1_binding"] = True
                 if bname == "WATCHDOG_HEARTBEATS_JSON":
                     hb_bindings.append(bind.get("text"))
@@ -344,7 +334,7 @@ def _mod01_governance_monitored(root: Path, tf: dict[str, Any]) -> bool:
         isinstance(lf.get(k), dict) and bool(str(lf[k].get("observed_on") or "").strip())
         for k in _LIVE_FACT_KEYS
     )
-    return facts_ok and _watchdog_workflow_scheduled(root) and tf["sched_hb_min_write_sec"] > 0
+    return facts_ok and _watchdog_workflow_scheduled(root) and tf["sched_hb_max_age_sec"] > 0
 
 
 def _platform_wires_expected_prod_apps(root: Path) -> bool:
@@ -409,13 +399,9 @@ def _count_topology_gaps(
         fault_checks.get("app_down")
     )
 
-    # In-repo DAG roots (MOD-02 L1 rescue roots are tracked by R-022 [V-M1-01] as ASSUMED).
     missing_roots = int(not tf["targets_home_health"]) + int("gateway-dns" not in probe_names)
-
     machines = facts.get("machines") or {}
-    external_hosts = {
-        n for n, s in machines.items() if isinstance(s, dict) and s.get("external")
-    }
+    external_hosts = {n for n, s in machines.items() if isinstance(s, dict) and s.get("external")}
     instances = build_names_table(facts).get("instances") or {}
     prod_pin_apps: dict[str, Any] = {}
     if production_path.is_file():
@@ -425,7 +411,6 @@ def _count_topology_gaps(
             )
         except (OSError, json.JSONDecodeError) as exc:
             errs.append(f"production.json: {exc}")
-
     missing_terminals = 0
     for app_name in sorted(prod_pin_apps):
         inst = instances.get(f"{app_name}:production")
@@ -441,37 +426,26 @@ def _count_topology_gaps(
             if host == "prod00"
             else (app_name in probe_names)
         )
-        if not covered:
-            missing_terminals += 1
+        missing_terminals += int(not covered)
     for shared_probe in ("openbao", "clickhouse-otlp", "signoz", "openpanel", "rustfs", "portal"):
-        if shared_probe not in probe_names:
-            missing_terminals += 1
+        missing_terminals += int(shared_probe not in probe_names)
     watched = _routes_with_a_host(facts) if tf["probes_public_routes"] else set()
     if tf["targets_home_health"]:
         watched.add("home_health")
-    for route_key in facts.get("public_routes") or ():
-        if str(route_key) not in probe_names | watched:
-            missing_terminals += 1
-
+    missing_terminals += sum(
+        1 for rk in (facts.get("public_routes") or ()) if str(rk) not in probe_names | watched
+    )
     vps_triggers_home = bool(external_hosts & (expected_hosts | optional_hosts))
     mod_signals = {
         "MOD-01": _mod01_governance_monitored(root, tf),
         "MOD-03": "gateway-dns" in probe_names and "gateway00" in expected_hosts,
         "MOD-04": "openbao" in probe_names and "dokploy00" in expected_hosts,
-        "MOD-05": (
-            "clickhouse-otlp" in probe_names
-            and "rustfs" in probe_names
-            and "data00" in expected_hosts
-        ),
-        "MOD-06": "prod00" in expected_hosts and "ubuntu100" in expected_hosts and prod_apps_wired,
+        "MOD-05": {"clickhouse-otlp", "rustfs"} <= probe_names and "data00" in expected_hosts,
+        "MOD-06": {"prod00", "ubuntu100"} <= expected_hosts and prod_apps_wired,
         "MOD-07": "ubuntu102" in (expected_hosts | optional_hosts)
         and bool(fault_checks.get("breaker") and fault_checks.get("retry_err")),
-        "MOD-08": bool(
-            fault_checks.get("daily_bkp")
-            and fault_checks.get("weekly_bkp")
-            and py.get("runner_emits_hb")
-            and tf["cron_sec"] > 0
-        ),
+        "MOD-08": bool(fault_checks.get("daily_bkp") and fault_checks.get("weekly_bkp")
+                       and py.get("runner_emits_hb") and tf["cron_sec"] > 0),
     }
     unmonitored_modules = len(_IN_REPO_MODULES - {m for m, ok in mod_signals.items() if ok})
     return missing_roots, missing_terminals, unmonitored_modules, vps_triggers_home
@@ -517,27 +491,22 @@ def extract_monitoring_and_watchdog_facts(
     py = probe_python_monitoring_modules(runner_py, report_py, alerts_yaml)
     if not py.get("ok"):
         errs.append(str(py.get("error") or "python monitoring probe failed"))
-    d1_mode = bool(tf["uses_d1"] or tf["has_d1_binding"])
-    if d1_mode:
-        d1 = probe_watchdog_worker_d1(
-            worker_js,
-            max_age_sec=tf["prod_hb_max_age_sec"] or 180,
-            hb_interval_sec=tf["prod_hb_interval_sec"] or 60,
-        )
-        if not d1.get("ok"):
-            errs.append(str(d1.get("error") or "D1 worker probe failed"))
-        js = d1
-    else:
-        d1 = {}
-        js = probe_watchdog_worker(worker_js, max_age_sec=tf["prod_hb_max_age_sec"] or 900)
-        if not js.get("ok"):
-            errs.append(str(js.get("error") or "worker.js probe failed"))
+    d1 = probe_watchdog_worker_d1(
+        worker_js,
+        max_age_sec=tf["prod_hb_max_age_sec"] or 180,
+        hb_interval_sec=tf["prod_hb_interval_sec"] or 60,
+    )
+    if not d1.get("ok"):
+        errs.append(str(d1.get("error") or "D1 worker probe failed"))
+    if not (tf["uses_d1"] and tf["has_d1_binding"]):
+        errs.append("watchdog.tf must declare cloudflare_d1_database and bind WATCHDOG_DB with id")
+    js = d1
 
     missing_roots, missing_terminals, unmonitored_modules, vps_triggers_home = (
         _count_topology_gaps(root, facts, production_path, tf, py, errs)
     )
     unguarded_monitors = int(not py.get("runner_emits_hb") or tf["prod_hb_max_age_sec"] <= 0) + int(
-        tf["sched_hb_min_write_sec"] <= 0
+        tf["sched_hb_max_age_sec"] <= 0
     )
     debounce_k = int(py.get("debounce_k") or 0)
     hb_src_count = int(tf["hb_source_count"] or 2)
@@ -577,8 +546,7 @@ def extract_monitoring_and_watchdog_facts(
         )
     )
     return {
-        "present": True,
-        "has_d1_binding": bool(tf["has_d1_binding"]),
+        "present": True, "has_d1_binding": bool(tf["has_d1_binding"]),
         "unmonitored_dag_root_count": missing_roots,
         "unmonitored_dag_terminal_count": missing_terminals,
         "unmonitored_module_count": unmonitored_modules,
@@ -589,8 +557,9 @@ def extract_monitoring_and_watchdog_facts(
         "missing_or_stale_signal_evaluates_green": _missing_or_stale_evaluates_green(py, js),
         "single_status_surface_present": _single_status_ok(js),
         "sla_ledger_backdates_coalesce_window": bool(js.get("backdated", True)),
-        "alert_channels_isolated_by_env_and_kind": bool(py.get("runner_channels_ok"))
-        and bool(py.get("report_channels_ok")),
+        "alert_channels_isolated_by_env_and_kind": (
+            bool(py.get("runner_channels_ok")) and bool(py.get("report_channels_ok"))
+        ),
         "monitor_probe_debounce_count": debounce_k,
         "im_channel_alerts_only_on_real_fault": _im_fault_only_ok(js),
         "monitor_suppresses_dag_child_cascades": bool(py.get("cascade_ok")),
@@ -619,8 +588,7 @@ def extract_monitoring_and_watchdog_facts(
         "email_heartbeat_failure_surfaces_fault": bool(d1.get("emailHbFaultSurfaced")),
         "email_daily_send_cap": int(d1.get("emailDailyCapObserved") or 0),
         "schedule_table_tracks_report_cadences": bool(d1.get("schedulesTableOk")),
-        "monitor_daily_writes": daily_writes,
-        "monitor_daily_reads": daily_reads,
+        "monitor_daily_writes": daily_writes, "monitor_daily_reads": daily_reads,
         "monitor_daily_invocations": daily_invocations,
         "watchdog_cron_trigger_count": int(tf["cron_trigger_count"]),
         "watchdog_max_subrequests_per_run": max_subrequests,

@@ -1,15 +1,28 @@
 // Out-of-band Cloudflare Worker watchdog for Infra3 (MOD-08, R-003, R-022).
-// Handles v2 /heartbeat dead-man's switch, KV write budgeting (<= 652 puts/day at */5 + 300s),
-// entrypoint suppression when the in-band runner proves delivery, /status, /outages,
+// Backed by a 3-table Cloudflare D1 database: heartbeats, sla_hourly (WITHOUT ROWID), schedules.
+// Handles v2 /heartbeat dead-man's switch, hourly SLA bucket accounting, weekly email liveness
+// heartbeat, entrypoint suppression when the in-band runner proves delivery, /status, /outages,
 // feishu_app cards, ALERT_WEBHOOK_URL mode, and Resend email escalation.
-const MIN_HB_INTERVAL_SEC = 300;
-const MAX_HB_CHANGES_PER_DAY = 24;
-const SCHED_MIN_HB_INTERVAL_SEC = 43200;
-const SCHED_MAX_HB_CHANGES_PER_DAY = 2;
-const MAX_OUTAGES = 50;
 const CRON_INTERVAL_SEC = 300;
-const DEFAULT_PROD_HB_MAX_AGE_SEC = 900;
+const DEFAULT_PROD_HB_INTERVAL_SEC = 60;
+const DEFAULT_PROD_HB_MISS_MULT = 3;
+const DEFAULT_PROD_HB_MAX_AGE_SEC = 180;
+const DEFAULT_SCHED_HB_INTERVAL_SEC = 86400;
+const DEFAULT_SCHED_HB_MAX_AGE_SEC = 93600;
+const OUTAGE_RETENTION_MS = 400 * 86400 * 1000;
+const EMAIL_HEARTBEAT_PERIOD_SEC = 604800;
+const EMAIL_DAILY_SEND_CAP = 100;
+const MANUAL_COALESCE_MS = 300 * 1000;
 const TRIGGER_TYPES = ["probe", "evaluate", "run", "notify_test", "status"];
+
+const SCHEDULE_SEEDS = [
+  ["daily_report", 86400],
+  ["weekly_report", 604800],
+  ["monthly_report", 2592000],
+  ["weekly_email_heartbeat", EMAIL_HEARTBEAT_PERIOD_SEC],
+];
+
+const INITIALIZED_DBS = new WeakSet();
 
 export default {
   async scheduled(_event, env, ctx) {
@@ -74,6 +87,28 @@ function parseHeartbeats(env) {
   return list.filter((h) => h && typeof h.name === "string" && typeof h.environment === "string");
 }
 
+function hbIntervalSec(hbDef) {
+  const raw = Number(hbDef?.intervalSeconds);
+  if (Number.isFinite(raw) && raw >= 1) return Math.floor(raw);
+  return hbDef?.name === "ops-checks-scheduler"
+    ? DEFAULT_SCHED_HB_INTERVAL_SEC
+    : DEFAULT_PROD_HB_INTERVAL_SEC;
+}
+
+function hbMissLimit(hbDef) {
+  const raw = Number(hbDef?.missMultiplier);
+  if (Number.isFinite(raw) && raw >= 1) return Math.floor(raw);
+  return DEFAULT_PROD_HB_MISS_MULT;
+}
+
+function hbMaxAgeSec(hbDef) {
+  const raw = Number(hbDef?.maxAgeSeconds);
+  if (Number.isFinite(raw) && raw >= 1) return Math.floor(raw);
+  return hbDef?.name === "ops-checks-scheduler"
+    ? DEFAULT_SCHED_HB_MAX_AGE_SEC
+    : DEFAULT_PROD_HB_MAX_AGE_SEC;
+}
+
 function parseTargets(env) {
   const plain = String(env.WATCHDOG_TARGETS || "")
     .split(",")
@@ -107,26 +142,6 @@ function accessHeaders(env, target) {
 // R-022: only production is an outage and only production reaches the production channel.
 const isProduction = (alertId) => alertId.startsWith("production:");
 
-function hbKvKey(environment, name) {
-  return `hb:${environment}:${name}`;
-}
-
-function clampHbBudget(env, hbDef) {
-  const isSched = hbDef.name === "ops-checks-scheduler";
-  const rawInt = Number(
-    hbDef.minWriteIntervalSeconds ?? env.WATCHDOG_HEARTBEAT_MIN_WRITE_INTERVAL_SECONDS ?? 300,
-  );
-  const rawChg = Number(
-    hbDef.statusChangeWritesPerDay ?? env.WATCHDOG_HEARTBEAT_STATUS_CHANGE_WRITES_PER_DAY ?? 24,
-  );
-  const minInt = isSched ? SCHED_MIN_HB_INTERVAL_SEC : MIN_HB_INTERVAL_SEC;
-  const maxChg = isSched ? SCHED_MAX_HB_CHANGES_PER_DAY : MAX_HB_CHANGES_PER_DAY;
-  const intervalSec = Number.isFinite(rawInt) && rawInt >= minInt ? rawInt : minInt;
-  const changesPerDay =
-    Number.isFinite(rawChg) && rawChg >= 0 ? Math.min(rawChg, maxChg) : maxChg;
-  return { intervalSec, changesPerDay };
-}
-
 function normalizeRoutes(routes) {
   if (!Array.isArray(routes) || routes.length > 32) return null;
   const out = [];
@@ -135,6 +150,120 @@ function normalizeRoutes(routes) {
     out.push(r);
   }
   return [...new Set(out)].sort();
+}
+
+function rowToHbObj(row) {
+  if (!row) return null;
+  const ok = row.last_ok === 1 ? true : row.last_ok === 0 ? false : null;
+  const routes = parseJson(row.routes_json, []);
+  const lastSeenSec = Number(row.last_seen_sec || 0);
+  return {
+    schema: Number(row.schema_ver || 1),
+    environment: row.environment,
+    name: row.name,
+    ok,
+    failing_public_routes: Array.isArray(routes) ? routes : [],
+    detail: String(row.detail || ""),
+    last_delivery_ok_at:
+      row.last_delivery_ok_at === null || row.last_delivery_ok_at === undefined
+        ? null
+        : Number(row.last_delivery_ok_at),
+    summary: row.summary_json ? parseJson(row.summary_json, null) : null,
+    last_seen_sec: lastSeenSec,
+    ts_ms: lastSeenSec * 1000,
+  };
+}
+
+async function initSchema(db, nowSec) {
+  if (!db || INITIALIZED_DBS.has(db)) return;
+  await db.batch([
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS heartbeats (" +
+        "source TEXT PRIMARY KEY, " +
+        "environment TEXT NOT NULL, " +
+        "name TEXT NOT NULL, " +
+        "schema_ver INTEGER NOT NULL, " +
+        "interval_sec INTEGER NOT NULL, " +
+        "miss_limit INTEGER NOT NULL, " +
+        "max_age_sec INTEGER NOT NULL, " +
+        "last_seen_sec INTEGER NOT NULL, " +
+        "last_ok INTEGER, " +
+        "last_delivery_ok_at INTEGER, " +
+        "detail TEXT NOT NULL DEFAULT '', " +
+        "routes_json TEXT NOT NULL DEFAULT '[]', " +
+        "summary_json TEXT)",
+    ),
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS sla_hourly (" +
+        "source TEXT NOT NULL, " +
+        "hour_bucket INTEGER NOT NULL, " +
+        "expected INTEGER NOT NULL, " +
+        "received INTEGER NOT NULL, " +
+        "healthy INTEGER NOT NULL, " +
+        "PRIMARY KEY (source, hour_bucket)) WITHOUT ROWID",
+    ),
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS schedules (" +
+        "name TEXT PRIMARY KEY, " +
+        "period_sec INTEGER NOT NULL, " +
+        "last_sent_sec INTEGER NOT NULL, " +
+        "meta_json TEXT NOT NULL DEFAULT '{}')",
+    ),
+  ]);
+  const seeds = SCHEDULE_SEEDS.map(([name, periodSec]) =>
+    db
+      .prepare(
+        "INSERT OR IGNORE INTO schedules (name, period_sec, last_sent_sec, meta_json) " +
+          "VALUES (?, ?, ?, '{}')",
+      )
+      .bind(name, periodSec, name === "weekly_email_heartbeat" ? nowSec : 0),
+  );
+  seeds.push(
+    db
+      .prepare(
+        "INSERT OR IGNORE INTO schedules (name, period_sec, last_sent_sec, meta_json) " +
+          "VALUES ('watchdog_cron', ?, 0, ?)",
+      )
+      .bind(CRON_INTERVAL_SEC, JSON.stringify({ bootstrapped_sec: nowSec })),
+  );
+  await db.batch(seeds);
+  INITIALIZED_DBS.add(db);
+}
+
+async function hasSchema(db) {
+  if (!db) return false;
+  try {
+    const row = await db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' " +
+          "AND name IN ('heartbeats','sla_hourly','schedules')",
+      )
+      .first();
+    return Number(row?.n || 0) === 3;
+  } catch {
+    return false;
+  }
+}
+
+async function readCronMeta(db) {
+  const row = await db
+    .prepare("SELECT period_sec, last_sent_sec, meta_json FROM schedules WHERE name = ?")
+    .bind("watchdog_cron")
+    .first();
+  if (!row) return { row: null, meta: {} };
+  const parsed = parseJson(row.meta_json, {});
+  return { row, meta: parsed && typeof parsed === "object" ? parsed : {} };
+}
+
+async function writeCronMeta(db, lastSentSec, meta) {
+  await db
+    .prepare(
+      "INSERT INTO schedules (name, period_sec, last_sent_sec, meta_json) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT(name) DO UPDATE SET last_sent_sec = excluded.last_sent_sec, " +
+        "meta_json = excluded.meta_json",
+    )
+    .bind("watchdog_cron", CRON_INTERVAL_SEC, lastSentSec, JSON.stringify(meta))
+    .run();
 }
 
 async function handleHeartbeat(request, env) {
@@ -153,177 +282,194 @@ async function handleHeartbeat(request, env) {
   if (!hbDef) {
     return jsonResp(404, { error: "unknown_heartbeat" });
   }
-  if (!env.WATCHDOG_STATE) {
-    return jsonResp(503, { error: "kv_unavailable" });
+  const db = env.WATCHDOG_DB;
+  if (!db) {
+    return jsonResp(503, { error: "db_unavailable" });
   }
 
   const nowMs = Date.now();
-  const dayKey = new Date(nowMs).toISOString().slice(0, 10);
-  const key = hbKvKey(environment, name);
-  let prev = null;
-  try {
-    prev = parseJson(await env.WATCHDOG_STATE.get(key), null);
-  } catch {
-    prev = null;
-  }
-
+  const nowSec = Math.floor(nowMs / 1000);
+  const hourBucket = Math.floor(nowSec / 3600);
+  const source = `${environment}:${name}`;
   const isLiveness = body?.liveness === true;
   const isV2 = Number(body?.schema) === 2;
   const incomingOk = isV2 ? (typeof body.ok === "boolean" ? body.ok : null) : null;
   const incomingRoutes = isV2 ? normalizeRoutes(body.failing_public_routes) : null;
   const detail = String(body?.detail || "").slice(0, 300);
   const rawDelivery = body?.last_delivery_ok_at;
-  const lastDelivery =
-    rawDelivery !== null && rawDelivery !== undefined && Number.isFinite(Number(rawDelivery))
-      ? Number(rawDelivery)
-      : prev?.last_delivery_ok_at ?? null;
-  const summary =
-    body?.summary && typeof body.summary === "object" ? body.summary : prev?.summary ?? null;
-  const { intervalSec, changesPerDay } = clampHbBudget(env, hbDef);
+  const intervalSec = hbIntervalSec(hbDef);
+  const missLimit = hbMissLimit(hbDef);
+  const maxAgeSec = hbMaxAgeSec(hbDef);
+  const bucketExpected = intervalSec <= 3600 ? Math.max(1, Math.floor(3600 / intervalSec)) : 1;
 
-  const prevVerdictOk = prev ? prev.ok ?? null : null;
-  const prevRoutes =
-    prev && Array.isArray(prev.failing_public_routes) ? prev.failing_public_routes : null;
-  const verdictChanged =
-    !isLiveness &&
-    prev !== null &&
-    (incomingOk !== prevVerdictOk ||
-      JSON.stringify(incomingRoutes) !== JSON.stringify(prevRoutes));
-  const ageSec = prev?.ts_ms ? (nowMs - Number(prev.ts_ms)) / 1000 : Infinity;
-  const dayCount = prev?.write_day === dayKey ? Number(prev.change_writes || 0) : 0;
-
-  let shouldWrite = false;
-  let changeWrites = dayCount;
-  if (!prev) {
-    shouldWrite = true;
-  } else if (isLiveness) {
-    shouldWrite = ageSec >= intervalSec * 2;
-  } else if (verdictChanged && dayCount < changesPerDay) {
-    shouldWrite = true;
-    changeWrites = dayCount + 1;
-  } else if (ageSec >= intervalSec) {
-    shouldWrite = true;
-  }
-
-  if (!shouldWrite) {
-    return jsonResp(200, { ok: true, stored: false, reason: "budget_coalesced" });
-  }
-
-  const record = {
-    schema: isV2 ? 2 : 1,
-    environment,
-    name,
-    ok: isLiveness ? prevVerdictOk : incomingOk,
-    failing_public_routes: isLiveness ? prevRoutes : incomingRoutes,
-    detail: isLiveness ? String(prev?.detail || "").slice(0, 300) : detail,
-    last_delivery_ok_at: lastDelivery,
-    summary,
-    ts_ms: nowMs,
-    write_day: dayKey,
-    change_writes: changeWrites,
-  };
   try {
-    await env.WATCHDOG_STATE.put(key, JSON.stringify(record));
-    const effectiveOk = isLiveness ? prevVerdictOk : incomingOk;
-    const hbMaxAge = Number(hbDef.maxAgeSeconds || DEFAULT_PROD_HB_MAX_AGE_SEC);
-    // Best-effort clear on recovery; next cron tick converges if KV RMW races.
-    if (effectiveOk !== false && (!prev || ageSec > hbMaxAge || (prev.ok === false && incomingOk === true))) {
-      const st = parseJson(await env.WATCHDOG_STATE.get("watchdog:state"), null);
-      if (st && st.active_alerts && typeof st.active_alerts === "object") {
-        const nextAlerts = { ...st.active_alerts };
+    await initSchema(db, nowSec);
+    const prevRow = await db
+      .prepare("SELECT * FROM heartbeats WHERE source = ?")
+      .bind(source)
+      .first();
+    const prev = rowToHbObj(prevRow);
+    const lastDelivery =
+      rawDelivery !== null && rawDelivery !== undefined && Number.isFinite(Number(rawDelivery))
+        ? Math.floor(Number(rawDelivery))
+        : prev?.last_delivery_ok_at ?? null;
+    const summary =
+      body?.summary && typeof body.summary === "object" ? body.summary : prev?.summary ?? null;
+    const schemaVer = isLiveness ? Number(prev?.schema || 1) : isV2 ? 2 : 1;
+    const effectiveOk = isLiveness ? prev?.ok ?? null : incomingOk;
+    const lastOkInt = effectiveOk === true ? 1 : effectiveOk === false ? 0 : null;
+    const routesArr = isLiveness ? prev?.failing_public_routes || [] : incomingRoutes || [];
+    const storedDetail = isLiveness ? String(prev?.detail || "").slice(0, 300) : detail;
+    const healthyInc = !isLiveness && isV2 && incomingOk === true ? 1 : 0;
+
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO heartbeats (" +
+            "source, environment, name, schema_ver, interval_sec, miss_limit, max_age_sec, " +
+            "last_seen_sec, last_ok, last_delivery_ok_at, detail, routes_json, summary_json" +
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+            "ON CONFLICT(source) DO UPDATE SET " +
+            "schema_ver = excluded.schema_ver, " +
+            "interval_sec = excluded.interval_sec, " +
+            "miss_limit = excluded.miss_limit, " +
+            "max_age_sec = excluded.max_age_sec, " +
+            "last_seen_sec = excluded.last_seen_sec, " +
+            "last_ok = excluded.last_ok, " +
+            "last_delivery_ok_at = excluded.last_delivery_ok_at, " +
+            "detail = excluded.detail, " +
+            "routes_json = excluded.routes_json, " +
+            "summary_json = excluded.summary_json",
+        )
+        .bind(
+          source,
+          environment,
+          name,
+          schemaVer,
+          intervalSec,
+          missLimit,
+          maxAgeSec,
+          nowSec,
+          lastOkInt,
+          lastDelivery,
+          storedDetail,
+          JSON.stringify(routesArr),
+          summary ? JSON.stringify(summary) : null,
+        ),
+      db
+        .prepare(
+          "INSERT INTO sla_hourly (source, hour_bucket, expected, received, healthy) " +
+            "VALUES (?, ?, ?, 1, ?) " +
+            "ON CONFLICT(source, hour_bucket) DO UPDATE SET " +
+            "expected = MAX(sla_hourly.expected, excluded.expected), " +
+            "received = MIN(sla_hourly.received + 1, MAX(sla_hourly.expected, excluded.expected)), " +
+            "healthy = MIN(" +
+            "sla_hourly.healthy + excluded.healthy, " +
+            "MIN(sla_hourly.received + 1, MAX(sla_hourly.expected, excluded.expected)))",
+        )
+        .bind(source, hourBucket, bucketExpected, healthyInc),
+    ]);
+
+    // Only an explicit v2 ok=true verdict clears active stale/unhealthy alerts (#159).
+    if (!isLiveness && isV2 && incomingOk === true) {
+      const { row, meta } = await readCronMeta(db);
+      if (meta.active_alerts && typeof meta.active_alerts === "object") {
+        const nextAlerts = { ...meta.active_alerts };
         let changed = false;
-        const staleKey = `${environment}:${name}:heartbeat-stale`;
-        if (staleKey in nextAlerts) {
-          delete nextAlerts[staleKey];
-          changed = true;
-        }
-        if (incomingOk === true) {
-          const badKey = `${environment}:${name}:heartbeat-unhealthy`;
-          if (badKey in nextAlerts) {
-            delete nextAlerts[badKey];
+        for (const key of [`${source}:heartbeat-stale`, `${source}:heartbeat-unhealthy`]) {
+          if (key in nextAlerts) {
+            delete nextAlerts[key];
             changed = true;
           }
         }
         if (changed) {
-          await env.WATCHDOG_STATE.put(
-            "watchdog:state",
-            JSON.stringify({ ...st, active_alerts: nextAlerts }),
-          );
+          await writeCronMeta(db, Number(row?.last_sent_sec || 0), {
+            ...meta,
+            active_alerts: nextAlerts,
+          });
         }
       }
     }
     return jsonResp(200, { ok: true, stored: true });
   } catch (err) {
     console.error(
-      JSON.stringify({ event: "watchdog.heartbeat.error", key, err: String(err).slice(0, 120) }),
+      JSON.stringify({ event: "watchdog.heartbeat.error", source, err: String(err).slice(0, 120) }),
     );
-    return jsonResp(200, { ok: false, stored: false, reason: "kv_write_failed" });
+    return jsonResp(200, { ok: false, stored: false, reason: "db_write_failed" });
   }
 }
 
 async function buildStatusPayload(env) {
   const nowMs = Date.now();
   const maxAgeSec = Number(env.WATCHDOG_STATUS_MAX_AGE_SECONDS || 1200);
-  const state = env.WATCHDOG_STATE
-    ? parseJson(await env.WATCHDOG_STATE.get("watchdog:state"), {})
-    : {};
-  const lastRun = env.WATCHDOG_STATE
-    ? parseJson(await env.WATCHDOG_STATE.get("watchdog:last-run"), null)
-    : null;
-  const runTs = Number(lastRun?.ts_ms || state.last_run_ms || 0);
-  const ageSec = runTs ? Math.round((nowMs - runTs) / 1000) : null;
+  const ready = await hasSchema(env.WATCHDOG_DB);
+  let meta = {};
   const heartbeats = {};
   let anyHbUnknown = false;
   let anyHbFault = false;
-  if (env.WATCHDOG_STATE) {
-    for (const h of parseHeartbeats(env)) {
-      const rec = parseJson(await env.WATCHDOG_STATE.get(hbKvKey(h.environment, h.name)), null);
-      const hbMaxAge = Number(h.maxAgeSeconds || DEFAULT_PROD_HB_MAX_AGE_SEC);
-      const hbAge = rec?.ts_ms ? Math.round((nowMs - Number(rec.ts_ms)) / 1000) : null;
-      const triState =
-        !rec || hbAge === null || hbAge > hbMaxAge
-          ? "UNKNOWN"
-          : rec.ok === false
-            ? "FAULT"
-            : rec.ok === true
-              ? "OK"
-              : "UNKNOWN";
-      if (h.environment === "production") {
-        if (triState === "UNKNOWN") anyHbUnknown = true;
-        if (triState === "FAULT") anyHbFault = true;
+  if (ready) {
+    try {
+      meta = (await readCronMeta(env.WATCHDOG_DB)).meta;
+      for (const h of parseHeartbeats(env)) {
+        const key = `${h.environment}:${h.name}`;
+        const row = await env.WATCHDOG_DB.prepare("SELECT * FROM heartbeats WHERE source = ?")
+          .bind(key)
+          .first();
+        const rec = rowToHbObj(row);
+        const maxAge = hbMaxAgeSec(h);
+        const hbAge = rec?.ts_ms ? Math.round((nowMs - rec.ts_ms) / 1000) : null;
+        const triState =
+          !rec || hbAge === null || hbAge > maxAge
+            ? "UNKNOWN"
+            : rec.ok === false
+              ? "FAULT"
+              : rec.ok === true
+                ? "OK"
+                : "UNKNOWN";
+        if (h.environment === "production") {
+          if (triState === "UNKNOWN") anyHbUnknown = true;
+          if (triState === "FAULT") anyHbFault = true;
+        }
+        heartbeats[key] = rec
+          ? {
+              schema: rec.schema,
+              ok: rec.ok,
+              tri_state: triState,
+              ts_ms: rec.ts_ms,
+              age_sec: hbAge,
+              detail: String(rec.detail || "").slice(0, 120),
+              failing_public_routes: rec.failing_public_routes || [],
+              summary: rec.summary || null,
+            }
+          : { tri_state: "UNKNOWN", ok: null, age_sec: null };
       }
-      heartbeats[`${h.environment}:${h.name}`] = rec
-        ? {
-            schema: rec.schema,
-            ok: rec.ok,
-            tri_state: triState,
-            ts_ms: rec.ts_ms,
-            age_sec: hbAge,
-            detail: String(rec.detail || "").slice(0, 120),
-            failing_public_routes: rec.failing_public_routes || [],
-            summary: rec.summary || null,
-          }
-        : { tri_state: "UNKNOWN", ok: null, age_sec: null };
+    } catch {
+      meta = {};
     }
   }
-  const deliveryFailed = state.delivery_ok === false;
+  const runTs = Number(meta.last_run_ms || 0);
+  const ageSec = runTs ? Math.round((nowMs - runTs) / 1000) : null;
+  const deliveryFailed = meta.delivery_ok === false;
+  const emailHbFailed = meta.email_hb_ok === false;
   const staleOrNeverRun = !runTs || ageSec === null || ageSec > maxAgeSec;
-  const ok = !staleOrNeverRun && !deliveryFailed;
-  const activeAlertsObj = state.active_alerts || {};
+  const ok = !staleOrNeverRun && !deliveryFailed && !emailHbFailed;
+  const activeAlertsObj =
+    meta.active_alerts && typeof meta.active_alerts === "object" ? meta.active_alerts : {};
   const overallTriState =
-    deliveryFailed || anyHbFault || Object.keys(activeAlertsObj).length > 0
+    deliveryFailed || emailHbFailed || anyHbFault || Object.keys(activeAlertsObj).length > 0
       ? "FAULT"
       : staleOrNeverRun || anyHbUnknown
         ? "UNKNOWN"
         : "OK";
+  const outages = Array.isArray(meta.outages) ? meta.outages : [];
   return {
     ok,
     tri_state: overallTriState,
     last_run_ms: runTs || null,
     age_sec: ageSec,
     active_alerts: activeAlertsObj,
-    suppressed: Array.isArray(lastRun?.suppressed) ? lastRun.suppressed : state.suppressed || [],
-    open_outages: (state.outages || []).filter((o) => o.end === null).slice(-10),
+    suppressed: Array.isArray(meta.suppressed) ? meta.suppressed : [],
+    open_outages: outages.filter((o) => o.end === null).slice(-10),
     heartbeats,
   };
 }
@@ -434,10 +580,16 @@ async function handleOutages(request, env) {
   if (!requireBearer(request, env.WATCHDOG_STATUS_TOKEN)) {
     return jsonResp(401, { error: "unauthorized" });
   }
-  const state = env.WATCHDOG_STATE
-    ? parseJson(await env.WATCHDOG_STATE.get("watchdog:state"), {})
-    : {};
-  return jsonResp(200, { outages: Array.isArray(state.outages) ? state.outages : [] });
+  let outages = [];
+  if (await hasSchema(env.WATCHDOG_DB)) {
+    try {
+      const { meta } = await readCronMeta(env.WATCHDOG_DB);
+      outages = Array.isArray(meta.outages) ? meta.outages : [];
+    } catch {
+      outages = [];
+    }
+  }
+  return jsonResp(200, { outages });
 }
 
 function isSuppressedByHeartbeat(target, prodHb, nowMs, lastHealthyMs, prodHbMaxAgeSec) {
@@ -457,6 +609,64 @@ function isSuppressedByHeartbeat(target, prodHb, nowMs, lastHealthyMs, prodHbMax
   return deliveredAtMs >= Math.max(recencyFloorMs, healthyFloorMs);
 }
 
+async function runWeeklyEmailHeartbeat(env, db, nowSec, dayKey, meta) {
+  if (!(env.RESEND_API_KEY && env.ALERT_EMAIL_TO && env.ALERT_EMAIL_FROM)) {
+    return null;
+  }
+  const emailRow = await db
+    .prepare("SELECT period_sec, last_sent_sec FROM schedules WHERE name = ?")
+    .bind("weekly_email_heartbeat")
+    .first();
+  const periodSec = Number(emailRow?.period_sec || EMAIL_HEARTBEAT_PERIOD_SEC);
+  const lastSentSec = Number(emailRow?.last_sent_sec || 0);
+  if (nowSec - lastSentSec < periodSec) {
+    return null;
+  }
+  if (meta.email_day !== dayKey) {
+    meta.email_day = dayKey;
+    meta.emails_today = 0;
+  }
+  if (Number(meta.emails_today || 0) >= EMAIL_DAILY_SEND_CAP) {
+    return null;
+  }
+  meta.emails_today = Number(meta.emails_today || 0) + 1;
+  try {
+    const resp = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      },
+      body: JSON.stringify({
+        from: env.ALERT_EMAIL_FROM,
+        to: [env.ALERT_EMAIL_TO],
+        subject: "[infra3] Weekly Watchdog Email Heartbeat (OK)",
+        text: "Out-of-band Watchdog weekly email liveness heartbeat.",
+      }),
+    });
+    if (!resp.ok) {
+      throw new Error(`resend_http_${resp.status}`);
+    }
+    meta.email_hb_ok = true;
+    delete meta.email_hb_err;
+    await db
+      .prepare("UPDATE schedules SET last_sent_sec = ? WHERE name = 'weekly_email_heartbeat'")
+      .bind(nowSec)
+      .run();
+    return null;
+  } catch (err) {
+    const msg = String(err).slice(0, 120);
+    meta.email_hb_ok = false;
+    meta.email_hb_err = msg;
+    return {
+      id: "production:watchdog:email-heartbeat",
+      url: "resend:weekly_email_heartbeat",
+      error: `email_heartbeat_failed(${msg})`,
+      severity: "P1",
+    };
+  }
+}
+
 async function runWatchdog(env, options) {
   const opts =
     typeof options === "boolean"
@@ -470,6 +680,9 @@ async function runWatchdog(env, options) {
   const sendCronAlerts = opts.mode === "cron";
   const evalHeartbeats = opts.mode === "cron" || opts.mode === "evaluate";
   const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
+  const hourBucket = Math.floor(nowSec / 3600);
+  const dayKey = new Date(nowMs).toISOString().slice(0, 10);
   const allTargets = parseTargets(env);
   const targets = opts.targetFilter
     ? allTargets.filter((t) => t.name === opts.targetFilter || t.url === opts.targetFilter)
@@ -477,41 +690,52 @@ async function runWatchdog(env, options) {
   if (opts.targetFilter && targets.length === 0) {
     return { notFound: true, checked: 0, failures: [], suppressed: [], notified: 0 };
   }
+
   const hbDefs = parseHeartbeats(env);
-  let kvState = {};
+  const db = env.WATCHDOG_DB;
+  let dbReady = false;
+  let cronMeta = {};
   let prevUrls = [];
-  if (evalHeartbeats && env.WATCHDOG_STATE) {
+  const hbRecords = {};
+
+  if (db) {
     try {
-      kvState = parseJson(await env.WATCHDOG_STATE.get("watchdog:state"), {}) || {};
       if (sendCronAlerts) {
-        prevUrls = parseJson(await env.WATCHDOG_STATE.get("failing_urls"), []) || [];
+        await initSchema(db, nowSec);
+        dbReady = true;
+      } else {
+        dbReady = await hasSchema(db);
+      }
+      if (dbReady) {
+        if (evalHeartbeats) {
+          cronMeta = { ...(await readCronMeta(db)).meta };
+          if (sendCronAlerts) {
+            prevUrls = Array.isArray(cronMeta.failing_urls) ? cronMeta.failing_urls : [];
+          }
+        }
+        for (const h of hbDefs) {
+          const key = `${h.environment}:${h.name}`;
+          const row = await db
+            .prepare("SELECT * FROM heartbeats WHERE source = ?")
+            .bind(key)
+            .first();
+          hbRecords[key] = rowToHbObj(row);
+        }
       }
     } catch {
-      kvState = {};
+      dbReady = false;
+      cronMeta = {};
       prevUrls = [];
     }
   }
 
-  const hbRecords = {};
-  if (env.WATCHDOG_STATE) {
-    for (const h of hbDefs) {
-      try {
-        hbRecords[`${h.environment}:${h.name}`] = parseJson(
-          await env.WATCHDOG_STATE.get(hbKvKey(h.environment, h.name)),
-          null,
-        );
-      } catch {
-        hbRecords[`${h.environment}:${h.name}`] = null;
-      }
-    }
-  }
   const prodHb = hbRecords["production:platform-alerting-probes"] || null;
   const prodHbDef = hbDefs.find(
     (h) => h.environment === "production" && h.name === "platform-alerting-probes",
   );
-  const prodHbMaxAgeSec = Number(prodHbDef?.maxAgeSeconds || DEFAULT_PROD_HB_MAX_AGE_SEC);
-  const streaks = { ...(kvState.streaks || {}) };
-  const lastHealthy = { ...(kvState.last_healthy || {}) };
+  const prodHbMaxAgeSec = hbMaxAgeSec(prodHbDef);
+  const streaks = { ...(cronMeta.streaks || {}) };
+  const lastHealthy = { ...(cronMeta.last_healthy || {}) };
   const currentFailures = [];
   const suppressed = [];
 
@@ -540,37 +764,37 @@ async function runWatchdog(env, options) {
     }
   }
 
+  const bootstrappedSec = Number(cronMeta.bootstrapped_sec || nowSec);
   const hbFailures = [];
   if (evalHeartbeats && hbDefs.length > 0) {
     for (const h of hbDefs) {
       if (h.environment !== "production") continue;
       const key = `${h.environment}:${h.name}`;
       const rec = hbRecords[key];
-      const maxAgeSec = Number(h.maxAgeSeconds || DEFAULT_PROD_HB_MAX_AGE_SEC);
+      const maxAgeSec = hbMaxAgeSec(h);
       const staleId = `${key}:heartbeat-stale`;
       const badId = `${key}:heartbeat-unhealthy`;
-      if (!rec || !rec.ts_ms || (nowMs - Number(rec.ts_ms)) / 1000 > maxAgeSec) {
-        const ageTxt = rec?.ts_ms
-          ? `${Math.round((nowMs - Number(rec.ts_ms)) / 60000)}m`
-          : "missing";
-        hbFailures.push({
-          id: staleId,
-          url: key,
-          error: `heartbeat_stale(${ageTxt})`,
-          severity: h.severity || "P0",
-        });
+      const inColdStartGrace =
+        sendCronAlerts && !opts.isManual && nowSec - bootstrappedSec <= maxAgeSec;
+      if (!rec || !rec.last_seen_sec || nowSec - Number(rec.last_seen_sec) > maxAgeSec) {
+        if (!inColdStartGrace) {
+          const ageTxt = rec?.last_seen_sec
+            ? `${Math.round((nowSec - Number(rec.last_seen_sec)) / 60)}m`
+            : "missing";
+          hbFailures.push({
+            id: staleId,
+            url: key,
+            error: `heartbeat_stale(${ageTxt})`,
+            severity: h.severity || "P0",
+          });
+        }
       }
-      if (
-        rec &&
-        rec.schema === 2 &&
-        rec.ok === false &&
-        (nowMs - Number(rec.ts_ms)) / 1000 <= maxAgeSec
-      ) {
+      if (rec && rec.schema === 2 && rec.ok === false && nowSec - Number(rec.last_seen_sec) <= maxAgeSec) {
         const nextStreak = Number(streaks[badId] || 0) + 1;
         if (sendCronAlerts) {
           streaks[badId] = nextStreak;
         }
-        const alreadyActive = Boolean((kvState.active_alerts || {})[badId]);
+        const alreadyActive = Boolean((cronMeta.active_alerts || {})[badId]);
         if (nextStreak >= 2 || (!sendCronAlerts && alreadyActive)) {
           hbFailures.push({
             id: badId,
@@ -585,10 +809,25 @@ async function runWatchdog(env, options) {
     }
   }
 
-  const allCurrent = [...currentFailures, ...hbFailures];
+  const prevEmailHbOk = cronMeta.email_hb_ok;
+  const prevEmailsToday = cronMeta.emails_today;
+  let emailHbFailure = null;
+  if (sendCronAlerts && dbReady) {
+    try {
+      emailHbFailure = await runWeeklyEmailHeartbeat(env, db, nowSec, dayKey, cronMeta);
+    } catch {
+      emailHbFailure = null;
+    }
+  }
+
+  const allCurrent = [
+    ...currentFailures,
+    ...hbFailures,
+    ...(emailHbFailure ? [emailHbFailure] : []),
+  ];
   if (!sendCronAlerts) {
     const triState =
-      allCurrent.length > 0 || Object.keys(kvState.active_alerts || {}).length > 0
+      allCurrent.length > 0 || Object.keys(cronMeta.active_alerts || {}).length > 0
         ? "FAULT"
         : "OK";
     return {
@@ -611,7 +850,7 @@ async function runWatchdog(env, options) {
   );
   const prevSet = new Set(Array.isArray(prevUrls) ? prevUrls : []);
   const renotifyMs = Number(env.WATCHDOG_RENOTIFY_SECONDS || 21600) * 1000;
-  const activeAlerts = { ...(kvState.active_alerts || {}) };
+  const activeAlerts = { ...(cronMeta.active_alerts || {}) };
   const failures = opts.forceNotify
     ? allCurrent
     : allCurrent.filter((item) => {
@@ -623,10 +862,10 @@ async function runWatchdog(env, options) {
 
   const pushed = failures.filter((f) => isProduction(f.id));
   let deliveryOk = true;
-  let deliveryErr = null;
   let nextActive = activeAlerts;
+  let nextUrls = prevUrls;
   try {
-    await sendAlert(env, pushed, allCurrent, prevUrls, sendCronAlerts);
+    nextUrls = await sendAlert(env, pushed, allCurrent, cronMeta, dayKey);
     nextActive = {};
     for (const item of allCurrent) {
       const old = activeAlerts[item.id];
@@ -640,46 +879,69 @@ async function runWatchdog(env, options) {
     }
   } catch (err) {
     deliveryOk = false;
-    deliveryErr = String(err).slice(0, 120);
-    console.error(JSON.stringify({ event: "watchdog.delivery.error", err: deliveryErr }));
+    console.error(
+      JSON.stringify({ event: "watchdog.delivery.error", err: String(err).slice(0, 120) }),
+    );
   } finally {
-    if (env.WATCHDOG_STATE) {
-      const nextOutages = updateOutages(kvState.outages || [], isOutage, nowMs);
-      const nextState = {
-        ...kvState,
+    if (dbReady) {
+      const nextOutages = updateOutages(cronMeta.outages || [], isOutage, nowMs);
+      const nextMeta = {
+        ...cronMeta,
+        bootstrapped_sec: bootstrappedSec,
         last_run_ms: nowMs,
         delivery_ok: deliveryOk,
         streaks,
         last_healthy: lastHealthy,
         active_alerts: nextActive,
         suppressed,
+        failing_urls: nextUrls,
         outages: nextOutages,
       };
       const transitioned =
         !deliveryOk ||
-        JSON.stringify(nextState.active_alerts) !== JSON.stringify(kvState.active_alerts || {}) ||
-        JSON.stringify(nextState.outages) !== JSON.stringify(kvState.outages || {}) ||
-        JSON.stringify(nextState.streaks) !== JSON.stringify(kvState.streaks || {});
+        JSON.stringify(nextMeta.active_alerts) !== JSON.stringify(cronMeta.active_alerts || {}) ||
+        JSON.stringify(nextMeta.outages) !== JSON.stringify(cronMeta.outages || {}) ||
+        JSON.stringify(nextMeta.streaks) !== JSON.stringify(cronMeta.streaks || {}) ||
+        JSON.stringify(nextMeta.failing_urls) !== JSON.stringify(cronMeta.failing_urls || []) ||
+        nextMeta.email_hb_ok !== prevEmailHbOk ||
+        nextMeta.emails_today !== prevEmailsToday;
       const skipManualNoop =
         opts.isManual &&
         !transitioned &&
         !isOutage &&
-        Boolean(kvState.last_run_ms) &&
-        nowMs - Number(kvState.last_run_ms) < MIN_HB_INTERVAL_SEC * 1000;
+        Boolean(cronMeta.last_run_ms) &&
+        nowMs - Number(cronMeta.last_run_ms) < MANUAL_COALESCE_MS;
       try {
         if (!skipManualNoop) {
-          if (transitioned || !kvState.last_run_ms) {
-            await env.WATCHDOG_STATE.put("watchdog:state", JSON.stringify(nextState));
-          } else {
-            await env.WATCHDOG_STATE.put(
-              "watchdog:last-run",
-              JSON.stringify({ ts_ms: nowMs, suppressed }),
-            );
+          const stmts = [
+            db
+              .prepare(
+                "INSERT INTO schedules (name, period_sec, last_sent_sec, meta_json) " +
+                  "VALUES ('watchdog_cron', ?, ?, ?) " +
+                  "ON CONFLICT(name) DO UPDATE SET last_sent_sec = excluded.last_sent_sec, " +
+                  "meta_json = excluded.meta_json",
+              )
+              .bind(CRON_INTERVAL_SEC, nowSec, JSON.stringify(nextMeta)),
+          ];
+          // Pre-initialize dark-hour SLA rows for sub-hourly/hourly sources so silent hours count.
+          for (const h of hbDefs) {
+            const iv = hbIntervalSec(h);
+            if (iv <= 3600) {
+              const exp = Math.max(1, Math.floor(3600 / iv));
+              stmts.push(
+                db
+                  .prepare(
+                    "INSERT OR IGNORE INTO sla_hourly " +
+                      "(source, hour_bucket, expected, received, healthy) VALUES (?, ?, ?, 0, 0)",
+                  )
+                  .bind(`${h.environment}:${h.name}`, hourBucket, exp),
+              );
+            }
           }
-          await recordOutage(env.WATCHDOG_STATE, isOutage, nowMs);
+          await db.batch(stmts);
         }
       } catch {
-        // KV write failure must not mask the alert outcome.
+        // D1 write failure must not mask the alert outcome.
       }
     }
     if (env.WATCHDOG_DEADMAN_PING_URL) {
@@ -704,7 +966,10 @@ async function runWatchdog(env, options) {
 }
 
 function updateOutages(existing, down, nowMs) {
-  const list = Array.isArray(existing) ? existing.slice(-MAX_OUTAGES) : [];
+  const cutoff = nowMs - OUTAGE_RETENTION_MS;
+  const list = Array.isArray(existing)
+    ? existing.filter((o) => o && (o.end === null || Number(o.end) >= cutoff))
+    : [];
   const last = list[list.length - 1];
   const open = last && last.end === null;
   if (down && !open) {
@@ -717,10 +982,10 @@ function updateOutages(existing, down, nowMs) {
   } else if (!down && open) {
     list[list.length - 1] = { ...last, end: nowMs };
   }
-  return list.slice(-MAX_OUTAGES);
+  return list;
 }
 
-async function sendAlert(env, failures, currentFailures, prevUrls, sendCronAlerts) {
+async function sendAlert(env, failures, currentFailures, meta, dayKey) {
   const mode = String(env.ALERT_DELIVERY_MODE || "").trim();
   let deliveredAny = false;
   if (failures.length > 0 && env.ALERT_WEBHOOK_URL) {
@@ -747,21 +1012,14 @@ async function sendAlert(env, failures, currentFailures, prevUrls, sendCronAlert
       await sendFeishuAppCard(env, failures);
       deliveredAny = true;
     } catch (feishuErr) {
-      await sendResendFallback(env, failures, feishuErr);
+      await sendResendFallback(env, failures, feishuErr, meta, dayKey);
       throw feishuErr;
     }
   }
   if (failures.length > 0 && !deliveredAny) {
     throw new Error(`alert_channel_unconfigured(${mode || "none"})`);
   }
-  const nextUrls = currentFailures.map((item) => item.url);
-  if (
-    sendCronAlerts &&
-    env.WATCHDOG_STATE &&
-    JSON.stringify(nextUrls) !== JSON.stringify(prevUrls || [])
-  ) {
-    await env.WATCHDOG_STATE.put("failing_urls", JSON.stringify(nextUrls));
-  }
+  return currentFailures.map((item) => item.url);
 }
 
 async function sendTestAlert(env) {
@@ -885,10 +1143,21 @@ async function sendFeishuAppCard(env, failures) {
   if (msgJson.code !== 0) throw new Error(`feishu_send_${msgJson.code}`);
 }
 
-async function sendResendFallback(env, failures, feishuErr) {
+async function sendResendFallback(env, failures, feishuErr, meta, dayKey) {
   if (!(env.RESEND_API_KEY && env.ALERT_EMAIL_TO && env.ALERT_EMAIL_FROM)) {
     console.error(JSON.stringify({ event: "watchdog.delivery.escalation_unavailable" }));
     return;
+  }
+  if (meta && typeof meta === "object") {
+    if (meta.email_day !== dayKey) {
+      meta.email_day = dayKey;
+      meta.emails_today = 0;
+    }
+    if (Number(meta.emails_today || 0) >= EMAIL_DAILY_SEND_CAP) {
+      console.error(JSON.stringify({ event: "watchdog.delivery.email_cap_reached" }));
+      return;
+    }
+    meta.emails_today = Number(meta.emails_today || 0) + 1;
   }
   const text = [
     "[infra3] Out-of-band watchdog alert (Feishu delivery failed)",
@@ -936,22 +1205,5 @@ async function probe(url, headers, expectedStatuses) {
     return ok ? null : { url, status: resp.status };
   } catch (err) {
     return { url, error: String(err) };
-  }
-}
-
-// Append each finished outage to the "incidents" key, one JSON object per line (R-003).
-async function recordOutage(kv, down, nowMs) {
-  const since = await kv.get("outage_since_ms");
-  if (down && !since) {
-    await kv.put("outage_since_ms", String(nowMs));
-  } else if (!down && since) {
-    const timestamp = new Date(Number(since)).toISOString();
-    const saved = (await kv.get("incidents")) ?? "";
-    const line = JSON.stringify({
-      timestamp,
-      duration_minutes: Math.round((nowMs - Number(since)) / 60000),
-    });
-    if (!saved.includes(timestamp)) await kv.put("incidents", `${saved}${line}\n`);
-    await kv.delete("outage_since_ms");
   }
 }

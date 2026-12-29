@@ -15,12 +15,10 @@ import yaml
 
 __all__ = [
     "probe_python_monitoring_modules",
-    "probe_watchdog_worker",
     "probe_watchdog_worker_d1",
 ]
 
 _PY_PROBE_CACHE: dict[tuple[str, ...], dict[str, Any]] = {}
-_JS_PROBE_CACHE: dict[tuple[str, ...], dict[str, Any]] = {}
 _D1_PROBE_CACHE: dict[tuple[str, ...], dict[str, Any]] = {}
 
 _PY_ISOLATED_HARNESS = r"""
@@ -206,119 +204,6 @@ def probe_python_monitoring_modules(
     return out
 
 
-def probe_watchdog_worker(worker_js: Path, *, max_age_sec: int = 900) -> dict[str, Any]:
-    """Run services/watchdog/worker.js in an isolated Node ESM subprocess."""
-    node_bin = shutil.which("node")
-    if node_bin is None:
-        return {"ok": False, "error": "node runtime missing for worker.js behavioral probe"}
-    key = (_file_digest(worker_js), max_age_sec)
-    if key in _JS_PROBE_CACHE:
-        return _JS_PROBE_CACHE[key]
-    url = json.dumps(worker_js.resolve().as_uri())
-    harness = f"""
-import worker from {url};
-const kv = new Map(), calls = [];
-let st = 200, fCode = 0;
-globalThis.fetch = async (u) => {{
-  const s = String(u); calls.push(s);
-  if (s.includes("health.example.invalid")) return new Response("ok", {{ status: st }});
-  if (s.includes("hooks.example.invalid")) return new Response('{{"code":0}}', {{ status: 200 }});
-  if (s.includes("tenant_access_token"))
-    return new Response('{{"code":0,"tenant_access_token":"t"}}', {{ status: 200 }});
-  if (s.includes("/im/v1/messages"))
-    return new Response(JSON.stringify({{ code: fCode }}), {{ status: 200 }});
-  if (s.includes("api.resend.com/emails")) return new Response('{{"id":"e1"}}', {{ status: 200 }});
-  return new Response("no", {{ status: 500 }});
-}};
-const env = {{
-  WATCHDOG_TARGETS: "https://health.example.invalid/",
-  WATCHDOG_HEARTBEATS_JSON: JSON.stringify([{{
-    environment: "production", name: "platform-alerting-probes", maxAgeSeconds: {int(max_age_sec)},
-    minWriteIntervalSeconds: 300, statusChangeWritesPerDay: 24, severity: "P0",
-  }}]),
-  HEARTBEAT_TOKEN: "hb", WATCHDOG_STATUS_TOKEN: "st",
-  ALERT_WEBHOOK_URL: "https://hooks.example.invalid/alert",
-  FEISHU_APP_ID: "a", FEISHU_APP_SECRET: "s", FEISHU_CHAT_ID: "c",
-  RESEND_API_KEY: "re",
-  ALERT_EMAIL_TO: ["a", "example.invalid"].join("@"),
-  ALERT_EMAIL_FROM: ["b", "example.invalid"].join("@"),
-  WATCHDOG_STATE: {{
-    async get(k) {{ return kv.get(k) ?? null; }},
-    async put(k, v) {{ kv.set(k, v); }}, async delete(k) {{ kv.delete(k); }},
-  }},
-}};
-const cron = async () => {{
-  const w = [];
-  await worker.scheduled({{}}, env, {{ waitUntil: (p) => w.push(p) }});
-  await Promise.all(w);
-}};
-const gs = async (t = "st") => {{
-  const req = new Request("https://w.example/status", {{
-    headers: {{ Authorization: `Bearer ${{t}}` }},
-  }});
-  const r = await worker.fetch(req, env);
-  return {{ status: r.status, body: await r.json() }};
-}};
-const unauthStatus = (await gs("bad")).status, emptyTriState = (await gs()).body?.tri_state ?? null;
-const hbReq = () => worker.fetch(new Request("https://w.example/heartbeat", {{
-  method: "POST", headers: {{ Authorization: "Bearer hb", "Content-Type": "application/json" }},
-  body: JSON.stringify({{ schema: 2, environment: "production", name: "platform-alerting-probes",
-    ok: true, failing_public_routes: [], last_delivery_ok_at: Math.floor(Date.now() / 1000) }}),
-}}), env).then((r) => r.json());
-const hb1 = await hbReq(), hb2 = await hbReq();
-await cron();
-const whWhileHealthy = calls.filter((u) => u.includes("hooks.example.invalid")).length;
-const imWhileHealthy = calls.filter((u) => u.includes("/im/v1/messages")).length;
-const okTriState = (await gs()).body?.tri_state ?? null;
-kv.delete("hb:production:platform-alerting-probes");
-const missingHbTriState = (await gs()).body?.tri_state ?? null;
-const sv = JSON.parse(kv.get("watchdog:state") || "{{}}");
-kv.set("watchdog:state", JSON.stringify({{
-  ...sv, active_alerts: {{ "x:down": {{ severity: "P0" }} }},
-}}));
-const faultOverUnknown = (await gs()).body?.tri_state === "FAULT";
-kv.set("watchdog:state", JSON.stringify(sv));
-const oldTs = Date.now() - 240000;
-kv.set("hb:production:platform-alerting-probes", JSON.stringify({{
-  schema: 2, environment: "production", name: "platform-alerting-probes", ok: true,
-  failing_public_routes: [], last_delivery_ok_at: Math.floor(oldTs / 1000),
-  ts_ms: oldTs, write_day: new Date().toISOString().slice(0, 10), change_writes: 0,
-}}));
-st = 503; const t0 = Date.now(); await cron();
-const whAfterFault = calls.filter((u) => u.includes("hooks.example.invalid")).length;
-const imAfterFault = calls.filter((u) => u.includes("/im/v1/messages")).length;
-const outReq = new Request("https://w.example/outages", {{
-  headers: {{ Authorization: "Bearer st" }},
-}});
-const out = await (await worker.fetch(outReq, env)).json();
-const fs0 = out.outages?.[0]?.start ?? 0;
-fCode = 19001; kv.delete("watchdog:state"); kv.delete("failing_urls"); await cron();
-console.log(JSON.stringify({{
-  unauthStatus, emptyTriState, okTriState, missingHbTriState, faultOverUnknown,
-  coalesceOk: hb1.stored === true && hb2.stored === false && hb2.reason === "budget_coalesced",
-  whWhileHealthy, imWhileHealthy, whAfterFault, imAfterFault,
-  backdated: fs0 > 0 && fs0 < t0 - 5000,
-  resendCalls: calls.filter((u) => u.includes("api.resend.com/emails")).length,
-}}));
-"""
-    try:
-        done = subprocess.run(
-            [node_bin, "--input-type=module", "-e", harness],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=20,
-        )
-        out = json.loads(done.stdout.strip())
-        if not isinstance(out, dict):
-            raise ValueError("worker probe did not return dict")
-    except Exception as exc:
-        return {"ok": False, "error": f"worker.js behavioral probe failed: {exc!r}"}
-    out["ok"] = True
-    _JS_PROBE_CACHE[key] = out
-    return out
-
-
 def probe_watchdog_worker_d1(
     worker_js: Path, *, max_age_sec: int = 180, hb_interval_sec: int = 60
 ) -> dict[str, Any]:
@@ -465,7 +350,17 @@ const okTriState = (await getStatus()).body?.tri_state ?? null;
 if (tbls.includes("heartbeats")) db.prepare("DELETE FROM heartbeats").run();
 const missingHbTriState = (await getStatus()).body?.tri_state ?? null;
 
-// Faulty target must alert once and report FAULT over UNKNOWN without backdating.
+// Faulty target must alert once and report FAULT without backdating to an older heartbeat.
+if (tbls.includes("heartbeats")) {{
+  const oldSec = Math.floor(nowMs / 1000) - {int(max_age_sec)} - 60;
+  db.prepare(
+    "INSERT INTO heartbeats (" +
+      "source, environment, name, schema_ver, interval_sec, miss_limit, max_age_sec, " +
+      "last_seen_sec, last_ok, last_delivery_ok_at, detail, routes_json" +
+    ") VALUES ('production:platform-alerting-probes', 'production', 'platform-alerting-probes', " +
+    "2, {int(hb_interval_sec)}, 3, {int(max_age_sec)}, ?, 1, ?, 'ok', '[]')"
+  ).run(oldSec, oldSec);
+}}
 const tFault = nowMs;
 targetStatus = 503;
 await cron();

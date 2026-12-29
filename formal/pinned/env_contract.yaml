@@ -89,14 +89,6 @@ allow:
   side: unsupplied
   reason: Optional dead-man ping; guarded by an if on line 677 of worker.js, no binding means no ping.
 - boundary: B7.watchdog
-  var: WATCHDOG_HEARTBEAT_MIN_WRITE_INTERVAL_SECONDS
-  side: unsupplied
-  reason: In-code default 300 seconds (worker.js line 106).
-- boundary: B7.watchdog
-  var: WATCHDOG_HEARTBEAT_STATUS_CHANGE_WRITES_PER_DAY
-  side: unsupplied
-  reason: In-code default 24 writes per day (worker.js line 109).
-- boundary: B7.watchdog
   var: WATCHDOG_RENOTIFY_SECONDS
   side: unsupplied
   reason: In-code default 21600 seconds (worker.js line 606).

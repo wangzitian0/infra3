@@ -27,13 +27,15 @@ TARGETS = [
 
 
 def _worker(script: str) -> dict:
-    """Run the Worker with a fake network and KV. `script` drives it and prints one JSON line."""
+    """Run the Worker with a fake network and D1. `script` drives it and prints one JSON line."""
     node = shutil.which("node")
     assert node is not None, "node runtime required for the Worker behavioral test"
     harness = f"""
 import worker from {json.dumps((ROOT / "services" / "watchdog" / "worker.js").as_uri())};
+import {{ createD1Shim }} from {json.dumps((ROOT / "tests" / "helpers" / "d1_shim.mjs").as_uri())};
 
-const seen = [], pushed = [], kv = new Map(), status = {{}};
+const shim = createD1Shim();
+const seen = [], pushed = [], status = {{}};
 globalThis.fetch = async (url, opts = {{}}) => {{
   if (url === "https://hook.example/") {{
     pushed.push(JSON.parse(opts.body).content.text);
@@ -51,18 +53,14 @@ const env = {{
   CF_ACCESS_CLIENT_SECRET: "prod-secret",
   CF_ACCESS_STAGING_CLIENT_ID: "staging-id",
   CF_ACCESS_STAGING_CLIENT_SECRET: "staging-secret",
-  WATCHDOG_STATE: {{
-    async get(k) {{ return kv.get(k) ?? null; }},
-    async put(k, v) {{ kv.set(k, v); }},
-    async delete(k) {{ kv.delete(k); }},
-  }},
+  WATCHDOG_DB: shim.d1,
 }};
 const cron = async () => {{
   const waited = [];
   await worker.scheduled({{}}, env, {{ waitUntil: (p) => waited.push(p) }});
   await Promise.all(waited);
 }};
-const outages = () => JSON.parse(kv.get("watchdog:state") || "{{}}").outages || [];
+const outages = () => shim.readCronMeta().outages || [];
 {script}
 """
     done = subprocess.run(
@@ -90,7 +88,7 @@ def test_only_a_production_fault_is_pushed_and_counted_as_an_outage() -> None:
     out = _worker("""
 status["https://s.example/h"] = 302;
 await cron();
-const alerts = Object.keys(JSON.parse(kv.get("watchdog:state")).active_alerts);
+const alerts = Object.keys(shim.readCronMeta().active_alerts || {});
 const staging = { alerts, pushed: [...pushed], outages: outages() };
 status["https://p.example/h"] = 502;
 await cron();

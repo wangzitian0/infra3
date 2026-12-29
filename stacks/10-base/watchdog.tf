@@ -1,6 +1,7 @@
 # Out-of-band watchdog (R-022): runs at Cloudflare, so it still alerts when home is offline.
 # The Worker needs watchdog_config_json: a watchdog that cannot alert is a false green.
-# The KV namespace stays separate so an empty config never plans to destroy outage history.
+# The D1 database stores the 3-table state (heartbeats, sla_hourly, schedules). The legacy KV
+# namespace remains declared (unbound) so rollback never plans to destroy outage history.
 locals {
   watchdog_enabled = nonsensitive(trimspace(var.watchdog_config_json) != "")
   watchdog_cfg     = local.watchdog_enabled ? jsondecode(var.watchdog_config_json) : {}
@@ -27,7 +28,20 @@ resource "cloudflare_workers_kv_namespace" "watchdog" {
   title      = "infra3-watchdog-state"
 
   lifecycle {
-    prevent_destroy = true # holds the outage history
+    prevent_destroy = true # retains legacy outage history for zero-destroy rollback
+  }
+}
+
+resource "cloudflare_d1_database" "watchdog" {
+  account_id = var.cloudflare_account_id
+  name       = "infra3-watchdog"
+
+  read_replication = {
+    mode = "disabled"
+  }
+
+  lifecycle {
+    prevent_destroy = true # holds live heartbeat, SLA, and schedule state
   }
 }
 
@@ -45,9 +59,9 @@ resource "cloudflare_workers_script" "watchdog" {
 
   bindings = [
     {
-      type         = "kv_namespace"
-      name         = "WATCHDOG_STATE"
-      namespace_id = cloudflare_workers_kv_namespace.watchdog.id
+      type = "d1"
+      name = "WATCHDOG_DB"
+      id   = cloudflare_d1_database.watchdog.id
     },
     {
       type = "plain_text"

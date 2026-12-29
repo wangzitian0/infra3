@@ -85,6 +85,7 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         "R-020 [V-M2-07]:",
         "R-020 [V-M3-04]:",
         "R-021 [V-M2-02]:",
+        "R-022 [V-M2-09]:",
         "R-024 [V-M2-02]:",
         "R-025 [V-M3-07]:",
         "R-026 [V-M2-02]:",
@@ -104,7 +105,6 @@ def test_live_repo_verify_passes_all_ratcheted_gates() -> None:
         "R-021 [V-M2-01]:",
         "R-021 [V-M3-03]:",
         "R-022 [V-M1-01]:",
-        "R-022 [V-M2-09]:",
         "R-023 [V-M2-09]:",
         "R-026 [V-M2-01]:",
     ):
@@ -971,7 +971,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     # 4. R-022: decoupled topological monitoring deliberate breakages fail closed.
     wd_sources = mutated / "services" / "watchdog" / "sources.json"
     orig_sources = wd_sources.read_text(encoding="utf-8")
-    mutated_sources = orig_sources.replace('"maxAgeSeconds": 900', '"maxAgeSeconds": 5400', 1)
+    mutated_sources = orig_sources.replace('"maxAgeSeconds": 180', '"maxAgeSeconds": 5400', 1)
     assert mutated_sources != orig_sources
     wd_sources.write_text(mutated_sources, encoding="utf-8")
     vr_age = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
@@ -980,7 +980,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         for e in vr_age.hard_errors
     )
     # A value the Worker's Number() cannot read is a reported violation, not a traceback.
-    for seconds, bad in (("900", "null"), ("93600", '"26h"')):
+    for seconds, bad in (("180", "null"), ("93600", '"26h"')):
         old = f'"maxAgeSeconds": {seconds}'
         assert old in orig_sources
         wd_sources.write_text(
@@ -1037,8 +1037,8 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
             1,
         )
         .replace(
-            "updateOutages(kvState.outages || [], isOutage, nowMs);",
-            "updateOutages(kvState.outages || [], isOutage, nowMs, prodHb);",
+            "updateOutages(cronMeta.outages || [], isOutage, nowMs);",
+            "updateOutages(cronMeta.outages || [], isOutage, nowMs, prodHb);",
             1,
         ),
         encoding="utf-8",
@@ -1529,281 +1529,18 @@ def test_r024_vm_public_dns_coupling_rejected(tmp_path: Path) -> None:
     assert any("managed_routes_tainted_by_machines" in e for e in alias_errs), alias_errs
 
 
-_SYNTHETIC_D1_WORKER_JS = """
-const EMAIL_PERIOD = __EMAIL_PERIOD__;
-const EMAIL_CAP = __EMAIL_CAP__;
-const BUCKET_SEC = __BUCKET_SEC__;
-const INCLUDE_SCHEDULES = __INCLUDE_SCHEDULES__;
-const CAP_RECEIVED = __CAP_RECEIVED__;
-let emailDay = "";
-let emailsToday = 0;
-let emailFault = false;
-let targetFault = false;
-
-async function initSchema(db) {
-  await db.exec(`
-    CREATE TABLE IF NOT EXISTS heartbeats (
-      source TEXT PRIMARY KEY,
-      interval_sec INTEGER NOT NULL,
-      miss_limit INTEGER NOT NULL,
-      last_seen_sec INTEGER NOT NULL,
-      last_ok INTEGER NOT NULL,
-      summary_json TEXT
-    );
-    CREATE TABLE IF NOT EXISTS sla_hourly (
-      source TEXT NOT NULL,
-      hour_bucket INTEGER NOT NULL,
-      expected INTEGER NOT NULL,
-      received INTEGER NOT NULL,
-      healthy INTEGER NOT NULL,__EXTRA_SLA_COL__
-      PRIMARY KEY (source, hour_bucket)
-    ) WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS schedules (
-      name TEXT PRIMARY KEY,
-      period_sec INTEGER NOT NULL,
-      last_sent_sec INTEGER NOT NULL
-    );
-  `);
-  const seeds = INCLUDE_SCHEDULES
-    ? [
-        ["daily_report", 86400],
-        ["weekly_report", 604800],
-        ["monthly_report", 2592000],
-        ["weekly_email_heartbeat", EMAIL_PERIOD],
-      ]
-    : [["weekly_email_heartbeat", EMAIL_PERIOD]];
-  for (const [n, p] of seeds) {
-    await db
-      .prepare("INSERT OR IGNORE INTO schedules (name, period_sec, last_sent_sec) VALUES (?, ?, ?)")
-      .bind(n, p, Math.floor(Date.now() / 1000))
-      .run();
-  }
-}
-
-export default {
-  async scheduled(_ev, env, ctx) {
-    ctx.waitUntil((async () => {
-      const db = env.WATCHDOG_DB;
-      await initSchema(db);
-      const nowSec = Math.floor(Date.now() / 1000);
-      const bucket = Math.floor(nowSec / BUCKET_SEC) * BUCKET_SEC;
-      await db
-        .prepare(
-          "INSERT OR IGNORE INTO sla_hourly (source, hour_bucket, expected, received, healthy) " +
-          "VALUES (?, ?, 60, 0, 0)"
-        )
-        .bind("production:platform-alerting-probes", bucket)
-        .run();
-      const row = await db
-        .prepare("SELECT period_sec, last_sent_sec FROM schedules WHERE name = ?")
-        .bind("weekly_email_heartbeat")
-        .first();
-      const targetUrl = String(env.WATCHDOG_TARGETS || "").split(",")[0].trim();
-      if (targetUrl) {
-        const probeResp = await fetch(targetUrl, { method: "GET" });
-        targetFault = !probeResp.ok;
-        if (targetFault) {
-          if (env.ALERT_WEBHOOK_URL) {
-            await fetch(env.ALERT_WEBHOOK_URL, { method: "POST" });
-          }
-          if (env.FEISHU_APP_ID && env.FEISHU_CHAT_ID) {
-            await fetch("https://open.feishu.cn/open-apis/im/v1/messages", { method: "POST" });
-          }
-        }
-      }
-      const day = new Date(Date.now()).toISOString().slice(0, 10);
-      if (day !== emailDay) { emailDay = day; emailsToday = 0; }
-      if (row && nowSec - Number(row.last_sent_sec) >= Number(row.period_sec)) {
-        if (emailsToday < EMAIL_CAP) {
-          emailsToday += 1;
-          const r = await fetch("https://api.resend.com/emails", { method: "POST" });
-          if (r.ok) {
-            emailFault = false;
-            await db
-              .prepare("UPDATE schedules SET last_sent_sec = ? WHERE name = ?")
-              .bind(nowSec, "weekly_email_heartbeat")
-              .run();
-          } else {
-            emailFault = true;
-          }
-        }
-      }
-    })());
-  },
-  async fetch(req, env) {
-    const url = new URL(req.url);
-    const db = env.WATCHDOG_DB;
-    await initSchema(db);
-    if (url.pathname === "/heartbeat" && req.method === "POST") {
-      const b = await req.json();
-      const nowSec = Math.floor(Date.now() / 1000);
-      const bucket = Math.floor(nowSec / BUCKET_SEC) * BUCKET_SEC;
-      const src = `${b.environment}:${b.name}`;
-      await db
-        .prepare(
-          "INSERT OR IGNORE INTO sla_hourly (source, hour_bucket, expected, received, healthy) " +
-          "VALUES (?, ?, 60, 0, 0)"
-        )
-        .bind(src, bucket)
-        .run();
-      await db
-        .prepare(
-          CAP_RECEIVED
-            ? "UPDATE sla_hourly SET received = MIN(expected, received + 1), " +
-              "healthy = MIN(expected, healthy + ?) WHERE source = ? AND hour_bucket = ?"
-            : "UPDATE sla_hourly SET received = received + 1, " +
-              "healthy = healthy + ? WHERE source = ? AND hour_bucket = ?"
-        )
-        .bind(b.ok ? 1 : 0, src, bucket)
-        .run();
-      await db
-        .prepare(
-          "INSERT INTO heartbeats (source, interval_sec, miss_limit, last_seen_sec, last_ok, " +
-          "summary_json) VALUES (?, 60, 3, ?, ?, '{}') " +
-          "ON CONFLICT(source) DO UPDATE SET last_seen_sec = excluded.last_seen_sec, " +
-          "last_ok = excluded.last_ok"
-        )
-        .bind(src, nowSec, b.ok ? 1 : 0)
-        .run();
-      return new Response(JSON.stringify({ ok: true }), { status: 200 });
-    }
-    if (url.pathname === "/status") {
-      if ((req.headers.get("Authorization") || "") !== `Bearer ${env.WATCHDOG_STATUS_TOKEN}`) {
-        return new Response("{}", { status: 401 });
-      }
-      const hb = await db.prepare("SELECT last_seen_sec, last_ok FROM heartbeats LIMIT 1").first();
-      const tri =
-        emailFault || targetFault || (hb && hb.last_ok === 0)
-          ? "FAULT"
-          : !hb
-            ? "UNKNOWN"
-            : "OK";
-      return new Response(JSON.stringify({ ok: tri === "OK", tri_state: tri }), { status: 200 });
-    }
-    if (url.pathname === "/outages") {
-      return new Response(JSON.stringify({ outages: [] }), { status: 200 });
-    }
-    return new Response("{}", { status: 404 });
-  },
-};
-"""
-
-
-def _write_d1_watchdog_tf(
-    path: Path,
-    *,
-    cron: str = "*/5 * * * *",
-    hb_interval: int = 60,
-    hb_mult: int = 3,
-    include_kv: bool = False,
-    extra_hb_sources: int = 0,
-) -> None:
-    kv_bind = (
-        '    {\n      type = "kv_namespace"\n      name = "WATCHDOG_STATE"\n'
-        '      namespace_id = "legacy"\n    },\n'
-        if include_kv
-        else ""
-    )
-    sources = [
-        {
-            "environment": "production", "name": "platform-alerting-probes",
-            "intervalSeconds": hb_interval, "missMultiplier": hb_mult,
-            "maxAgeSeconds": hb_interval * hb_mult, "severity": "P0",
-        },
-        {
-            "environment": "production", "name": "ops-checks-scheduler",
-            "maxAgeSeconds": 93600, "minWriteIntervalSeconds": 43200,
-            "statusChangeWritesPerDay": 2, "severity": "P0",
-        },
-        *(
-            {"environment": "production", "name": f"extra-source-{i}", "severity": "P2"}
-            for i in range(extra_hb_sources)
-        ),
-    ]
-    sources_path = path.parents[2] / "services" / "watchdog" / "sources.json"
-    sources_path.parent.mkdir(parents=True, exist_ok=True)
-    sources_path.write_text(json.dumps(sources), encoding="utf-8")
-    path.write_text(
-        f"""
-locals {{
-  watchdog_heartbeats_json = jsonencode(
-    jsondecode(file("${{path.module}}/../../services/watchdog/sources.json"))
-  )
-}}
-resource "cloudflare_d1_database" "watchdog" {{
-  account_id = "acct"
-  name       = "infra3-watchdog"
-}}
-resource "cloudflare_workers_script" "watchdog" {{
-  account_id  = "acct"
-  script_name = "infra3-watchdog"
-  bindings = [
-{kv_bind}    {{
-      type        = "d1"
-      name        = "WATCHDOG_DB"
-      database_id = cloudflare_d1_database.watchdog.id
-    }},
-    {{
-      type = "plain_text"
-      name = "WATCHDOG_TARGETS"
-      text = "https://${{local.control_plane_routes.home_health.hostname}}/"
-    }},
-    {{
-      type = "plain_text"
-      name = "WATCHDOG_HEARTBEATS_JSON"
-      text = local.watchdog_heartbeats_json
-    }},
-  ]
-}}
-resource "cloudflare_workers_cron_trigger" "watchdog" {{
-  account_id  = "acct"
-  script_name = "infra3-watchdog"
-  schedules   = [{{ cron = "{cron}" }}]
-}}
-""",
-        encoding="utf-8",
-    )
-
-
-def _render_d1_worker(
-    path: Path,
-    *,
-    email_period: int = 604800,
-    email_cap: int = 100,
-    bucket_sec: int = 3600,
-    include_schedules: bool = True,
-    cap_received: bool = True,
-    extra_sla_col_sql: str = "",
-) -> None:
-    src = (
-        _SYNTHETIC_D1_WORKER_JS
-        .replace("__EMAIL_PERIOD__", str(email_period))
-        .replace("__EMAIL_CAP__", str(email_cap))
-        .replace("__BUCKET_SEC__", str(bucket_sec))
-        .replace("__INCLUDE_SCHEDULES__", "true" if include_schedules else "false")
-        .replace("__CAP_RECEIVED__", "true" if cap_received else "false")
-        .replace("__EXTRA_SLA_COL__", extra_sla_col_sql)
-    )
-    path.write_text(src, encoding="utf-8")
-
-
 @pytest.mark.proof
 def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Path) -> None:
-    """Valid D1 3-table Watchdog proves all 30 R-022 clauses; each breakage fails closed."""
+    """Real D1 3-table Watchdog proves all 30 R-022 clauses; each breakage fails closed."""
     from copy import deepcopy
 
     from formal.engine.verify import verify_stack_plan
 
     repo_root = Path(__file__).resolve().parents[1]
-    # The synthetic watchdog below probes no public route; tests/test_public_routes.py covers
-    # that, and `formal.engine check` proves it on the real tree.
-    facts = {**load_facts(), "public_routes": []}
+    facts = load_facts()
     laws = load_laws()
     priors = load_priors()
     ratchet = deepcopy(load_ratchet())
-    ratchet["undecided_clauses"] = [
-        c for c in ratchet["undecided_clauses"] if not c.startswith("R-022:")
-    ]
 
     for rel in (
         "facts.yaml",
@@ -1824,14 +1561,24 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
     ):
         src = repo_root / rel
         if src.is_dir():
-            shutil.copytree(src, tmp_path / rel)
+            shutil.copytree(src, tmp_path / rel, symlinks=True)
         else:
             shutil.copy2(src, tmp_path / rel)
 
     wd_tf = tmp_path / "stacks" / "10-base" / "watchdog.tf"
     wd_js = tmp_path / "services" / "watchdog" / "worker.js"
-    _write_d1_watchdog_tf(wd_tf)
-    _render_d1_worker(wd_js)
+    wd_sources = tmp_path / "services" / "watchdog" / "sources.json"
+    wd_yml = tmp_path / ".github" / "workflows" / "watchdog.yml"
+    orig_tf = wd_tf.read_text(encoding="utf-8")
+    orig_js = wd_js.read_text(encoding="utf-8")
+    orig_sources = wd_sources.read_text(encoding="utf-8")
+    orig_wd_yml = wd_yml.read_text(encoding="utf-8")
+
+    def restore() -> None:
+        wd_tf.write_text(orig_tf, encoding="utf-8")
+        wd_js.write_text(orig_js, encoding="utf-8")
+        wd_sources.write_text(orig_sources, encoding="utf-8")
+        wd_yml.write_text(orig_wd_yml, encoding="utf-8")
 
     vr_ok = verify_repo(
         facts,
@@ -1847,70 +1594,82 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
     )
     assert any(m.startswith("R-022 [V-M2-09]:") for m in vr_ok.passed_checks)
 
-    wd_yml = tmp_path / ".github" / "workflows" / "watchdog.yml"
-    orig_wd_yml = wd_yml.read_text(encoding="utf-8")
-    bloated_col = "\n      raw_dump TEXT DEFAULT '" + ("x" * 200) + "',"
+    def _mutate(path: Path, old: str, new: str) -> None:
+        text = path.read_text(encoding="utf-8")
+        assert old in text, (path.name, old)
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def _add_extra_sources(count: int) -> None:
+        data = json.loads(orig_sources)
+        data.extend(
+            {"environment": "production", "name": f"extra-source-{i}", "severity": "P2"}
+            for i in range(count)
+        )
+        wd_sources.write_text(json.dumps(data), encoding="utf-8")
+
+    bloated_col = 'raw_dump TEXT DEFAULT \'' + ("x" * 200) + '\', PRIMARY KEY (source, hour_bucket)'
+    kv_bind = (
+        '  bindings = [\n    {\n      type = "kv_namespace"\n      name = "WATCHDOG_STATE"\n'
+        '      namespace_id = "legacy"\n    },\n'
+    )
     cases = [
         (
             "d1_three_table_decouples_kv_pool",
-            lambda: _write_d1_watchdog_tf(wd_tf, include_kv=True),
-            lambda: _render_d1_worker(wd_js),
+            lambda: _mutate(wd_tf, "  bindings = [\n", kv_bind),
         ),
         (
             "hb_closed_loop_k_under_cron",
-            lambda: _write_d1_watchdog_tf(wd_tf, hb_interval=120, hb_mult=3),
-            lambda: _render_d1_worker(wd_js),
-        ),
-        (
-            "sla_hourly_bucket_accounting",
-            lambda: _write_d1_watchdog_tf(wd_tf),
-            lambda: _render_d1_worker(wd_js, bucket_sec=86400),
-        ),
-        (
-            "sla_hourly_bucket_accounting",
-            lambda: _write_d1_watchdog_tf(wd_tf),
-            lambda: _render_d1_worker(wd_js, cap_received=False),
-        ),
-        (
-            "sla_hundred_year_footprint_within_d1",
-            lambda: _write_d1_watchdog_tf(wd_tf),
-            lambda: _render_d1_worker(wd_js, extra_sla_col_sql=bloated_col),
-        ),
-        (
-            "weekly_email_channel_heartbeat_active",
-            lambda: _write_d1_watchdog_tf(wd_tf),
-            lambda: _render_d1_worker(wd_js, email_period=14 * 86400),
-        ),
-        (
-            "weekly_email_channel_heartbeat_active",
-            lambda: _write_d1_watchdog_tf(wd_tf),
-            lambda: _render_d1_worker(wd_js, email_cap=150),
-        ),
-        (
-            "schedule_table_governs_ephemeral_reports",
-            lambda: _write_d1_watchdog_tf(wd_tf),
-            lambda: _render_d1_worker(wd_js, include_schedules=False),
-        ),
-        (
-            "schedule_table_governs_ephemeral_reports",
-            lambda: wd_yml.write_text(
-                orig_wd_yml.replace("contents: read", "contents: write", 1), encoding="utf-8"
-            ),
-            lambda: _render_d1_worker(wd_js),
-        ),
-        (
-            "sla_hundred_year_footprint_within_d1",
             lambda: (
-                wd_yml.write_text(orig_wd_yml, encoding="utf-8"),
-                _write_d1_watchdog_tf(wd_tf, extra_hb_sources=8),
+                _mutate(wd_sources, '"intervalSeconds": 60', '"intervalSeconds": 120'),
+                _mutate(wd_sources, '"maxAgeSeconds": 180', '"maxAgeSeconds": 360'),
             ),
-            lambda: _render_d1_worker(wd_js),
+        ),
+        (
+            "sla_hourly_bucket_accounting",
+            lambda: _mutate(wd_js, "Math.floor(nowSec / 3600)", "Math.floor(nowSec / 86400)"),
+        ),
+        (
+            "sla_hourly_bucket_accounting",
+            lambda: _mutate(
+                wd_js,
+                "MIN(sla_hourly.received + 1, MAX(sla_hourly.expected, excluded.expected))",
+                "sla_hourly.received + 1",
+            ),
+        ),
+        (
+            "sla_hundred_year_footprint_within_d1",
+            lambda: _mutate(wd_js, "PRIMARY KEY (source, hour_bucket)", bloated_col),
+        ),
+        (
+            "weekly_email_channel_heartbeat_active",
+            lambda: _mutate(
+                wd_js,
+                "const EMAIL_HEARTBEAT_PERIOD_SEC = 604800;",
+                "const EMAIL_HEARTBEAT_PERIOD_SEC = 1209600;",
+            ),
+        ),
+        (
+            "weekly_email_channel_heartbeat_active",
+            lambda: _mutate(
+                wd_js, "const EMAIL_DAILY_SEND_CAP = 100;", "const EMAIL_DAILY_SEND_CAP = 150;"
+            ),
+        ),
+        (
+            "schedule_table_governs_ephemeral_reports",
+            lambda: _mutate(wd_js, '  ["daily_report", 86400],\n', ""),
+        ),
+        (
+            "schedule_table_governs_ephemeral_reports",
+            lambda: _mutate(wd_yml, "contents: read", "contents: write"),
+        ),
+        (
+            "sla_hundred_year_footprint_within_d1",
+            lambda: _add_extra_sources(8),
         ),
     ]
-    for want_tag, mut_tf, mut_js in cases:
-        wd_yml.write_text(orig_wd_yml, encoding="utf-8")
-        mut_tf()
-        mut_js()
+    for want_tag, mutate in cases:
+        restore()
+        mutate()
         vr_bad = verify_repo(
             facts,
             laws,
@@ -1925,9 +1684,7 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
         ), (want_tag, vr_bad.hard_errors)
 
     # Restore valid D1 artifacts and check plan-level D1 + KV leak rejection.
-    wd_yml.write_text(orig_wd_yml, encoding="utf-8")
-    _write_d1_watchdog_tf(wd_tf)
-    _render_d1_worker(wd_js)
+    restore()
     d1_plan = {
         "planned_values": {
             "root_module": {
@@ -1945,7 +1702,7 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
                         "values": {
                             "script_name": "infra3-watchdog",
                             "bindings": [
-                                {"type": "d1", "name": "WATCHDOG_DB", "database_id": "d1"},
+                                {"type": "d1", "name": "WATCHDOG_DB", "id": "d1"},
                                 {
                                     "type": "plain_text",
                                     "name": "WATCHDOG_HEARTBEATS_JSON",
