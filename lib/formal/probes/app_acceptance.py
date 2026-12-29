@@ -4,6 +4,8 @@
 Recorded means spans and log lines of the run's trace. A run that writes also needs a sample of the
 app's action counter and a product event of its trace: proof that each pipe carries. That every
 action is instrumented is proven where the app is built (infra2-sdk canary/todo/stack_check.py).
+A run that writes also asks for the weekly report, so it fails when the slot's model does not
+answer. A read-only run calls no model.
 
 What may write comes from the release train model; the checks are `/app/journey.py` of the
 image. Needs a route to the pool and INFRA3_SSH_USER:
@@ -249,6 +251,11 @@ def filtered(reads: dict) -> int:
     return 0
 
 
+def journey_mode(writes: bool) -> str:
+    """A run that may write also asks for the weekly report, so it calls the model."""
+    return "--summary" if writes else "--read-only"
+
+
 def public_probe(app: str, env: str, journey: str) -> int:
     tasks = RELEASE_TRAIN_HOOKS[(env, "deploy", "post")]
     writes = any(RELEASE_TASKS[task].writes for task in tasks)
@@ -298,7 +305,7 @@ def public_probe(app: str, env: str, journey: str) -> int:
     # The object store is inside the network: the app forwards the download.
     argv = [sys.executable, journey, link, "--no-presigned-fetch"]
     since_ms = int(time.time() * 1000)
-    report = report_of(run(argv + ([] if writes else ["--read-only"]), env=child))
+    report = report_of(run(argv + [journey_mode(writes)], env=child))
     if report is None:
         return 3
     trace_id, _, passed = report
@@ -368,7 +375,7 @@ def probe(app: str, env: str) -> int:
         f"sudo -n docker exec {slot['container']} python /app/journey.py http://127.0.0.1:8000"
     )
     since_ms = int(time.time() * 1000)
-    done = on(host_ip, journey + ("" if writes else " --read-only"))
+    done = on(host_ip, f"{journey} {journey_mode(writes)}")
     report = report_of(done)
     if report is None:
         return 3 if status in ("200", "000") else 1
