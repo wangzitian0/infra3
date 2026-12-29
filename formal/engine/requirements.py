@@ -56,11 +56,14 @@ class Story(_Strict):
     verdict: Literal["pass", "reject"]
     judged_on: date | None = Field(default=None, strict=False)
     judged_clauses: list[str] = Field(default_factory=list)  # the formulas the owner judged
+    judged_missing: str = ""  # what the link then said no formula states
 
     @model_validator(mode="after")
     def _judged_together(self) -> Story:
         if bool(self.judged_on) != bool(self.judged_clauses):
             raise ValueError(f"{self.id}: judged_on and judged_clauses go together")
+        if self.judged_missing and not self.judged_on:
+            raise ValueError(f"{self.id}: judged_missing goes with judged_on")
         return self
 
 
@@ -193,7 +196,8 @@ def judge_stories(
         else:
             state = "proved" if story.judged_on else "assumed"
             detail = story.story
-            if story.judged_on and sorted(story.judged_clauses) != sorted(refs):
+            judged_as = (sorted(story.judged_clauses), story.judged_missing)
+            if story.judged_on and judged_as != (sorted(refs), link.missing):
                 state, detail = "assumed", "the link changed since the owner judged this story"
         obligations.append(
             Obligation(f"story:{story.id}", "story", state, story.law, detail=detail)
@@ -208,10 +212,13 @@ def sentence_obligations(
     stories: Stories,
     clause_states: dict[str, str],
 ) -> list[Obligation]:
-    """A sentence holds no better than its formulas. It reads proved only when the owner judged a
-    story of it and nothing of it is left without a formula."""
+    """A sentence holds no better than its formulas. It reads proved only when the owner judged
+    every story of it and nothing of it is left without a formula."""
     agreed = {o.id.removeprefix("story:") for o in judged if o.state == "proved"}
-    confirmed = {(s.law, s.sentence) for s in stories.stories if s.id in agreed}
+    of_sentence: dict[tuple[str, str], set[str]] = {}
+    for story in stories.stories:
+        of_sentence.setdefault((story.law, story.sentence), set()).add(story.id)
+    confirmed = {key for key, ids in of_sentence.items() if ids <= agreed}
     out: list[Obligation] = []
     for law_id, texts in sentences.items():
         for link in links.links.get(law_id) or ():
@@ -231,7 +238,12 @@ def sentence_obligations(
                 detail = link.missing or texts[link.sentence][:120]
             out.append(
                 Obligation(
-                    f"sentence:{law_id}/{link.sentence}", "sentence", state, law_id, detail=detail
+                    f"sentence:{law_id}/{link.sentence}",
+                    "sentence",
+                    state,
+                    law_id,
+                    detail=detail,
+                    parts=tuple(f"clause:{full_ref(law_id, ref)}" for ref in link.clauses),
                 )
             )
     return out

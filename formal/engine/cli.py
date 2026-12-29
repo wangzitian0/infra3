@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from formal.engine.assumptions import blocking
+from formal.engine.design import check_proposal, load_design
 from formal.engine.laws import (
     load_confirmed_laws,
     load_laws,
@@ -108,16 +109,22 @@ def _run_design(path: Path) -> int:
     if report is None:
         print("  ERROR (Design): this tree carries no design")
         return 1
+    errors = list(report.errors)
+    if path.resolve() != DESIGN_PATH.resolve():
+        try:
+            errors += check_proposal(load_design(path), load_design(DESIGN_PATH))
+        except (OSError, ValueError) as exc:
+            errors.append(str(exc))
     follows = sum(v.state == "proved" for v in report.verdicts)
     print(
         f"Design {path.name}: follows={follows} fails={len(report.verdicts) - follows} "
         + f"measured_from_code={len(report.measured)} code_to_change={len(report.code_gaps)}"
     )
-    for err in report.errors:
+    for err in errors:
         print(f"  ERROR (Design): {err}")
     for gap in report.code_gaps:
         print(f"  CODE TO CHANGE: {gap}")
-    return 1 if report.errors else 0
+    return 1 if errors else 0
 
 
 def _run_verify_plan(stack: str, plan_json_path: Path) -> int:

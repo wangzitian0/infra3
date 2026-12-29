@@ -5,7 +5,12 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from formal.engine.assumptions import due_on, load_assumptions, load_confirmations
+from formal.engine.assumptions import (
+    due_on,
+    last_confirmed,
+    load_assumptions,
+    load_confirmations,
+)
 from formal.engine.derivation import derive_l1_thresholds, effective_outage_c_hr
 from formal.engine.laws import compute_impact, spec_gates_by_law
 from formal.engine.ledger import WORDS, Obligation
@@ -129,17 +134,21 @@ def _assumption_board(vr: VerifyResult) -> list[str]:
     state = {
         o.id.removeprefix("assumption:"): o.state for o in vr.obligations if o.kind == "assumption"
     }
+    # An overdue assumption reads cannot_tell. It stays on the board until someone acts.
     open_rows = sorted(
         (due_on(entry, seen.get(sym)), sym, entry)
         for sym, entry in registry.items()
-        if state.get(sym) == "assumed"
+        if state.get(sym) != "proved"
     )
     done = sorted(sym for sym in registry if state.get(sym) == "proved")
-    never = sum(1 for _due, sym, _entry in open_rows if sym not in seen)
+    confirmed = {sym: last_confirmed(entry, seen.get(sym)) for _due, sym, entry in open_rows}
+    never = sum(1 for day in confirmed.values() if not day)
+    overdue = sum(1 for sym in confirmed if state.get(sym) == "cannot_tell")
     lines = [
         "## Assumptions",
         "",
-        f"Open: {len(open_rows)}. Never confirmed: {never}. No longer assumed: {len(done)}.",
+        f"Open: {len(open_rows)}. Overdue: {overdue}. Never confirmed: {never}. "
+        + f"No longer assumed: {len(done)}.",
         'After the due date the assumption reads "cannot tell", and a promotion fails if a P0',
         "requirement rests on it.",
         "",
@@ -147,9 +156,10 @@ def _assumption_board(vr: VerifyResult) -> list[str]:
         "| --- | --- | --- | --- | --- | --- |",
     ]
     for due, sym, entry in open_rows:
-        last = seen[sym].confirmed_on.isoformat() if sym in seen else "never"
+        last = confirmed[sym].isoformat() if confirmed[sym] else "never"
+        when = f"{due} (overdue)" if state.get(sym) == "cannot_tell" else str(due)
         lines.append(
-            f"| `{sym}` | {entry.discharge} | {entry.how} | #{entry.issue} | {last} | {due} |"
+            f"| `{sym}` | {entry.discharge} | {entry.how} | #{entry.issue} | {last} | {when} |"
         )
     return [*lines, ""]
 

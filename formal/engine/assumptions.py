@@ -34,6 +34,7 @@ class Assumption(_Strict):
     how: str = Field(min_length=1)
     issue: int = Field(gt=0)
     since: date
+    owner_confirmed_on: date | None = None  # the owner's own look; only this locked file holds it
 
 
 class Confirmation(_Strict):
@@ -61,8 +62,34 @@ def load_confirmations(path: Path = CONFIRMATIONS_PATH) -> dict[str, Confirmatio
     return _Confirmations.model_validate(doc).confirmations
 
 
+def check_confirmations(
+    confirmations: dict[str, Confirmation], registry: dict[str, Assumption]
+) -> list[str]:
+    """The confirmations file is not owner-reviewed, so it may only say what an agent saw."""
+    errors: list[str] = []
+    for symbol, seen in sorted(confirmations.items()):
+        entry = registry.get(symbol)
+        if entry is None:
+            errors.append(f"{symbol}: confirmed, and not declared in assumptions.yaml")
+        elif seen.confirmed_by == "owner":
+            errors.append(
+                f"{symbol}: an owner confirmation goes in assumptions.yaml "
+                "(owner_confirmed_on), which the owner reviews"
+            )
+        elif entry.discharge == "decision":
+            errors.append(f"{symbol}: a decision is the owner's to confirm")
+    return errors
+
+
+def last_confirmed(entry: Assumption, seen: Confirmation | None) -> date | None:
+    """The latest confirmation that counts for this assumption."""
+    by_agent = bool(seen) and seen.confirmed_by != "owner" and entry.discharge != "decision"
+    days = [entry.owner_confirmed_on, seen.confirmed_on if by_agent else None]
+    return max((d for d in days if d), default=None)
+
+
 def due_on(entry: Assumption, seen: Confirmation | None) -> date:
-    return (seen.confirmed_on if seen else entry.since) + CONFIRMED_FOR
+    return (last_confirmed(entry, seen) or entry.since) + CONFIRMED_FOR
 
 
 def judge_assumptions(
@@ -79,17 +106,15 @@ def judge_assumptions(
         f"{s}: assumed, and not declared in assumptions.yaml"
         for s in sorted(open_symbols - set(registry))
     ]
-    errors += [
-        f"{s}: confirmed, and not declared in assumptions.yaml"
-        for s in sorted(set(confirmations) - set(registry))
-    ]
+    errors += check_confirmations(confirmations, registry)
     # One day of slack for time zones.
     latest = max(today, datetime.now(UTC).date()) + timedelta(days=1)
     expired: dict[str, str] = {}
     obligations: list[Obligation] = []
     for symbol, entry in sorted(registry.items()):
         seen = confirmations.get(symbol)
-        if seen and seen.confirmed_on > latest:
+        dates = [entry.owner_confirmed_on, seen.confirmed_on if seen else None]
+        if any(d and d > latest for d in dates):
             errors.append(f"{symbol}: confirmed on a future date")
         state = "assumed" if symbol in open_symbols else "proved"
         if state == "proved" and entry.discharge != "repository" and symbol not in read:
@@ -100,7 +125,8 @@ def judge_assumptions(
             )
         if state == "assumed" and today > due_on(entry, seen):
             state = "cannot_tell"
-            last = seen.confirmed_on.isoformat() if seen else "never"
+            confirmed = last_confirmed(entry, seen)
+            last = confirmed.isoformat() if confirmed else "never"
             expired[symbol] = (
                 f"{symbol}: last confirmed {last}; confirm it again or discharge it "
                 f"(#{entry.issue})"

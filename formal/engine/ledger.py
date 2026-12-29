@@ -60,6 +60,7 @@ class Obligation:
     rests_on: tuple[str, ...] = ()  # assumed or live symbols: the ratchet reads them as such
     detail: str = ""
     sensor: bool = False  # the state comes from a sensor error, not from a formula
+    parts: tuple[str, ...] = ()  # the obligations that a sentence or a step is made of
 
 
 def worst(states: Iterable[str]) -> str:
@@ -76,7 +77,12 @@ def dump(obligations: Iterable[Obligation]) -> str:
 
 def load(text: str) -> list[Obligation]:
     rows = json.loads(text)["obligations"]
-    return [Obligation(**{**row, "rests_on": tuple(row["rests_on"])}) for row in rows]
+    return [
+        Obligation(
+            **{**row, "rests_on": tuple(row["rests_on"]), "parts": tuple(row.get("parts") or ())}
+        )
+        for row in rows
+    ]
 
 
 class _Waiver(BaseModel):
@@ -105,6 +111,14 @@ def _assumptions(rows: Iterable[Obligation]) -> set[str]:
     return {sym for o in rows if o.state == "assumed" for sym in o.rests_on}
 
 
+def _only_gained(was: Obligation, now: Obligation, rows: Mapping[str, Obligation]) -> bool:
+    """Whether a lower state can only come from parts that this change added: the group asks for
+    more than before, and every part it had is as good as the group was."""
+    if not was.parts or not set(was.parts) < set(now.parts):
+        return False
+    return all(p in rows and RANK[rows[p].state] >= RANK[was.state] for p in was.parts)
+
+
 def compare(
     base: list[Obligation], head: list[Obligation], waived: Mapping[str, str] | None = None
 ) -> tuple[list[str], list[str]]:
@@ -116,9 +130,9 @@ def compare(
     for was in sorted(base, key=lambda o: o.id):
         now = new.get(was.id)
         if was.state == "violated":
-            # It may be fixed. It may not be relabelled as unbuilt or unknown.
+            # It may be fixed. It may not be relabelled as unbuilt, unknown or assumed.
             to = now.state if now else "gone"
-            hidden = to in {"not_built", "cannot_tell", "gone"}
+            hidden = to in {"assumed", "not_built", "cannot_tell", "gone"}
             removed = to == "gone" and was.kind in OWNER_KINDS
             if hidden and not removed and waived.get(was.id) != to:
                 word = WORDS.get(to, to)
@@ -128,9 +142,18 @@ def compare(
             if was.kind not in OWNER_KINDS and waived.get(was.id) != "gone":
                 regressions.append(f"{was.id} [{was.gate}] was {WORDS[was.state]} and is gone")
         elif RANK[now.state] < RANK[was.state] and waived.get(was.id) != now.state:
-            regressions.append(
-                f"{was.id} [{now.gate}] fell back from {WORDS[was.state]} to "
-                f"{WORDS[now.state]}: {now.detail}"
+            if not _only_gained(was, now, new):
+                regressions.append(
+                    f"{was.id} [{now.gate}] fell back from {WORDS[was.state]} to "
+                    f"{WORDS[now.state]}: {now.detail}"
+                )
+        # Which formulas stand for a sentence is written in unlocked code. Taking one away
+        # makes the sentence say less, whatever its state then reads.
+        if now is not None and was.kind == "sentence":
+            regressions.extend(
+                f"{was.id} [{now.gate}] no longer stands on {part}"
+                for part in sorted(set(was.parts) - set(now.parts))
+                if waived.get(f"{was.id}#{part}") != "gone"
             )
     # An open question may not be closed by borrowing what was assumed for something else.
     known = _assumptions(base)

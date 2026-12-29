@@ -2,7 +2,8 @@
 # discharge: api_read, host_probe, drill, inspection, repository or decision.
 # Only a `repository` one may be closed by extractor code; any other needs a live reading
 # (live_facts.json) or the removal of its entry here.
-# Who confirmed an assumption, and when, is in formal/model/confirmations.yaml.
+# The owner confirms here (owner_confirmed_on: YYYY-MM-DD). What an agent saw goes in
+# formal/model/confirmations.yaml; it cannot confirm a `decision`.
 schema_version: 1
 assumptions:
   access_browser_app_count:

@@ -29,7 +29,7 @@ LAST_DAY = SINCE + CONFIRMED_FOR
 
 
 def _seen(day: date) -> Confirmation:
-    return Confirmation(confirmed_by="owner", confirmed_on=day, evidence="looked")
+    return Confirmation(confirmed_by="wangzitian-ai", confirmed_on=day, evidence="looked")
 
 
 def test_an_undeclared_assumption_is_an_error() -> None:
@@ -136,3 +136,15 @@ def test_the_repository_declares_everything_it_assumes() -> None:
     assert "worm_lock_enabled" in late.expired
     priority = {law["id"]: law["priority"] for law in load_laws()}
     assert any("worm_lock_enabled" in m for m in blocking(late.expired, late.obligations, priority))
+
+
+def test_the_owner_confirms_in_the_locked_registry() -> None:
+    day_after = LAST_DAY + timedelta(days=1)
+    mine = ENTRY.model_copy(update={"owner_confirmed_on": LAST_DAY})
+    errors, expired, (row,) = judge_assumptions({"a"}, {"a": mine}, {}, day_after)
+    assert errors == [] and expired == {} and row.state == "assumed"
+    # The same words in the unlocked file count for nothing.
+    claimed = Confirmation(confirmed_by="owner", confirmed_on=LAST_DAY, evidence="looked")
+    errors, expired, (row,) = judge_assumptions({"a"}, {"a": ENTRY}, {"a": claimed}, day_after)
+    assert "an owner confirmation goes in" in errors[0]
+    assert "a" in expired and row.state == "cannot_tell"

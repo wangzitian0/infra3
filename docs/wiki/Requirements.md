@@ -135,7 +135,7 @@ The owner approves what a step has to show by dating its list in
 
 ## Assumptions
 
-Open: 41. Never confirmed: 41. No longer assumed: 4.
+Open: 41. Overdue: 0. Never confirmed: 41. No longer assumed: 4.
 After the due date the assumption reads "cannot tell", and a promotion fails if a P0
 requirement rests on it.
 

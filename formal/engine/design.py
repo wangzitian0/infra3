@@ -290,16 +290,25 @@ def check_acceptance(
     if len(entries) != len(acceptance.steps):
         errors.append("a step is listed twice")
     covers = list(covers)
-    stated = {ref for refs in sentences.values() for ref in refs}
+    # A sentence whose formulas are split across steps is shown where the last one arrives.
+    wanted: dict[str, set[str]] = {s: set() for s in {*covers, *entries}}
+    for sentence, refs in sentences.items():
+        gates = {gate_of.get(ref, "") for ref in refs}
+        if not gates <= set(covers):
+            continue
+        shown_at = [s for s in covers if gates <= ancestors.get(s, set()) | {s}]
+        if not shown_at:
+            errors.append(f"no step can show {sentence}: its formulas arrive on separate branches")
+        for s in shown_at:
+            wanted[s] |= {ref for ref in refs if gate_of[ref] == s}
     errors.extend(
-        f"{s} has no acceptance entry"
-        for s in covers
-        if s not in entries and any(gate_of[ref] == s for ref in stated if ref in gate_of)
+        f"{s} has no acceptance entry" for s in covers if s not in entries and wanted[s]
     )
     errors.extend(f"{s} is not covered by the design" for s in entries if s not in covers)
     for step, entry in entries.items():
         before = ancestors.get(step, set()) | {step}
         found: list[State] = [] if entry.approved_on else ["assumed"]
+        parts = tuple(f"sentence:{sentence}" for sentence in entry.shows)
         for sentence in entry.shows:
             refs = sentences.get(sentence)
             if not refs:
@@ -320,8 +329,7 @@ def check_acceptance(
         shown = {ref for sentence in entry.shows for ref in sentences.get(sentence, ())}
         errors.extend(
             f"{step} delivers {ref} and shows no sentence of it"
-            for ref, gate in gate_of.items()
-            if gate == step and ref in stated and ref not in shown
+            for ref in sorted(wanted[step] - shown)
         )
         obligations.append(
             Obligation(
@@ -330,9 +338,24 @@ def check_acceptance(
                 worst(found or ["assumed"]),
                 gate=step,
                 detail="" if entry.approved_on else "the owner has not approved this list",
+                parts=parts,
             )
         )
     return errors, obligations
+
+
+def check_proposal(proposal: Design, committed: Design) -> list[str]:
+    """A proposed design may not look better by asking less of itself than the committed one."""
+    errors = [
+        f"the proposal no longer covers {step}"
+        for step in committed.covers
+        if step not in proposal.covers
+    ]
+    errors.extend(
+        f"the proposal leaves {ref} to be measured from code, which the committed design decides"
+        for ref in sorted(set(proposal.measured) - set(committed.measured))
+    )
+    return errors
 
 
 def judge_design(
@@ -342,7 +365,8 @@ def judge_design(
     axioms: list[z3.BoolRef],
     formulas: Mapping[str, tuple[str, z3.BoolRef]],
     code: Values,
-    assumed: Values,
+    bound: Values,
+    assumed: set[str],
     modules_doc: dict[str, Any],
     steps: Iterable[str],
     wording: Mapping[str, str],
@@ -359,7 +383,7 @@ def judge_design(
     report.errors.extend(check_shape(design, w, modules_doc, steps, formulas))
     if report.errors:
         return report, design
-    errors, report.verdicts = judge_formulas(w, axioms, design, formulas, assumed, wording)
+    errors, report.verdicts = judge_formulas(w, axioms, design, formulas, bound, wording)
     report.errors.extend(errors)
     report.errors.extend(check_ownership(design, report.verdicts, enforced_by))
     report.code_gaps, shown = compare_with_code(design, code, assumed)

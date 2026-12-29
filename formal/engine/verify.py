@@ -223,6 +223,93 @@ def _gate_assumed_symbols(
     return sorted(s for s in seen if s in assumed_facts)
 
 
+def _linked_symbols(w: World, axioms: Facts, seeds: set[str]) -> set[str]:
+    """The symbols that share an axiom with one of `seeds`, directly or through other symbols."""
+    groups = [
+        {_strip_prefix(s, w.prefix) for s in collect_symbol_names([expr])} for _lbl, expr in axioms
+    ]
+    linked = set(seeds)
+    grown = True
+    while grown:
+        grown = False
+        for group in groups:
+            if group & linked and not group <= linked:
+                linked |= group
+                grown = True
+    return linked
+
+
+class _Switched:
+    """The premises with every value that code bound behind a switch, to ask what a formula
+    needs. A walk over the text of the axioms can be led past an assumption; the solver cannot."""
+
+    def __init__(self, axioms: Facts, facts: Facts) -> None:
+        self.solver = z3.Solver()
+        self.solver.set("random_seed", 0)
+        self.solver.set("core.minimize", True)
+        self.switch: dict[str, z3.BoolRef] = {}
+        self.value: dict[str, z3.BoolRef] = {}
+        self.solver.add(*[expr for _lbl, expr in axioms])
+        for label, expr in facts:
+            if not label.startswith("ir("):  # an edge of the graph, not a value
+                self.solver.add(expr)
+                continue
+            symbol = label[3:].split("=", 1)[0]
+            self.switch[symbol] = z3.Bool(f"value:{symbol}")
+            self.value[symbol] = expr
+            self.solver.add(z3.Implies(self.switch[symbol], expr))
+
+    def needs(
+        self, expr: z3.BoolRef, those: set[str], without: frozenset[str] = frozenset()
+    ) -> set[str]:
+        """The symbols of `those` that `expr` does not follow without. Empty when it follows
+        without any of them, and when it does not follow at all."""
+        kept = {s: lit for s, lit in self.switch.items() if s not in without}
+        self.solver.push()
+        try:
+            self.solver.add(z3.Not(expr))
+            alone = self.solver.check(*[lit for s, lit in kept.items() if s not in those])
+            if alone == z3.unsat:
+                return set()
+            full = self.solver.check(*kept.values())
+            if full == z3.sat:
+                return set()
+            if full == z3.unsat:
+                core = {str(c).removeprefix("value:") for c in self.solver.unsat_core()}
+                if core & those:
+                    return core & those
+            return set(those)  # no answer: do not read it as independent
+        finally:
+            self.solver.pop()
+
+
+class _Dependence:
+    """Which assumed values a formula rests on."""
+
+    def __init__(self, w: World, axioms: Facts, facts: Facts, assumed: set[str]) -> None:
+        self.prefix = w.prefix
+        self.values = _Switched(axioms, facts)
+        self.assumed = assumed
+        self.linked = _linked_symbols(w, axioms, assumed)
+        shared = frozenset((self.linked & set(self.values.value)) - assumed)
+        # A value of code that the assumptions alone already give is no evidence of its own.
+        self.tainted = {
+            symbol: found
+            for symbol in sorted(shared)
+            if (found := self.values.needs(self.values.value[symbol], assumed, shared))
+        }
+
+    def of(self, expr: z3.BoolRef) -> list[str]:
+        read = {_strip_prefix(s, self.prefix) for s in collect_symbol_names([expr])}
+        if not read & self.linked:
+            return []
+        found = self.values.needs(expr, self.assumed | set(self.tainted))
+        rests = found & self.assumed
+        for symbol in found & set(self.tainted):
+            rests |= self.tainted[symbol]
+        return sorted(rests)
+
+
 def _bind_env_edges(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
     """Assert each extracted env edge by name and negate every other (boundary, variable) pair."""
     if (tuple(w.env.boundaries), tuple(w.env.vars)) != norm_universe(
@@ -344,30 +431,45 @@ def _split_env_facts(w: World, ir: RepoIR, axioms: Facts) -> tuple[Facts, Facts,
     return core, env, names
 
 
-def _canonical(expr: z3.ExprRef) -> str:
-    if z3.is_quantifier(expr):
-        binders = ",".join(expr.var_name(i) for i in range(expr.num_vars()))
-        kind = "forall" if expr.is_forall() else "exists"
-        return f"({kind} [{binders}] {_canonical(expr.body())})"
-    if z3.is_var(expr):
-        return f"#{z3.get_var_index(expr)}"
-    if z3.is_int_value(expr):
-        return str(expr.as_long())
-    decl = expr.decl() if z3.is_app(expr) else None
-    if decl is None:
-        raise ValueError(f"clause form cannot be pinned: {expr}")
-    params = decl.params()
-    if params and decl.kind() == z3.Z3_OP_DT_CONSTRUCTOR and not expr.children():
-        return decl.name()
-    if not (z3.is_bool(expr) or z3.is_int(expr)):
-        raise ValueError(f"clause form cannot be pinned: {expr}")
-    if params:
-        if decl.name() == "transitive-closure" and len(params) == 1:
-            args = " ".join(_canonical(c) for c in expr.children())
-            return f"(tc:{params[0].name()} {args})"
-        raise ValueError(f"clause form cannot be pinned: {expr}")
-    args = " ".join(_canonical(c) for c in expr.children())
-    return f"({decl.name()} {args})" if args else decl.name()
+def _canonical(expr: z3.ExprRef, prefix: str = "pin_") -> str:
+    """The text that a clause is pinned as. `prefix` is that of the world `expr` was built in."""
+
+    def named(name: str) -> str:
+        return "pin_" + name[len(prefix) :] if name.startswith(prefix) else name
+
+    def walk(e: z3.ExprRef) -> str:
+        if z3.is_quantifier(e):
+            binders = ",".join(named(e.var_name(i)) for i in range(e.num_vars()))
+            kind = "forall" if e.is_forall() else "exists"
+            return f"({kind} [{binders}] {walk(e.body())})"
+        if z3.is_var(e):
+            return f"#{z3.get_var_index(e)}"
+        if z3.is_int_value(e):
+            return str(e.as_long())
+        decl = e.decl() if z3.is_app(e) else None
+        if decl is None:
+            raise ValueError(f"clause form cannot be pinned: {e}")
+        params = decl.params()
+        if params and decl.kind() == z3.Z3_OP_DT_CONSTRUCTOR and not e.children():
+            return named(decl.name())
+        if not (z3.is_bool(e) or z3.is_int(e)):
+            raise ValueError(f"clause form cannot be pinned: {e}")
+        if params:
+            if decl.name() == "transitive-closure" and len(params) == 1:
+                args = " ".join(walk(c) for c in e.children())
+                return f"(tc:{named(params[0].name())} {args})"
+            raise ValueError(f"clause form cannot be pinned: {e}")
+        args = " ".join(walk(c) for c in e.children())
+        return f"({named(decl.name())} {args})" if args else named(decl.name())
+
+    return walk(expr)
+
+
+Compiled = dict[str, list[tuple[str, str, z3.BoolRef]]]  # law: (gate, tag, formula)
+
+
+def _pin(gate: str, expr: z3.BoolRef, prefix: str = "pin_") -> str:
+    return hashlib.sha256(f"{gate} {_canonical(expr, prefix)}".encode()).hexdigest()[:16]
 
 
 def clause_pins() -> dict[str, dict[str, str]]:
@@ -381,8 +483,7 @@ def clause_pins() -> dict[str, dict[str, str]]:
         for gate, tag, expr in SPECS[lid].clauses_fn(w):
             if tag in tags:
                 raise ValueError(f"{lid}: duplicate clause tag {tag}")
-            text = f"{gate} {_canonical(expr)}"
-            tags[tag] = hashlib.sha256(text.encode()).hexdigest()[:16]
+            tags[tag] = _pin(gate, expr)
     return pins
 
 
@@ -395,6 +496,24 @@ def clause_pin_errors(pinned: dict[str, dict[str, str]]) -> list[str]:
         f"(code {have.get(c)}, pin {want.get(c)})"
         for c in sorted(have.keys() | want.keys())
         if have.get(c) != want.get(c)
+    ]
+
+
+def solved_pin_errors(
+    compiled: Compiled, prefix: str, pinned: dict[str, dict[str, str]]
+) -> list[str]:
+    """The same comparison for the formulas that are about to be solved, so that a spec cannot
+    hand the solver something other than what it pins."""
+    solved = {
+        f"{lid}:{tag}": _pin(gate, expr, prefix)
+        for lid, rows in compiled.items()
+        for gate, tag, expr in rows
+    }
+    return [
+        f"CLAUSE_PIN: {lid}:{tag} as solved differs from formal/pinned/ratchet.yaml"
+        for lid, tags in sorted(pinned.items())
+        for tag, digest in sorted(tags.items())
+        if solved.get(f"{lid}:{tag}") != digest
     ]
 
 
@@ -455,6 +574,7 @@ def verify_repo(
         root=root,
     )
     today = as_of or datetime.now(UTC).date()
+    ir.live_facts.clear()  # only the locked file of readings may fill this
     live_errs = apply_live_facts(ir, root / LIVE_FACTS_REL, today)
     open_assumptions = {k: v for k, v in ir.assumed_facts.items() if k not in ir.live_facts}
     w = build_world("ir_", facts=facts, env_universe=(ir.env_boundaries, ir.env_vars))
@@ -501,7 +621,12 @@ def verify_repo(
             milestones_doc, laws, spec_gates_by_law(facts)
         )
         result.hard_errors.extend(f"MILESTONES: {err}" for err in orth_ms_errs)
-    result.hard_errors.extend(clause_pin_errors(ratchet.get("pinned_clauses") or {}))
+    pinned = ratchet.get("pinned_clauses") or {}
+    result.hard_errors.extend(clause_pin_errors(pinned))
+    # One set of formulas, built once: what is pinned, solved, linked and designed against.
+    compiled: Compiled = {lid: list(spec.clauses_fn(w)) for lid, spec in SPECS.items()}
+    if root == REPO_ROOT and facts == load_facts():  # other facts expand other formulas
+        result.hard_errors.extend(solved_pin_errors(compiled, w.prefix, pinned))
     for raw_lit_err in detect_untracked_ir_literals():
         result.hard_errors.append(f"ASSUMED_BYPASS: {raw_lit_err}")
     max_allow = int(ratchet.get("max_env_allow", 0))
@@ -515,6 +640,14 @@ def verify_repo(
     model_alone = premise_solver(axioms)
     model_sound = model_alone.check() == z3.sat
 
+    dependence: dict[bool, _Dependence] = {}
+
+    def resting(expr: z3.BoolRef, reads_env: bool) -> list[str]:
+        if reads_env not in dependence:
+            facts_read = core_facts + env_facts if reads_env else core_facts
+            dependence[reads_env] = _Dependence(w, axioms, facts_read, set(open_assumptions))
+        return dependence[reads_env].of(expr)
+
     for law in laws:
         if law.get("status") not in {"Confirmed", "Deprecated-Pending"}:
             continue
@@ -526,7 +659,7 @@ def verify_repo(
             continue
 
         by_gate: dict[str, list[tuple[str, z3.BoolRef]]] = {}
-        for gate, tag, expr in spec.clauses_fn(w):
+        for gate, tag, expr in compiled[lid]:
             by_gate.setdefault(gate, []).append((tag, expr))
 
         for gate, clauses in by_gate.items():
@@ -581,7 +714,7 @@ def verify_repo(
                         continue
                     backing = _gate_assumed_symbols(
                         w, [(tag, expr)], open_assumptions, bound_scalars, inter_deps
-                    )
+                    ) or resting(expr, reads_env)
                     if backing:
                         states[tag] = ("assumed", tuple(backing), "")
                     else:
@@ -629,9 +762,19 @@ def verify_repo(
                 )
             record_finding(result, gate, lid, Finding(status, text, gate=gate, rests_on=rests))
 
-    _judge_requirements(result, laws, w, axioms)  # A sentence reads its formulas' states.
+    _judge_requirements(result, laws, compiled, w, axioms)  # reads the formulas' states
     if root == REPO_ROOT:  # A partial test tree carries no design.
-        _judge_design(result, laws, facts, w, [a for _n, a in axioms], ir, design_path)
+        _judge_design(
+            result,
+            laws,
+            facts,
+            w,
+            [a for _n, a in axioms],
+            ir,
+            set(open_assumptions),
+            compiled,
+            design_path,
+        )
     return result
 
 
@@ -642,6 +785,8 @@ def _judge_design(
     w: Any,
     axioms: list[z3.BoolRef],
     ir: RepoIR,
+    still_assumed: set[str],
+    compiled: Compiled,
     design_path: Path,
 ) -> None:
     """Check the module design against the requirements and the code, then the step lists."""
@@ -649,8 +794,8 @@ def _judge_design(
     formulas = {
         f"{law_id}/{tag}": (gate, expr)
         for law_id in sentences
-        if law_id in SPECS
-        for gate, tag, expr in SPECS[law_id].clauses_fn(w)
+        if law_id in compiled
+        for gate, tag, expr in compiled[law_id]
     }
     linked = {
         f"{law_id}/{link.sentence}": [full_ref(law_id, ref) for ref in link.clauses]
@@ -670,9 +815,10 @@ def _judge_design(
         axioms=axioms,
         formulas=formulas,
         code=ir.scalar_bindings,
-        assumed={
+        bound={
             sym: ir.scalar_bindings[sym] for sym in ir.assumed_facts if sym in ir.scalar_bindings
         },
+        assumed=still_assumed,
         modules_doc=load_modules(),
         steps=[str(g["id"]) for g in milestones.get("gates") or ()],
         wording=wording,
@@ -701,15 +847,15 @@ def _judge_design(
 
 
 def _judge_requirements(
-    result: VerifyResult, laws: list[dict[str, Any]], w: Any, axioms: Facts
+    result: VerifyResult, laws: list[dict[str, Any]], compiled: Compiled, w: Any, axioms: Facts
 ) -> None:
     """Check the sentence links and the stories, and add one obligation for each."""
     sentences = active_sentences(laws)
     clauses = {
         f"{law_id}/{tag}": expr
         for law_id in sentences
-        if law_id in SPECS
-        for _gate, tag, expr in SPECS[law_id].clauses_fn(w)
+        if law_id in compiled
+        for _gate, tag, expr in compiled[law_id]
     }
     links, stories = load_links(), load_stories()
     result.hard_errors.extend(
