@@ -228,6 +228,7 @@ def test_r003_and_r013_priors_mutations_fail_closed(tmp_path: Path) -> None:
 def test_r012_single_point_perturbation() -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
     facts["domain"] = "perturbed.example"
+    facts["apps"]["canary"]["domain"] = "own.perturbed.example"
     facts["shared"]["bao"]["port"] = 18200
     facts["apps"]["rustfs"]["port"] = 19000
     facts["networks"]["lan"]["cidr"] = "192.168.88.0/24"
@@ -242,7 +243,10 @@ def test_r012_single_point_perturbation() -> None:
     assert get_internal_domain(facts) == "in.perturbed.example"
     table = build_names_table(facts)
     assert table["shared"]["bao"]["internal_host"] == "bao.in.perturbed.example"
-    assert table["instances"]["canary:production"]["domain"] == "infra3.perturbed.example"
+    # A name follows its one source: the platform domain, or the domain an entry names for itself.
+    assert table["instances"]["finance_report:production"]["domain"] == "report.perturbed.example"
+    assert table["shared"]["analytics"]["public_host"] == "openpanel.perturbed.example"
+    assert table["instances"]["canary:production"]["domain"] == "infra3.own.perturbed.example"
     assert 18200 in vps_canary_allowlist(facts)["dokploy00"]
     assert 19000 in vps_canary_allowlist(facts)["data00"]
     assert "19000" in build_probe_script(facts)
