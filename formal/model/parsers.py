@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 import hcl2
-import yaml
 from ruamel.yaml import YAML
 from ruamel.yaml.constructor import DuplicateKeyError
 from ruamel.yaml.error import YAMLError
@@ -202,20 +201,6 @@ def strict_yaml_load(text: str, rel: str, errs: list[str]) -> Any:
         errs.append(f"{rel}: conflicting duplicate key in YAML: {dup_err}")
         return {}
     return pickle.loads(payload)
-
-
-_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-
-
-@lru_cache(maxsize=512)
-def _parse_safe_yaml(text: str) -> bytes:
-    """Cache PyYAML safe parse by text content via libyaml CSafeLoader when available."""
-    return pickle.dumps(yaml.load(text, Loader=_YAML_SAFE_LOADER))
-
-
-def load_yaml_text(text: str) -> Any:
-    """Load YAML 1.1 text from cache and return an independent mutable object."""
-    return pickle.loads(_parse_safe_yaml(text))
 
 
 def yaml_installs_tailscale(path: Path) -> list[str]:

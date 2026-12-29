@@ -26,7 +26,7 @@ import yaml
 from formal.engine.env_kinds import ENV_EDGE_KINDS, ENV_VAR_KINDS
 from formal.model.extractors.env_sdk import load_sdk_contract
 from formal.model.extractors.env_workflow import UNSCOPED, add_b3, extract_wf_secret_refs
-from formal.model.parsers import load_yaml_text
+from lib.ssot import load_yaml_text
 
 __all__ = [
     "EnvGraph",

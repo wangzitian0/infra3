@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from formal.model.parsers import load_yaml_text
+from lib.ssot import load_yaml_text
 
 __all__ = [
     "probe_python_monitoring_modules",

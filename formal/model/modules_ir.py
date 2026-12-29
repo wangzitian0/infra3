@@ -17,12 +17,12 @@ from formal.model.extractors.env_workflow import local_workflow
 from formal.model.parsers import (
     extract_hcl_providers,
     load_hcl_file,
-    load_yaml_text,
     strict_yaml_load,
     walk_hcl_tokens,
 )
 from lib.ssot import (
     get_internal_domain,
+    load_yaml_text,
     prod_s3_endpoint,
     shared_endpoint,
 )
