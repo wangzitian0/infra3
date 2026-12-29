@@ -160,7 +160,7 @@ units:
       - production_pin_manifest
     facets:
       network: "Cloudflare API only; zero home OpenBao or Dokploy dependency"
-      storage: "Cloudflare R2 infra3-state-prod encrypted state + watchdog KV prevent_destroy"
+      storage: "Cloudflare R2 infra3-state-prod encrypted state + watchdog D1 database prevent_destroy (legacy KV kept unbound for rollback)"
       compute: "Stateless edge configuration and Cloudflare Workers runtime"
       secrets: "L0 Cloudflare token + R2 credentials; excludes L1 rescue hostnames"
       telemetry: "Sanitized tfcmt PR plan counts and formal plan verification"

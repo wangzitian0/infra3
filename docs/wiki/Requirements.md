@@ -8,7 +8,7 @@ Active ratcheted gates: V-M1-01.
 
 ## Status Board
 
-proved: 25 · assumed: 21 · not built: 3 · broken: 0
+proved: 26 · assumed: 20 · not built: 3 · broken: 0
 
 Assumed literals: 45 (limit 45), of which 4 have a live reading. Judged as of 2026-12-26; `python3 -m formal.engine check` uses today's date.
 
@@ -55,7 +55,7 @@ Assumed literals: 45 (limit 45), of which 4 have a live reading. Judged as of 20
 | `R-021` | `V-M2-02` | proved | - |
 | `R-021` | `V-M3-03` | assumed | `prod_data_reproducible_in_diurnal_cycle`, `reject_wan_write_coupling` |
 | `R-022` | `V-M1-01` | assumed | `host_outbound_cf`, `host_outbound_ts` |
-| `R-022` | `V-M2-09` | assumed | `R-022:d1_three_table_decouples_kv_pool`, `R-022:hb_closed_loop_k_under_cron`, `R-022:sla_hourly_bucket_accounting`, `R-022:sla_hundred_year_footprint_within_d1`, `R-022:weekly_email_channel_heartbeat_active`, `R-022:schedule_table_governs_ephemeral_reports` |
+| `R-022` | `V-M2-09` | proved | - |
 | `R-023` | `V-M2-09` | assumed | `l4_upstream_hard_quota_enforced` |
 | `R-024` | `V-M2-02` | proved | - |
 | `R-025` | `V-M3-07` | proved | - |
@@ -127,7 +127,7 @@ Sources: https://tailscale.com/pricing, https://developers.cloudflare.com/cloudf
 
 Depends on: R-004 · Enforced by: MOD-02, MOD-03
 Verification: predicate `r005_rescue_outside_iac` · Repo check: unified Z3 spec
-Omission witness (without `R-005`): `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=11`, `iac_declares_rescue_reach=False`, `iac_grants_exclude_rescue=False` (+3 more)
+Omission witness (without `R-005`): `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=0`, `iac_declares_rescue_reach=False`, `iac_grants_exclude_rescue=False` (+3 more)
 Sources: https://pve.proxmox.com/wiki/User_Management, https://pve.proxmox.com/wiki/Firewall, https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html
 
 1. `$HOST_NODE_NAME` networking (`host.fw`), dual rescue channels, and out-of-pool `ops00` at `$OPS_LAN_IP` (`<ops00-vmid>.fw` allowing inbound `$HOST_LAN_IP` `TCP 22/8443` and `ICMP` only), and the datacenter firewall settings (`cluster.fw`, including its on/off switch, which also decides how the host itself is filtered) stay excluded from automated IaC management. Automation never writes the switch; it only reads that it is on (`stacks/00-foundation/run.sh verify-firewalls`, and after each apply of that stack).
@@ -179,7 +179,7 @@ Sources: https://controlplane.com/blog/post/cloud-outage-tracker
 
 Depends on: R-004 · Enforced by: MOD-03
 Verification: predicate `r010_wan_boundary` · Repo check: unified Z3 spec
-Omission witness (without `R-010`): `host_accepts_public_ipv6_ra=False`, `inbound_wan_port_count=0`, `pool_outbound_tcp25_allowed=True`
+Omission witness (without `R-010`): `host_accepts_public_ipv6_ra=True`, `inbound_wan_port_count=0`, `pool_outbound_tcp25_allowed=False`
 Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
 1. Inbound public port mappings on `$ONT_LAN_IP` must equal `0` across both IPv4 and IPv6, leaving zero externally scannable open ports.
@@ -264,7 +264,7 @@ Sources: https://docs.docker.com/reference/compose-file/configs/, https://opento
 
 Depends on: R-001 · Enforced by: MOD-01
 Verification: predicate `r017_public_repo_trust_root` · Repo check: unified Z3 spec
-Omission witness (without `R-017`): `actions_sha_pinned=False`, `ai_can_weaken_own_gate=True`, `collaborators_only_pr=False`, `external_wf_approval_required=False`, `gh_prod_env_requires_owner_on_main=True` (+7 more)
+Omission witness (without `R-017`): `actions_sha_pinned=False`, `ai_can_weaken_own_gate=False`, `collaborators_only_pr=False`, `external_wf_approval_required=False`, `gh_prod_env_requires_owner_on_main=True` (+7 more)
 Priors: github_public_repo_governance
 Sources: https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment, https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners, https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository
 
@@ -290,7 +290,7 @@ Sources: https://docs.ansible.com/ansible/latest/cli/ansible-pull.html, https://
 
 Depends on: R-013 · Enforced by: MOD-02, MOD-04
 Verification: predicate `r019_cold_boot_self_healing` · Repo check: unified Z3 spec
-Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=576` (+1 more)
+Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=360` (+1 more)
 Priors: measured_baselines, component_capabilities
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
@@ -315,7 +315,7 @@ Sources: https://docs.github.com/en/actions/using-jobs/using-concurrency, https:
 
 Depends on: R-003, R-013 · Enforced by: MOD-05, MOD-08
 Verification: predicate `r021_worm_backup_protection` · Repo check: unified Z3 spec
-Omission witness (without `R-021`): `alert_daily_backup_stale_hours=3`, `alert_weekly_backup_stale_hours=1`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
+Omission witness (without `R-021`): `alert_daily_backup_stale_hours=51`, `alert_weekly_backup_stale_hours=339`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
 Priors: replication_topologies, component_capabilities, measured_baselines
 Sources: https://developers.cloudflare.com/r2/buckets/object-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
 
@@ -343,7 +343,7 @@ Sources: https://developers.cloudflare.com/workers/configuration/cron-triggers/,
 
 Depends on: R-002 · Enforced by: MOD-07, MOD-08
 Verification: predicate `r023_circuit_breakers` · Repo check: unified Z3 spec
-Omission witness (without `R-023`): `alert_error_page_threshold=1`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1`, `code_egress_recall_delay_sec=600`, `code_same_error_retry_max=4` (+9 more)
+Omission witness (without `R-023`): `alert_error_page_threshold=3`, `alert_pages_on_breaker_open=False`, `alert_storage_warn_pct=1`, `code_egress_recall_delay_sec=600`, `code_same_error_retry_max=4` (+9 more)
 Priors: measured_baselines, proxmox_memory_and_lvm_thin
 Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html
 

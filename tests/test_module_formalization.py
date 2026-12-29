@@ -246,16 +246,31 @@ def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
                         "values": {"name": "dokploy.zitian.party"},
                     },
                     {
-                        "address": "cloudflare_workers_kv_namespace.watchdog",
-                        "type": "cloudflare_workers_kv_namespace",
+                        "address": "cloudflare_d1_database.watchdog",
+                        "type": "cloudflare_d1_database",
                         "name": "watchdog",
-                        "values": {"title": "infra3-watchdog-state"},
+                        "values": {"name": "infra3-watchdog"},
                     },
                     {
                         "address": "cloudflare_workers_script.watchdog[0]",
                         "type": "cloudflare_workers_script",
                         "name": "watchdog",
-                        "values": {"script_name": "infra3-watchdog"},
+                        "values": {
+                            "script_name": "infra3-watchdog",
+                            "bindings": [
+                                {"type": "d1", "name": "WATCHDOG_DB", "id": "d1"},
+                                {
+                                    "type": "plain_text",
+                                    "name": "WATCHDOG_HEARTBEATS_JSON",
+                                    "text": (
+                                        '[{"environment":"production",'
+                                        '"name":"platform-alerting-probes",'
+                                        '"intervalSeconds":60,"missMultiplier":3,'
+                                        '"maxAgeSeconds":180}]'
+                                    ),
+                                },
+                            ],
+                        },
                     },
                     {
                         "address": "cloudflare_workers_script_subdomain.watchdog[0]",
@@ -437,16 +452,31 @@ def test_verify_10_base_plan_in_slim_formal_root(monkeypatch, tmp_path: Path) ->
                         "values": {"name": "dokploy.zitian.party"},
                     },
                     {
-                        "address": "cloudflare_workers_kv_namespace.watchdog",
-                        "type": "cloudflare_workers_kv_namespace",
+                        "address": "cloudflare_d1_database.watchdog",
+                        "type": "cloudflare_d1_database",
                         "name": "watchdog",
-                        "values": {"title": "infra3-watchdog-state"},
+                        "values": {"name": "infra3-watchdog"},
                     },
                     {
                         "address": "cloudflare_workers_script.watchdog[0]",
                         "type": "cloudflare_workers_script",
                         "name": "watchdog",
-                        "values": {"script_name": "infra3-watchdog"},
+                        "values": {
+                            "script_name": "infra3-watchdog",
+                            "bindings": [
+                                {"type": "d1", "name": "WATCHDOG_DB", "id": "d1"},
+                                {
+                                    "type": "plain_text",
+                                    "name": "WATCHDOG_HEARTBEATS_JSON",
+                                    "text": (
+                                        '[{"environment":"production",'
+                                        '"name":"platform-alerting-probes",'
+                                        '"intervalSeconds":60,"missMultiplier":3,'
+                                        '"maxAgeSeconds":180}]'
+                                    ),
+                                },
+                            ],
+                        },
                     },
                     {
                         "address": "cloudflare_workers_cron_trigger.watchdog[0]",

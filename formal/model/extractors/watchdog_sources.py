@@ -25,11 +25,13 @@ _NUMERIC_FIELDS = (
 # legacy budget defaults so the transitional estimate stays unchanged.
 REPO_DEFAULTS: dict[str, int] = {
     "hb_source_count": 0, "prod_hb_max_age_sec": 0, "prod_hb_min_write_sec": 0,
-    "prod_hb_changes": 0, "sched_hb_min_write_sec": 0, "sched_hb_changes": 0,
+    "prod_hb_changes": 0, "sched_hb_max_age_sec": 0, "sched_hb_min_write_sec": 0,
+    "sched_hb_changes": 0,
 }
 PLAN_DEFAULTS: dict[str, int] = {
     "hb_source_count": 2, "prod_hb_max_age_sec": 900, "prod_hb_min_write_sec": 300,
-    "prod_hb_changes": 24, "sched_hb_min_write_sec": 43200, "sched_hb_changes": 2,
+    "prod_hb_changes": 24, "sched_hb_max_age_sec": 93600, "sched_hb_min_write_sec": 43200,
+    "sched_hb_changes": 2,
 }
 
 
@@ -88,6 +90,9 @@ def summarize_watchdog_sources(
                 src.get("statusChangeWritesPerDay", defaults["prod_hb_changes"])
             )
         elif src["name"] == SCHED_SOURCE:
+            out["sched_hb_max_age_sec"] = int(
+                src.get("maxAgeSeconds", defaults["sched_hb_max_age_sec"])
+            )
             out["sched_hb_min_write_sec"] = int(
                 src.get("minWriteIntervalSeconds", defaults["sched_hb_min_write_sec"])
             )

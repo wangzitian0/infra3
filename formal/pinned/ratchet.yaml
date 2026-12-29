@@ -4,7 +4,7 @@ ratcheted_gates:
 # Every limit below may only go down. Raising one is an owner decision.
 max_assumed_facts: 45
 # Length of the allow list in formal/pinned/env_contract.yaml; it may only shrink.
-max_env_allow: 22
+max_env_allow: 20
 # The only rows that may read "not built". Any other row falling back to it fails the check.
 # The list may only shrink. Adding a row is an owner decision. The engine does not check the
 # age of the reading for the last two; tests/test_verify.py pins the exact rows seen today.
@@ -19,12 +19,6 @@ undecided_clauses:
   - R-003:costly_mitigation_saves_floor  # general rule; the repository holds no value for it
   - R-013:ci_secrets_o1_bounded  # baseline 23 non-allowlist secrets in workflows (#135 Slice 2/3)
   - R-017:pre_merge_zero_write_creds  # baseline write creds in production-plan (#135 Slice 2/3)
-  - R-022:d1_three_table_decouples_kv_pool  # awaits Slice 2 D1 runtime migration
-  - R-022:hb_closed_loop_k_under_cron  # awaits Slice 2 D1 runtime migration
-  - R-022:sla_hourly_bucket_accounting  # awaits Slice 2 D1 runtime migration
-  - R-022:sla_hundred_year_footprint_within_d1  # awaits Slice 2 D1 runtime migration
-  - R-022:weekly_email_channel_heartbeat_active  # awaits Slice 2 D1 runtime migration
-  - R-022:schedule_table_governs_ephemeral_reports  # awaits Slice 2 D1 runtime migration
 # Digest of each clause's gate and expression. Adding, changing or removing a clause is an owner decision.
 pinned_clauses:
   R-001:
