@@ -118,7 +118,8 @@ def compare(
             # It may be fixed. It may not be relabelled as unbuilt or unknown.
             to = now.state if now else "gone"
             hidden = to in {"not_built", "cannot_tell", "gone"}
-            if hidden and waived.get(was.id) != to:
+            removed = to == "gone" and was.kind in OWNER_KINDS
+            if hidden and not removed and waived.get(was.id) != to:
                 word = WORDS.get(to, to)
                 regressions.append(f"{was.id} [{was.gate}] was broken and now reads {word}")
             continue
