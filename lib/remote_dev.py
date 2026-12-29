@@ -18,7 +18,7 @@ from lib.ssot import (
     shared_endpoint,
 )
 
-DEFAULT_SSH_DROPIN = Path.home() / ".config" / "dev_env" / "ssh.d" / "infra3.conf"
+DEFAULT_SSH_DROPIN = Path.home() / ".ssh" / "config.d" / "infra3.conf"
 
 
 def render_ssh_config(
