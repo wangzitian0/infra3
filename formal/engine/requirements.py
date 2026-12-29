@@ -85,7 +85,7 @@ def load_stories(path: Path = STORIES_PATH) -> Stories:
     return _load(Stories, path)
 
 
-def _full(law_id: str, ref: str) -> str:
+def full_ref(law_id: str, ref: str) -> str:
     return ref if "/" in ref else f"{law_id}/{ref}"
 
 
@@ -117,7 +117,7 @@ def check_links(
             if not link.clauses and not link.note:
                 errors.append(f"{law_id} link {digest} names no clause and gives no note")
             for ref in link.clauses:
-                full = _full(law_id, ref)
+                full = full_ref(law_id, ref)
                 claimed.add(full)
                 if full not in clause_ids:
                     errors.append(f"{law_id} link {digest} names {full}, which is not a clause")
@@ -139,7 +139,8 @@ def check_links(
     return errors
 
 
-def _given(w: Any, name: str, value: bool | int) -> z3.BoolRef:
+def given(w: Any, name: str, value: bool | int) -> z3.BoolRef:
+    """`name == value` in this world, when the model has that symbol and the value fits it."""
     symbol = getattr(w, name, None)
     if not isinstance(symbol, z3.ExprRef):
         raise ValueError(f"`{name}` is not a symbol of the model")
@@ -173,12 +174,12 @@ def judge_stories(
         link = next(
             (x for x in links.links.get(story.law) or () if x.sentence == story.sentence), None
         )
-        refs = [_full(story.law, ref) for ref in (link.clauses if link else ())]
+        refs = [full_ref(story.law, ref) for ref in (link.clauses if link else ())]
         bound = [clauses[ref] for ref in refs if ref in clauses]
         try:
             if not bound:
                 raise ValueError(f"no formula stands for sentence {story.sentence} of {story.law}")
-            facts = [_given(w, name, value) for name, value in story.given.items()]
+            facts = [given(w, name, value) for name, value in story.given.items()]
             if not _sat(axioms, facts):
                 raise ValueError("the model cannot express this story: it contradicts an axiom")
             got = "pass" if _sat(axioms, [*facts, *bound]) else "reject"
@@ -222,7 +223,10 @@ def sentence_obligations(
                 read = (law_id, link.sentence) in confirmed and not link.missing
                 state = worst(
                     ["proved" if read else "assumed"]
-                    + [clause_states.get(_full(law_id, ref), "cannot_tell") for ref in link.clauses]
+                    + [
+                        clause_states.get(full_ref(law_id, ref), "cannot_tell")
+                        for ref in link.clauses
+                    ]
                 )
                 detail = link.missing or texts[link.sentence][:120]
             out.append(

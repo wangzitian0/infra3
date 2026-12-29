@@ -15,10 +15,18 @@ from formal.engine.assumptions import (
     load_assumptions,
     load_confirmations,
 )
+from formal.engine.design import (
+    Acceptance,
+    DesignReport,
+    check_acceptance,
+    judge_design,
+    load_acceptance,
+)
 from formal.engine.laws import load_laws, spec_gates_by_law
 from formal.engine.ledger import CANNOT_TELL, Obligation, worst
 from formal.engine.live import apply_live_facts
 from formal.engine.milestones import (
+    compute_gate_ancestors,
     load_milestones,
     validate_milestone_orthogonality,
     validate_milestones_doc,
@@ -30,6 +38,7 @@ from formal.engine.modules import (
 )
 from formal.engine.paths import (
     CODEOWNERS_PATH,
+    DESIGN_PATH,
     FACTS_PATH,
     LIVE_FACTS_REL,
     PRODUCTION_PATH,
@@ -52,6 +61,7 @@ from formal.engine.registry import (
 from formal.engine.requirements import (
     active_sentences,
     check_links,
+    full_ref,
     judge_stories,
     load_links,
     load_stories,
@@ -80,16 +90,12 @@ COVERED_PLAN_STACKS: dict[str, tuple[tuple[str, str], ...]] = {
         ("R-021", "V-M2-02"),
         ("R-022", "V-M2-09"),
     ),
-    "stacks/10-base/nodes": (
-        ("R-016", "V-M2-07"),
-    ),
+    "stacks/10-base/nodes": (("R-016", "V-M2-07"),),
     "stacks/15-secrets/prod": (
         ("R-011", "V-M2-01"),
         ("R-021", "V-M2-02"),
     ),
-    "stacks/20-platform": (
-        ("R-016", "V-M2-07"),
-    ),
+    "stacks/20-platform": (("R-016", "V-M2-07"),),
     "stacks/30-apps/production": (
         ("R-011", "V-M2-01"),
         ("R-016", "V-M2-07"),
@@ -141,6 +147,8 @@ class VerifyResult:
     live_facts: dict[str, str] = field(default_factory=dict)
     board: list[tuple[str, str, str, tuple[str, ...]]] = field(default_factory=list)
     obligations: list[Obligation] = field(default_factory=list)
+    design: DesignReport | None = None
+    acceptance: Acceptance | None = None
 
 
 def record_finding(result: VerifyResult, gate: str, law_id: str, finding: Finding) -> None:
@@ -200,8 +208,7 @@ def _gate_assumed_symbols(
 ) -> list[str]:
     """Return sorted assumed symbols directly or transitively backing a gate's clauses."""
     seed = {
-        _strip_prefix(s, w.prefix)
-        for s in collect_symbol_names([expr for _tag, expr in clauses])
+        _strip_prefix(s, w.prefix) for s in collect_symbol_names([expr for _tag, expr in clauses])
     }
     seen = set(seed)
     queue = [s for s in seed if s not in bound_scalars and s in inter_deps]
@@ -434,6 +441,7 @@ def verify_repo(
     priors: dict[str, Any] | None = None,
     *,
     as_of: date | None = None,
+    design_path: Path = DESIGN_PATH,
 ) -> VerifyResult:
     """Bind Stage 1 RepoIR onto the single Stage 2b Z3 specs and solve every clause."""
     ensure_formal_registered()
@@ -606,9 +614,7 @@ def verify_repo(
                     f"{lid}:{tag}" for tag, (s, _r, _d) in states.items() if s == "cannot_tell"
                 )
             if status == "FAIL":
-                text = row_detail or _build_gate_summary(
-                    lid, gate, ir, violated, sorted(flow_hits)
-                )
+                text = row_detail or _build_gate_summary(lid, gate, ir, violated, sorted(flow_hits))
             elif status == "PENDING":
                 text = row_detail
             elif status == "UNKNOWN":
@@ -624,7 +630,74 @@ def verify_repo(
             record_finding(result, gate, lid, Finding(status, text, gate=gate, rests_on=rests))
 
     _judge_requirements(result, laws, w, axioms)  # A sentence reads its formulas' states.
+    if root == REPO_ROOT:  # A partial test tree carries no design.
+        _judge_design(result, laws, facts, w, [a for _n, a in axioms], ir, design_path)
     return result
+
+
+def _judge_design(
+    result: VerifyResult,
+    laws: list[dict[str, Any]],
+    facts: dict[str, Any],
+    w: Any,
+    axioms: list[z3.BoolRef],
+    ir: RepoIR,
+    design_path: Path,
+) -> None:
+    """Check the module design against the requirements and the code, then the step lists."""
+    sentences = active_sentences(laws)
+    formulas = {
+        f"{law_id}/{tag}": (gate, expr)
+        for law_id in sentences
+        if law_id in SPECS
+        for gate, tag, expr in SPECS[law_id].clauses_fn(w)
+    }
+    linked = {
+        f"{law_id}/{link.sentence}": [full_ref(law_id, ref) for ref in link.clauses]
+        for law_id, links in load_links().links.items()
+        for link in links
+        if link.clauses and link.sentence in sentences.get(law_id, {})
+    }
+    wording = {
+        ref: sentences[sentence.split("/")[0]][sentence.split("/")[1]]
+        for sentence, refs in linked.items()
+        for ref in refs
+    }
+    milestones = load_milestones()
+    report, design = judge_design(
+        design_path=design_path,
+        w=w,
+        axioms=axioms,
+        formulas=formulas,
+        code=ir.scalar_bindings,
+        assumed={
+            sym: ir.scalar_bindings[sym] for sym in ir.assumed_facts if sym in ir.scalar_bindings
+        },
+        modules_doc=load_modules(),
+        steps=[str(g["id"]) for g in milestones.get("gates") or ()],
+        wording=wording,
+        enforced_by={str(law["id"]): list(law.get("enforced_by") or ()) for law in laws},
+    )
+    result.design = report
+    result.hard_errors.extend(f"DESIGN: {err}" for err in [*report.errors, *report.code_gaps])
+    result.obligations.extend(report.obligations)
+    if design is None:
+        return
+    try:
+        result.acceptance = load_acceptance()
+    except (OSError, ValueError) as exc:
+        result.hard_errors.append(f"ACCEPTANCE: {exc}")
+        return
+    errors, steps = check_acceptance(
+        result.acceptance,
+        design.covers,
+        linked,
+        {ref: gate for ref, (gate, _expr) in formulas.items()},
+        compute_gate_ancestors(milestones),
+        {o.id: o.state for o in result.obligations},
+    )
+    result.hard_errors.extend(f"ACCEPTANCE: {err}" for err in errors)
+    result.obligations.extend(steps)
 
 
 def _judge_requirements(
@@ -760,9 +833,7 @@ def verify_stack_plan(
             unit_hits = sorted(
                 str(c)
                 for c in solver.unsat_core()
-                if str(c).startswith(
-                    ("unit_run_dep[", "unit_converge_dep[", "unit_can_damage[")
-                )
+                if str(c).startswith(("unit_run_dep[", "unit_converge_dep[", "unit_can_damage["))
             )
             ctx_msg = ir.fail_context.get((lid, gate), "Z3 UNSAT on stack plan")
             if unit_hits:

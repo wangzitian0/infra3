@@ -89,6 +89,50 @@ Each one needs a sentence, or has to go.
 | `R-021/worm_retention_gt_weekly_alert` | No sentence compares lock retention with the weekly stale alert. |
 | `R-026/prod_s3_dedicated_disk_isolated` | No sentence asks for a dedicated production object storage disk of 300 GiB. |
 
+## Module design
+
+`formal/model/design.yaml` states what each module decides. A formula follows when the
+axioms and those values alone prove it, so a change of design is judged before its code
+exists: `python3 -m formal.engine design --design <file>`.
+
+Formulas of the covered steps: 16 follow from the design, 0 do not. Only the code can show 1.
+
+| Step | Formula | From the design | With the code | Rests on |
+| --- | --- | --- | --- | --- |
+| `V-M3-00` | `R-011/m3_migration_ssh_one_way` | follows | proved | `m3_migration_one_way_ssh_only` |
+| `V-M3-01` | `R-012/compose_zero_hardcoded_internal_ips` | follows | proved | `compose_hardcoded_internal_ip_count` |
+| `V-M3-02` | `R-015/portal_access_replaces_authentik` | follows | proved | `authentik_deployed`, `portal_uses_cloudflare_access` |
+| `V-M3-03` | `R-021/daily_alert_gt_period_plus_run` | follows | proved | `alert_daily_backup_stale_hours`, `code_prod_backup_max_run_hours`, `code_prod_backup_period_hours` |
+| `V-M3-03` | `R-021/daily_alert_le_2x_period` | follows | proved | `alert_daily_backup_stale_hours`, `code_prod_backup_period_hours` |
+| `V-M3-03` | `R-021/nonprod_rpo_within_weekly` | follows | proved | `code_nonprod_backup_period_hours` |
+| `V-M3-03` | `R-021/prod_rpo_within_diurnal` | follows | proved | `code_prod_backup_period_hours` |
+| `V-M3-03` | `R-021/weekly_alert_gt_period_plus_run` | follows | proved | `alert_weekly_backup_stale_hours`, `code_nonprod_backup_max_run_hours`, `code_nonprod_backup_period_hours` |
+| `V-M3-03` | `R-021/weekly_alert_le_2x_period` | follows | proved | `alert_weekly_backup_stale_hours`, `code_nonprod_backup_period_hours` |
+| `V-M3-03` | `R-021/worm_retention_gt_verify_plus_restore` | follows | proved | `code_auto_integrity_verify_hours`, `worm_retention_days` |
+| `V-M3-03` | `R-021/worm_retention_gt_weekly_alert` | follows | proved | `alert_weekly_backup_stale_hours`, `worm_retention_days` |
+| `V-M3-03` | `R-026/prod_s3_dedicated_disk_isolated` | follows | proved | `prod_s3_dedicated_disk_gib` |
+| `V-M3-04` | `R-020/staging_seed_benchmark_and_reset_ready` | follows | proved | `staging_benchmark_hook_wired`, `staging_holds_full_prod_dump`, `staging_reset_sec` |
+| `V-M3-05` | `R-018/cutover_public_routes_pinned_in_prod` | follows | proved | `public_routes_pinned_in_production` |
+| `V-M3-06` | `R-009/vps_cutover_offline_autonomy` | follows | proved | `home_runtime_depends_on_vps`, `vps_offline_days` |
+| `V-M3-07` | `R-025/no_duplicate_app_test_glue` | follows | proved | `infra_duplicates_app_test_glue` |
+| - | `R-025/glue_to_compose_ratio_le_bound` | it counts the lines of the scripts and Compose files that exist | - | - |
+
+## Milestone acceptance
+
+The owner approves what a step has to show by dating its list in
+`formal/intent/acceptance.yaml`. An unapproved step reads assumed at best.
+
+| Step | Approved | It has to show | State |
+| --- | --- | --- | --- |
+| `V-M3-00` | - | no requirement sentence says what this step shows | - |
+| `V-M3-01` | not yet | `R-012` Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with `0` public DNS rec<br>`R-012` `facts.yaml` is the sole human-edited inventory for machines, subnets, environments, apps, shared po | assumed |
+| `V-M3-02` | not yet | `R-015` Legacy self-hosted `authentik` identity middleware is retired in favor of Cloudflare Access; `0` tra | assumed |
+| `V-M3-03` | not yet | `R-021` Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_ba<br>`R-021` Encrypted backups use compliance-mode object lock rejecting runtime token deletes, with retention st | assumed |
+| `V-M3-04` | not yet | `R-020` All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `sta | assumed |
+| `V-M3-05` | not yet | `R-018` `production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/produ<br>`R-020` All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `sta<br>`R-021` Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_ba<br>`R-021` Encrypted backups use compliance-mode object lock rejecting runtime token deletes, with retention st | assumed |
+| `V-M3-06` | not yet | `R-009` Disconnecting external VPS links for `>= 7` consecutive days must leave home apps, deployments, L4 w<br>`R-018` `production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/produ | assumed |
+| `V-M3-07` | not yet | `R-025` Unique imperative control-plane glue across `scripts/`, `.github/actions/`, and `stacks/` (`*.{sh,py<br>`R-025` Platform orchestration reuses open-source tools, managed cloud primitives, and upstream application <br>`R-009` Disconnecting external VPS links for `>= 7` consecutive days must leave home apps, deployments, L4 w<br>`R-021` Encrypted backups use compliance-mode object lock rejecting runtime token deletes, with retention st | assumed |
+
 ## Assumptions
 
 Open: 41. Never confirmed: 41. No longer assumed: 4.
