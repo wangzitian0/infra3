@@ -116,8 +116,8 @@ units:
     consumes: []
     facets:
       network: "Direct host Rescue Tunnel + Tailscale (<=3 nodes) bypassing gateway00"
-      storage: "Host root + 200 GiB /srv/backup + ops00 40 GiB outside IaC pool"
-      compute: "Host reserved 4 GB + out-of-pool ops00 8 GB"
+      storage: "Host root + 200 GiB /srv/backup + the ops00 disk (size in facts.yaml) outside IaC pool"
+      compute: "Host reserve + out-of-pool ops00 reserve (sizes in facts.yaml)"
       secrets: "AI vault held solely on ops00; zero owner credentials on machines"
       telemetry: "Manual Drive L0/L1 operations log and rollback timer verification"
       ci: "No IaC: PVE install and both channels by hand plus scripts; ops00 by the cornerstone repository plus a VM build step; manual changes arm a 10-minute systemd-run auto-rollback"
