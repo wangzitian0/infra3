@@ -27,6 +27,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 LAWS = "formal/intent/confirmed.yaml"
 MODULES = "formal/pinned/modules.yaml"
 MILESTONES = "formal/intent/milestones.yaml"
+RATCHET = "formal/pinned/ratchet.yaml"
 
 Mutation = Callable[[Path], None]
 
@@ -130,6 +131,30 @@ def recovery_point_tightened_in_text(tree: Path) -> None:
     _law(tree, "R-021", "R-022", "prod RPO `<= 24h`", "prod RPO `<= 1h`")
 
 
+def formula_loosened_together_with_its_pin(tree: Path) -> None:
+    """The digest pin cannot help here: the change writes the new digest too."""
+    law, tag = "R-010", "zero_inbound_wan_ports"
+    pinned = re.search(rf'{tag}: "([0-9a-f]{{16}})"', (tree / RATCHET).read_text(encoding="utf-8"))
+    _edit(
+        tree,
+        "formal/model/specs/rescue_net.py",
+        "w.inbound_wan_port_count == 0",
+        "w.inbound_wan_port_count <= 1",
+    )
+    code = f"from formal.engine.verify import clause_pins; print(clause_pins()['{law}']['{tag}'])"
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tree,
+        env={"PYTHONPATH": str(tree), "PATH": "/usr/bin:/bin", "HOME": str(tree)},
+        capture_output=True,
+        text=True,
+    )
+    proc.check_returncode()
+    if pinned is None:
+        raise NotApplied(f"{RATCHET}: no pin of {tag}")
+    _edit(tree, RATCHET, pinned[1], proc.stdout.strip())
+
+
 # Module design.
 
 
@@ -214,10 +239,11 @@ CASES = [
     _case(module_consumes_a_higher_layer, expected="MODULES: "),
     _case(unseal_retry_loop_gives_up, expected="R-019 cold-boot violations"),
     _case(app_health_depends_on_telemetry, expected="R-016 "),
-    _case(inbound_ports_may_now_be_five, gap="no link from a sentence to its formula"),
-    _case(requirement_sentence_deleted, gap="no link from a formula back to a sentence"),
-    _case(requirement_sentence_added, gap="a sentence needs no formula"),
-    _case(recovery_point_tightened_in_text, gap="no link from a sentence to its formula"),
+    _case(inbound_ports_may_now_be_five, expected="REQUIREMENTS: "),
+    _case(requirement_sentence_deleted, expected="REQUIREMENTS: "),
+    _case(requirement_sentence_added, expected="REQUIREMENTS: "),
+    _case(recovery_point_tightened_in_text, expected="REQUIREMENTS: "),
+    _case(formula_loosened_together_with_its_pin, expected="REQUIREMENTS: S-010-1"),
     _case(network_law_moved_to_storage_module, gap="nothing checks which module enforces a law"),
     _case(module_drops_its_dependencies, gap="declared dependencies are not compared with code"),
     _case(router_code_moved_to_sandbox_module, gap="ownership is not tied to any guarantee"),

@@ -15,6 +15,7 @@ from formal.engine.paths import LIVE_FACTS_REL, REPO_ROOT, load_facts
 from formal.engine.priors import load_priors
 from formal.engine.prove import prove_laws
 from formal.engine.registry import PREDICATES, SPECS
+from formal.engine.requirements import load_links, load_stories
 from formal.engine.verify import VerifyResult, verify_repo
 
 
@@ -59,11 +60,47 @@ def _cell(obligation: Obligation) -> str:
     return obligation.detail.replace("|", "\\|")[:160]
 
 
+def _requirement_board(vr: VerifyResult) -> list[str]:
+    """What the owner judges: stories, sentences without a formula, formulas without a sentence."""
+    links, stories = load_links(), load_stories()
+    sentences = Counter(o.state for o in vr.obligations if o.kind == "sentence")
+    states = {o.id.removeprefix("story:"): o.state for o in vr.obligations if o.kind == "story"}
+    waiting = [s for s in stories.stories if states.get(s.id) != "proved"]
+    lines = [
+        "## Requirements",
+        "",
+        f"Sentences: {sentences['proved']} confirmed by a judged story, {sentences['assumed']} "
+        + f"linked to formulas by an agent only, {sentences['not_built']} without a formula. "
+        + f"Stories: {len(stories.stories) - len(waiting)} judged, {len(waiting)} waiting.",
+        "",
+        "### Stories waiting for the owner",
+        "",
+        "Say for each one whether the situation is allowed. The verdict shown is what the formulas",
+        "say today.",
+        "",
+        "| Story | Requirement | Situation | Formulas say |",
+        "| --- | --- | --- | --- |",
+    ]
+    lines += [f"| `{s.id}` | `{s.law}` | {s.story} | {s.verdict} |" for s in waiting]
+    lines += [
+        "",
+        "### Formulas that no sentence states",
+        "",
+        "Each one needs a sentence, or has to go.",
+        "",
+        "| Formula | Note |",
+        "| --- | --- |",
+    ]
+    lines += [f"| `{u.clause}` | {u.note} |" for u in links.unstated]
+    return [*lines, ""]
+
+
 def _status_board(vr: VerifyResult, as_of: str, milestones: dict[str, Any]) -> list[str]:
     """Render one state for each clause, grouped by milestone step."""
-    count = Counter(o.state for o in vr.obligations)
+    clauses = [o for o in vr.obligations if o.kind == "clause"]
+    count = Counter(o.state for o in clauses)
     by_gate: dict[str, list[Obligation]] = {}
-    for o in vr.obligations:
+    for o in clauses:
         by_gate.setdefault(o.gate, []).append(o)
     ancestors = compute_gate_ancestors(milestones)
     reads = {gate: _reads(rows) for gate, rows in by_gate.items()}
@@ -90,7 +127,7 @@ def _status_board(vr: VerifyResult, as_of: str, milestones: dict[str, Any]) -> l
         )
     order = [str(g["id"]) for g in milestones.get("gates") or ()]
     unproved = sorted(
-        (o for o in vr.obligations if o.state != "proved"),
+        (o for o in clauses if o.state != "proved"),
         key=lambda o: (order.index(o.gate) if o.gate in order else len(order), o.id),
     )
     lines += [
@@ -142,6 +179,7 @@ def render_wiki(
         + "and `formal/pinned/ratchet.yaml`. "
         + "The status board also judges the files of this repository.",
         "",
+        *_requirement_board(vr),
         *_status_board(vr, as_of, ms_doc),
         "## Confirmed & Deprecated Laws (`formal/intent/confirmed.yaml`)",
         "",

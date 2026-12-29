@@ -44,6 +44,14 @@ from formal.engine.registry import (
     detect_untracked_ir_literals,
     ensure_formal_registered,
 )
+from formal.engine.requirements import (
+    active_sentences,
+    check_links,
+    judge_stories,
+    load_links,
+    load_stories,
+    sentence_obligations,
+)
 from formal.model.env_world import norm_universe
 from formal.model.ir import build_repo_ir
 from formal.model.plan_verify import extract_stack_plan_ir
@@ -481,6 +489,7 @@ def verify_repo(
     by_model = set(ratchet.get("true_by_model") or ())
     model_alone = premise_solver(axioms)
     model_sound = model_alone.check() == z3.sat
+    _judge_requirements(result, laws, w, axioms)
 
     for law in laws:
         if law.get("status") not in {"Confirmed", "Deprecated-Pending"}:
@@ -599,6 +608,27 @@ def verify_repo(
             record_finding(result, gate, lid, Finding(status, text, gate=gate, rests_on=rests))
 
     return result
+
+
+def _judge_requirements(
+    result: VerifyResult, laws: list[dict[str, Any]], w: Any, axioms: Facts
+) -> None:
+    """Check the sentence links and the stories, and add one obligation for each."""
+    sentences = active_sentences(laws)
+    clauses = {
+        f"{law_id}/{tag}": expr
+        for law_id in sentences
+        if law_id in SPECS
+        for _gate, tag, expr in SPECS[law_id].clauses_fn(w)
+    }
+    links, stories = load_links(), load_stories()
+    result.hard_errors.extend(
+        f"REQUIREMENTS: {err}" for err in check_links(sentences, set(clauses), links)
+    )
+    errors, judged = judge_stories(stories, links, clauses, w, axioms)
+    result.hard_errors.extend(f"REQUIREMENTS: {err}" for err in errors)
+    result.obligations.extend(judged)
+    result.obligations.extend(sentence_obligations(sentences, links, judged, stories))
 
 
 def _violated_clauses(

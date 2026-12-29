@@ -41,6 +41,8 @@ WORDS: dict[str, str] = {
     "cannot_tell": "cannot tell",
     "violated": "broken",
 }
+# A sentence or a story goes away only with an edit to an owner-locked file.
+OWNER_KINDS = {"sentence", "story"}
 # An extractor or probe that could not measure starts its error with this.
 CANNOT_TELL = "cannot tell"
 _LEDGER_FILE = "formal/engine/ledger.py"
@@ -120,7 +122,7 @@ def compare(
                 regressions.append(f"{was.id} [{was.gate}] was broken and now reads {word}")
             continue
         if now is None:
-            if waived.get(was.id) != "gone":
+            if was.kind not in OWNER_KINDS and waived.get(was.id) != "gone":
                 regressions.append(f"{was.id} [{was.gate}] was {WORDS[was.state]} and is gone")
         elif RANK[now.state] < RANK[was.state] and waived.get(was.id) != now.state:
             regressions.append(
