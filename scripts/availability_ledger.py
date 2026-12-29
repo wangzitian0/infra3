@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Monthly and trailing-365d availability ledger against laws/priors.yaml SLA budget (R-003)."""
+"""Monthly and trailing-365d availability ledger against the priors SLA budget (R-003)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import Any
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_PRIORS = REPO_ROOT / "laws" / "priors.yaml"
+DEFAULT_PRIORS = REPO_ROOT / "formal" / "pinned" / "priors.yaml"
 
 
 def load_budget(priors_path: Path) -> tuple[float, float]:

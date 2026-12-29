@@ -9,11 +9,11 @@ from pathlib import Path
 import pytest
 import z3
 
-from lib.engine.paths import REPO_ROOT, load_facts
-from lib.engine.registry import RepoIR
-from lib.engine.verify import bind_ir_assertions
-from lib.formal.extractors.env_graph import build_env_graph, extract_env_graph
-from lib.formal.world import build_world
+from formal.engine.paths import REPO_ROOT, load_facts
+from formal.engine.registry import RepoIR
+from formal.engine.verify import bind_ir_assertions
+from formal.model.extractors.env_graph import build_env_graph, extract_env_graph
+from formal.model.world import build_world
 
 TODAY = date(2026, 12, 29)
 
@@ -27,7 +27,7 @@ def _tree(tmp_path: Path, *, live: dict[str, list[str]], workflow: str, stack_tf
     _write(tmp_path, ".github/workflows/iac.yml", workflow)
     _write(
         tmp_path,
-        "laws/live_env_keys.json",
+        "formal/pinned/live_env_keys.json",
         json.dumps(
             {
                 "schema_version": 1,
@@ -37,7 +37,8 @@ def _tree(tmp_path: Path, *, live: dict[str, list[str]], workflow: str, stack_tf
             }
         ),
     )
-    _write(tmp_path, "laws/env_contract.yaml", "schema_version: 1\nallow: []\naliases: []\n")
+    empty_contract = "schema_version: 1\nallow: []\naliases: []\n"
+    _write(tmp_path, "formal/pinned/env_contract.yaml", empty_contract)
     if stack_tf:
         _write(tmp_path, "stacks/10-base/variables.tf", stack_tf)
     return tmp_path

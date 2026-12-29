@@ -9,7 +9,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from lib.formal.extractors.release_train import extract_release_train_facts
+from formal.model.extractors.release_train import extract_release_train_facts
 from tests.pinned_copy import CANARY_IMAGE, pin_canary_to_production
 
 ROOT = Path(__file__).resolve().parents[1]

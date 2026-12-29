@@ -5,15 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from lib.engine import load_laws, load_priors, load_ratchet, verify_repo
-from lib.engine.hygiene import (
+from formal.engine import load_laws, load_priors, load_ratchet, verify_repo
+from formal.engine.hygiene import (
     cjk_file_stats,
     validate_harness_links,
     validate_host_playbooks,
     validate_public_hygiene,
     validate_workflows,
 )
-from lib.formal.ir_inventory import (
+from formal.model.ir_inventory import (
     RepoIR,
     extract_capacity,
     extract_flows,
@@ -102,7 +102,7 @@ def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
     over_vcpu["machines"]["prod00"]["cpu"] = 10
     assert any("max_vm_vcpu_le_cluster" in e for e in _validate_capacity(over_vcpu))
 
-    # Disk overflow includes ops00_disk_gib (40 GiB).
+    # Disk overflow counts the ops00 disk too (part of the 1272 GiB below).
     facts2 = copy.deepcopy(load_facts(FACTS_PATH))
     facts2["machines"]["prod00"]["disk_gib"] = 360  # 1272 + 200 = 1472 > 1385.5
     assert any("disk_within_thin_pool_limit" in e for e in _validate_capacity(facts2))
@@ -324,6 +324,23 @@ def test_public_hygiene_catches_leaks(tmp_path: Path) -> None:
         assert any("rescue_host" in e and host in e for e in validate_public_hygiene(tmp_path))
 
 
+@pytest.mark.parametrize(
+    "made_up",
+    [
+        "sk-ant-" + "api03-" + "a1B2c3D4e5" * 9,
+        "sk-ant-" + "oat01-" + "a1B2c3D4e5" * 9,
+        "tskey-" + "auth-" + "kA1B2c3CNTRL-" + "a1B2c3D4e5" * 3,
+        "ci@pve" + "!bot=" + "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+        "PVEAPIToken=" + "root@pam" + "!ops=" + "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+    ],
+    ids=["anthropic-api", "anthropic-oauth", "tailscale", "pve", "pve-header"],
+)
+def test_public_hygiene_catches_more_token_forms(tmp_path: Path, made_up: str) -> None:
+    (tmp_path / "notes.md").write_text(f"value {made_up}\n", encoding="utf-8")
+    errors = validate_public_hygiene(tmp_path)
+    assert any("gitleaks secret scan failed" in e for e in errors)
+
+
 def test_cjk_per_file_five_percent_threshold(tmp_path: Path) -> None:
     over = tmp_path / "over_5pct.md"
     over.write_text("\u4e2d\u6587\u6d4b\u8bd5\uff1a\u3002" + ("a" * 94), encoding="utf-8")
@@ -492,7 +509,7 @@ def test_host_playbooks_validate_yaml_and_ip_hygiene(tmp_path: Path) -> None:
 
 
 def test_compute_gh_env_key_diffs() -> None:
-    from lib.formal.extractors.env_workflow import compute_gh_env_key_diffs
+    from formal.model.extractors.env_workflow import compute_gh_env_key_diffs
 
     orphans, unpopulated = compute_gh_env_key_diffs(
         {"staging": ["A", "OLD"], "production": ["P"]},
