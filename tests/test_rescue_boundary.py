@@ -10,6 +10,7 @@ import pytest
 
 from formal.engine import verify as verify_mod
 from formal.engine.laws import load_laws, load_ratchet
+from formal.engine.ledger import compare
 from formal.engine.paths import REPO_ROOT, load_facts
 from formal.engine.verify import verify_repo
 from formal.model.extractors.rescue_boundary import NOT_BUILT
@@ -103,7 +104,7 @@ def test_a_false_reading_of_a_not_built_half_turns_its_gate_red(
 
 
 @pytest.mark.proof
-def test_a_proved_row_that_falls_back_to_not_built_turns_the_check_red(
+def test_a_proved_row_that_falls_back_to_not_built_is_a_ratchet_regression(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def moved_back(*args, **kwargs):
@@ -111,7 +112,8 @@ def test_a_proved_row_that_falls_back_to_not_built_turns_the_check_red(
         ir.pending_gates[("R-005", "V-M2-02")] = "not built: moved back"
         return ir
 
+    before = verify_repo(load_facts(), load_laws(), load_ratchet())
     monkeypatch.setattr(verify_mod, "build_repo_ir", moved_back)
-    vr = verify_repo(load_facts(), load_laws(), load_ratchet())
-    expected = "PENDING_RATCHET: R-005 [V-M2-02]"
-    assert any(e.startswith(expected) for e in vr.hard_errors), vr.hard_errors
+    after = verify_repo(load_facts(), load_laws(), load_ratchet())
+    fell_back, _gained = compare(before.obligations, after.obligations)
+    assert any("[V-M2-02] fell back from proved to not built" in line for line in fell_back)

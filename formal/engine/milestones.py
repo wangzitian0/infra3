@@ -187,9 +187,8 @@ def validate_milestone_orthogonality(
     milestones_doc: dict[str, Any],
     laws: list[dict[str, Any]],
     spec_gates_by_law: dict[str, set[str]],
-    ratchet: dict[str, Any] | None = None,
 ) -> list[str]:
-    """Validate V <-> R orthogonality, ratchet_at placement, and ratchet prefix closure."""
+    """Validate V <-> R orthogonality and ratchet_at placement."""
     errors: list[str] = []
     gates = milestones_doc.get("gates") or []
     by_gate = {str(g["id"]): g for g in gates if g.get("id")}
@@ -249,24 +248,4 @@ def validate_milestone_orthogonality(
                     f"nor closes its clause gates {sorted(law_gates)}"
                 )
 
-    if ratchet is not None:
-        ratcheted = list(ratchet.get("ratcheted_gates") or ())
-        ratcheted_set = set(ratcheted)
-        for rg in ratcheted:
-            if rg not in by_gate:
-                errors.append(f"ratcheted_gates contains undeclared gate {rg!r}")
-                continue
-            missing_pre = sorted(ancestors.get(rg, set()) - ratcheted_set)
-            if missing_pre:
-                errors.append(
-                    f"ratcheted_gates includes {rg!r} without prerequisites {missing_pre}"
-                )
-            prop_lid = by_gate[rg].get("proposal_law")
-            if prop_lid is not None:
-                prop_law = by_law.get(prop_lid)
-                if prop_law is None or prop_law.get("status") != "Confirmed":
-                    errors.append(
-                        f"ratcheted_gates includes proposal gate {rg!r} "
-                        f"before {prop_lid} is Confirmed"
-                    )
     return errors

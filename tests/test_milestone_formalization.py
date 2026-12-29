@@ -55,20 +55,19 @@ def test_milestones_yaml_covers_all_23_v22_gates_and_barriers() -> None:
 
 
 @pytest.mark.proof
-def test_milestone_orthogonality_catches_blank_drift_and_bad_ratchet() -> None:
+def test_milestone_orthogonality_catches_blank_and_drift() -> None:
     ensure_formal_registered()
     doc = load_milestones()
     laws = load_laws()
-    ratchet = load_ratchet()
     spec_gates = spec_gates_by_law()
-    assert validate_milestone_orthogonality(doc, laws, spec_gates, ratchet=ratchet) == []
+    assert validate_milestone_orthogonality(doc, laws, spec_gates) == []
 
     # Blank gate with zero Z3 clauses fails.
     blank_gates = copy.deepcopy(spec_gates)
     blank_gates["R-011"].discard("V-M3-00")
     assert any(
         "gate V-M3-00: has zero Z3 clauses in SPECS" in e
-        for e in validate_milestone_orthogonality(doc, laws, blank_gates, ratchet=ratchet)
+        for e in validate_milestone_orthogonality(doc, laws, blank_gates)
     )
 
     # Undeclared gate referenced by SPECS fails.
@@ -76,7 +75,7 @@ def test_milestone_orthogonality_catches_blank_drift_and_bad_ratchet() -> None:
     extra_gates["R-011"].add("V-M9-99")
     assert any(
         "undeclared milestone gates" in e
-        for e in validate_milestone_orthogonality(doc, laws, extra_gates, ratchet=ratchet)
+        for e in validate_milestone_orthogonality(doc, laws, extra_gates)
     )
 
     # Dangling ratchet_at on active law fails.
@@ -84,7 +83,7 @@ def test_milestone_orthogonality_catches_blank_drift_and_bad_ratchet() -> None:
     next(law for law in bad_laws if law["id"] == "R-009")["ratchet_at"] = "V-M9-99"
     assert any(
         "V-M9-99" in e
-        for e in validate_milestone_orthogonality(doc, bad_laws, spec_gates, ratchet=ratchet)
+        for e in validate_milestone_orthogonality(doc, bad_laws, spec_gates)
     )
 
     # Earlier non-closing ratchet_at fails downstream barrier check.
@@ -92,29 +91,9 @@ def test_milestone_orthogonality_catches_blank_drift_and_bad_ratchet() -> None:
     next(law for law in early_laws if law["id"] == "R-016")["ratchet_at"] = "V-M1-01"
     assert any(
         "neither verifies R-016 nor closes" in e
-        for e in validate_milestone_orthogonality(doc, early_laws, spec_gates, ratchet=ratchet)
+        for e in validate_milestone_orthogonality(doc, early_laws, spec_gates)
     )
 
-    # Out-of-order ratchet and unratified M4 proposal gate fail MILESTONES check.
-    bad_ratchet_order = {**ratchet, "ratcheted_gates": ["V-M1-01", "V-M2-03"]}
-    vr_order = verify_repo(load_facts(FACTS_PATH), laws, bad_ratchet_order)
-    assert any(
-        e.startswith("MILESTONES:") and "without prerequisites" in e for e in vr_order.hard_errors
-    )
-
-    bad_ratchet_prop = {
-        **ratchet,
-        "ratcheted_gates": [
-            "V-M1-01",
-            *(f"V-M2-{i:02d}" for i in range(1, 11)),
-            "V-M4-01",
-        ],
-    }
-    vr_prop = verify_repo(load_facts(FACTS_PATH), laws, bad_ratchet_prop)
-    assert any(
-        e.startswith("MILESTONES:") and "before R-028 is Confirmed" in e
-        for e in vr_prop.hard_errors
-    )
 
 
 def test_module_consumes_and_enforces_orthogonality() -> None:

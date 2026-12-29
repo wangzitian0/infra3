@@ -1,4 +1,4 @@
-"""Deliberate breakages of the design, each run through `python -m formal.engine check`.
+"""Deliberate breakages of the design, each judged as `ci` judges it: `check`, then the ratchet.
 
 This list is the acceptance test of the formal framework (wangzitian0/infra3#254). A breakage that
 the check catches must stay caught. A breakage that it misses is a known gap, marked
@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from formal.engine.ledger import Obligation, compare, load
 from tests.pinned_copy import pin_canary_to_production
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -249,21 +250,35 @@ def _node_dir() -> str:
     return str(Path(out.stdout.strip()).parent)
 
 
-def _check(tree: Path) -> subprocess.CompletedProcess[str]:
+def _run(tree: Path, module: str, command: str) -> subprocess.CompletedProcess[str]:
     python_dir = str(Path(sys.executable).parent)
     path = f"{python_dir}:/usr/bin:/bin:{_node_dir()}"
     env = {"PATH": path, "PYTHONPATH": str(tree), "HOME": str(tree)}
-    for argv in (["lib.names", "--generate"], ["formal.engine", "check"]):
-        proc = subprocess.run(
-            [sys.executable, "-m", *argv], cwd=tree, env=env, capture_output=True, text=True
-        )
-        if proc.returncode != 0:
-            break
-    output = proc.stdout + proc.stderr
-    if proc.returncode not in (0, 1) or "Traceback" in output:
+    proc = subprocess.run(
+        [sys.executable, "-m", module, command], cwd=tree, env=env, capture_output=True, text=True
+    )
+    if proc.returncode not in (0, 1) or "Traceback" in proc.stdout + proc.stderr:
         # Not an AssertionError, so an expected failure cannot hide it.
-        raise RuntimeError(f"a crash is not a verdict: {output[-3000:]}")
+        raise RuntimeError(f"a crash is not a verdict: {(proc.stdout + proc.stderr)[-3000:]}")
     return proc
+
+
+def _check(tree: Path) -> subprocess.CompletedProcess[str]:
+    proc = _run(tree, "lib.names", "--generate")
+    return proc if proc.returncode != 0 else _run(tree, "formal.engine", "check")
+
+
+def _ledger(tree: Path) -> list[Obligation]:
+    proc = _run(tree, "formal.engine", "ledger")
+    proc.check_returncode()
+    return load(proc.stdout)
+
+
+@pytest.fixture(scope="module")
+def unchanged(tmp_path_factory: pytest.TempPathFactory) -> list[Obligation]:
+    tree = _copy_tree(tmp_path_factory.mktemp("unchanged") / "repo")
+    _run(tree, "lib.names", "--generate").check_returncode()
+    return _ledger(tree)
 
 
 def test_the_unchanged_copy_passes(tmp_path: Path) -> None:
@@ -272,11 +287,15 @@ def test_the_unchanged_copy_passes(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(("mutate", "expected"), CASES)
-def test_check_rejects(tmp_path: Path, mutate: Mutation, expected: str) -> None:
+def test_the_gate_rejects(
+    tmp_path: Path, unchanged: list[Obligation], mutate: Mutation, expected: str
+) -> None:
     tree = _copy_tree(tmp_path / "repo")
     mutate(tree)
     proc = _check(tree)
     output = proc.stdout + proc.stderr
-    assert proc.returncode != 0, f"the check passed: {mutate.__name__}"
     errors = [line for line in output.splitlines() if "ERROR" in line]
-    assert any(expected in line for line in errors), errors or output[-3000:]
+    if proc.returncode == 0:
+        errors = compare(unchanged, _ledger(tree))[0]
+    assert errors, f"nothing rejects {mutate.__name__}"
+    assert any(expected in line for line in errors), errors

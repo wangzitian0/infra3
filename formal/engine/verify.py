@@ -11,6 +11,7 @@ from typing import Any, Literal
 import z3
 
 from formal.engine.laws import load_laws, spec_gates_by_law
+from formal.engine.ledger import CANNOT_TELL, Obligation, worst
 from formal.engine.live import apply_live_facts
 from formal.engine.milestones import (
     load_milestones,
@@ -48,7 +49,7 @@ from formal.model.ir import build_repo_ir
 from formal.model.plan_verify import extract_stack_plan_ir
 from formal.model.world import World, build_world
 
-VerifyStatus = Literal["PASS", "ASSUMED", "PENDING", "FAIL"]
+VerifyStatus = Literal["PASS", "ASSUMED", "PENDING", "UNKNOWN", "FAIL"]
 PlanVerifyStatus = Literal["PASS", "FAIL", "NOT_COVERED"]
 
 COVERED_PLAN_STACKS: dict[str, tuple[tuple[str, str], ...]] = {
@@ -107,7 +108,7 @@ def normalize_stack_rel(stack: str) -> str:
 
 @dataclass(frozen=True)
 class Finding:
-    """Four-state conformance finding: FAIL blocks; ASSUMED never masquerades as PASS."""
+    """The verdict of one (law, gate) row: FAIL blocks; ASSUMED and UNKNOWN never read PASS."""
 
     status: VerifyStatus
     detail: str
@@ -119,34 +120,34 @@ class Finding:
 class VerifyResult:
     hard_errors: list[str] = field(default_factory=list)
     pending_findings: list[str] = field(default_factory=list)
+    unknown_checks: list[str] = field(default_factory=list)
     assumed_checks: list[str] = field(default_factory=list)
     passed_checks: list[str] = field(default_factory=list)
     assumed_facts: dict[str, str] = field(default_factory=dict)
-    max_assumed_facts: int = 0
     live_facts: dict[str, str] = field(default_factory=dict)
     board: list[tuple[str, str, str, tuple[str, ...]]] = field(default_factory=list)
+    obligations: list[Obligation] = field(default_factory=list)
 
 
-def record_finding(
-    result: VerifyResult,
-    ratcheted: set[str],
-    default_gate: str,
-    law_id: str,
-    finding: Finding,
-) -> None:
-    gate = finding.gate or default_gate
+def record_finding(result: VerifyResult, gate: str, law_id: str, finding: Finding) -> None:
     label = f"{law_id} [{gate}]: {finding.detail}"
     result.board.append((law_id, gate, finding.status, finding.rests_on))
-    if finding.status == "PASS":
-        result.passed_checks.append(label)
-    elif finding.status == "ASSUMED":
-        result.assumed_checks.append(label)
-    elif finding.status == "FAIL":
-        result.hard_errors.append(label)
-    elif gate in ratcheted:
-        result.hard_errors.append(f"{label} (ratcheted gate requires artifact)")
-    else:
-        result.pending_findings.append(label)
+    {
+        "PASS": result.passed_checks,
+        "ASSUMED": result.assumed_checks,
+        "PENDING": result.pending_findings,
+        "UNKNOWN": result.unknown_checks,
+        "FAIL": result.hard_errors,
+    }[finding.status].append(label)
+
+
+_ROW_STATUS: dict[str, VerifyStatus] = {
+    "violated": "FAIL",
+    "not_built": "PENDING",
+    "cannot_tell": "UNKNOWN",
+    "assumed": "ASSUMED",
+    "proved": "PASS",
+}
 
 
 def _strip_prefix(sym: str, prefix: str) -> str:
@@ -364,7 +365,7 @@ def clause_pins() -> dict[str, dict[str, str]]:
     return pins
 
 
-def clause_pin_errors(pinned: dict[str, dict[str, str]], undecided: list[str]) -> list[str]:
+def clause_pin_errors(pinned: dict[str, dict[str, str]]) -> list[str]:
     """Compare the clauses in code with the owner-locked pins in formal/pinned/ratchet.yaml."""
     have = {f"{lid}:{t}": d for lid, tags in clause_pins().items() for t, d in tags.items()}
     want = {f"{lid}:{t}": d for lid, tags in pinned.items() for t, d in tags.items()}
@@ -373,7 +374,7 @@ def clause_pin_errors(pinned: dict[str, dict[str, str]], undecided: list[str]) -
         f"(code {have.get(c)}, pin {want.get(c)})"
         for c in sorted(have.keys() | want.keys())
         if have.get(c) != want.get(c)
-    ] + [f"CLAUSE_PIN: undecided {c} is not a clause" for c in undecided if c not in have]
+    ]
 
 
 def premise_solver(premises: list[tuple[str, z3.BoolRef]]) -> z3.Solver:
@@ -420,11 +421,9 @@ def verify_repo(
     *,
     as_of: date | None = None,
 ) -> VerifyResult:
-    """Bind Stage 1 RepoIR onto the single Stage 2b Z3 specs and solve every law gate."""
+    """Bind Stage 1 RepoIR onto the single Stage 2b Z3 specs and solve every clause."""
     ensure_formal_registered()
     ref_priors = priors if priors is not None else load_priors()
-    ratcheted = set(ratchet.get("ratcheted_gates") or ())
-    max_assumed = int(ratchet.get("max_assumed_facts", 0))
     ir = build_repo_ir(
         facts,
         ref_priors,
@@ -435,7 +434,6 @@ def verify_repo(
     )
     live_errs = apply_live_facts(ir, root / LIVE_FACTS_REL, as_of or datetime.now(UTC).date())
     open_assumptions = {k: v for k, v in ir.assumed_facts.items() if k not in ir.live_facts}
-    allowed_undecided = set(ratchet.get("undecided_clauses") or ())
     w = build_world("ir_", facts=facts, env_universe=(ir.env_boundaries, ir.env_vars))
     axioms = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w, facts, ref_priors, laws))]
     core_facts, env_facts, env_names = _split_env_facts(w, ir, axioms)
@@ -444,12 +442,16 @@ def verify_repo(
 
     core_premises = premise_solver(axioms + core_facts)
     env_premises = premise_solver(axioms + core_facts + env_facts)
+    # Contradictory premises entail everything, so nothing may read proved from them.
+    core_sound = core_premises.check() == z3.sat
+    env_sound = env_premises.check() == z3.sat
 
     result = VerifyResult(
         assumed_facts=dict(sorted(ir.assumed_facts.items())),
-        max_assumed_facts=max_assumed,
         live_facts=dict(sorted(ir.live_facts.items())),
     )
+    if not (core_sound and env_sound):
+        result.hard_errors.append("PREMISES: the facts and the axioms contradict each other")
     result.hard_errors.extend(f"LIVE_FACTS: {err}" for err in live_errs)
     mods_doc = load_modules()
     mod_errs = validate_modules_doc(mods_doc)
@@ -463,12 +465,10 @@ def verify_repo(
     result.hard_errors.extend(f"MILESTONES: {err}" for err in ms_errs)
     if not ms_errs:
         orth_ms_errs = validate_milestone_orthogonality(
-            milestones_doc, laws, spec_gates_by_law(facts), ratchet=ratchet
+            milestones_doc, laws, spec_gates_by_law(facts)
         )
         result.hard_errors.extend(f"MILESTONES: {err}" for err in orth_ms_errs)
-    result.hard_errors.extend(
-        clause_pin_errors(ratchet.get("pinned_clauses") or {}, sorted(allowed_undecided))
-    )
+    result.hard_errors.extend(clause_pin_errors(ratchet.get("pinned_clauses") or {}))
     for raw_lit_err in detect_untracked_ir_literals():
         result.hard_errors.append(f"ASSUMED_BYPASS: {raw_lit_err}")
     max_allow = int(ratchet.get("max_env_allow", 0))
@@ -476,11 +476,6 @@ def verify_repo(
         result.hard_errors.append(
             f"ENV_ALLOW_RATCHET: {len(ir.env_edges_by_kind['env_allow'])} "
             f"formal/pinned/env_contract.yaml allow entries exceed ratchet ceiling {max_allow}"
-        )
-    if len(ir.assumed_facts) > max_assumed:
-        result.hard_errors.append(
-            f"ASSUMED_RATCHET: {len(ir.assumed_facts)} assumed literal(s) exceed "
-            f"ratchet ceiling {max_assumed}"
         )
 
     for law in laws:
@@ -498,139 +493,137 @@ def verify_repo(
             by_gate.setdefault(gate, []).append((tag, expr))
 
         for gate, clauses in by_gate.items():
-            ext_errs = ir.extraction_errors.get((lid, gate))
-            if ext_errs:
-                record_finding(
-                    result,
-                    ratcheted,
-                    default_gate,
-                    lid,
-                    Finding("FAIL", "; ".join(ext_errs), gate=gate),
-                )
-                continue
-
-            is_pending = (lid, gate) in ir.pending_gates
             reads_env = any(_reads(expr, env_names) for _tag, expr in clauses)
             premises = env_premises if reads_env else core_premises
+            sound = env_sound if reads_env else core_sound
             ir_tracked = core_facts + env_facts if reads_env else core_facts
-            premises.push()
-            premises.add(*[expr for _tag, expr in clauses])
-            chk = premises.check()
-            premises.pop()
-            if chk == z3.sat:
-                if is_pending:
-                    record_finding(
-                        result,
-                        ratcheted,
-                        default_gate,
-                        lid,
-                        Finding("PENDING", ir.pending_gates[(lid, gate)], gate=gate),
-                    )
-                else:
-                    undecided = [
-                        f"{lid}:{tag}" for tag in undecided_clauses(premises, clauses)
-                    ]
-                    known = {
-                        c for c in allowed_undecided if c in {f"{lid}:{t}" for t, _ in clauses}
-                    }
-                    if set(undecided) != known:
-                        record_finding(
-                            result,
-                            ratcheted,
-                            default_gate,
-                            lid,
-                            Finding(
-                                "FAIL",
-                                f"facts do not decide {sorted(set(undecided) - known)}; "
-                                + f"remove from undecided_clauses {sorted(known - set(undecided))}",
-                                gate=gate,
-                            ),
-                        )
-                        continue
-                    assumed_syms = _gate_assumed_symbols(
-                        w, clauses, open_assumptions, bound_scalars, inter_deps
-                    )
-                    if assumed_syms or undecided:
-                        reasons = ", ".join(
-                            [f"{sym}: {open_assumptions[sym]}" for sym in assumed_syms]
-                            + [f"{c}: undecided" for c in undecided]
-                        )
-                        record_finding(
-                            result,
-                            ratcheted,
-                            default_gate,
-                            lid,
-                            Finding(
-                                "ASSUMED",
-                                f"{len(assumed_syms)} assumed literal(s), "
-                                + f"{len(undecided)} undecided clause(s) [{reasons}]",
-                                gate=gate,
-                                rests_on=(*assumed_syms, *undecided),
-                            ),
-                        )
-                    else:
-                        live_syms = _gate_assumed_symbols(
-                            w, clauses, ir.live_facts, bound_scalars, inter_deps
-                        )
-                        msg = ir.pass_summaries.get(
-                            (lid, gate),
-                            f"{len(clauses)} clause(s) proved from the facts",
-                        )
-                        record_finding(
-                            result,
-                            ratcheted,
-                            default_gate,
-                            lid,
-                            Finding("PASS", msg, gate=gate, rests_on=tuple(live_syms)),
-                        )
-                continue
-
-            violated: list[str] = []
+            states: dict[str, tuple[str, tuple[str, ...], str]] = {}
             flow_hits: set[str] = set()
-            for tag, expr in clauses:
-                cs = z3.Solver()
-                cs.set("random_seed", 0)
-                for lbl, aexpr in axioms:
-                    cs.assert_and_track(aexpr, lbl)
-                for lbl, iexpr in ir_tracked:
-                    cs.assert_and_track(iexpr, lbl)
-                cs.assert_and_track(expr, f"clause:{tag}")
-                if cs.check() != z3.sat:
-                    violated.append(tag)
-                    for core_lbl in (str(c) for c in cs.unsat_core()):
-                        if ":flow(" in core_lbl or core_lbl.startswith(
-                            ("unit_run_dep[", "unit_converge_dep[", "unit_can_damage[", "env_")
-                        ):
-                            flow_hits.add(core_lbl)
-            if not violated:
-                solver = z3.Solver()
-                solver.set("random_seed", 0)
-                for lbl, expr in axioms:
-                    solver.assert_and_track(expr, lbl)
-                for lbl, expr in ir_tracked:
-                    solver.assert_and_track(expr, lbl)
-                for tag, expr in clauses:
-                    solver.assert_and_track(expr, f"clause:{tag}")
-                solver.check()
-                violated = [
-                    str(c).removeprefix("clause:")
-                    for c in solver.unsat_core()
-                    if str(c).startswith("clause:")
-                ]
-            detail = _build_gate_summary(lid, gate, ir, violated, sorted(flow_hits))
-            record_finding(result, ratcheted, default_gate, lid, Finding("FAIL", detail, gate=gate))
+            row_detail = ""
 
-    # Rows are named, not counted: an expired environment-key reading also reads not built, and
-    # a count would turn the check red with time.
-    allowed_pending = set(ratchet.get("allowed_pending_rows") or ())
-    result.hard_errors.extend(
-        f"PENDING_RATCHET: {law_id} [{gate}] reads not built, but allowed_pending_rows does not "
-        "name it"
-        for law_id, gate, status, _rests in result.board
-        if status == "PENDING" and f"{law_id}:{gate}" not in allowed_pending
-    )
+            ext_errs = ir.extraction_errors.get((lid, gate))
+            violated: list[str] = []
+            if not ext_errs:
+                premises.push()
+                premises.add(*[expr for _tag, expr in clauses])
+                consistent = premises.check() == z3.sat
+                premises.pop()
+                if not consistent:
+                    violated, flow_hits = _violated_clauses(axioms, ir_tracked, clauses)
+                    # A contradiction that no clause explains still proves none of them.
+                    if not (sound and violated):
+                        violated = [tag for tag, _expr in clauses]
+
+            if ext_errs:
+                row_detail = "; ".join(ext_errs)
+                unmeasured = all(e.startswith(CANNOT_TELL) for e in ext_errs)
+                for tag, _expr in clauses:
+                    states[tag] = ("cannot_tell" if unmeasured else "violated", (), row_detail)
+            elif not violated and (lid, gate) in ir.pending_gates:
+                row_detail = ir.pending_gates[(lid, gate)]
+                for tag, _expr in clauses:
+                    states[tag] = ("not_built", (), row_detail)
+            else:
+                open_ones = set(undecided_clauses(premises, clauses))
+                for tag, expr in clauses:
+                    if tag in violated:
+                        states[tag] = ("violated", (), "the facts contradict it")
+                        continue
+                    if tag in open_ones:
+                        states[tag] = ("cannot_tell", (), "no fact decides it")
+                        continue
+                    backing = _gate_assumed_symbols(
+                        w, [(tag, expr)], open_assumptions, bound_scalars, inter_deps
+                    )
+                    if backing:
+                        states[tag] = ("assumed", tuple(backing), "")
+                    else:
+                        live = _gate_assumed_symbols(
+                            w, [(tag, expr)], ir.live_facts, bound_scalars, inter_deps
+                        )
+                        states[tag] = ("proved", tuple(live), "")
+
+            result.obligations.extend(
+                Obligation(
+                    id=f"clause:{lid}/{tag}",
+                    kind="clause",
+                    state=state,
+                    law=lid,
+                    gate=gate,
+                    rests_on=rests_on,
+                    detail=detail,
+                    sensor=bool(ext_errs),
+                )
+                for tag, (state, rests_on, detail) in states.items()
+            )
+            row = worst(state for state, _rests, _detail in states.values())
+            # A sensor error fails the row, also when it could only say that it cannot tell.
+            status: VerifyStatus = "FAIL" if ext_errs else _ROW_STATUS[row]
+            # What the row rests on: its assumptions, else the live readings that proved it.
+            kind = "assumed" if status == "ASSUMED" else "proved"
+            rests = tuple(sorted({r for s, rs, _d in states.values() if s == kind for r in rs}))
+            if status == "UNKNOWN":
+                rests = tuple(
+                    f"{lid}:{tag}" for tag, (s, _r, _d) in states.items() if s == "cannot_tell"
+                )
+            if status == "FAIL":
+                text = row_detail or _build_gate_summary(
+                    lid, gate, ir, violated, sorted(flow_hits)
+                )
+            elif status == "PENDING":
+                text = row_detail
+            elif status == "UNKNOWN":
+                unknown = sorted(t for t, (s, _r, _d) in states.items() if s == "cannot_tell")
+                text = f"{len(unknown)} clause(s) no fact decides {unknown}"
+            elif status == "ASSUMED":
+                reasons = ", ".join(f"{sym}: {open_assumptions[sym]}" for sym in rests)
+                text = f"{len(rests)} assumed literal(s) [{reasons}]"
+            else:
+                text = ir.pass_summaries.get(
+                    (lid, gate), f"{len(clauses)} clause(s) proved from the facts"
+                )
+            record_finding(result, gate, lid, Finding(status, text, gate=gate, rests_on=rests))
 
     return result
+
+
+def _violated_clauses(
+    axioms: Facts, facts: Facts, clauses: list[tuple[str, z3.BoolRef]]
+) -> tuple[list[str], set[str]]:
+    """Name the clauses of an inconsistent row that the facts contradict, and the edges involved."""
+    violated: list[str] = []
+    flow_hits: set[str] = set()
+    for tag, expr in clauses:
+        cs = z3.Solver()
+        cs.set("random_seed", 0)
+        for lbl, aexpr in axioms:
+            cs.assert_and_track(aexpr, lbl)
+        for lbl, iexpr in facts:
+            cs.assert_and_track(iexpr, lbl)
+        cs.assert_and_track(expr, f"clause:{tag}")
+        if cs.check() != z3.sat:
+            violated.append(tag)
+            for core_lbl in (str(c) for c in cs.unsat_core()):
+                if ":flow(" in core_lbl or core_lbl.startswith(
+                    ("unit_run_dep[", "unit_converge_dep[", "unit_can_damage[", "env_")
+                ):
+                    flow_hits.add(core_lbl)
+    if not violated:
+        solver = z3.Solver()
+        solver.set("random_seed", 0)
+        for lbl, expr in axioms:
+            solver.assert_and_track(expr, lbl)
+        for lbl, expr in facts:
+            solver.assert_and_track(expr, lbl)
+        for tag, expr in clauses:
+            solver.assert_and_track(expr, f"clause:{tag}")
+        solver.check()
+        violated = [
+            str(c).removeprefix("clause:")
+            for c in solver.unsat_core()
+            if str(c).startswith("clause:")
+        ]
+    return violated, flow_hits
 
 
 def verify_stack_plan(

@@ -49,6 +49,7 @@ fi
 "$PY" -m lib.names --check
 "$PY" -m formal.engine check
 "$PY" -m formal.engine --check-wiki
+"$PY" -m formal.engine ratchet
 bash -n scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
 
 SHELLCHECK_BIN=""

@@ -135,7 +135,7 @@ def test_law_file_status_boundaries_and_schema_guards(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     ratchet = tmp_path / "ratchet.yaml"
-    ratchet.write_text("schema_version: 1\nratcheted_gates: []\n")
+    ratchet.write_text("schema_version: 1\n")
     errs = validate_law_files(bad_confirmed, bad_proposals, ratchet)
     assert any("Proposal status is disallowed in confirmed.yaml" in e for e in errs)
     assert any("only allows status 'Proposal'" in e for e in errs)

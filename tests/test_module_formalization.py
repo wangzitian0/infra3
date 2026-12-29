@@ -208,14 +208,8 @@ def test_extra_ci_secret_and_clean_o1_convergence(tmp_path: Path) -> None:
         '"production-plan": [], "staging": [], "watchdog": []}}\n',
         encoding="utf-8",
     )
-    ratchet_clean = copy.deepcopy(load_ratchet())
-    ratchet_clean["undecided_clauses"] = [
-        c
-        for c in ratchet_clean["undecided_clauses"]
-        if c not in {"R-013:ci_secrets_o1_bounded", "R-017:pre_merge_zero_write_creds"}
-    ]
     vr_ok = verify_repo(
-        load_facts(FACTS_PATH), load_laws(), ratchet_clean, root=tmp_path, priors=load_priors()
+        load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=tmp_path, priors=load_priors()
     )
     assert vr_ok.hard_errors == []
     assert any(m.startswith("R-013 [V-M2-05]:") for m in vr_ok.passed_checks)
