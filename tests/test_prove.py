@@ -355,7 +355,7 @@ def test_ten_adversarial_counterexample_traps_caught() -> None:
     w8 = build_world("t8_")
     core8 = _solve_unsat_core(
         "t8_", ["R-002", "R-023", "R-024"],
-        [("bad", z3.Or(w8.bot_sandbox_installs_tailscale, w8.code_egress_recall_delay_sec < 600))],
+        [("bad", z3.Or(w8.bot_sandbox_installs_tailscale, w8.bot_snapshot_rollback_sec > 9))],
         laws,
     )
     assert "R-024" in core8 and ({"R-002", "R-023"} & core8)

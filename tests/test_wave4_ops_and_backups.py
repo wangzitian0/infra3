@@ -19,42 +19,23 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 
 
-def test_runtime_guards_storage_halt_and_arp_conflicts(tmp_path: Path) -> None:
+def test_runtime_guards_storage_prune_status(tmp_path: Path) -> None:
     guard = SCRIPTS / "runtime_guards.sh"
-    halt_flag = tmp_path / "halt.flag"
     ok_res = subprocess.run(
-        ["bash", str(guard), "--check-storage", "--mock-pct", "74", "--halt-flag", str(halt_flag)],
+        ["bash", str(guard), "--check-storage", "--mock-pct", "74"],
         capture_output=True,
         text=True,
         check=True,
     )
     assert "STATUS=OK" in ok_res.stdout
-    assert not halt_flag.exists()
 
-    halt_res = subprocess.run(
-        ["bash", str(guard), "--check-storage", "--mock-pct", "86", "--halt-flag", str(halt_flag)],
+    prune_res = subprocess.run(
+        ["bash", str(guard), "--check-storage", "--mock-pct", "86"],
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "STATUS=HALT" in halt_res.stdout
-    assert halt_flag.is_file()
-
-    neigh = tmp_path / "neigh.txt"
-    neigh.write_text(
-        "10.73.1.20 dev eth0 lladdr aa:bb:cc:dd:ee:01 REACHABLE\n"
-        "10.73.1.20 dev eth0 lladdr aa:bb:cc:dd:ee:02 STALE\n"
-        "10.73.1.30 dev eth0 lladdr aa:bb:cc:dd:ee:03 REACHABLE\n",
-        encoding="utf-8",
-    )
-    arp_res = subprocess.run(
-        ["bash", str(guard), "--check-arp", "--neigh-file", str(neigh)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert "ARP_CONFLICTS=1" in arp_res.stdout
-    assert "CONFLICT ip=10.73.1.20" in arp_res.stderr
+    assert "STATUS=PRUNE" in prune_res.stdout
 
 
 def _make_stub_docker(tmp_path: Path, state_file: Path, log_file: Path) -> Path:
@@ -128,7 +109,6 @@ def test_runtime_guards_snapshot_export_and_no_container_lifecycle_interference(
     guard = SCRIPTS / "runtime_guards.sh"
     state_file = tmp_path / "docker_state.json"
     log_file = tmp_path / "docker.log"
-    halt_flag = tmp_path / "halt.flag"
     snap_file = tmp_path / "snapshot.json"
     bkp_status = tmp_path / "backup-status.json"
     bkp_payload = {"last_success_unix": int(time.time()) - 7200, "archive": "/srv/backups/m.json"}
@@ -163,15 +143,13 @@ def test_runtime_guards_snapshot_export_and_no_container_lifecycle_interference(
     bin_dir = _make_stub_docker(tmp_path, state_file, log_file)
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
 
-    r_halt = subprocess.run(
+    r_prune = subprocess.run(
         [
             "bash",
             str(guard),
             "--check-storage",
             "--mock-pct",
             "90",
-            "--halt-flag",
-            str(halt_flag),
             "--snapshot-out",
             str(snap_file),
             "--backup-status-file",
@@ -182,9 +160,8 @@ def test_runtime_guards_snapshot_export_and_no_container_lifecycle_interference(
         text=True,
         check=True,
     )
-    assert "STATUS=HALT pct=90" in r_halt.stdout
-    assert "SNAPSHOT_OK" in r_halt.stdout
-    assert halt_flag.is_file()
+    assert "STATUS=PRUNE pct=90" in r_prune.stdout
+    assert "SNAPSHOT_OK" in r_prune.stdout
     docker_calls = log_file.read_text(encoding="utf-8")
     assert "start " not in docker_calls
     assert "stop " not in docker_calls
@@ -192,8 +169,10 @@ def test_runtime_guards_snapshot_export_and_no_container_lifecycle_interference(
     assert snap["disk_pct"] == 90
     assert snap["oom_count"] == 1
     assert snap["daily_backup_age_hours"] == 2
-    # Values that this script does not measure are null, never a healthy constant.
-    for unmeasured in ("weekly_backup_age_hours", "open_breakers", "cf_rescue_ok", "ts_rescue_ok"):
+    # Retired fields must stay absent; unmeasured fields must remain null.
+    for retired in ("arp_conflicts", "open_breakers", "retry_errors"):
+        assert retired not in snap
+    for unmeasured in ("weekly_backup_age_hours", "cf_rescue_ok", "ts_rescue_ok"):
         assert snap[unmeasured] is None
 
     # Central alert_runner consumes the exported snapshot directly and flags DISK_WARN.
@@ -209,86 +188,6 @@ def test_runtime_guards_snapshot_export_and_no_container_lifecycle_interference(
     assert any(f["id"] == "host:data00:disk" for f in faults)
 
 
-def test_bot_os_guardian_breaker_quota_and_recall(tmp_path: Path) -> None:
-    guardian = SCRIPTS / "bot_os_guardian.py"
-    sf = tmp_path / "state.json"
-    base = [sys.executable, str(guardian), "--state-file", str(sf)]
-
-    # First two identical errors stay CLOSED; third opens breaker (exit 2).
-    for expected_rc in (0, 0, 2):
-        r = subprocess.run(
-            [*base, "record-error", "--task", "t1", "--error", "boom"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert r.returncode == expected_rc
-    assert json.loads(r.stdout)["breaker"] == "OPEN"
-
-    # Hard spend cap enforcement.
-    assert (
-        subprocess.run(
-            [*base, "check-quota", "--spend-cents", "900", "--monthly-cap-cents", "1000"],
-            check=False,
-        ).returncode
-        == 0
-    )
-    assert (
-        subprocess.run(
-            [*base, "check-quota", "--spend-cents", "1000", "--monthly-cap-cents", "1000"],
-            check=False,
-        ).returncode
-        == 2
-    )
-
-    # Allowlisted recipient is READY immediately; stranger waits 600s and can be recalled.
-    r_allow = subprocess.run(
-        [
-            *base,
-            "enqueue-egress",
-            "--recipient",
-            "owner-allowlisted",
-            "--subject",
-            "hi",
-            "--body",
-            "ok",
-            "--allowlist",
-            "owner-allowlisted",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert json.loads(r_allow.stdout)["status"] == "READY"
-
-    r_stranger = subprocess.run(
-        [
-            *base,
-            "enqueue-egress",
-            "--recipient",
-            "stranger-recipient",
-            "--subject",
-            "ext",
-            "--body",
-            "draft",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    rec = json.loads(r_stranger.stdout)
-    assert rec["status"] == "PENDING_RECALL"
-    assert rec["delay_sec"] == 600
-
-    r_cancel = subprocess.run(
-        [*base, "recall-egress", "--id", rec["id"]],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert json.loads(r_cancel.stdout)["status"] == "RECALLED"
-
-
 def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
     alerts_cfg = yaml.safe_load((ROOT / "services/homer/alerts.yaml").read_text(encoding="utf-8"))
     sys.path.insert(0, str(ROOT / "services" / "otlp"))
@@ -300,11 +199,8 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         "disk_pct": 40,
         "oom_count": 0,
         "daily_backup_age_hours": 10,
-        "arp_conflicts": 0,
         "unhealthy_containers": [],
         "running_containers": ["canary-app"],
-        "open_breakers": 0,
-        "retry_errors": 0,
         "cf_rescue_ok": True,
         "ts_rescue_ok": True,
     }
@@ -313,7 +209,6 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         "disk_pct": 40,
         "oom_count": 0,
         "weekly_backup_age_hours": 24,
-        "arp_conflicts": 0,
         "unhealthy_containers": [],
     }
     # Stale snapshot emits stale fault.
@@ -333,7 +228,6 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         "disk_pct",
         "oom_count",
         "daily_backup_age_hours",
-        "arp_conflicts",
         "unhealthy_containers",
         "running_containers",
     ):
@@ -374,8 +268,6 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         {"disk_pct": "bad", "unhealthy_containers": "abc"},
         {"cf_rescue_ok": "bad"},
         {"ts_rescue_ok": "bad"},
-        {"open_breakers": "bad"},
-        {"retry_errors": "bad"},
     ):
         mal_faults = alert_runner.evaluate_host_faults(
             {"prod00": {**prod_base, **mal_over}},
@@ -386,7 +278,7 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         assert [f["id"] for f in mal_faults] == ["host:prod00:incomplete"]
         assert mal_faults[0]["status"] == "UNKNOWN"
 
-    # pve_host requires rescue-door booleans; ubuntu102 requires breaker ints.
+    # pve_host requires rescue-door booleans.
     pve_null = alert_runner.evaluate_host_faults(
         {"pve_host": {**prod_base, "cf_rescue_ok": None, "ts_rescue_ok": None}},
         alerts_cfg,
@@ -394,14 +286,6 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         expected_hosts=("pve_host",),
     )
     assert any(f["id"] == "host:pve_host:incomplete" for f in pve_null)
-    u102_null = alert_runner.evaluate_host_faults(
-        {"ubuntu102": {**u100_base, "open_breakers": None, "retry_errors": None}},
-        alerts_cfg,
-        now_ts=now,
-        expected_hosts=(),
-        optional_hosts=("ubuntu102",),
-    )
-    assert any(f["id"] == "host:ubuntu102:incomplete" for f in u102_null)
 
     # Rescue door down on staging host routes to staging (no cross-env leak).
     u100_rescue = alert_runner.evaluate_host_faults(
@@ -420,10 +304,7 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         ("host:prod00:oom", {"oom_count": 2}),
         ("host:prod00:backup", {"daily_backup_age_hours": 49}),
         ("host:prod00:backup", {"weekly_backup_age_hours": 193}),
-        ("host:prod00:arp", {"arp_conflicts": 1}),
         ("host:prod00:containers", {"unhealthy_containers": ["bad-c"]}),
-        ("host:prod00:breaker", {"open_breakers": 1}),
-        ("host:prod00:breaker", {"retry_errors": alerts_cfg["ERROR_PAGE_THRESHOLD"]}),
         ("host:prod00:rescue_door", {"cf_rescue_ok": False}),
         ("host:prod00:rescue_door", {"ts_rescue_ok": False}),
         ("app:canary-app:down", {"running_containers": []}),
@@ -995,7 +876,6 @@ def test_central_alert_runner_deps_hosts_and_heartbeat(tmp_path: Path) -> None:
                 "generated_at_unix": now - 10,
                 "disk_pct": 80,
                 "oom_count": 2,
-                "arp_conflicts": 0,
                 "daily_backup_age_hours": 10,
                 "unhealthy_containers": ["bad-c"],
             },
@@ -1003,7 +883,6 @@ def test_central_alert_runner_deps_hosts_and_heartbeat(tmp_path: Path) -> None:
                 "generated_at_unix": now - 10,
                 "disk_pct": 20,
                 "oom_count": 0,
-                "arp_conflicts": 0,
                 "weekly_backup_age_hours": 24,
                 "unhealthy_containers": [],
             },
@@ -1020,7 +899,7 @@ def test_central_alert_runner_deps_hosts_and_heartbeat(tmp_path: Path) -> None:
     assert "dokploy00" in alert_runner.DEFAULT_EXPECTED_HOSTS
     assert "ubuntu102" in alert_runner.DEFAULT_OPTIONAL_HOSTS
 
-    # Optional ubuntu102 omits stale alerts when absent, but emits breaker P1 when fresh.
+    # Optional ubuntu102 omits stale alerts when absent, but emits staging P1 on failed units.
     opt_absent = alert_runner.evaluate_host_faults(
         {},
         alert_runner.DEFAULT_THRESHOLDS,
@@ -1029,17 +908,15 @@ def test_central_alert_runner_deps_hosts_and_heartbeat(tmp_path: Path) -> None:
         optional_hosts=("ubuntu102",),
     )
     assert opt_absent == []
-    opt_breaker = alert_runner.evaluate_host_faults(
+    opt_unit = alert_runner.evaluate_host_faults(
         {
             "ubuntu102": {
                 "generated_at_unix": now - 5,
                 "disk_pct": 20,
-                "oom_count": 0,
-                "arp_conflicts": 0,
-                "weekly_backup_age_hours": 1,
-                "unhealthy_containers": [],
-                "open_breakers": 1,
-                "retry_errors": 3,
+                "oom_count": None,
+                "daily_backup_age_hours": None,
+                "weekly_backup_age_hours": None,
+                "unhealthy_containers": ["systemd:infra3-bot-otlp-heartbeat.service"],
             }
         },
         alert_runner.DEFAULT_THRESHOLDS,
@@ -1047,10 +924,10 @@ def test_central_alert_runner_deps_hosts_and_heartbeat(tmp_path: Path) -> None:
         expected_hosts=(),
         optional_hosts=("ubuntu102",),
     )
-    assert len(opt_breaker) == 1
-    assert opt_breaker[0]["id"] == "host:ubuntu102:breaker"
-    assert opt_breaker[0]["env"] == "staging"
-    assert opt_breaker[0]["severity"] == "P1"
+    assert len(opt_unit) == 1
+    assert opt_unit[0]["id"] == "host:ubuntu102:containers"
+    assert opt_unit[0]["env"] == "staging"
+    assert opt_unit[0]["severity"] == "P1"
 
     hb = alert_runner.build_heartbeat_payload(
         ok=True,
@@ -1175,23 +1052,18 @@ def test_production_backup_needs_offsite_targets_and_never_deletes_in_r2(tmp_pat
     assert [c.split()[0] for c in log.read_text(encoding="utf-8").splitlines()] == ["copyto"]
 
 
-def test_runtime_guards_guardian_state_and_backup_direct_offsite(tmp_path: Path) -> None:
+def test_runtime_guards_clean_snapshot_and_backup_direct_offsite(tmp_path: Path) -> None:
     guard = SCRIPTS / "runtime_guards.sh"
-    snap_absent = tmp_path / "snap_absent.json"
+    snap = tmp_path / "snap.json"
     subprocess.run(
         [
             "bash",
             str(guard),
             "--mock-pct",
             "12",
-            "--neigh-file",
-            str(tmp_path / "empty_neigh")
-            if (tmp_path / "empty_neigh").exists()
-            else "/dev/null",
-            "--guardian-state-file",
-            str(tmp_path / "missing_state.json"),
+            "--no-backup",
             "--snapshot-out",
-            str(snap_absent),
+            str(snap),
             "--host-name",
             "ubuntu102",
         ],
@@ -1199,45 +1071,12 @@ def test_runtime_guards_guardian_state_and_backup_direct_offsite(tmp_path: Path)
         capture_output=True,
         text=True,
     )
-    absent_data = json.loads(snap_absent.read_text(encoding="utf-8"))
-    assert absent_data["open_breakers"] is None
-    assert absent_data["retry_errors"] is None
-
-    g_state = tmp_path / "guardian_state.json"
-    g_state.write_text(
-        json.dumps(
-            {
-                "tasks": {
-                    "t1": {"count": 1, "breaker": "CLOSED"},
-                    "t2": {"count": 3, "breaker": "OPEN"},
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    snap_present = tmp_path / "snap_present.json"
-    subprocess.run(
-        [
-            "bash",
-            str(guard),
-            "--mock-pct",
-            "15",
-            "--neigh-file",
-            "/dev/null",
-            "--guardian-state-file",
-            str(g_state),
-            "--snapshot-out",
-            str(snap_present),
-            "--host-name",
-            "ubuntu102",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    present_data = json.loads(snap_present.read_text(encoding="utf-8"))
-    assert present_data["open_breakers"] == 1
-    assert present_data["retry_errors"] == 3
+    snap_data = json.loads(snap.read_text(encoding="utf-8"))
+    for retired in ("arp_conflicts", "open_breakers", "retry_errors"):
+        assert retired not in snap_data
+    assert snap_data["disk_pct"] == 12
+    assert snap_data["daily_backup_age_hours"] is None
+    assert snap_data["weekly_backup_age_hours"] is None
 
     # Direct offsite streaming + metadata-only restore + OpenBao PebbleDB snapshot.
     bkp = SCRIPTS / "backup_and_verify.sh"
@@ -2105,24 +1944,65 @@ def test_watchdog_report_multi_type_requests_and_wildcard_token_rejection(
 def test_runtime_guards_mountpoint_and_no_backup_mtime_false_green(tmp_path: Path) -> None:
     guard = ROOT / "scripts" / "runtime_guards.sh"
     snap = tmp_path / "snap.json"
-    halt = tmp_path / "halt.flag"
     missing_bkp = tmp_path / "backup-status.json"
     subprocess.run(
         [
             "bash", str(guard), "--mock-pct", "20", "--path", "/srv/rustfs",
-            "--require-mountpoint", "--mock-unmounted", "--halt-flag", str(halt),
+            "--require-mountpoint", "--mock-unmounted",
             "--backup-status-file", str(missing_bkp),
-            "--guardian-state-file", str(tmp_path / "guardian.json"),
             "--snapshot-out", str(snap),
         ],
         capture_output=True, text=True, check=True,
     )
     doc = json.loads(snap.read_text(encoding="utf-8"))
-    assert halt.is_file()
     assert "mount:/srv/rustfs:unmounted" in doc["unhealthy_containers"]
     assert doc["daily_backup_age_hours"] == 999
     assert doc["oom_count"] is None or isinstance(doc["oom_count"], int)
-    assert doc["open_breakers"] is None
+    for retired in ("arp_conflicts", "open_breakers", "retry_errors"):
+        assert retired not in doc
+
+
+def test_r023_arp_sysctl_extractor_rejects_arp_announce_zero(tmp_path: Path) -> None:
+    import shutil
+
+    from formal.model.extractors.breakers import extract_circuit_breaker_facts
+
+    copy_root = tmp_path / "repo"
+    for rel in (
+        "scripts/runtime_guards.sh",
+        "scripts/watchdog_report.py",
+        "hosts/common/runtime_guards.yml",
+        "hosts/common/tasks.yml",
+        "services/otlp/alert_runner.py",
+        "services/homer/alerts.yaml",
+        "facts.yaml",
+    ):
+        dst = copy_root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, dst)
+    for cf in (ROOT / "services").glob("*/compose.yaml"):
+        dst = copy_root / cf.relative_to(ROOT)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(cf, dst)
+    for pb in (ROOT / "hosts").glob("*/playbook.yml"):
+        dst = copy_root / pb.relative_to(ROOT)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(pb, dst)
+
+    ok_res = extract_circuit_breaker_facts(copy_root)
+    assert ok_res["present"] is True
+    assert ok_res["arp_sysctl_ok"] is True
+
+    tasks_copy = copy_root / "hosts" / "common" / "tasks.yml"
+    tasks_copy.write_text(
+        tasks_copy.read_text(encoding="utf-8").replace(
+            "net.ipv4.conf.all.arp_announce = 2",
+            "net.ipv4.conf.all.arp_announce = 0",
+        ),
+        encoding="utf-8",
+    )
+    bad_res = extract_circuit_breaker_facts(copy_root)
+    assert bad_res["arp_sysctl_ok"] is False
 
 
 def test_gateway00_guarded_without_backup_and_converge_reloads_wired() -> None:
@@ -2132,7 +2012,7 @@ def test_gateway00_guarded_without_backup_and_converge_reloads_wired() -> None:
     now = 1_000_000
     gw_snap = {
         "generated_at_unix": now, "disk_pct": 10, "oom_count": None,
-        "arp_conflicts": 0, "unhealthy_containers": [],
+        "unhealthy_containers": [],
         "daily_backup_age_hours": None, "weekly_backup_age_hours": None,
     }
     assert ar.evaluate_host_faults(

@@ -24,11 +24,6 @@ def r002_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ("V-M2-08", "bot_memory_external", w.bot_memory_external_preserved),
         ("V-M2-08", "bot_memory_versioned", w.bot_memory_and_r2_versioned),
         (
-            "V-M2-08",
-            "egress_recall_ge_derived",
-            w.code_egress_recall_delay_sec >= w.derived_recall_min_sec,
-        ),
-        (
             "V-M2-07",
             "staging_reset_le_derived",
             w.staging_reset_sec <= w.derived_staging_reset_sla_sec,
@@ -386,21 +381,14 @@ def r023_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
             w.alert_storage_warn_pct + w.max_daily_ingest_growth_pct * w.operator_reaction_days
             <= w.code_storage_halt_pct,
         ),
-        ("V-M2-09", "storage_watchdog_auto_halt", w.storage_watchdog_auto_halt),
-        ("V-M2-09", "container_autostart_and_arp", w.container_autostart_and_arp_check),
+        ("V-M2-09", "host_storage_guard_active", w.host_storage_guard_active),
+        (
+            "V-M2-09",
+            "container_autostart_and_liveness",
+            w.container_autostart_and_liveness_guard,
+        ),
+        ("V-M2-09", "host_kernel_arp_isolation", w.host_kernel_arp_isolation_configured),
         ("V-M2-09", "l4_upstream_hard_quota", w.l4_upstream_hard_quota_enforced),
-        ("V-M2-09", "retry_breaker_le_k", w.code_same_error_retry_max <= w.derived_retry_breaker_k),
-        (
-            "V-M2-09",
-            "error_page_ge_retry_max",
-            w.alert_error_page_threshold >= w.code_same_error_retry_max,
-        ),
-        ("V-M2-09", "alert_pages_on_breaker_open", w.alert_pages_on_breaker_open),
-        (
-            "V-M2-09",
-            "egress_recall_ge_derived",
-            w.code_egress_recall_delay_sec >= w.derived_recall_min_sec,
-        ),
     ]
 
 

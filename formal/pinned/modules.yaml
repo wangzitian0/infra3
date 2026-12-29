@@ -143,7 +143,7 @@ units:
       storage: "Persistent VM prevent_destroy + protection + discard=on"
       compute: "gateway00 pinned RAM, balloon=false, swap=0, highest CPU weight"
       secrets: "Applied from ops00 via op run; Tunnel token out-of-band"
-      telemetry: "Static-range ARP conflict and gateway reachability health probes"
+      telemetry: "Kernel ARP isolation (arp_ignore=1, arp_announce=2) and gateway reachability health probes"
       ci: "IaC: ops00-only stacks/00-foundation wrapper with AES-GCM encrypted plans; the datacenter firewall switch is rescue plane and only read here; the internal bridge is managed by hand for now"
 
   - id: MOD-04.edge
@@ -340,7 +340,6 @@ units:
     owned_paths:
       - hosts/ubuntu102/
       - scripts/bootstrap_bot_os.sh
-      - scripts/bot_os_guardian.py
     provides:
       - bot_os_sandbox
     consumes:
@@ -353,7 +352,7 @@ units:
       storage: "LVM-thin clean-base snapshot rollback + external versioned bot memory"
       compute: "Elastic balloon 1..6 GB + 4 GB swap, CPU weight=100, rootless Podman"
       secrets: "Single restricted infra3-bot 1Password vault token only"
-      telemetry: "One-way OTLP telemetry (4318), retry breaker, 10-min egress recall delay"
+      telemetry: "One-way OTLP telemetry (4318), host storage/systemd liveness guards, and vendor-console spend caps"
       ci: "Follows main via ansible-pull; disposable rebuildable sandbox"
 
   - id: MOD-08.worm

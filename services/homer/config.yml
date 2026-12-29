@@ -7,7 +7,7 @@ services:
   - name: "1. Capacity"
     items:
       - name: "Thin Pool & RustFS Watermarks"
-        subtitle: "Warn 75% / halt ingest 85% / NVMe wear"
+        subtitle: "Warn 75% / prune Docker images 85% / NVMe wear"
         tag: "R-023"
   - name: "2. Stability"
     items:
@@ -36,11 +36,11 @@ services:
         tag: "R-017"
   - name: "7. Network & Rescue"
     items:
-      - name: "Dual Rescue Doors & ARP"
-        subtitle: "Cloudflare Access + Tailscale + ARP check"
+      - name: "Dual Rescue Doors & ARP Isolation"
+        subtitle: "Cloudflare Access + Tailscale + kernel ARP sysctl"
         tag: "R-004"
   - name: "8. L4 Digital Worker"
     items:
-      - name: "bot_os Guardian"
-        subtitle: "Heartbeat, open breakers, recall queue, spend"
+      - name: "bot_os Sandbox"
+        subtitle: "Host guards, systemd/OOM telemetry, vendor spend caps"
         tag: "R-002"

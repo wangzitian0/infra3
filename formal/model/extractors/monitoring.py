@@ -443,7 +443,7 @@ def _count_topology_gaps(
         "MOD-05": {"clickhouse-otlp", "rustfs"} <= probe_names and "data00" in expected_hosts,
         "MOD-06": {"prod00", "ubuntu100"} <= expected_hosts and prod_apps_wired,
         "MOD-07": "ubuntu102" in (expected_hosts | optional_hosts)
-        and bool(fault_checks.get("breaker") and fault_checks.get("retry_err")),
+        and bool(fault_checks.get("u102_disk") and fault_checks.get("u102_unit")),
         "MOD-08": bool(fault_checks.get("daily_bkp") and fault_checks.get("weekly_bkp")
                        and py.get("runner_emits_hb") and tf["cron_sec"] > 0),
     }

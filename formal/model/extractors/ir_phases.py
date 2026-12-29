@@ -71,8 +71,6 @@ _CODE_TO_WORLD = {
     "AUTO_INTEGRITY_VERIFY_HOURS": "code_auto_integrity_verify_hours",
     "STORAGE_HALT_PCT": "code_storage_halt_pct",
     "MAX_DAILY_INGEST_GROWTH_PCT": "max_daily_ingest_growth_pct",
-    "RETRY_BREAKER_LIMIT": "code_same_error_retry_max",
-    "EGRESS_RECALL_DELAY_SEC": "code_egress_recall_delay_sec",
 }
 _ALERT_TO_WORLD = {
     "DAILY_BACKUP_STALE_ALERT_HOURS": "alert_daily_backup_stale_hours",
@@ -80,7 +78,6 @@ _ALERT_TO_WORLD = {
     "WORM_RETENTION_DAYS": "worm_retention_days",
     "STORAGE_WARN_PCT": "alert_storage_warn_pct",
     "OPERATOR_REACTION_DAYS": "operator_reaction_days",
-    "ERROR_PAGE_THRESHOLD": "alert_error_page_threshold",
 }
 
 
@@ -361,9 +358,9 @@ def bind_runtime_and_monitoring_ir(
             "runtime guard / alert runner artifacts not yet present"
         )
     else:
-        b["storage_watchdog_auto_halt"] = cb["storage_halt_ok"]
-        b["container_autostart_and_arp_check"] = cb["autostart_arp_ok"]
-        b["alert_pages_on_breaker_open"] = cb["breaker_paging_ok"]
+        b["host_storage_guard_active"] = cb["storage_guard_ok"]
+        b["container_autostart_and_liveness_guard"] = cb["container_liveness_ok"]
+        b["host_kernel_arp_isolation_configured"] = cb["arp_sysctl_ok"]
         if cb["errors"]:
             ir.fail_context[("R-023", "V-M2-09")] = (
                 f"R-023 runtime guard violations: {cb['errors']}"

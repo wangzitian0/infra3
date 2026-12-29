@@ -45,7 +45,6 @@ DEFAULT_THRESHOLDS = {
     "STORAGE_WARN_PCT": 75,
     "DAILY_BACKUP_STALE_ALERT_HOURS": 48,
     "WEEKLY_BACKUP_STALE_ALERT_HOURS": 192,
-    "ERROR_PAGE_THRESHOLD": 3,
 }
 
 _TOKEN_CACHE: dict[str, Any] = {"token": "", "expires_at": 0.0, "app_id": ""}
@@ -469,20 +468,15 @@ def evaluate_host_faults(
         missing_fields: list[str] = []
         disk_pct = snap.get("disk_pct")
         oom_count = snap.get("oom_count")
-        arp_conflicts = snap.get("arp_conflicts")
         unhealthy = snap.get("unhealthy_containers")
         d_age = snap.get("daily_backup_age_hours")
         w_age = snap.get("weekly_backup_age_hours")
         cf_rescue = snap.get("cf_rescue_ok")
         ts_rescue = snap.get("ts_rescue_ok")
-        open_br = snap.get("open_breakers")
-        retry_err = snap.get("retry_errors")
         if not _is_strict_int(disk_pct):
             missing_fields.append("disk_pct")
         if not _is_strict_int(oom_count) and host not in NO_DOCKER_HOSTS:
             missing_fields.append("oom_count")
-        if not _is_strict_int(arp_conflicts):
-            missing_fields.append("arp_conflicts")
         if not isinstance(unhealthy, list):
             missing_fields.append("unhealthy_containers")
         if d_age is not None and not _is_strict_int(d_age):
@@ -510,14 +504,6 @@ def evaluate_host_faults(
             host == "pve_host" and not isinstance(ts_rescue, bool)
         ):
             missing_fields.append("ts_rescue_ok")
-        if (open_br is not None and not _is_strict_int(open_br)) or (
-            host == "ubuntu102" and not _is_strict_int(open_br)
-        ):
-            missing_fields.append("open_breakers")
-        if (retry_err is not None and not _is_strict_int(retry_err)) or (
-            host == "ubuntu102" and not _is_strict_int(retry_err)
-        ):
-            missing_fields.append("retry_errors")
         if missing_fields:
             faults.append(
                 {
@@ -549,16 +535,6 @@ def evaluate_host_faults(
                     "severity": "P1",
                     "target": f"host/{host}",
                     "symptom": f"OOMKilled container count={oom_count}",
-                }
-            )
-        if _is_strict_int(arp_conflicts) and arp_conflicts > 0:
-            faults.append(
-                {
-                    "id": f"host:{host}:arp",
-                    "env": env_name,
-                    "severity": "P1",
-                    "target": f"host/{host}",
-                    "symptom": f"ARP conflicts={arp_conflicts}",
                 }
             )
         if _is_strict_int(d_age) and d_age > thresholds["DAILY_BACKUP_STALE_ALERT_HOURS"]:
@@ -628,23 +604,6 @@ def evaluate_host_faults(
                     "severity": "P0" if env_name == "production" else "P1",
                     "target": f"host/{host}",
                     "symptom": f"Rescue door down: {','.join(closed_doors)}",
-                }
-            )
-        if (_is_strict_int(open_br) and open_br > 0) or (
-            _is_strict_int(retry_err) and retry_err >= thresholds["ERROR_PAGE_THRESHOLD"]
-        ):
-            # Route sandbox breaker alerts to staging channel so untrusted ubuntu102
-            # cannot spam production paging or skew production availability SLA.
-            faults.append(
-                {
-                    "id": f"host:{host}:breaker",
-                    "env": env_name,
-                    "severity": "P1",
-                    "target": f"host/{host}",
-                    "symptom": (
-                        f"L4 circuit breaker open (open_breakers={open_br}, "
-                        f"retry_errors={retry_err})"
-                    ),
                 }
             )
     return faults

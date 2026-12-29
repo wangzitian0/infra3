@@ -250,7 +250,6 @@ class World:
     bot_memory_and_r2_versioned: z3.BoolRef
     staging_reset_sec: z3.ArithRef
     derived_staging_reset_sla_sec: z3.ArithRef
-    code_egress_recall_delay_sec: z3.ArithRef
     derived_recall_min_sec: z3.ArithRef
     openbao_boot_retries_until_wan: z3.BoolRef
     ont_cold_sync_derived_sec: z3.ArithRef
@@ -284,13 +283,11 @@ class World:
     alert_storage_warn_pct: z3.ArithRef
     max_daily_ingest_growth_pct: z3.ArithRef
     operator_reaction_days: z3.ArithRef
-    storage_watchdog_auto_halt: z3.BoolRef
-    container_autostart_and_arp_check: z3.BoolRef
+    host_storage_guard_active: z3.BoolRef
+    container_autostart_and_liveness_guard: z3.BoolRef
+    host_kernel_arp_isolation_configured: z3.BoolRef
     l4_upstream_hard_quota_enforced: z3.BoolRef
-    code_same_error_retry_max: z3.ArithRef
     derived_retry_breaker_k: z3.ArithRef
-    alert_error_page_threshold: z3.ArithRef
-    alert_pages_on_breaker_open: z3.BoolRef
     sdk_requires_app_code_rewrite: z3.BoolRef
     app_releases_require_infra_ledger: z3.BoolRef
     authentik_deployed: z3.BoolRef

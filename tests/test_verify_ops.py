@@ -107,12 +107,12 @@ def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
 
     code_cfg.write_text(
         "STORAGE_HALT_PCT=85\nMAX_DAILY_INGEST_GROWTH_PCT=5\n"
-        "RETRY_BREAKER_LIMIT=3\nEGRESS_RECALL_DELAY_SEC=600\nPROD_BACKUP_INTERVAL_HOURS=24\n"
+        "PROD_BACKUP_INTERVAL_HOURS=24\n"
         "PROD_BACKUP_MAX_RUN_HOURS=2\nNONPROD_BACKUP_INTERVAL_HOURS=168\n"
         "NONPROD_BACKUP_MAX_RUN_HOURS=4\nAUTO_INTEGRITY_VERIFY_HOURS=168\n"
     )
     alert_cfg.write_text(
-        "STORAGE_WARN_PCT: 75\nOPERATOR_REACTION_DAYS: 2\nERROR_PAGE_THRESHOLD: 3\n"
+        "STORAGE_WARN_PCT: 75\nOPERATOR_REACTION_DAYS: 2\n"
         "DAILY_BACKUP_STALE_ALERT_HOURS: 36\nWEEKLY_BACKUP_STALE_ALERT_HOURS: 192\n"
         "WORM_RETENTION_DAYS: 30\n"
     )
@@ -124,12 +124,12 @@ def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
 
     code_cfg.write_text(
         "STORAGE_HALT_PCT=70\nMAX_DAILY_INGEST_GROWTH_PCT=5\n"
-        "RETRY_BREAKER_LIMIT=3\nEGRESS_RECALL_DELAY_SEC=600\nPROD_BACKUP_INTERVAL_HOURS=24\n"
+        "PROD_BACKUP_INTERVAL_HOURS=24\n"
         "PROD_BACKUP_MAX_RUN_HOURS=2\nNONPROD_BACKUP_INTERVAL_HOURS=168\n"
         "NONPROD_BACKUP_MAX_RUN_HOURS=4\nAUTO_INTEGRITY_VERIFY_HOURS=168\n"
     )
     alert_cfg.write_text(
-        "STORAGE_WARN_PCT: 75\nOPERATOR_REACTION_DAYS: 2\nERROR_PAGE_THRESHOLD: 1\n"
+        "STORAGE_WARN_PCT: 75\nOPERATOR_REACTION_DAYS: 2\n"
         "DAILY_BACKUP_STALE_ALERT_HOURS: 24\nWEEKLY_BACKUP_STALE_ALERT_HOURS: 192\n"
         "WORM_RETENTION_DAYS: 7\n"
     )
@@ -144,7 +144,7 @@ def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
     )
     (root / "scripts" / "zz_bad.env").unlink()
 
-    code_cfg.write_text("EGRESS_RECALL_DELAY_SEC=-10\n")
+    code_cfg.write_text("STORAGE_HALT_PCT=-10\n")
     alert_cfg.write_text("")
     assert any(
         e.startswith("R-023 [V-M2-09]:") and "non-positive" in e
@@ -269,18 +269,18 @@ def test_oss_parsers_hcl2_dotenv_and_yaml_edges(tmp_path: Path) -> None:
     (tmp_path / "scripts" / "b.toml").write_text("MAX_DAILY_INGEST_GROWTH_PCT = 10\n")
     (tmp_path / "scripts" / "c.sh").write_text('PROD_BACKUP_INTERVAL_HOURS=77; echo "a # b"\n')
     (tmp_path / "services" / "app" / ".env").write_text(
-        'FOO="line1\nRETRY_BREAKER_LIMIT=99\n"\nRETRY_BREAKER_LIMIT=5#inline\n'
+        'FOO="line1\nPROD_BACKUP_MAX_RUN_HOURS=99\n"\nPROD_BACKUP_MAX_RUN_HOURS=5#inline\n'
     )
     (tmp_path / "services" / "app" / "compose.yml").write_text(
         "services:\n  s:\n    env:\n      STORAGE_HALT_PCT: 99\n"
-        "    environment:\n      - EGRESS_RECALL_DELAY_SEC=600\n"
+        "    environment:\n      - NONPROD_BACKUP_MAX_RUN_HOURS=4\n"
     )
     cf, _af, errs = extract_code_and_alert_facts(tmp_path)
     assert cf == {
         "STORAGE_HALT_PCT": 99,
         "MAX_DAILY_INGEST_GROWTH_PCT": 10,
-        "RETRY_BREAKER_LIMIT": 5,
-        "EGRESS_RECALL_DELAY_SEC": 600,
+        "PROD_BACKUP_MAX_RUN_HOURS": 5,
+        "NONPROD_BACKUP_MAX_RUN_HOURS": 4,
     }
     assert "AUTO_INTEGRITY_VERIFY_HOURS" not in cf
     assert "PROD_BACKUP_INTERVAL_HOURS" not in cf
@@ -290,7 +290,9 @@ def test_oss_parsers_hcl2_dotenv_and_yaml_edges(tmp_path: Path) -> None:
     (bad / "services").mkdir(parents=True)
     (bad / "services" / "dup.yml").write_text("STORAGE_HALT_PCT: 80\nSTORAGE_HALT_PCT: 95\n")
     (bad / "services" / "dup.json").write_text('{"STORAGE_HALT_PCT": 80, "STORAGE_HALT_PCT": 95}\n')
-    (bad / "services" / "dup.env").write_text("RETRY_BREAKER_LIMIT=2\nRETRY_BREAKER_LIMIT=5\n")
+    (bad / "services" / "dup.env").write_text(
+        "NONPROD_BACKUP_INTERVAL_HOURS=24\nNONPROD_BACKUP_INTERVAL_HOURS=168\n"
+    )
     (bad / "services" / "unhashable.yml").write_text("[a, b]: 1\n")
     (bad / "services" / "broken.yml").write_text("a: [1, 2\n")
     (bad / "services" / "broken.json").write_text("{bad\n")

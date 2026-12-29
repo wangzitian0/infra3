@@ -43,11 +43,11 @@ eh, oh = tuple(ar["DEFAULT_EXPECTED_HOSTS"]), tuple(ar["DEFAULT_OPTIONAL_HOSTS"]
 apps = ("canary-app",)
 
 def snap(h, **kw):
-    d = {"generated_at_unix": now - 10, "disk_pct": 25, "oom_count": 0, "arp_conflicts": 0,
+    d = {"generated_at_unix": now - 10, "disk_pct": 25, "oom_count": 0,
          "unhealthy_containers": [], "running_containers": list(apps) if h == "prod00" else [],
          "daily_backup_age_hours": None if h in ("ubuntu100", "gateway00") else 4,
          "weekly_backup_age_hours": 24 if h == "ubuntu100" else None,
-         "open_breakers": 0, "retry_errors": 0, "cf_rescue_ok": True, "ts_rescue_ok": True}
+         "cf_rescue_ok": True, "ts_rescue_ok": True}
     d.update(kw)
     return d
 
@@ -60,15 +60,15 @@ miss_cases = [
     {**base, "prod00": {"generated_at_unix": now}},
     {**base, "prod00": snap("prod00", daily_backup_age_hours=None, weekly_backup_age_hours=None)},
     *[{**base, "prod00": {k: v for k, v in snap("prod00").items() if k != f}} for f in (
-        "disk_pct", "oom_count", "arp_conflicts", "unhealthy_containers", "running_containers")],
+        "disk_pct", "oom_count", "unhealthy_containers", "running_containers")],
     *[{**base, "prod00": snap("prod00", **{f: "bad"})} for f in (
-        "cf_rescue_ok", "ts_rescue_ok", "open_breakers", "retry_errors")],
+        "cf_rescue_ok", "ts_rescue_ok")],
 ]
 missing_ok = (
     all(bool(chk(c)) for c in miss_cases)
     and bool(chk({"pve_host": snap("pve_host", cf_rescue_ok=None, ts_rescue_ok=None)},
                  ("pve_host",), ()))
-    and bool(chk({"ubuntu102": snap("ubuntu102", open_breakers=None, retry_errors=None)},
+    and bool(chk({"ubuntu102": {k: v for k, v in snap("ubuntu102").items() if k != "disk_pct"}},
                  (), ("ubuntu102",)))
 )
 hf = lambda h, fid, **kw: any(f.get("id") == fid for f in chk({**base, h: snap(h, **kw)}))
@@ -77,9 +77,10 @@ fault_checks = {
                     daily_backup_age_hours=int(alerts["DAILY_BACKUP_STALE_ALERT_HOURS"]) + 1),
     "weekly_bkp": hf("ubuntu100", "host:ubuntu100:backup",
                      weekly_backup_age_hours=int(alerts["WEEKLY_BACKUP_STALE_ALERT_HOURS"]) + 1),
-    "breaker": hf("ubuntu100", "host:ubuntu100:breaker", open_breakers=1),
-    "retry_err": hf("ubuntu100", "host:ubuntu100:breaker",
-                    retry_errors=int(alerts["ERROR_PAGE_THRESHOLD"])),
+    "u102_disk": hf("ubuntu102", "host:ubuntu102:disk",
+                    disk_pct=int(alerts["STORAGE_WARN_PCT"])),
+    "u102_unit": hf("ubuntu102", "host:ubuntu102:containers",
+                    unhealthy_containers=["systemd:infra3-bot-otlp-heartbeat.service"]),
     "app_down": hf("prod00", "app:canary-app:down", running_containers=[]),
 }
 
