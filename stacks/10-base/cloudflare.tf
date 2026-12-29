@@ -1,3 +1,13 @@
+data "cloudflare_zone" "alias" {
+  filter = {
+    name = local.domain_alias
+  }
+}
+
+data "cloudflare_zero_trust_access_applications" "all" {
+  account_id = var.cloudflare_account_id
+}
+
 resource "cloudflare_zero_trust_access_service_token" "watchdog" {
   account_id = var.cloudflare_account_id
   name       = "infra3-watchdog-probe"
@@ -22,6 +32,10 @@ resource "cloudflare_zero_trust_access_application" "tcp_endpoints" {
     {
       type = "public"
       uri  = each.value.hostname
+    },
+    {
+      type = "public"
+      uri  = each.value.alias_hostname
     },
   ]
 

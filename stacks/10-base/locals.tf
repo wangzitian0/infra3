@@ -2,16 +2,18 @@ locals {
   facts           = yamldecode(file("${path.module}/../../facts.yaml"))
   names           = jsondecode(file("${path.module}/../../names.json"))
   domain          = local.facts.domain
+  domain_alias    = local.facts.domain_alias
   internal_domain = "in.${local.domain}"
   dokploy_port    = local.facts.machines.dokploy00.control_port
 
   zone_id_by_domain = merge(
     { (local.domain) = var.cloudflare_zone_id },
+    { (local.domain_alias) = data.cloudflare_zone.alias.zone_id },
     var.cloudflare_zone_ids,
   )
 
   # Net-new control-plane routes (excludes L1 rescue hostnames and active infra2 subdomains).
-  control_plane_routes = {
+  primary_control_plane_routes = {
     dokploy_ui = {
       hostname = "dokploy.${local.domain}"
       service  = "http://dokploy00.${local.internal_domain}:${local.dokploy_port}"
@@ -43,17 +45,44 @@ locals {
     }
   }
 
+  # Each Access application's hostnames, as the account reports them now.
+  access_app_hosts = [
+    for app in data.cloudflare_zero_trust_access_applications.all.result :
+    compact(concat([app.domain], try([for d in app.destinations : d.uri], [])))
+  ]
+
+  # The control plane under the second zone. This stack creates the Access gate of a TCP name itself.
+  # Every other name is routed only when the one Access app that lists its first-zone name lists it
+  # too (stacks/00-foundation adds it), so both names share one gate. A separate path-scoped app on a
+  # second-zone name would still take precedence there, and nothing checks for one.
+  # home-health has no gate and stays out.
+  alias_control_plane_routes = {
+    for k, r in local.primary_control_plane_routes : "${k}_alias" => {
+      hostname = replace(r.hostname, ".${local.domain}", ".${local.domain_alias}")
+      service  = r.service
+    }
+    if contains(keys(local.tcp_access_apps), k) || anytrue([
+      for hosts in local.access_app_hosts :
+      contains(hosts, r.hostname) &&
+      contains(hosts, replace(r.hostname, ".${local.domain}", ".${local.domain_alias}"))
+    ])
+  }
+
+  control_plane_routes = merge(local.primary_control_plane_routes, local.alias_control_plane_routes)
+
   # Headless CI Access TCP endpoints (separate Service Auth from browser apps).
   tcp_access_apps = {
     dokploy_tcp = {
       name                = "Infra3 Dokploy Prod TCP"
       hostname            = "dokploy-tcp.${local.domain}"
+      alias_hostname      = "dokploy-tcp.${local.domain_alias}"
       allow_ci_staging    = false
       allow_ci_production = true
     }
     dokploy_staging_tcp = {
       name                = "Infra3 Dokploy Staging TCP"
       hostname            = "dokploy-staging-tcp.${local.domain}"
+      alias_hostname      = "dokploy-staging-tcp.${local.domain_alias}"
       allow_ci_staging    = true
       allow_ci_production = true
     }
