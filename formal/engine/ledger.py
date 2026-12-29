@@ -41,9 +41,9 @@ WORDS: dict[str, str] = {
     "cannot_tell": "cannot tell",
     "violated": "broken",
 }
-# A sentence goes away only with its law, and a story only with its file: both are owner-locked.
-# Removing the link of a sentence that stays fails `check`.
-OWNER_KINDS = {"sentence", "story"}
+# A sentence goes away only with its law, and a story or a declared assumption only with its
+# file: all owner-locked. Removing the link of a sentence that stays fails `check`.
+OWNER_KINDS = {"sentence", "story", "assumption"}
 # An extractor or probe that could not measure starts its error with this.
 CANNOT_TELL = "cannot tell"
 _LEDGER_FILE = "formal/engine/ledger.py"
@@ -143,11 +143,13 @@ def compare(
         and (borrowed := sorted(set(o.rests_on) & known))
         and waived.get(o.id) != "assumed"
     )
-    # Without this, assuming an open question would count as progress.
+    # Without this, assuming an open question would count as progress. A symbol that this change
+    # declares has the owner's approval, because the registry is owner-locked.
+    declared = {o.id for o in head if o.kind == "assumption"} - set(old)
     regressions.extend(
         f"assumption:{sym} is new: the change assumes what its base did not"
         for sym in sorted(_assumptions(head) - _assumptions(base))
-        if waived.get(f"assumption:{sym}") != "assumed"
+        if f"assumption:{sym}" not in declared and waived.get(f"assumption:{sym}") != "assumed"
     )
     gained = sorted(
         o.id

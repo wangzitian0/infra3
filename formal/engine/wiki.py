@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from formal.engine.assumptions import due_on, load_assumptions, load_confirmations
 from formal.engine.derivation import derive_l1_thresholds, effective_outage_c_hr
 from formal.engine.laws import compute_impact, spec_gates_by_law
 from formal.engine.ledger import WORDS, Obligation
@@ -122,6 +123,37 @@ def _requirement_board(vr: VerifyResult, laws: list[dict[str, Any]]) -> list[str
     return [*lines, ""]
 
 
+def _assumption_board(vr: VerifyResult) -> list[str]:
+    """What is assumed, how each assumption ends, and when it has to be confirmed again."""
+    registry, seen = load_assumptions(), load_confirmations()
+    state = {
+        o.id.removeprefix("assumption:"): o.state for o in vr.obligations if o.kind == "assumption"
+    }
+    open_rows = sorted(
+        (due_on(entry, seen.get(sym)), sym, entry)
+        for sym, entry in registry.items()
+        if state.get(sym) == "assumed"
+    )
+    done = sorted(sym for sym in registry if state.get(sym) == "proved")
+    never = sum(1 for _due, sym, _entry in open_rows if sym not in seen)
+    lines = [
+        "## Assumptions",
+        "",
+        f"Open: {len(open_rows)}. Never confirmed: {never}. No longer assumed: {len(done)}.",
+        'After the due date the assumption reads "cannot tell", and a promotion fails if a P0',
+        "requirement rests on it.",
+        "",
+        "| Assumed fact | Ends by | How | Issue | Last confirmed | Due |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for due, sym, entry in open_rows:
+        last = seen[sym].confirmed_on.isoformat() if sym in seen else "never"
+        lines.append(
+            f"| `{sym}` | {entry.discharge} | {entry.how} | #{entry.issue} | {last} | {due} |"
+        )
+    return [*lines, ""]
+
+
 def _status_board(vr: VerifyResult, as_of: str, milestones: dict[str, Any]) -> list[str]:
     """Render one state for each clause, grouped by milestone step."""
     clauses = [o for o in vr.obligations if o.kind == "clause"]
@@ -207,6 +239,7 @@ def render_wiki(
         + "The status board also judges the files of this repository.",
         "",
         *_requirement_board(vr, all_laws),
+        *_assumption_board(vr),
         *_status_board(vr, as_of, ms_doc),
         "## Confirmed & Deprecated Laws (`formal/intent/confirmed.yaml`)",
         "",

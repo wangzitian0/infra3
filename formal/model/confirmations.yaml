@@ -1,0 +1,5 @@
+# Who last confirmed each assumed fact of formal/pinned/assumptions.yaml, and what they looked at.
+# An entry: {confirmed_by: owner | wangzitian-ai, confirmed_on: YYYY-MM-DD, evidence: "..."}.
+# A confirmation lasts 90 days. Write one only after looking.
+schema_version: 1
+confirmations: {}

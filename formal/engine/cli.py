@@ -6,6 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
+from formal.engine.assumptions import blocking
 from formal.engine.laws import (
     load_confirmed_laws,
     load_laws,
@@ -71,7 +72,7 @@ def _run_ratchet(base_ref: str | None) -> int:
     return 1 if regressions else 0
 
 
-def _run_verify() -> int:
+def _run_verify(deploy: bool = False) -> int:
     vr = _verify_tree()
     print(
         f"Verify passed={len(vr.passed_checks)} assumed={len(vr.assumed_checks)} "
@@ -89,7 +90,13 @@ def _run_verify() -> int:
         print(f"  PENDING (not built): {msg}")
     for msg in vr.hard_errors:
         print(f"  ERROR (Verify): {msg}")
-    return 0 if not vr.hard_errors else 1
+    for msg in vr.expired.values():
+        print(f"  EXPIRED: {msg}")
+    priority = {law["id"]: law["priority"] for law in load_laws()}
+    blocked = blocking(vr.expired, vr.obligations, priority) if deploy else []
+    for msg in blocked:
+        print(f"  ERROR (Deploy): {msg}")
+    return 1 if vr.hard_errors or blocked else 0
 
 
 def _run_verify_plan(stack: str, plan_json_path: Path) -> int:
@@ -144,7 +151,12 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd")
     sub.add_parser("prove", help="Run Z3 consistency, non-redundancy, and survival theorems.")
     sub.add_parser("verify", help="Run Z3 repository conformance checks.")
-    sub.add_parser("check", help="Run both prove and verify.")
+    p_check = sub.add_parser("check", help="Run both prove and verify.")
+    p_check.add_argument(
+        "--deploy",
+        action="store_true",
+        help="Also fail when a P0 requirement rests on an expired assumption.",
+    )
     sub.add_parser("render-wiki", help="Render docs/wiki/Requirements.md.")
     sub.add_parser("ledger", help="Print one state for each obligation as JSON.")
     p_ratchet = sub.add_parser("ratchet", help="Fail when an obligation fell back since --base.")
@@ -179,5 +191,5 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "ratchet":
         return _run_ratchet(args.base)
     rc_p = _run_prove()
-    rc_v = _run_verify()
+    rc_v = _run_verify(getattr(args, "deploy", False))
     return 0 if rc_p == 0 and rc_v == 0 else 1

@@ -10,6 +10,11 @@ from typing import Any, Literal
 
 import z3
 
+from formal.engine.assumptions import (
+    judge_assumptions,
+    load_assumptions,
+    load_confirmations,
+)
 from formal.engine.laws import load_laws, spec_gates_by_law
 from formal.engine.ledger import CANNOT_TELL, Obligation, worst
 from formal.engine.live import apply_live_facts
@@ -132,6 +137,7 @@ class VerifyResult:
     assumed_checks: list[str] = field(default_factory=list)
     passed_checks: list[str] = field(default_factory=list)
     assumed_facts: dict[str, str] = field(default_factory=dict)
+    expired: dict[str, str] = field(default_factory=dict)  # assumptions nobody confirmed in time
     live_facts: dict[str, str] = field(default_factory=dict)
     board: list[tuple[str, str, str, tuple[str, ...]]] = field(default_factory=list)
     obligations: list[Obligation] = field(default_factory=list)
@@ -440,7 +446,8 @@ def verify_repo(
         production_path=production_path,
         root=root,
     )
-    live_errs = apply_live_facts(ir, root / LIVE_FACTS_REL, as_of or datetime.now(UTC).date())
+    today = as_of or datetime.now(UTC).date()
+    live_errs = apply_live_facts(ir, root / LIVE_FACTS_REL, today)
     open_assumptions = {k: v for k, v in ir.assumed_facts.items() if k not in ir.live_facts}
     w = build_world("ir_", facts=facts, env_universe=(ir.env_boundaries, ir.env_vars))
     axioms = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w, facts, ref_priors, laws))]
@@ -460,6 +467,16 @@ def verify_repo(
     )
     if not (core_sound and env_sound):
         result.hard_errors.append("PREMISES: the facts and the axioms contradict each other")
+    if root == REPO_ROOT:  # A partial test tree assumes what it does not carry.
+        assume_errs, result.expired, declared = judge_assumptions(
+            set(open_assumptions),
+            load_assumptions(),
+            load_confirmations(),
+            today,
+            read=set(ir.live_facts),
+        )
+        result.hard_errors.extend(f"ASSUMPTIONS: {err}" for err in assume_errs)
+        result.obligations.extend(declared)
     result.hard_errors.extend(f"LIVE_FACTS: {err}" for err in live_errs)
     mods_doc = load_modules()
     mod_errs = validate_modules_doc(mods_doc)
