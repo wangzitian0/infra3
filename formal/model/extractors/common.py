@@ -154,13 +154,14 @@ def extract_glue_to_compose_ratio_facts(
 _HYGIENE_SKIP_PARTS = frozenset(
     {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".terraform"}
 )
-_HYGIENE_CACHE: dict[tuple[str, str, str], list[str]] = {}
+_HYGIENE_CACHE: dict[tuple[str, bool, str, str], list[str]] = {}
 _HYGIENE_CLEAN_DIGESTS: set[tuple[str, str]] = set()
 
 
 def check_cached_public_hygiene(root: Path, facts: dict[str, Any]) -> list[str]:
     """Run formal.engine.hygiene.validate_public_hygiene cached by pruned tree SHA-256 digest."""
     resolved_root = root.resolve()
+    is_git = (root / ".git").exists()
     hasher = hashlib.sha256()
     symlinks_contained = True
 
@@ -169,6 +170,7 @@ def check_cached_public_hygiene(root: Path, facts: dict[str, Any]) -> list[str]:
         try:
             target = os.readlink(full)
         except OSError:
+            symlinks_contained = False
             return
         hasher.update(b"L\0")
         hasher.update(rel.encode("utf-8"))
@@ -180,7 +182,9 @@ def check_cached_public_hygiene(root: Path, facts: dict[str, Any]) -> list[str]:
                 if not full.exists():
                     symlinks_contained = False
                 else:
-                    full.resolve(strict=True).relative_to(resolved_root)
+                    rel_target = full.resolve(strict=True).relative_to(resolved_root)
+                    if any(part in _HYGIENE_SKIP_PARTS for part in rel_target.parts):
+                        symlinks_contained = False
             except (OSError, ValueError):
                 symlinks_contained = False
 
@@ -222,13 +226,16 @@ def check_cached_public_hygiene(root: Path, facts: dict[str, Any]) -> list[str]:
         default=str,
     )
     digest = hasher.hexdigest()
-    if symlinks_contained and (facts_sig, digest) in _HYGIENE_CLEAN_DIGESTS:
+    if not symlinks_contained:
+        return validate_public_hygiene(root, facts=facts)
+    share_clean = not is_git
+    if share_clean and (facts_sig, digest) in _HYGIENE_CLEAN_DIGESTS:
         return []
-    key = (str(resolved_root), facts_sig, digest)
+    key = (str(resolved_root), is_git, facts_sig, digest)
     if key not in _HYGIENE_CACHE:
         errs = validate_public_hygiene(root, facts=facts)
         _HYGIENE_CACHE[key] = errs
-        if not errs and symlinks_contained:
+        if not errs and share_clean:
             _HYGIENE_CLEAN_DIGESTS.add((facts_sig, digest))
     return list(_HYGIENE_CACHE[key])
 

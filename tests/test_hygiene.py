@@ -574,3 +574,36 @@ def test_check_sh_fails_closed_when_external_tools_missing(tmp_path: Path) -> No
     assert "SKIPPED (--python-only): shellcheck" in res_py.stdout
     assert "SKIPPED (--python-only): tofu" in res_py.stdout
     assert "SKIPPED (--python-only): ansible-playbook" in res_py.stdout
+
+
+def test_cached_public_hygiene_rejects_skipped_symlink_and_git_cross_hit(tmp_path: Path) -> None:
+    import subprocess
+
+    from formal.model.extractors.common import check_cached_public_hygiene
+
+    facts = load_facts(FACTS_PATH)
+
+    # 1. Symlink targeting a pruned dir (.venv) must not be cached clean across target edits.
+    sym_root = tmp_path / "sym"
+    (sym_root / ".venv").mkdir(parents=True)
+    target = sym_root / ".venv" / "note.txt"
+    target.write_text("clean\n", encoding="utf-8")
+    (sym_root / "link.txt").symlink_to(".venv/note.txt")
+    assert check_cached_public_hygiene(sym_root, facts) == []
+    target.write_text("/" + "home/alice/secret\n", encoding="utf-8")
+    errs_sym = check_cached_public_hygiene(sym_root, facts)
+    assert any("local_home_path" in e for e in errs_sym), errs_sym
+
+    # 2. A git repo ignoring a dirty file must not warm the clean cache for a non-git copy.
+    git_root = tmp_path / "git_tree"
+    nogit_root = tmp_path / "nogit_tree"
+    git_root.mkdir()
+    nogit_root.mkdir()
+    for base in (git_root, nogit_root):
+        (base / ".gitignore").write_text("ignored.md\n", encoding="utf-8")
+        (base / "ignored.md").write_text("/" + "home/alice/secret\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(git_root), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(git_root), "add", ".gitignore"], check=True)
+    assert check_cached_public_hygiene(git_root, facts) == []
+    errs_nogit = check_cached_public_hygiene(nogit_root, facts)
+    assert any("local_home_path" in e for e in errs_nogit), errs_nogit
