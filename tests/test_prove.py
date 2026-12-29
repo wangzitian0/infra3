@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import z3
 
-from lib.engine import (
+from formal.engine import (
     PREDICATES,
     build_axioms,
     compute_backoff_11th_call_sec,
@@ -25,10 +25,10 @@ from lib.engine import (
     validate_priors,
     validate_world_coupling,
 )
-from lib.engine.paths import WIKI_PATH
-from lib.engine.priors import version_in_capability_interval
-from lib.engine.prove import prove_non_vacuous
-from lib.formal.world import build_world
+from formal.engine.paths import WIKI_PATH
+from formal.engine.priors import version_in_capability_interval
+from formal.engine.prove import prove_non_vacuous
+from formal.model.world import build_world
 from lib.ssot import FACTS_PATH, load_facts
 
 

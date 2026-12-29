@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from lib.formal.extractors.monitoring import (
+from formal.model.extractors.monitoring import (
     SOURCES_REL,
     _parse_watchdog_tf,
     extract_monitoring_and_watchdog_facts,
 )
-from lib.formal.extractors.plan_10_base import route_gaps
-from lib.formal.parsers import strict_yaml_load
+from formal.model.extractors.plan_10_base import route_gaps
+from formal.model.parsers import strict_yaml_load
 
 ROOT = Path(__file__).resolve().parents[1]
 WATCHDOG_TF = ROOT / "stacks" / "10-base" / "watchdog.tf"

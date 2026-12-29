@@ -10,15 +10,15 @@ from pathlib import Path
 import pytest
 import z3
 
-from lib.engine.paths import REPO_ROOT, load_facts
-from lib.engine.registry import RepoIR
-from lib.engine.verify import _reads, _split_env_facts, bind_ir_assertions
-from lib.formal.extractors.env_graph import (
+from formal.engine.paths import REPO_ROOT, load_facts
+from formal.engine.registry import RepoIR
+from formal.engine.verify import _reads, _split_env_facts, bind_ir_assertions
+from formal.model.extractors.env_graph import (
     build_env_graph,
     extract_env_graph,
     extract_wf_secret_refs,
 )
-from lib.formal.world import build_world
+from formal.model.world import build_world
 
 TODAY = date(2026, 12, 26)
 
@@ -32,7 +32,7 @@ def _tree(tmp_path: Path, *, live: dict[str, list[str]], workflow: str) -> Path:
     _write(tmp_path, ".github/workflows/iac.yml", workflow)
     _write(
         tmp_path,
-        "laws/live_env_keys.json",
+        "formal/pinned/live_env_keys.json",
         json.dumps(
             {
                 "schema_version": 1,
@@ -42,7 +42,8 @@ def _tree(tmp_path: Path, *, live: dict[str, list[str]], workflow: str) -> Path:
             }
         ),
     )
-    _write(tmp_path, "laws/env_contract.yaml", "schema_version: 1\nallow: []\naliases: []\n")
+    empty_contract = "schema_version: 1\nallow: []\naliases: []\n"
+    _write(tmp_path, "formal/pinned/env_contract.yaml", empty_contract)
     return tmp_path
 
 
@@ -118,7 +119,7 @@ def test_environment_without_live_reading_fails_closed(tmp_path: Path) -> None:
 @pytest.mark.parametrize("bad", ["not json", "[]", '{"schema_version": 2}'])
 def test_bad_live_keys_file_is_an_extraction_error(tmp_path: Path, bad: str) -> None:
     root = _tree(tmp_path, live={}, workflow="jobs: {}\n")
-    _write(root, "laws/live_env_keys.json", bad)
+    _write(root, "formal/pinned/live_env_keys.json", bad)
     assert build_env_graph(root, as_of=TODAY).errors
 
 
@@ -140,7 +141,7 @@ def test_broken_workflow_yaml_and_wrong_shapes_are_extraction_errors(tmp_path: P
 
 
 def test_secret_fallbacks_and_top_level_refs_are_seen(tmp_path: Path) -> None:
-    from lib.formal.extractors.env_workflow import extract_wf_secret_refs
+    from formal.model.extractors.env_workflow import extract_wf_secret_refs
 
     wf = tmp_path / ".github" / "workflows"
     wf.mkdir(parents=True)
@@ -201,11 +202,11 @@ def test_stale_reading_leaves_the_gates_that_rest_on_it_unproved(tmp_path: Path)
 
 @pytest.mark.proof
 def test_stale_reading_cannot_produce_a_pass(monkeypatch: pytest.MonkeyPatch) -> None:
-    from lib.engine.laws import load_laws, load_ratchet
-    from lib.engine.verify import verify_repo
+    from formal.engine.laws import load_laws, load_ratchet
+    from formal.engine.verify import verify_repo
 
     later = partial(extract_env_graph, as_of=date(2036, 1, 1))
-    monkeypatch.setattr("lib.formal.modules_ir.extract_env_graph", later)
+    monkeypatch.setattr("formal.model.modules_ir.extract_env_graph", later)
     vr = verify_repo(load_facts(), load_laws(), load_ratchet())
     assert vr.hard_errors == []
     rest_on_reading = ("R-013 [V-M2-05]", "R-015 [V-M2-01]")

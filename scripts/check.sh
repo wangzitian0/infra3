@@ -41,14 +41,14 @@ require_tool_or_skip() {
 
 if [ "$DO_FIX" -eq 1 ]; then
   "$PY" -m lib.names --generate
-  "$PY" -m lib.engine render-wiki
+  "$PY" -m formal.engine render-wiki
 fi
 
 "$RUFF" check .
-"$PY" -m lib.engine.hygiene
+"$PY" -m formal.engine.hygiene
 "$PY" -m lib.names --check
-"$PY" -m lib.engine check
-"$PY" -m lib.engine --check-wiki
+"$PY" -m formal.engine check
+"$PY" -m formal.engine --check-wiki
 bash -n scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
 
 SHELLCHECK_BIN=""

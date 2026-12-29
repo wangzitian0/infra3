@@ -7,9 +7,9 @@ import json
 import shutil
 from pathlib import Path
 
-from lib.engine.paths import REPO_ROOT
-from lib.formal.extractors.common import extract_glue_to_compose_ratio_facts
-from lib.formal.extractors.env_sdk import PIN_PATH, load_sdk_contract
+from formal.engine.paths import REPO_ROOT
+from formal.model.extractors.common import extract_glue_to_compose_ratio_facts
+from formal.model.extractors.env_sdk import PIN_PATH, load_sdk_contract
 
 
 def test_repo_sdk_contract_is_pinned_and_loads() -> None:
@@ -57,7 +57,7 @@ def test_sensitivity_disagreement_and_malformed_files_are_errors(tmp_path: Path)
 def test_relabelling_a_sensitive_name_needs_the_owner_locked_pin(tmp_path: Path) -> None:
     shutil.copytree(REPO_ROOT / "services" / "canary", tmp_path / "services" / "canary")
     shutil.copy(REPO_ROOT / "production.json", tmp_path / "production.json")
-    (tmp_path / "laws").mkdir()
+    (tmp_path / PIN_PATH).parent.mkdir(parents=True)
     shutil.copy(REPO_ROOT / PIN_PATH, tmp_path / PIN_PATH)
     assert load_sdk_contract(tmp_path)[1] == []
     # Both vendored files call DATABASE_URL public and sdk.lock is refreshed to match them.
@@ -86,10 +86,10 @@ def test_a_missing_pin_or_pinned_directory_is_an_error(tmp_path: Path) -> None:
     unpinned = tmp_path / "unpinned"
     shutil.copytree(REPO_ROOT / "services" / "canary", unpinned / "services" / "canary")
     shutil.copy(REPO_ROOT / "production.json", unpinned / "production.json")
-    (unpinned / "laws").mkdir()
+    (unpinned / PIN_PATH).parent.mkdir(parents=True)
     assert load_sdk_contract(unpinned)[1] == [f"{PIN_PATH} unreadable: FileNotFoundError"]
     pinned_only = tmp_path / "pinned_only"
-    (pinned_only / "laws").mkdir(parents=True)
+    (pinned_only / PIN_PATH).parent.mkdir(parents=True)
     shutil.copy(REPO_ROOT / PIN_PATH, pinned_only / PIN_PATH)
     assert load_sdk_contract(pinned_only)[1] == ["vendored SDK contract directory is missing"]
 

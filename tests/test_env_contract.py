@@ -9,14 +9,14 @@ import pytest
 import yaml
 import z3
 
-from lib.engine.laws import load_laws, load_ratchet
-from lib.engine.paths import REPO_ROOT, load_facts
-from lib.engine.registry import RepoIR
-from lib.engine.verify import _canonical, bind_ir_assertions, verify_repo
-from lib.formal.extractors.compose_and_stack import SDK_REQUIRED_ENV_TOKENS
-from lib.formal.extractors.env_graph import build_env_graph, extract_env_graph, load_env_contract
-from lib.formal.specs.env_clauses import env_contract_clauses, env_secret_clauses
-from lib.formal.world import build_world
+from formal.engine.laws import load_laws, load_ratchet
+from formal.engine.paths import REPO_ROOT, load_facts
+from formal.engine.registry import RepoIR
+from formal.engine.verify import _canonical, bind_ir_assertions, verify_repo
+from formal.model.extractors.compose_and_stack import SDK_REQUIRED_ENV_TOKENS
+from formal.model.extractors.env_graph import build_env_graph, extract_env_graph, load_env_contract
+from formal.model.specs.env_clauses import env_contract_clauses, env_secret_clauses
+from formal.model.world import build_world
 from tests.test_env_deploy import _B4, _B5, _tree
 
 TODAY = date(2026, 12, 26)
@@ -53,7 +53,8 @@ def _write_contract(root: Path, allow: list | None = None, aliases: list | None 
         "allow": fill(allow or [], {"boundary": "", "var": "", "side": "unsupplied"}),
         "aliases": fill(aliases or [], {"canonical": "", "alias": ""}),
     }
-    (root / "laws" / "env_contract.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    path = root / "formal" / "pinned" / "env_contract.yaml"
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
 
 
 def _declare_rendered_db_url(root: Path) -> None:
@@ -188,7 +189,7 @@ def test_contract_file_is_schema_validated_and_may_only_shrink(tmp_path: Path) -
     assert "env_contract:unknown_boundary:('B9.ghost', 'A')" in _errors(root)
     _write_contract(root, allow=[{"boundary": "B9.ghost", "var": "A", "reason": "short"}])
     assert any("env_contract:invalid" in e for e in _errors(root))
-    bad = root / "laws" / "env_contract.yaml"
+    bad = root / "formal" / "pinned" / "env_contract.yaml"
     bad.write_text("schema_version: 1\nextra: 1\n", encoding="utf-8")
     assert load_env_contract(root)[1]
     dup = {"boundary": "B4.x", "var": "A"}

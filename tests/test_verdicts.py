@@ -11,11 +11,11 @@ from typing import Any
 import pytest
 import z3
 
-from lib.engine import load_laws, load_priors, load_ratchet, verify_repo
-from lib.engine import verify as verify_mod
-from lib.engine.live import LIVE_FACTS_REL, MAX_VALID_DAYS, apply_live_facts
-from lib.formal.ir import build_repo_ir
-from lib.formal.probes.monitoring_probes import probe_python_monitoring_modules
+from formal.engine import load_laws, load_priors, load_ratchet, verify_repo
+from formal.engine import verify as verify_mod
+from formal.engine.live import LIVE_FACTS_REL, MAX_VALID_DAYS, apply_live_facts
+from formal.model.ir import build_repo_ir
+from formal.model.probes.monitoring_probes import probe_python_monitoring_modules
 from lib.ssot import FACTS_PATH, REPO_ROOT, load_facts
 from scripts.probe_live_facts import main_requires_codeowner, production_locked_to_owner_on_main
 
@@ -39,7 +39,11 @@ def _verify_without(
 def test_no_gate_passes_without_facts(monkeypatch: pytest.MonkeyPatch) -> None:
     vr = _verify_without(monkeypatch, None)
     assert vr.passed_checks == [] and vr.assumed_checks == []
-    assert {status for _law, _gate, status, _rests in vr.board} == {"FAIL"}
+    by_row = {(law, gate): status for law, gate, status, _rests in vr.board}
+    not_built = {("R-005", "V-M2-05"), ("R-016", "V-M2-10"), ("R-020", "V-M2-10")}
+    popped = {by_row.pop(row) for row in not_built}
+    assert popped == {"PENDING"}
+    assert set(by_row.values()) == {"FAIL"}
 
 
 @pytest.mark.proof
@@ -198,7 +202,7 @@ def test_verify_repo_enforces_the_pins() -> None:
     "body",
     [
         "raise SystemExit(0)\n",
-        "import lib.engine.verify as v\nv.undecided_clauses = lambda *a: []\n",
+        "import formal.engine.verify as v\nv.undecided_clauses = lambda *a: []\n",
         "def evaluate_host_faults(*a, **k):\n    return []\nHOST_STALE_SEC = 300\n",
     ],
 )

@@ -8,23 +8,23 @@ from pathlib import Path
 
 import pytest
 
-from lib.engine.laws import load_laws, load_ratchet
-from lib.engine.modules import (
+from formal.engine.laws import load_laws, load_ratchet
+from formal.engine.modules import (
     REQUIRED_MODULES,
     compute_stratum_poset,
     load_modules,
     validate_modules_doc,
 )
-from lib.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
-from lib.engine.priors import load_priors
-from lib.engine.verify import COVERED_PLAN_STACKS, verify_repo, verify_stack_plan
+from formal.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
+from formal.engine.priors import load_priors
+from formal.engine.verify import COVERED_PLAN_STACKS, verify_repo, verify_stack_plan
 from tests.pinned_copy import pin_canary_to_production
 
 
 def _copy_minimal_repo(dst: Path) -> None:
     for rel in ("facts.yaml", "names.json", "production.json", "RUNBOOK.md"):
         shutil.copy2(REPO_ROOT / rel, dst / rel)
-    for d in ("stacks", "modules", "services", "hosts", "scripts", ".github", "laws", "lib"):
+    for d in ("stacks", "modules", "services", "hosts", "scripts", ".github", "formal", "lib"):
         shutil.copytree(
             REPO_ROOT / d,
             dst / d,
@@ -159,7 +159,7 @@ def test_extra_ci_secret_and_clean_o1_convergence(tmp_path: Path) -> None:
         + "            prod_pin_changed=\"true\"\n"
         + "          fi\n"
         + "          if printf '%s\\n' \"$f\" | grep -qE '^(production\\.json$|stacks/|"
-        + "modules/|services/|facts\\.yaml$|names\\.json$|laws/|lib/|pyproject\\.toml$|"
+        + "modules/|services/|facts\\.yaml$|names\\.json$|formal/|lib/|pyproject\\.toml$|"
         + "\\.github/actions/iac/|\\.github/workflows/iac\\.yml$)'; then\n"
         + "            prod_pr_plan=\"true\"\n"
         + "          fi\n"
@@ -168,7 +168,7 @@ def test_extra_ci_secret_and_clean_o1_convergence(tmp_path: Path) -> None:
         + "  plan_production_pr:\n    needs: [validate]\n    runs-on: ubuntu-latest\n"
         + "    env:\n      PR_BRANCH_HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n"
         + "    steps:\n      - run: echo PR_HEAD_SHA=x pyproject.toml facts.yaml names.json "
-        + "laws lib\n"
+        + "formal lib\n"
         + "  iac_gate:\n    needs: [validate, plan_production_pr]\n"
         + "    if: always() && github.event_name == 'pull_request'\n"
         + "    runs-on: ubuntu-latest\n    steps:\n      - run: |\n"
@@ -201,7 +201,7 @@ def test_extra_ci_secret_and_clean_o1_convergence(tmp_path: Path) -> None:
         + "apply stacks/30-apps/production x\n",
         encoding="utf-8",
     )
-    (tmp_path / "laws" / "live_env_keys.json").write_text(
+    (tmp_path / "formal" / "pinned" / "live_env_keys.json").write_text(
         '{"schema_version": 1, "observed_on": "2026-12-26", '
         '"source": "synthetic O(1) convergence test", '
         '"github_environment_secrets": {"preview": [], "production": ["OP_SERVICE_ACCOUNT_TOKEN"], '
@@ -416,13 +416,13 @@ def test_all_seven_stack_dirs_covered_by_plan_verifier() -> None:
 
 def test_verify_10_base_plan_in_slim_formal_root(monkeypatch, tmp_path: Path) -> None:
     """Matches iac.yml $RUNNER_TEMP/formal_root (no services/ directory)."""
-    from lib.formal import plan_verify
+    from formal.model import plan_verify
 
     slim_root = tmp_path / "formal_root"
     slim_root.mkdir()
     for name in ("facts.yaml", "names.json"):
         shutil.copy2(REPO_ROOT / name, slim_root / name)
-    for dname in ("laws", "lib"):
+    for dname in ("formal", "lib"):
         shutil.copytree(REPO_ROOT / dname, slim_root / dname)
     monkeypatch.setattr(plan_verify, "REPO_ROOT", slim_root)
 
@@ -897,7 +897,7 @@ def test_plan_fixtures_match_real_tofu_provider_schemas_and_plan_output(tmp_path
     assert verify_stack_plan("stacks/00-foundation", spoof_gw_fw).status == "FAIL"
 
     # Static HCL falsification on a copied stacks/00-foundation tree.
-    from lib.formal.extractors.infra_hcl import (
+    from formal.model.extractors.infra_hcl import (
         extract_access_facts,
         extract_foundation_facts,
         validate_access_policies,

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from lib.engine import (
+from formal.engine import (
     derive_l1_thresholds,
     load_confirmed_laws,
     load_laws,
@@ -20,9 +20,9 @@ from lib.engine import (
     verify_repo,
     verify_stack_plan,
 )
-from lib.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
-from lib.formal.ir import build_repo_ir
-from lib.formal.ir_inventory import compute_ram_summary
+from formal.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
+from formal.model.ir import build_repo_ir
+from formal.model.ir_inventory import compute_ram_summary
 
 
 @pytest.mark.proof
@@ -121,14 +121,14 @@ def test_tofu_show_json_plan_hook_catches_violations_via_z3() -> None:
 
 
 def test_stage0_hygiene_has_zero_formal_imports() -> None:
-    rel = Path("lib") / "engine" / "hygiene.py"
+    rel = Path("formal") / "engine" / "hygiene.py"
     tree = ast.parse((Path(REPO_ROOT) / rel).read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module:
-            assert not node.module.startswith("lib.formal"), (rel, node.module)
+            assert not node.module.startswith("formal.model"), (rel, node.module)
         elif isinstance(node, ast.Import):
             for alias in node.names:
-                assert not alias.name.startswith("lib.formal"), (rel, alias.name)
+                assert not alias.name.startswith("formal.model"), (rel, alias.name)
     assert not (Path(REPO_ROOT) / "lib" / "hygiene.py").exists()
 
 
@@ -200,7 +200,7 @@ def test_ssot_sparse_checkout_standalone_import(tmp_path: Path) -> None:
         "import sys; from pathlib import Path; "
         "sys.meta_path = [m for m in sys.meta_path if 'editable' not in repr(m).lower()]; "
         "sys.path = [sys.argv[1], *[p for p in sys.path "
-        "if p and 'editable' not in p.lower() and not (Path(p) / 'lib' / 'engine').is_dir()]]; "
+        "if p and 'editable' not in p.lower() and not (Path(p) / 'formal' / 'engine').is_dir()]]; "
         "sys.path_importer_cache.clear(); "
     )
 
@@ -223,10 +223,10 @@ def test_ssot_sparse_checkout_standalone_import(tmp_path: Path) -> None:
     )
     assert ok_proc.returncode == 0, ok_proc.stderr
 
-    # Negative check: any internal lib.engine import breaks the 3-file sparse checkout.
+    # Negative check: any internal formal.engine import breaks the 3-file sparse checkout.
     bad_ssot = iso / "lib" / "ssot.py"
     bad_ssot.write_text(
-        bad_ssot.read_text(encoding="utf-8") + "\nfrom lib.engine import paths\n",
+        bad_ssot.read_text(encoding="utf-8") + "\nfrom formal.engine import paths\n",
         encoding="utf-8",
     )
     bad_proc = subprocess.run(

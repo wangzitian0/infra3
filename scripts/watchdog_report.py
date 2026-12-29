@@ -240,7 +240,7 @@ def _check_gh_governance(
             ok_adm = il_ok and fp_ok
             detail = "ok" if ok_adm else f"collab={il_ok},fork_approval={fp_ok}"
             checks.append(("gh_admin_switches", ok_adm, detail))
-        from lib.formal.extractors.env_workflow import (
+        from formal.model.extractors.env_workflow import (
             compute_gh_env_key_diffs,
             extract_wf_secret_refs,
         )
@@ -677,7 +677,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--status-file", type=Path)
     parser.add_argument("--outages-file", type=Path)
     parser.add_argument("--bootstrap-skip-if-unconfigured", action="store_true")
-    parser.add_argument("--priors", type=Path, default=REPO_ROOT / "laws" / "priors.yaml")
+    parser.add_argument("--priors", type=Path, default=REPO_ROOT / "formal/pinned/priors.yaml")
     args = parser.parse_args(argv)
 
     try:

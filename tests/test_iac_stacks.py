@@ -23,8 +23,8 @@ def _all_tf_text(rel_dir: str) -> str:
 
 
 def test_modules_stack_sdk_env_is_the_sdk_contract_and_escapes_dollars() -> None:
-    from lib.formal.extractors.env_deploy import _env_keys, _parse
-    from lib.formal.extractors.env_sdk import load_sdk_contract
+    from formal.model.extractors.env_deploy import _env_keys, _parse
+    from formal.model.extractors.env_sdk import load_sdk_contract
 
     sdk, errs = load_sdk_contract(ROOT)
     assert errs == [] and sdk is not None
@@ -591,7 +591,7 @@ def test_codeowners_locked_wrappers_and_foundation_firewall_triggers() -> None:
 
 
 def test_validate_workflows_rejects_duplicate_yaml_keys(tmp_path: Path) -> None:
-    from lib.engine.hygiene import validate_workflows
+    from formal.engine.hygiene import validate_workflows
 
     wf_dir = tmp_path / ".github" / "workflows"
     wf_dir.mkdir(parents=True)
@@ -640,10 +640,13 @@ def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) ->
     assert res.returncode == 0, res.stderr
     assert f"-chdir={ROOT / 'stacks/15-secrets/prod'}" in log_file.read_text(encoding="utf-8")
 
-    # Poisoned cwd/lib/formal (detached .iac checkout) must not shadow INFRA3_FORMAL_ROOT.
+    # Poisoned cwd/formal (detached .iac checkout) must not shadow INFRA3_FORMAL_ROOT.
     detached_cwd = tmp_path / "detached_iac"
-    (detached_cwd / "lib" / "formal").mkdir(parents=True)
-    (detached_cwd / "lib" / "formal" / "__init__.py").write_text(
+    (detached_cwd / "formal" / "model").mkdir(parents=True)
+    (detached_cwd / "formal" / "__init__.py").write_text(
+        'raise RuntimeError("cwd shadowed INFRA3_FORMAL_ROOT")\n', encoding="utf-8"
+    )
+    (detached_cwd / "formal" / "model" / "__init__.py").write_text(
         'raise RuntimeError("cwd shadowed INFRA3_FORMAL_ROOT")\n', encoding="utf-8"
     )
     plan_json_path = tmp_path / "noop_plan.json"
@@ -689,7 +692,7 @@ def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) ->
 
 @pytest.mark.proof
 def test_15_secrets_stateful_mounts_prevent_destroy_and_exhaustive_check(tmp_path: Path) -> None:
-    from lib.engine import load_laws, load_ratchet, verify_repo
+    from formal.engine import load_laws, load_ratchet, verify_repo
     from lib.ssot import FACTS_PATH, load_facts
 
     prod_ast = hcl2.loads((ROOT / "stacks/15-secrets/prod/main.tf").read_text(encoding="utf-8"))

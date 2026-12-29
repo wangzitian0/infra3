@@ -7,15 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from lib.engine import load_laws, load_priors, load_ratchet, validate_priors, verify_repo
-from lib.engine.derivation import (
+from formal.engine import load_laws, load_priors, load_ratchet, validate_priors, verify_repo
+from formal.engine.derivation import (
     derive_retry_breaker_k,
     derived_min_backup_disk_gib,
     derived_operation_bound_sec,
 )
-from lib.engine.priors import parse_strict_semver
-from lib.formal.config_extract import extract_code_and_alert_facts
-from lib.formal.parsers import (
+from formal.engine.priors import parse_strict_semver
+from formal.model.config_extract import extract_code_and_alert_facts
+from formal.model.parsers import (
     extract_hcl_providers,
     extract_hcl_resources,
 )

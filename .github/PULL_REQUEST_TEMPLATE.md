@@ -11,6 +11,6 @@
 
 - [ ] `ruff check .`
 - [ ] `python3 -m lib.names --check`
-- [ ] `python3 -m lib.engine.hygiene`
-- [ ] `python3 -m lib.engine check`
+- [ ] `python3 -m formal.engine.hygiene`
+- [ ] `python3 -m formal.engine check`
 - [ ] `pytest -q`

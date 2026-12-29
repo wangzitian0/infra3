@@ -1,0 +1,322 @@
+"""Stage 1 extractors over ansible_pull_run.sh and hosts/*/playbook.yml."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+from pathlib import Path
+from typing import Any
+
+from dotenv import dotenv_values
+
+from formal.engine.hygiene import _COPY_MODULES, _SVC_MODULES, iter_ansible_tasks
+from formal.engine.paths import REPO_ROOT
+from formal.model.parsers import strict_yaml_load, yaml_installs_tailscale
+from formal.model.probes.runtime_probes import probe_openbao_unseal_behavior
+
+
+def extract_ansible_pull_script_errors(root: Path) -> list[str]:
+    """Verify required scripts/ansible_pull_run.sh exists (behavior covered by pytest)."""
+    script = root / "scripts" / "ansible_pull_run.sh"
+    if not (root == REPO_ROOT or (root / "scripts").is_dir()):
+        return []
+    if not script.is_file():
+        return ["missing required scripts/ansible_pull_run.sh"]
+    return []
+
+
+_UNSEAL_SERVICE_NAMES = frozenset({"infra3-openbao-unseal", "infra3-openbao-unseal.service"})
+_TRUTHY_ENABLED = frozenset({"true", "yes", "1"})
+_FALSY_BOOL = frozenset({"false", "no", "0"})
+
+
+def _load_dokploy_unseal_playbook(
+    root: Path,
+) -> tuple[str, Any | None, str]:
+    pb = root / "hosts" / "dokploy00" / "playbook.yml"
+    if not pb.is_file():
+        return "PENDING", None, "hosts/dokploy00/playbook.yml missing for OpenBao unseal check"
+    errs: list[str] = []
+    try:
+        data = strict_yaml_load(pb.read_text(encoding="utf-8"), pb.name, errs)
+    except Exception as exc:
+        return "FAIL", None, f"invalid dokploy00 playbook YAML: {exc}"
+    if errs:
+        return "FAIL", None, str(errs)
+    return "OK", data, ""
+
+
+def extract_dokploy_unseal_timers(root: Path) -> dict[str, int] | None:
+    """Return parsed integer unseal timer settings from dokploy00 playbook, or None if absent."""
+    status, data, _detail = _load_dokploy_unseal_playbook(root)
+    if status != "OK":
+        return None
+    copy_tasks: list[dict[str, Any]] = []
+    for task in iter_ansible_tasks(data):
+        for mod in _COPY_MODULES & set(task):
+            args = task.get(mod)
+            if isinstance(args, dict) and str(args.get("dest") or "") == "/etc/openbao/unseal.env":
+                copy_tasks.append(args)
+    if len(copy_tasks) != 1 or not isinstance(copy_tasks[0].get("content"), str):
+        return None
+    env_vals = dotenv_values(stream=io.StringIO(copy_tasks[0]["content"]))
+    parsed: dict[str, int] = {}
+    for key in (
+        "UNSEAL_WAN_PROBE_INTERVAL_SEC",
+        "UNSEAL_BACKOFF_INITIAL_SEC",
+        "UNSEAL_BACKOFF_MULTIPLIER",
+        "UNSEAL_BACKOFF_CAP_SEC",
+    ):
+        raw = env_vals.get(key)
+        if raw is None:
+            continue
+        try:
+            parsed[key] = int(str(raw).strip())
+        except ValueError:
+            continue
+    return parsed
+
+
+def extract_dokploy_unseal_fact(
+    root: Path, op_quota: dict[str, Any] | None = None
+) -> tuple[str, str]:
+    """Verify dokploy00 declares enabled infra3-openbao-unseal service and valid unseal.env."""
+    status, data, detail = _load_dokploy_unseal_playbook(root)
+    if status != "OK":
+        return status, detail
+
+    svc_tasks: list[dict[str, Any]] = []
+    copy_tasks: list[dict[str, Any]] = []
+    for task in iter_ansible_tasks(data):
+        for mod in _SVC_MODULES & set(task):
+            args = task.get(mod)
+            if isinstance(args, dict) and str(args.get("name") or "") in _UNSEAL_SERVICE_NAMES:
+                svc_tasks.append({"args": args, "when": task.get("when")})
+        for mod in _COPY_MODULES & set(task):
+            args = task.get(mod)
+            if isinstance(args, dict) and str(args.get("dest") or "") == "/etc/openbao/unseal.env":
+                copy_tasks.append({"args": args, "when": task.get("when")})
+
+    if not svc_tasks and not copy_tasks:
+        return "PENDING", "dokploy00 OpenBao unseal unit not yet declared in playbook"
+    if len(svc_tasks) < 1 or len(copy_tasks) != 1:
+        return (
+            "FAIL",
+            f"dokploy00 playbook must declare at least 1 infra3-openbao-unseal service "
+            f"(got {len(svc_tasks)}) and exactly 1 /etc/openbao/unseal.env copy task "
+            f"(got {len(copy_tasks)})",
+        )
+    copy_entry = copy_tasks[0]
+    if copy_entry["when"] is False:
+        return "FAIL", "dokploy00 OpenBao unseal task must not be disabled with when: false"
+    force_val = copy_entry["args"].get("force")
+    if force_val is False or (
+        isinstance(force_val, str) and force_val.strip().lower() in _FALSY_BOOL
+    ):
+        return (
+            "FAIL",
+            "dokploy00 /etc/openbao/unseal.env copy task must not set force: false",
+        )
+    has_enabled_svc = False
+    for svc_entry in svc_tasks:
+        if svc_entry["when"] is False:
+            return "FAIL", "dokploy00 OpenBao unseal task must not be disabled with when: false"
+        sargs = svc_entry["args"]
+        en = sargs.get("enabled")
+        svc_enabled_true = en is True or (
+            isinstance(en, str) and en.strip().lower() in _TRUTHY_ENABLED
+        )
+        svc_enabled_false = en is False or (
+            isinstance(en, str) and en.strip().lower() in _FALSY_BOOL
+        )
+        masked = sargs.get("masked")
+        svc_masked = masked is True or (
+            isinstance(masked, str) and masked.strip().lower() in _TRUTHY_ENABLED
+        )
+        svc_state = str(sargs.get("state") or "").strip().lower()
+        if svc_enabled_false or svc_masked or svc_state == "stopped":
+            return (
+                "FAIL",
+                "dokploy00 infra3-openbao-unseal must be enabled, unmasked, and not stopped",
+            )
+        if svc_enabled_true:
+            has_enabled_svc = True
+    if not has_enabled_svc:
+        return (
+            "FAIL",
+            "dokploy00 infra3-openbao-unseal service must include an enabled task",
+        )
+    unseal_env_content = copy_entry["args"].get("content")
+    if not isinstance(unseal_env_content, str):
+        return "FAIL", "dokploy00 /etc/openbao/unseal.env copy task must define string content"
+
+    env_vals = dotenv_values(stream=io.StringIO(unseal_env_content))
+    del op_quota
+    domain_mins = {
+        "UNSEAL_WAN_PROBE_INTERVAL_SEC": 0,
+        "UNSEAL_BACKOFF_INITIAL_SEC": 1,
+        "UNSEAL_BACKOFF_MULTIPLIER": 1,
+        "UNSEAL_BACKOFF_CAP_SEC": 1,
+    }
+    bad: list[str] = []
+    for key, min_domain in domain_mins.items():
+        raw = env_vals.get(key)
+        if raw is None:
+            bad.append(f"missing {key}")
+            continue
+        try:
+            parsed = int(str(raw).strip())
+        except ValueError:
+            bad.append(f"non-integer {key}={raw!r}")
+            continue
+        if parsed < min_domain:
+            bad.append(f"{key}={parsed} < {min_domain}")
+    if bad:
+        return "FAIL", f"dokploy00 unseal.env schema violations: {', '.join(bad)}"
+    return "PASS", "dokploy00 OpenBao unseal service and unseal.env parameters extracted"
+
+
+_EXPECTED_BACKUP_TIMERS = (
+    ("data00", "24h"),
+    ("prod00", "24h"),
+    ("ubuntu100", "168h"),
+)
+
+
+def extract_host_backup_timer_errors(root: Path) -> list[str]:
+    """Verify data00, prod00, and ubuntu100 declare and enable infra3-backup-verify.timer."""
+    hosts_dir = root / "hosts"
+    if root != REPO_ROOT and not all(
+        (hosts_dir / h / "playbook.yml").is_file() for h, _ in _EXPECTED_BACKUP_TIMERS
+    ):
+        return []
+    errs: list[str] = []
+    for host, expected_period in _EXPECTED_BACKUP_TIMERS:
+        pb = hosts_dir / host / "playbook.yml"
+        if not pb.is_file():
+            errs.append(f"missing hosts/{host}/playbook.yml for backup timer check")
+            continue
+        perrs: list[str] = []
+        try:
+            data = strict_yaml_load(pb.read_text(encoding="utf-8"), pb.name, perrs)
+        except Exception as exc:
+            errs.append(f"hosts/{host}/playbook.yml: invalid YAML: {exc}")
+            continue
+        if perrs:
+            errs.extend(f"hosts/{host}/playbook.yml:{e}" for e in perrs)
+            continue
+
+        svc_unit_bodies: list[str] = []
+        timer_unit_bodies: list[str] = []
+        timer_enable_tasks: list[dict[str, Any]] = []
+        for task in iter_ansible_tasks(data):
+            for mod in _COPY_MODULES & set(task):
+                args = task.get(mod)
+                if not isinstance(args, dict):
+                    continue
+                dest = str(args.get("dest") or "")
+                content = args.get("content")
+                if dest == "/etc/systemd/system/infra3-backup-verify.service":
+                    if task.get("when") is False or not isinstance(content, str):
+                        errs.append(f"hosts/{host}: invalid infra3-backup-verify.service task")
+                    else:
+                        svc_unit_bodies.append(content)
+                elif dest == "/etc/systemd/system/infra3-backup-verify.timer":
+                    if task.get("when") is False or not isinstance(content, str):
+                        errs.append(f"hosts/{host}: invalid infra3-backup-verify.timer task")
+                    else:
+                        timer_unit_bodies.append(content)
+            for mod in _SVC_MODULES & set(task):
+                args = task.get(mod)
+                if (
+                    isinstance(args, dict)
+                    and str(args.get("name") or "") == "infra3-backup-verify.timer"
+                ):
+                    timer_enable_tasks.append({"args": args, "when": task.get("when")})
+
+        if len(svc_unit_bodies) != 1:
+            errs.append(
+                f"hosts/{host}: expected 1 infra3-backup-verify.service unit "
+                f"(got {len(svc_unit_bodies)})"
+            )
+        else:
+            sbody = svc_unit_bodies[0]
+            if "ExecStart=/usr/local/sbin/infra3-backup-verify scheduled-run" not in sbody:
+                errs.append(f"hosts/{host}: service missing scheduled-run ExecStart")
+            if "EnvironmentFile=/etc/infra3/backup.env" not in sbody or (
+                "EnvironmentFile=-/etc/infra3/backup.env" in sbody
+            ):
+                errs.append(
+                    f"hosts/{host}: service must require mandatory "
+                    "EnvironmentFile=/etc/infra3/backup.env"
+                )
+        if len(timer_unit_bodies) != 1:
+            errs.append(
+                f"hosts/{host}: expected 1 infra3-backup-verify.timer unit "
+                f"(got {len(timer_unit_bodies)})"
+            )
+        elif f"OnUnitActiveSec={expected_period}" not in timer_unit_bodies[0]:
+            errs.append(
+                f"hosts/{host}: timer missing OnUnitActiveSec={expected_period}"
+            )
+
+        enabled_ok = False
+        for entry in timer_enable_tasks:
+            if entry["when"] is False:
+                errs.append(f"hosts/{host}: backup timer task disabled with when: false")
+                continue
+            sargs = entry["args"]
+            en = sargs.get("enabled")
+            is_true = en is True or (
+                isinstance(en, str) and en.strip().lower() in _TRUTHY_ENABLED
+            )
+            is_false = en is False or (
+                isinstance(en, str) and en.strip().lower() in _FALSY_BOOL
+            )
+            masked = sargs.get("masked")
+            is_masked = masked is True or (
+                isinstance(masked, str) and masked.strip().lower() in _TRUTHY_ENABLED
+            )
+            state = str(sargs.get("state") or "").strip().lower()
+            if is_false or is_masked or state == "stopped":
+                errs.append(f"hosts/{host}: infra3-backup-verify.timer disabled/masked/stopped")
+            elif is_true:
+                enabled_ok = True
+        if not enabled_ok:
+            errs.append(f"hosts/{host}: infra3-backup-verify.timer not enabled")
+    return errs
+
+
+def extract_non_gw_tailscale_hits(root: Path, gw_names: set[str]) -> list[str]:
+    """Check declarative host YAML package/service tasks for Tailscale outside net_gateway."""
+    hosts_root = root / "hosts"
+    if not hosts_root.is_dir():
+        return []
+    hits: list[str] = []
+    for base in sorted(hosts_root.iterdir()):
+        if not base.is_dir() or base.name in gw_names:
+            continue
+        for p in sorted(base.rglob("*")):
+            if p.is_file() and p.suffix in {".yml", ".yaml"}:
+                rel = p.relative_to(root).as_posix()
+                hits.extend(f"{rel}->{h}" for h in yaml_installs_tailscale(p))
+    return hits
+
+
+_UNSEAL_PROBE_CACHE: dict[str, list[str]] = {}
+
+
+def extract_openbao_retry_loop_errors(root: Path) -> list[str]:
+    """Verify scripts/openbao_unseal.sh retries unboundedly behind a WAN probe before op read."""
+    script_path = root / "scripts" / "openbao_unseal.sh"
+    if not script_path.is_file():
+        return ["missing scripts/openbao_unseal.sh"]
+    errs: list[str] = []
+    dk_status, dk_detail = extract_dokploy_unseal_fact(root)
+    if dk_status != "PASS":
+        errs.append(f"dokploy_unseal_fact={dk_status}:{dk_detail}")
+    digest = hashlib.sha256(script_path.read_bytes()).hexdigest()
+    if digest not in _UNSEAL_PROBE_CACHE:
+        _UNSEAL_PROBE_CACHE[digest] = probe_openbao_unseal_behavior(script_path)
+    errs.extend(_UNSEAL_PROBE_CACHE[digest])
+    return errs

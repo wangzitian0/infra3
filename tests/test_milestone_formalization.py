@@ -8,28 +8,28 @@ from pathlib import Path
 
 import pytest
 
-from lib.engine.laws import load_laws, load_ratchet, spec_gates_by_law
-from lib.engine.milestones import (
+from formal.engine.laws import load_laws, load_ratchet, spec_gates_by_law
+from formal.engine.milestones import (
     REQUIRED_V22_GATES,
     load_milestones,
     validate_milestone_orthogonality,
     validate_milestones_doc,
 )
-from lib.engine.modules import (
+from formal.engine.modules import (
     load_modules,
     validate_module_law_orthogonality,
     validate_modules_doc,
 )
-from lib.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
-from lib.engine.registry import SPECS, ensure_formal_registered
-from lib.engine.verify import verify_repo
+from formal.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
+from formal.engine.registry import SPECS, ensure_formal_registered
+from formal.engine.verify import verify_repo
 from tests.pinned_copy import pin_canary_to_production
 
 
 def _copy_minimal_repo(dst: Path) -> None:
     for rel in ("facts.yaml", "names.json", "production.json", "RUNBOOK.md"):
         shutil.copy2(REPO_ROOT / rel, dst / rel)
-    for d in ("stacks", "modules", "services", "hosts", "scripts", ".github", "laws", "lib"):
+    for d in ("stacks", "modules", "services", "hosts", "scripts", ".github", "formal", "lib"):
         shutil.copytree(
             REPO_ROOT / d,
             dst / d,

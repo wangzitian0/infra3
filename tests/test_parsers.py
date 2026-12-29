@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from lib.formal.parsers import load_hcl_file
+from formal.model.parsers import load_hcl_file
 
 
 def test_hcl_cache_returns_independent_copies_and_sees_edits(tmp_path: Path) -> None:
