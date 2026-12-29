@@ -7,14 +7,15 @@ from typing import Any
 
 from formal.engine.derivation import derive_l1_thresholds, effective_outage_c_hr
 from formal.engine.laws import compute_impact, spec_gates_by_law
+from formal.engine.ledger import WORDS, Obligation
 from formal.engine.live import load_live_facts
-from formal.engine.milestones import load_milestones
+from formal.engine.milestones import compute_gate_ancestors, load_milestones
 from formal.engine.modules import load_modules
 from formal.engine.paths import LIVE_FACTS_REL, REPO_ROOT, load_facts
 from formal.engine.priors import load_priors
 from formal.engine.prove import prove_laws
 from formal.engine.registry import PREDICATES, SPECS
-from formal.engine.verify import verify_repo
+from formal.engine.verify import VerifyResult, verify_repo
 
 
 def _fmt_witness(witness: dict[str, str], *, max_items: int = 4) -> str:
@@ -26,36 +27,88 @@ def _fmt_witness(witness: dict[str, str], *, max_items: int = 4) -> str:
     return ", ".join(shown) + extra
 
 
-_BOARD_WORDS = {"PASS": "proved", "ASSUMED": "assumed", "PENDING": "not built", "FAIL": "broken"}
+_OPEN = ("broken", "open")
 
 
-def _status_board(
+def _judge(
     laws: list[dict[str, Any]],
     ratchet: dict[str, Any],
     priors: dict[str, Any],
     facts: dict[str, Any],
-) -> list[str]:
-    """Render one status per gate, judged on the day of the newest live reading."""
+) -> tuple[VerifyResult, str]:
+    """Verify the tree as of the newest live reading, so the page does not change with time."""
     readings = load_live_facts(REPO_ROOT / LIVE_FACTS_REL)
     as_of = max((r.observed_on for r in readings.values()), default=None)
     vr = verify_repo(facts, laws, ratchet, priors=priors, as_of=as_of)
-    count = Counter(status for _law, _gate, status, _rests in vr.board)
+    return vr, str(as_of or "today")
+
+
+def _reads(obligations: list[Obligation]) -> str:
+    """What a milestone step may claim from the states of its own clauses."""
+    states = {o.state for o in obligations}
+    if "violated" in states:
+        return "broken"
+    if states & {"not_built", "cannot_tell"}:
+        return "open"
+    return "delivered on assumptions" if "assumed" in states else "delivered"
+
+
+def _cell(obligation: Obligation) -> str:
+    if obligation.state == "assumed":
+        return ", ".join(f"`{r}`" for r in obligation.rests_on)
+    return obligation.detail.replace("|", "\\|")[:160]
+
+
+def _status_board(vr: VerifyResult, as_of: str, milestones: dict[str, Any]) -> list[str]:
+    """Render one state for each clause, grouped by milestone step."""
+    count = Counter(o.state for o in vr.obligations)
+    by_gate: dict[str, list[Obligation]] = {}
+    for o in vr.obligations:
+        by_gate.setdefault(o.gate, []).append(o)
+    ancestors = compute_gate_ancestors(milestones)
+    reads = {gate: _reads(rows) for gate, rows in by_gate.items()}
     lines = [
         "## Status Board",
         "",
-        " · ".join(f"{word}: {count[key]}" for key, word in _BOARD_WORDS.items()),
+        "One state for each clause. `python3 -m formal.engine ledger` prints the same as JSON.",
         "",
-        f"Assumed literals: {len(vr.assumed_facts)} (limit {vr.max_assumed_facts}), "
-        + f"of which {len(vr.live_facts)} have a live reading. "
-        + f"Judged as of {as_of or 'today'}; `python3 -m formal.engine check` uses today's date.",
+        " · ".join(f"{word}: {count[state]}" for state, word in WORDS.items()),
         "",
-        "| Law | Gate | Status | Rests on |",
+        "### By milestone step",
+        "",
+        "| Step | Title | " + " | ".join(WORDS.values()) + " | Reads | Waits for |",
+        "| --- | --- | " + " | ".join("---" for _ in WORDS) + " | --- | --- |",
+    ]
+    for gate in milestones.get("gates") or ():
+        gid = str(gate["id"])
+        states = Counter(o.state for o in by_gate.get(gid, []))
+        cells = " | ".join(str(states[state]) for state in WORDS)
+        waits = sorted(p for p in ancestors.get(gid, ()) if reads.get(p) in _OPEN)
+        shown = ", ".join(f"`{p}`" for p in waits) or "-"
+        lines.append(
+            f"| `{gid}` | {gate['title']} | {cells} | {reads.get(gid, '-')} | {shown} |"
+        )
+    order = [str(g["id"]) for g in milestones.get("gates") or ()]
+    unproved = sorted(
+        (o for o in vr.obligations if o.state != "proved"),
+        key=lambda o: (order.index(o.gate) if o.gate in order else len(order), o.id),
+    )
+    lines += [
+        "",
+        "### Not proved",
+        "",
+        "| Step | Obligation | State | Rests on, or why |",
         "| --- | --- | --- | --- |",
     ]
-    for law, gate, status, rests in vr.board:
-        shown = ", ".join(f"`{r}`" for r in rests) or "-"
-        lines.append(f"| `{law}` | `{gate}` | {_BOARD_WORDS[status]} | {shown} |")
-    lines += ["", "| Live reading | Observed on |", "| --- | --- |"]
+    lines += [f"| `{o.gate}` | `{o.id}` | {WORDS[o.state]} | {_cell(o)} |" for o in unproved]
+    lines += [
+        "",
+        f"Assumed literals: {len(vr.assumed_facts)}, of which {len(vr.live_facts)} have a live "
+        + f"reading. Judged as of {as_of}; `python3 -m formal.engine check` uses today's date.",
+        "",
+        "| Live reading | Observed on |",
+        "| --- | --- |",
+    ]
     lines += [f"| `{sym}` | {day} |" for sym, day in vr.live_facts.items()]
     return [*lines, ""]
 
@@ -70,7 +123,12 @@ def render_wiki(
     ref_priors = priors if priors is not None else load_priors()
     ref_facts = facts if facts is not None else load_facts()
     all_laws = [*confirmed_laws, *proposals]
-    ratcheted = set(ratchet.get("ratcheted_gates") or ())
+    vr, as_of = _judge(all_laws, ratchet, ref_priors, ref_facts)
+    ms_doc = load_milestones()
+    gate_reads = {
+        gate: _reads([o for o in vr.obligations if o.gate == gate])
+        for gate in {o.gate for o in vr.obligations}
+    }
     proof = prove_laws(all_laws, facts=ref_facts, priors=ref_priors)
     d = derive_l1_thresholds(ref_priors)
 
@@ -84,9 +142,7 @@ def render_wiki(
         + "and `formal/pinned/ratchet.yaml`. "
         + "The status board also judges the files of this repository.",
         "",
-        f"Active ratcheted gates: {', '.join(sorted(ratcheted)) or 'none'}.",
-        "",
-        *_status_board(all_laws, ratchet, ref_priors, ref_facts),
+        *_status_board(vr, as_of, ms_doc),
         "## Confirmed & Deprecated Laws (`formal/intent/confirmed.yaml`)",
         "",
     ]
@@ -95,7 +151,7 @@ def render_wiki(
         deps = ", ".join(law.get("depends_on") or ()) or "-"
         mods = ", ".join(law.get("enforced_by") or ()) or "-"
         gate = str(law.get("ratchet_at") or "-")
-        active = "ratcheted" if gate in ratcheted else "pending"
+        active = gate_reads.get(gate, "no clause")
         lines.append(
             f"### `{lid}` {law['title']} "
             + f"(`{law['status']}`, {law['priority']}, `{gate}`: {active})"
@@ -268,7 +324,6 @@ def render_wiki(
         )
     lines.append("")
 
-    ms_doc = load_milestones()
     spec_gates = spec_gates_by_law(ref_facts)
     lines.append("## Execution Milestones & Verification DAG (`formal/intent/milestones.yaml`)")
     lines.append("")
@@ -284,11 +339,7 @@ def render_wiki(
         pre = ", ".join(f"`{p}`" for p in (g.get("exec_after") or ())) or "-"
         dmods = ", ".join(f"`{m}`" for m in (g.get("delivers_modules") or ()))
         vlaws = ", ".join(f"`{lid}`" for lid in sorted(spec_gates) if gid in spec_gates[lid]) or "-"
-        g_status = (
-            "ratcheted"
-            if gid in ratcheted
-            else ("proposal" if g.get("proposal_law") else "pending")
-        )
+        g_status = "proposal" if g.get("proposal_law") else gate_reads.get(gid, "-")
         lines.append(
             f"| `{gid}` | `{g['phase']}` | {pre} | {dmods} | {vlaws} | {g_status} |"
         )

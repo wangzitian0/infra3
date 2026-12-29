@@ -1,0 +1,6 @@
+# An obligation listed here may fall to one named state. Only the owner adds a line.
+# `python3 -m formal.engine ratchet --base <ref>` reads it. Each entry: id, to (assumed, not_built,
+# cannot_tell or gone), reason, decided_on. A new assumption is `id: assumption:<symbol>`,
+# `to: assumed`.
+schema_version: 1
+waivers: []

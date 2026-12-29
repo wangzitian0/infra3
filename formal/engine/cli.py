@@ -13,10 +13,11 @@ from formal.engine.laws import (
     load_ratchet,
     validate_law_files,
 )
+from formal.engine.ledger import compare, dump, ledger_at, load_waivers, merge_base
 from formal.engine.paths import FACTS_PATH, WIKI_PATH, load_facts
 from formal.engine.priors import load_priors
 from formal.engine.prove import prove_laws
-from formal.engine.verify import verify_repo, verify_stack_plan
+from formal.engine.verify import VerifyResult, verify_repo, verify_stack_plan
 from formal.engine.wiki import render_wiki
 
 
@@ -43,23 +44,49 @@ def _run_prove() -> int:
     return 0 if pr.consistent and not pr.errors else 1
 
 
+def _verify_tree() -> VerifyResult:
+    return verify_repo(
+        load_facts(FACTS_PATH), load_laws(), load_ratchet(), priors=load_priors()
+    )
+
+
+def _run_ledger() -> int:
+    """Print the ledger. It is a report, so a broken obligation does not fail it."""
+    print(dump(_verify_tree().obligations))
+    return 0
+
+
+def _run_ratchet(base_ref: str | None) -> int:
+    base_ref = base_ref or merge_base()
+    base = ledger_at(base_ref)
+    if base is None:
+        print(f"Ratchet: {base_ref} is older than the ledger, so nothing can fall back from it")
+        return 0
+    regressions, gained = compare(base, _verify_tree().obligations, load_waivers())
+    print(f"Ratchet against {base_ref}: fell_back={len(regressions)} newly_proved={len(gained)}")
+    for oid in gained:
+        print(f"  PROVED: {oid}")
+    for line in regressions:
+        print(f"  ERROR (Ratchet): {line}")
+    return 1 if regressions else 0
+
+
 def _run_verify() -> int:
-    laws = load_laws()
-    ratchet = load_ratchet()
-    facts = load_facts(FACTS_PATH)
-    priors = load_priors()
-    vr = verify_repo(facts, laws, ratchet, priors=priors)
+    vr = _verify_tree()
     print(
         f"Verify passed={len(vr.passed_checks)} assumed={len(vr.assumed_checks)} "
-        + f"assumed_facts={len(vr.assumed_facts)}/{vr.max_assumed_facts} "
+        + f"cannot_tell={len(vr.unknown_checks)} "
+        + f"assumed_facts={len(vr.assumed_facts)} "
         + f"pending_findings={len(vr.pending_findings)} hard_errors={len(vr.hard_errors)}"
     )
     for msg in vr.passed_checks:
         print(f"  PASS: {msg}")
     for msg in vr.assumed_checks:
         print(f"  ASSUMED: {msg}")
+    for msg in vr.unknown_checks:
+        print(f"  CANNOT TELL: {msg}")
     for msg in vr.pending_findings:
-        print(f"  PENDING (non-blocking until ratcheted): {msg}")
+        print(f"  PENDING (not built): {msg}")
     for msg in vr.hard_errors:
         print(f"  ERROR (Verify): {msg}")
     return 0 if not vr.hard_errors else 1
@@ -119,6 +146,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("verify", help="Run Z3 repository conformance checks.")
     sub.add_parser("check", help="Run both prove and verify.")
     sub.add_parser("render-wiki", help="Render docs/wiki/Requirements.md.")
+    sub.add_parser("ledger", help="Print one state for each obligation as JSON.")
+    p_ratchet = sub.add_parser("ratchet", help="Fail when an obligation fell back since --base.")
+    p_ratchet.add_argument(
+        "--base", help="Commit to compare the tree with; default: where it left origin/main"
+    )
     p_plan = sub.add_parser(
         "verify-plan", help="Verify a single stack's `tofu show -json` plan against its laws."
     )
@@ -142,6 +174,10 @@ def main(argv: list[str] | None = None) -> int:
         return _run_verify()
     if args.cmd == "verify-plan":
         return _run_verify_plan(args.stack, args.plan_json)
+    if args.cmd == "ledger":
+        return _run_ledger()
+    if args.cmd == "ratchet":
+        return _run_ratchet(args.base)
     rc_p = _run_prove()
     rc_v = _run_verify()
     return 0 if rc_p == 0 and rc_v == 0 else 1
