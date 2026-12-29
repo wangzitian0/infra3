@@ -48,7 +48,7 @@ from formal.model.extractors.env_hcl import (
     Typed,
     top_blocks,
 )
-from formal.model.parsers import load_yaml_text
+from lib.ssot import load_yaml_text
 
 __all__ = ["add_b4_b5", "add_b7"]
 

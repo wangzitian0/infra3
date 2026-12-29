@@ -17,7 +17,7 @@ from typing import Any
 
 import yaml
 
-from formal.model.parsers import load_yaml_text
+from lib.ssot import load_yaml_text
 
 __all__ = [
     "UNSCOPED",

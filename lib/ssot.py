@@ -16,14 +16,19 @@ PRODUCTION_PATH = REPO_ROOT / "production.json"
 _SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 
-@lru_cache(maxsize=64)
-def _parse_facts_text(text: str) -> bytes:
-    """Cache facts.yaml parse by text content so each caller gets an independent copy."""
+@lru_cache(maxsize=512)
+def _parse_yaml_text(text: str) -> bytes:
+    """Cache PyYAML safe parse by text content so each caller gets an independent copy."""
     return pickle.dumps(yaml.load(text, Loader=_SAFE_LOADER))
 
 
+def load_yaml_text(text: str) -> Any:
+    """Load YAML 1.1 text from cache using CSafeLoader when available."""
+    return pickle.loads(_parse_yaml_text(text))
+
+
 def load_facts(path: Path = FACTS_PATH) -> dict[str, Any]:
-    data = pickle.loads(_parse_facts_text(path.read_text(encoding="utf-8")))
+    data = load_yaml_text(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{path} must parse to a YAML mapping")
     return data

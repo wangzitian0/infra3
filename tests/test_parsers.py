@@ -8,7 +8,8 @@ import pytest
 import yaml
 from ruamel.yaml.error import YAMLError
 
-from formal.model.parsers import load_hcl_file, load_yaml_text, strict_yaml_load
+from formal.model.parsers import load_hcl_file, strict_yaml_load
+from lib.ssot import load_yaml_text
 
 
 def test_hcl_cache_returns_independent_copies_and_sees_edits(tmp_path: Path) -> None:
