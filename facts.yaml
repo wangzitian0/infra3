@@ -148,7 +148,8 @@ shared:
     at: data00
     port: 4318
     internal_label: otlp
-    public_label: signoz-infra3 # `signoz` is served by another deployment of this domain
+    public_label: signoz
+    domain: xiaozai.win # public on the new zone from the first release; `domain` follows (#222)
     health_path: /api/v1/health
     access: human
   analytics:
@@ -188,6 +189,7 @@ apps:
   canary:
     repo: infra2-sdk
     label: infra3
+    domain: xiaozai.win # as for shared.otlp
     bucket: canary-todo
     stores: [postgres, redis]
     envs: [staging, production]
