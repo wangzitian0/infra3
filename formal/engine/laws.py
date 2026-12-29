@@ -144,6 +144,7 @@ class RatchetModel(BaseModel):
     schema_version: Literal[1]
     max_env_allow: Annotated[int, Field(strict=True, ge=0)] = 0
     pinned_clauses: dict[LawId, dict[NonEmptyStr, NonEmptyStr]] = Field(default_factory=dict)
+    true_by_model: list[NonEmptyStr] = Field(default_factory=list)  # R-000/clause
 
 
 def law_param(laws: list[dict[str, Any]], law_id: str, key: str, default: int) -> int:
@@ -185,7 +186,10 @@ def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{path} must be a YAML mapping")
-    out: dict[str, Any] = {"pinned_clauses": dict(data.get("pinned_clauses") or {})}
+    out: dict[str, Any] = {
+        "pinned_clauses": dict(data.get("pinned_clauses") or {}),
+        "true_by_model": list(data.get("true_by_model") or ()),
+    }
     if "max_env_allow" in data:
         val = data["max_env_allow"]
         if not is_strict_int(val) or val < 0:

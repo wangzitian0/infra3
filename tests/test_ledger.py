@@ -59,7 +59,6 @@ def test_assuming_an_open_question_is_not_progress() -> None:
     fell_back, _gained = compare(before, after)
     assert fell_back == ["assumption:new is new: the change assumes what its base did not"]
     assert compare(before, after, {"assumption:new": "assumed"}) == ([], [])
-    assert compare(before, [_o("assumed", rests_on=("old",)), held]) == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -68,7 +67,6 @@ def test_assuming_an_open_question_is_not_progress() -> None:
         ("assumed", "proved"),
         ("cannot_tell", "not_built"),
         ("not_built", "cannot_tell"),
-        ("violated", "cannot_tell"),
     ],
 )
 def test_progress_needs_no_edit_anywhere(was: str, now: str) -> None:
@@ -80,7 +78,7 @@ def test_progress_needs_no_edit_anywhere(was: str, now: str) -> None:
 def test_an_obligation_may_not_disappear() -> None:
     fell_back, _gained = compare([_o("proved"), _o("cannot_tell", "clause:R-001/y")], [])
     assert len(fell_back) == 2 and all("is gone" in line for line in fell_back)
-    assert compare([_o("violated")], []) == ([], [])
+    assert compare([_o("violated")], [], {"clause:R-001/x": "gone"}) == ([], [])
 
 
 def test_new_obligations_are_free() -> None:
@@ -205,3 +203,33 @@ def test_a_sensor_error_that_does_not_repeat_is_no_reading(tmp_path: Path) -> No
     assert [o.state for o in ledger_at(steady, repo.root)] == ["violated"]
     with pytest.raises(RuntimeError, match="two readings"):
         ledger_at(flaky, repo.root)
+
+
+@pytest.mark.parametrize("now", ["not_built", "cannot_tell", None])
+def test_a_broken_obligation_may_not_be_relabelled(now: str | None) -> None:
+    head = [_o(now)] if now else []
+    (line,), _gained = compare([_o("violated")], head)
+    assert "was broken" in line
+    assert compare([_o("violated")], [_o("proved")])[0] == []
+
+
+def test_an_open_question_is_not_closed_by_borrowing_an_assumption() -> None:
+    other = _o("assumed", "clause:R-002/y", rests_on=("wan_coupling",))
+    base = [other, _o("cannot_tell")]
+    head = [other, _o("assumed", rests_on=("wan_coupling",))]
+    (line,), _gained = compare(base, head)
+    assert "assumed for something else" in line
+    # Code that did not exist may rest on what was already assumed once it is built.
+    assert compare([other, _o("not_built")], head) == ([], [])
+
+
+def test_a_broken_base_reading_must_repeat(tmp_path: Path) -> None:
+    repo = _Repo(tmp_path)
+    base = repo.commit(
+        {
+            "formal/engine/ledger.py": "",
+            "formal/engine/__main__.py": _engine("violated", "proved"),
+        }
+    )
+    with pytest.raises(RuntimeError, match="two readings"):
+        ledger_at(base, repo.root)

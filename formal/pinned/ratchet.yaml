@@ -3,6 +3,14 @@ schema_version: 1
 # What was proved before a change may not fall back after it: `formal.engine ratchet` computes
 # that from the base commit, so no list here records progress.
 max_env_allow: 20
+# Clauses that the axioms prove without any fact from the code. A new one is an error, so a change
+# cannot prove an open clause by writing it into the axioms. Each entry is an owner decision.
+true_by_model:
+  - R-004/ts_max_nodes_le_3
+  - R-024/ts_max_nodes_le_3
+  - R-026/usable_ram_matches_prior
+  - R-026/cluster_vcpu_matches_prior
+  - R-026/vps_min_restore_drills_ge_2
 # Digest of each clause's gate and expression. Adding, changing or removing a clause is an owner decision.
 pinned_clauses:
   R-001:
