@@ -10,8 +10,8 @@ locals {
     && local.names.instances["${app}:production"].machine == "prod00"
   ]))
 
-  otlp_domain          = "${local.names.shared.otlp.public_label}.${local.facts.domain}"
-  analytics_domain     = "${local.names.shared.analytics.public_label}.${local.facts.domain}"
+  otlp_domain          = local.names.shared.otlp.public_host
+  analytics_domain     = local.names.shared.analytics.public_host
   portal_domain        = local.names.instances["portal:production"].domain
   openbao_addr         = trimspace(var.openbao_addr) != "" ? trimspace(var.openbao_addr) : "http://${local.names.shared.bao.internal_host}:${local.names.shared.bao.port}"
   platform_secret_path = local.names.instances["portal:production"].secret_paths.app

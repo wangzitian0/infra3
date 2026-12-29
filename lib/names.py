@@ -430,8 +430,9 @@ def build_names_table(facts: dict[str, Any]) -> dict[str, Any]:
             )
         seen_shared_internal[ihost] = name
         public_label = spec.get("public_label")
+        phost = None
         if public_label:
-            phost = f"{public_label}.{base_domain}"
+            phost = f"{public_label}.{spec.get('domain') or base_domain}"
             if phost in reverse:
                 raise ValueError(
                     f"shared service {name!r} public host {phost!r} collides with {reverse[phost]}"
@@ -447,6 +448,7 @@ def build_names_table(facts: dict[str, Any]) -> dict[str, Any]:
             "port": spec["port"],
             "internal_host": ihost,
             "public_label": public_label,
+            "public_host": phost,
         }
     return {
         "meta": {

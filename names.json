@@ -8,19 +8,22 @@
       "at": "dokploy00",
       "port": 8200,
       "internal_host": "bao.in.zitian.party",
-      "public_label": null
+      "public_label": null,
+      "public_host": null
     },
     "otlp": {
       "at": "data00",
       "port": 4318,
       "internal_host": "otlp.in.zitian.party",
-      "public_label": "signoz-infra3"
+      "public_label": "signoz",
+      "public_host": "signoz.xiaozai.win"
     },
     "analytics": {
       "at": "data00",
       "port": 3000,
       "internal_host": "analytics.in.zitian.party",
-      "public_label": "openpanel"
+      "public_label": "openpanel",
+      "public_host": "openpanel.zitian.party"
     }
   },
   "instances": {
@@ -138,7 +141,7 @@
       "app": "canary",
       "env": "staging",
       "machine": "ubuntu100",
-      "domain": "infra3-staging.zitian.party",
+      "domain": "infra3-staging.xiaozai.win",
       "internal_host": null,
       "container": "canary-app-staging",
       "store_containers": {
@@ -163,7 +166,7 @@
       "app": "canary",
       "env": "production",
       "machine": "prod00",
-      "domain": "infra3.zitian.party",
+      "domain": "infra3.xiaozai.win",
       "internal_host": null,
       "container": "canary-app",
       "store_containers": {
@@ -636,7 +639,7 @@
       "env": "production",
       "kind": "secret_path:app"
     },
-    "infra3-staging.zitian.party": {
+    "infra3-staging.xiaozai.win": {
       "app": "canary",
       "env": "staging",
       "kind": "domain"
@@ -646,7 +649,7 @@
       "env": "production",
       "kind": "domain"
     },
-    "infra3.zitian.party": {
+    "infra3.xiaozai.win": {
       "app": "canary",
       "env": "production",
       "kind": "domain"
