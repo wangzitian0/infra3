@@ -221,7 +221,7 @@ verify_pr_changeset() {
     local repo_slug="${REPO:-${TFCMT_REPO_OWNER}/${TFCMT_REPO_NAME}}"
     local commit_sha="${GITHUB_COMMIT_SHA:-${TFCMT_SHA:-${SHA:-}}}"
     [ -n "$commit_sha" ] || { echo "ERROR: verify-pr-changeset requires commit SHA" >&2; exit 1; }
-    local pr_meta pr_num pr_head
+    local pr_meta pr_num pr_head merged_at
     pr_meta="$(GH_TOKEN="$GITHUB_TOKEN" gh api "repos/${repo_slug}/commits/${commit_sha}/pulls")"
     pr_num="$(printf '%s' "$pr_meta" | jq -r --arg sha "$commit_sha" '
       [.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] |
@@ -237,11 +237,20 @@ verify_pr_changeset() {
       echo "ERROR: verify-pr-changeset requires 40-char lowercase hex PR head SHA for PR #${pr_num} (got ${pr_head})" >&2
       exit 1
     }
+    # R-018: the owner approves a release PR, so it must change the pin, and only what was on it
+    # at the merge counts. Anyone with write access can edit a comment or add one later.
+    GH_TOKEN="$GITHUB_TOKEN" gh api --paginate "repos/${repo_slug}/pulls/${pr_num}/files?per_page=100" \
+      | jq -es 'add | any(.[]; .filename == "production.json")' >/dev/null || {
+      echo "ERROR: PR #${pr_num} does not change production.json, so it is not a release PR" >&2
+      exit 1
+    }
+    merged_at="$(printf '%s' "$pr_meta" | jq -r --argjson n "$pr_num" '.[] | select(.number == $n) | .merged_at')"
     expected_cs="$(GH_TOKEN="$GITHUB_TOKEN" gh api --paginate "repos/${repo_slug}/issues/${pr_num}/comments?per_page=100" | jq -rs \
-      --arg stack "$stack_rel" --arg head "$pr_head" --arg iac "$bind_sha" '
+      --arg stack "$stack_rel" --arg head "$pr_head" --arg iac "$bind_sha" --arg merged "$merged_at" '
       ("- Plan changeset (`" + $stack + "` head=`" + $head + "` iac=`" + $iac + "`): `") as $p |
       add |
-      map(select((.user.login // "") == "github-actions[bot]" or (.performed_via_github_app.slug // "") == "github-actions") | (.body // "")) |
+      map(select((.user.login // "") == "github-actions[bot]" or (.performed_via_github_app.slug // "") == "github-actions")) |
+      map(select((.updated_at | type) == "string" and .updated_at <= $merged) | (.body // "")) |
       map(
         split("\n")[] | gsub("^\\s+|\\s+$"; "") |
         select(startswith($p) and endswith("`")) |

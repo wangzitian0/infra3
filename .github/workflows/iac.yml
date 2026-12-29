@@ -531,6 +531,16 @@ jobs:
             exit 2
           fi
           echo "iac_sha=${iac_sha}" >> "$GITHUB_OUTPUT"
+          # A re-run keeps its old commit: do not apply a release that main has since replaced.
+          if [ "$EVENT_NAME" = "push" ] || [ "$TARGET_ACTION" = "apply" ]; then
+            git fetch --quiet origin main
+            mine="$(git log -1 --format=%H HEAD -- production.json)"
+            latest="$(git log -1 --format=%H FETCH_HEAD -- production.json)"
+            if [ -z "$mine" ] || [ "$mine" != "$latest" ]; then
+              echo "ERROR: main has replaced the release of this run; production is not changed" >&2
+              exit 2
+            fi
+          fi
           # R-018: an apply is checked against the PR that last changed production.json. On a push
           # that is this commit; a manual run looks it up, because main may have moved on.
           approval_sha="$GITHUB_SHA"
