@@ -154,6 +154,72 @@ def _assumption_board(vr: VerifyResult) -> list[str]:
     return [*lines, ""]
 
 
+def _design_board(vr: VerifyResult) -> list[str]:
+    """Whether the requirements follow from the module design alone, formula by formula."""
+    report = vr.design
+    if report is None:
+        return []
+    follows = sum(v.state == "proved" for v in report.verdicts)
+    state = {o.id.removeprefix("design:"): o.state for o in vr.obligations if o.kind == "design"}
+    lines = [
+        "## Module design",
+        "",
+        "`formal/model/design.yaml` states what each module decides. A formula follows when the",
+        "axioms and those values alone prove it, so a change of design is judged before its code",
+        "exists: `python3 -m formal.engine design --design <file>`.",
+        "",
+        f"Formulas of the covered steps: {follows} follow from the design, "
+        + f"{len(report.verdicts) - follows} do not. "
+        + f"Only the code can show {len(report.measured)}.",
+        "",
+    ]
+    if report.errors or report.code_gaps:
+        lines += ["### Open conflicts", ""]
+        lines += [f"- {text}" for text in [*report.errors, *report.code_gaps]]
+        lines.append("")
+    lines += [
+        "| Step | Formula | From the design | With the code | Rests on |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for v in sorted(report.verdicts, key=lambda v: (v.gate, v.ref)):
+        rests = ", ".join(f"`{name}`" for name in v.uses) or "-"
+        said = "follows" if v.state == "proved" else WORDS[v.state]
+        lines.append(f"| `{v.gate}` | `{v.ref}` | {said} | {WORDS[state[v.ref]]} | {rests} |")
+    lines += [f"| - | `{ref}` | {why} | - | - |" for ref, why in sorted(report.measured.items())]
+    return [*lines, ""]
+
+
+def _acceptance_board(vr: VerifyResult, laws: list[dict[str, Any]]) -> list[str]:
+    """What each milestone step has to show, in the words of the requirements."""
+    if vr.design is None or vr.acceptance is None:
+        return []
+    texts = active_sentences(laws)
+    state = {o.gate: o.state for o in vr.obligations if o.kind == "step"}
+    entries = {entry.step: entry for entry in vr.acceptance.steps}
+    lines = [
+        "## Milestone acceptance",
+        "",
+        "The owner approves what a step has to show by dating its list in",
+        "`formal/intent/acceptance.yaml`. An unapproved step reads assumed at best.",
+        "",
+        "| Step | Approved | It has to show | State |",
+        "| --- | --- | --- | --- |",
+    ]
+    for step in sorted(vr.design.covers):
+        entry = entries.get(step)
+        if entry is None:
+            none = "no requirement sentence says what this step shows"
+            lines.append(f"| `{step}` | - | {none} | - |")
+            continue
+        shows = "<br>".join(
+            f"`{law}` " + texts.get(law, {}).get(digest, digest)[:100].replace("|", "\\|")
+            for law, digest in (ref.split("/") for ref in entry.shows)
+        )
+        approved = entry.approved_on.isoformat() if entry.approved_on else "not yet"
+        lines.append(f"| `{step}` | {approved} | {shows} | {WORDS[state[step]]} |")
+    return [*lines, ""]
+
+
 def _status_board(vr: VerifyResult, as_of: str, milestones: dict[str, Any]) -> list[str]:
     """Render one state for each clause, grouped by milestone step."""
     clauses = [o for o in vr.obligations if o.kind == "clause"]
@@ -222,8 +288,8 @@ def render_wiki(
     vr, as_of = _judge(all_laws, ratchet, ref_priors, ref_facts)
     ms_doc = load_milestones()
     gate_reads = {
-        gate: _reads([o for o in vr.obligations if o.gate == gate])
-        for gate in {o.gate for o in vr.obligations}
+        gate: _reads([o for o in vr.obligations if o.gate == gate and o.kind == "clause"])
+        for gate in {o.gate for o in vr.obligations if o.kind == "clause"}
     }
     proof = prove_laws(all_laws, facts=ref_facts, priors=ref_priors)
     d = derive_l1_thresholds(ref_priors)
@@ -239,6 +305,8 @@ def render_wiki(
         + "The status board also judges the files of this repository.",
         "",
         *_requirement_board(vr, all_laws),
+        *_design_board(vr),
+        *_acceptance_board(vr, all_laws),
         *_assumption_board(vr),
         *_status_board(vr, as_of, ms_doc),
         "## Confirmed & Deprecated Laws (`formal/intent/confirmed.yaml`)",

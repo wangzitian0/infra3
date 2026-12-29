@@ -1,0 +1,37 @@
+# The module design: what each module decides (wangzitian0/infra3#273).
+# From these values and the axioms alone, every formula of the covered milestone steps must follow,
+# so a change of design is judged before its code exists: `python3 -m formal.engine design`.
+# Where code exists, each value must equal what it shows. Agents write this file.
+schema_version: 1
+covers: [V-M3-00, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M3-07]
+units:
+  MOD-01:
+    public_routes_pinned_in_production: true
+  MOD-02:
+    home_runtime_depends_on_vps: false
+    vps_offline_days: 7
+  MOD-03:
+    m3_migration_one_way_ssh_only: true
+  MOD-04.ctrl:
+    compose_hardcoded_internal_ip_count: 0
+    staging_benchmark_hook_wired: true
+    staging_holds_full_prod_dump: false
+    staging_reset_sec: 180
+  MOD-05.store:
+    prod_s3_dedicated_disk_gib: 300
+  MOD-06.prod:
+    portal_uses_cloudflare_access: true
+    authentik_deployed: false
+    infra_duplicates_app_test_glue: false
+  MOD-08.homer:
+    alert_daily_backup_stale_hours: 48
+    alert_weekly_backup_stale_hours: 192
+    worm_retention_days: 30
+  MOD-08.worm:
+    code_prod_backup_period_hours: 24
+    code_prod_backup_max_run_hours: 2
+    code_nonprod_backup_period_hours: 168
+    code_nonprod_backup_max_run_hours: 6
+    code_auto_integrity_verify_hours: 24
+measured:
+  R-025/glue_to_compose_ratio_le_bound: "it counts the lines of the scripts and Compose files that exist"

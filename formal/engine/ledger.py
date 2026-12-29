@@ -41,9 +41,10 @@ WORDS: dict[str, str] = {
     "cannot_tell": "cannot tell",
     "violated": "broken",
 }
-# A sentence goes away only with its law, and a story or a declared assumption only with its
-# file: all owner-locked. Removing the link of a sentence that stays fails `check`.
-OWNER_KINDS = {"sentence", "story", "assumption"}
+# A sentence goes away only with its law, and a story, a declared assumption or a step's
+# acceptance only with its file: all owner-locked. Removing the link of a sentence that stays
+# fails `check`.
+OWNER_KINDS = {"sentence", "story", "assumption", "step"}
 # An extractor or probe that could not measure starts its error with this.
 CANNOT_TELL = "cannot tell"
 _LEDGER_FILE = "formal/engine/ledger.py"

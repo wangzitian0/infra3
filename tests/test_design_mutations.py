@@ -28,6 +28,7 @@ LAWS = "formal/intent/confirmed.yaml"
 MODULES = "formal/pinned/modules.yaml"
 MILESTONES = "formal/intent/milestones.yaml"
 RATCHET = "formal/pinned/ratchet.yaml"
+DESIGN = "formal/model/design.yaml"
 
 Mutation = Callable[[Path], None]
 
@@ -190,6 +191,30 @@ def design_opens_a_router_port(tree: Path) -> None:
     _unit(tree, "MOD-03", "MOD-04.edge", "zero WAN port forwards", claim)
 
 
+def design_stops_promising_the_backup_lock(tree: Path) -> None:
+    _edit(tree, DESIGN, "    worm_retention_days: 30\n", "")
+
+
+def code_drifts_from_the_design(tree: Path) -> None:
+    """47 hours still meets every requirement. Only the design says 48."""
+    _edit(
+        tree,
+        "services/homer/alerts.yaml",
+        "DAILY_BACKUP_STALE_ALERT_HOURS: 48",
+        "DAILY_BACKUP_STALE_ALERT_HOURS: 47",
+    )
+
+
+def design_and_code_back_up_prod_less_often(tree: Path) -> None:
+    _edit(tree, DESIGN, "code_prod_backup_period_hours: 24", "code_prod_backup_period_hours: 48")
+    _edit(
+        tree,
+        "scripts/backup_and_verify.sh",
+        "PROD_BACKUP_INTERVAL_HOURS=24",
+        "PROD_BACKUP_INTERVAL_HOURS=48",
+    )
+
+
 # Milestones.
 
 
@@ -249,7 +274,10 @@ CASES = [
     _case(router_code_moved_to_sandbox_module, gap="ownership is not tied to any guarantee"),
     _case(design_opens_a_router_port, gap="the design states nothing that a check reads"),
     _case(backup_milestone_drops_its_module, gap="a milestone does not say what it delivers"),
-    _case(cutover_no_longer_waits, gap="a milestone has no acceptance criteria"),
+    _case(cutover_no_longer_waits, expected="ACCEPTANCE: V-M3-05"),
+    _case(design_stops_promising_the_backup_lock, expected="DESIGN: V-M3-03"),
+    _case(code_drifts_from_the_design, expected="DESIGN: the code reads alert_daily"),
+    _case(design_and_code_back_up_prod_less_often, expected="DESIGN: V-M3-03"),
     _case(milestone_goal_reversed, gap="the goal text is read by nothing"),
     _case(retry_loop_broken_and_sensor_silenced, gap="a sensor has no known-bad input"),
 ]

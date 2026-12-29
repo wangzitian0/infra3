@@ -15,7 +15,7 @@ from formal.engine.laws import (
     validate_law_files,
 )
 from formal.engine.ledger import compare, dump, ledger_at, load_waivers, merge_base
-from formal.engine.paths import FACTS_PATH, WIKI_PATH, load_facts
+from formal.engine.paths import DESIGN_PATH, FACTS_PATH, WIKI_PATH, load_facts
 from formal.engine.priors import load_priors
 from formal.engine.prove import prove_laws
 from formal.engine.verify import VerifyResult, verify_repo, verify_stack_plan
@@ -99,6 +99,27 @@ def _run_verify(deploy: bool = False) -> int:
     return 1 if vr.hard_errors or blocked else 0
 
 
+def _run_design(path: Path) -> int:
+    """Judge a design, proposed or committed. What the code has to change is not a failure."""
+    vr = verify_repo(
+        load_facts(FACTS_PATH), load_laws(), load_ratchet(), priors=load_priors(), design_path=path
+    )
+    report = vr.design
+    if report is None:
+        print("  ERROR (Design): this tree carries no design")
+        return 1
+    follows = sum(v.state == "proved" for v in report.verdicts)
+    print(
+        f"Design {path.name}: follows={follows} fails={len(report.verdicts) - follows} "
+        + f"measured_from_code={len(report.measured)} code_to_change={len(report.code_gaps)}"
+    )
+    for err in report.errors:
+        print(f"  ERROR (Design): {err}")
+    for gap in report.code_gaps:
+        print(f"  CODE TO CHANGE: {gap}")
+    return 1 if report.errors else 0
+
+
 def _run_verify_plan(stack: str, plan_json_path: Path) -> int:
     if not plan_json_path.is_file():
         print(f"  ERROR (Plan): missing plan JSON file {plan_json_path}")
@@ -163,6 +184,10 @@ def main(argv: list[str] | None = None) -> int:
     p_ratchet.add_argument(
         "--base", help="Commit to compare the tree with; default: where it left origin/main"
     )
+    p_design = sub.add_parser(
+        "design", help="Judge a module design against the requirements, before its code exists."
+    )
+    p_design.add_argument("--design", type=Path, default=DESIGN_PATH, help="A proposed design file")
     p_plan = sub.add_parser(
         "verify-plan", help="Verify a single stack's `tofu show -json` plan against its laws."
     )
@@ -184,6 +209,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run_prove()
     if args.cmd == "verify":
         return _run_verify()
+    if args.cmd == "design":
+        return _run_design(args.design)
     if args.cmd == "verify-plan":
         return _run_verify_plan(args.stack, args.plan_json)
     if args.cmd == "ledger":

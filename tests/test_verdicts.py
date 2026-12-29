@@ -43,11 +43,12 @@ def test_no_gate_passes_without_facts(monkeypatch: pytest.MonkeyPatch) -> None:
     popped = {by_row.pop(row) for row in not_built}
     assert popped == {"PENDING"}
     assert set(by_row.values()) == {"UNKNOWN"}
-    # Such rows do not fail `check`; the ratchet names each clause that held and now cannot tell.
+    # Such rows do not fail `check`; the ratchet names each obligation that held and now does not.
     monkeypatch.undo()
     full = _verify_without(monkeypatch, set()).obligations
     held = {o.id for o in full if o.state in ("proved", "assumed")}
-    lost = held & {o.id for o in vr.obligations if o.state == "cannot_tell"}
+    # A design value that the code no longer shows reads not built; a clause reads cannot tell.
+    lost = held & {o.id for o in vr.obligations if o.state in ("cannot_tell", "not_built")}
     fell_back, _gained = compare(full, vr.obligations)
     assert len(lost) > 150 and {line.split()[0] for line in fell_back} == lost
 
@@ -59,10 +60,13 @@ def test_one_missing_fact_names_the_clause_that_fell_back(
     full = _verify_without(monkeypatch, set()).obligations
     less = _verify_without(monkeypatch, {"worm_lock_enabled"}).obligations
     fell_back, _gained = compare(full, less)
-    # The clause, and the one requirement sentence that rests on it.
+    # The clause, the one requirement sentence that rests on it, and each step that shows it.
     assert [line.split()[0] for line in fell_back] == [
         "clause:R-021/worm_lock_enabled",
         "sentence:R-021/54af4adb466b40bb",
+        "step:V-M3-03",
+        "step:V-M3-05",
+        "step:V-M3-07",
     ], fell_back
 
 
