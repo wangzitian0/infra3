@@ -142,7 +142,11 @@ def detect_untracked_ir_literals(
     paths: tuple[Path, ...] | None = None,
 ) -> list[str]:
     """Fail closed if a constant literal binding in an extractor file bypasses RepoIR.assume()."""
-    targets = paths or tuple(sorted((REPO_ROOT / "lib" / "formal").rglob("*.py")))
+    targets = paths
+    if targets is None:
+        targets = tuple(sorted((REPO_ROOT / "lib" / "formal").rglob("*.py")))
+    if not targets:
+        return ["literal-binding scan found no Python files to check"]
     errs: list[str] = []
     for p in targets:
         assigns: dict[str, list[tuple[str, int, Any]]] = {}

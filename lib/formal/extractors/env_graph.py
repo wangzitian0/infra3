@@ -63,7 +63,8 @@ def load_live_env_keys(root: Path, ref_day: date) -> tuple[dict[str, list[str]],
     """Return (GitHub Environment secret names, reading still fresh, errors)."""
     ek_path = root / "laws" / "live_env_keys.json"
     if not ek_path.is_file():
-        if (root / "laws").is_dir() and (root / ".github" / "workflows").is_dir():
+        is_repo = ek_path.parent.is_dir() or (root / "facts.yaml").is_file()
+        if is_repo and (root / ".github" / "workflows").is_dir():
             return {}, False, ["live_env_keys:missing_file"]
         return {}, True, []
     try:
@@ -102,7 +103,8 @@ def load_env_contract(root: Path) -> tuple[dict[str, list[dict[str, str]]], list
     """Load laws/env_contract.yaml (owner-locked allow-list and banned alias names)."""
     path = root / "laws" / "env_contract.yaml"
     if not path.is_file():
-        return {"allow": [], "aliases": []}, ([] if not (root / "laws").is_dir() else ["missing"])
+        partial = not path.parent.is_dir() and not (root / "facts.yaml").is_file()
+        return {"allow": [], "aliases": []}, ([] if partial else ["missing"])
     from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
     class _Entry(BaseModel):

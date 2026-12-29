@@ -60,8 +60,13 @@ jobs:
                   for item in obj:
                       collect(item)
 
-          for yf in sorted(Path("laws").glob("*.yaml")):
-              collect(yaml.safe_load(yf.read_text(encoding="utf-8")))
+          law_dirs = ("laws",)
+          for law_dir in law_dirs:
+              law_files = sorted(Path(law_dir).glob("*.yaml"))
+              if not law_files:
+                  sys.exit(f"no law files found in {law_dir}")
+              for yf in law_files:
+                  collect(yaml.safe_load(yf.read_text(encoding="utf-8")))
 
           broken: list[str] = []
           headers = {"User-Agent": "infra3-law-link-check/1.0"}

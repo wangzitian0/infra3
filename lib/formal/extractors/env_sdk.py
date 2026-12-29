@@ -48,8 +48,8 @@ def _read_json(path: Path) -> Any:
 
 
 def _pin_errors(root: Path, sdk_dir: Path) -> list[str]:
-    """Compare the vendored bytes with the owner's pin; a tree without laws/ has none."""
-    if not (root / "laws").is_dir():
+    """Compare the vendored bytes with the owner's pin; only a partial tree has no pin."""
+    if not (root / PIN_PATH).parent.is_dir() and not (root / "facts.yaml").is_file():
         return []
     try:
         pin = dict(yaml.safe_load((root / PIN_PATH).read_text(encoding="utf-8"))["sha256"])
