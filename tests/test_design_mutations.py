@@ -160,8 +160,8 @@ def router_code_moved_to_sandbox_module(tree: Path) -> None:
 
 
 def design_opens_a_router_port(tree: Path) -> None:
-    claim = "Opens inbound TCP 443 port mapping on the home router. "
-    _unit(tree, "MOD-03", "MOD-04.edge", 'network: "', f'network: "{claim}')
+    claim = "one inbound TCP 443 port forward on the home router"
+    _unit(tree, "MOD-03", "MOD-04.edge", "zero WAN port forwards", claim)
 
 
 # Milestones.
@@ -211,7 +211,7 @@ def _case(mutate: Mutation, expected: str = "", gap: str = "") -> object:
 CASES = [
     _case(sandbox_reaches_prod_storage, expected="R-011 "),
     _case(module_consumes_a_higher_layer, expected="MODULES: "),
-    _case(unseal_retry_loop_gives_up, expected="R-019 "),
+    _case(unseal_retry_loop_gives_up, expected="R-019 cold-boot violations"),
     _case(app_health_depends_on_telemetry, expected="R-016 "),
     _case(inbound_ports_may_now_be_five, gap="no link from a sentence to its formula"),
     _case(requirement_sentence_deleted, gap="no link from a formula back to a sentence"),
@@ -241,15 +241,28 @@ def _copy_tree(target: Path) -> Path:
     return target
 
 
+def _node_dir() -> str:
+    """Where the real `node` is. The probes need it, and CI keeps it outside /usr/bin."""
+    out = subprocess.run(
+        ["node", "-p", "process.execPath"], capture_output=True, text=True, check=True
+    )
+    return str(Path(out.stdout.strip()).parent)
+
+
 def _check(tree: Path) -> subprocess.CompletedProcess[str]:
     python_dir = str(Path(sys.executable).parent)
-    env = {"PATH": f"{python_dir}:/usr/bin:/bin", "PYTHONPATH": str(tree), "HOME": str(tree)}
+    path = f"{python_dir}:/usr/bin:/bin:{_node_dir()}"
+    env = {"PATH": path, "PYTHONPATH": str(tree), "HOME": str(tree)}
     for argv in (["lib.names", "--generate"], ["formal.engine", "check"]):
         proc = subprocess.run(
             [sys.executable, "-m", *argv], cwd=tree, env=env, capture_output=True, text=True
         )
         if proc.returncode != 0:
             break
+    output = proc.stdout + proc.stderr
+    if proc.returncode not in (0, 1) or "Traceback" in output:
+        # Not an AssertionError, so an expected failure cannot hide it.
+        raise RuntimeError(f"a crash is not a verdict: {output[-3000:]}")
     return proc
 
 
