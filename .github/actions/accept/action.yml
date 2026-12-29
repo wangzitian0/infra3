@@ -1,0 +1,105 @@
+name: accept-release
+description: Drive the To Do app of one environment through its public link and read its telemetry
+
+inputs:
+  environment:
+    description: staging or production
+    required: true
+  cf-access-client-id:
+    required: true
+  cf-access-client-secret:
+    required: true
+  openbao-token:
+    description: A token that reads kv/ci/<environment>/monitoring
+    required: false
+  openbao-role-id:
+    description: AppRole used when no token is given
+    required: false
+  openbao-secret-id:
+    required: false
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        enable-cache: true
+
+    - name: Install the acceptance dependencies
+      shell: bash
+      run: |
+        set -euo pipefail
+        uv venv --python 3.12 "$RUNNER_TEMP/accept_venv"
+        uv pip install --python "$RUNNER_TEMP/accept_venv/bin/python" ".[formal]"
+
+    - name: Accept the release through its public link
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        CF_ACCESS_CLIENT_ID: ${{ inputs.cf-access-client-id }}
+        CF_ACCESS_CLIENT_SECRET: ${{ inputs.cf-access-client-secret }}
+        BAO_TOKEN: ${{ inputs.openbao-token }}
+        BAO_ROLE_ID: ${{ inputs.openbao-role-id }}
+        BAO_SECRET_ID: ${{ inputs.openbao-secret-id }}
+      run: |
+        set -euo pipefail
+        fail() { echo "FAIL: $*" >&2; exit 1; }
+        python="$RUNNER_TEMP/accept_venv/bin/python"
+        case "$ENVIRONMENT" in
+          staging) code="$PWD" ;;
+          production)
+            # Only code that the owner approved for production runs with production access: the
+            # commit that production.json pins. It reads this commit's pins for the release.
+            pin="$(jq -er .iac production.json)"
+            code="$RUNNER_TEMP/pinned"
+            git worktree add --quiet --detach "$code" "$pin"
+            cp production.json "$code/production.json"
+            ;;
+          *) fail "unknown environment: $ENVIRONMENT" ;;
+        esac
+        probe="$(git -C "$code" ls-files '*/probes/app_acceptance.py' | head -n 1)"
+        [ -n "$probe" ] || fail "no acceptance probe in $code"
+        module="${probe%.py}"
+        module="${module//\//.}"
+        read -r host version < <(cd "$code" && env -i PATH="$PATH" HOME="$HOME" PYTHONPATH="$code" \
+          "$python" - "$module" "$ENVIRONMENT" <<'PY'
+        import importlib, sys
+
+        probe = importlib.import_module(sys.argv[1])
+        print(probe.slot_of("canary", sys.argv[2])[0]["domain"], probe.released("canary", sys.argv[2]))
+        PY
+        )
+        [ -n "${version:-}" ] || fail "cannot read the released version of $ENVIRONMENT"
+
+        access=(-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET")
+        bao="https://bao.$(jq -er '.shared.bao.internal_host | split(".in.")[1]' names.json)"
+        token="$BAO_TOKEN"
+        if [ -z "$token" ]; then
+          [ -n "$BAO_ROLE_ID" ] && [ -n "$BAO_SECRET_ID" ] || fail "no OpenBao credential for $ENVIRONMENT"
+          token="$(jq -n '{role_id: env.BAO_ROLE_ID, secret_id: env.BAO_SECRET_ID}' \
+            | curl -fsS --max-time 30 "${access[@]}" --data @- "$bao/v1/auth/approle/login" \
+            | jq -er .auth.client_token)" || fail "OpenBao AppRole login failed"
+          echo "::add-mask::$token"
+        fi
+        key="$(curl -fsS --max-time 30 "${access[@]}" -H "X-Vault-Token: $token" \
+          "$bao/v1/kv/data/ci/$ENVIRONMENT/monitoring" | jq -er .data.data.signoz_api_key)" \
+          || fail "no monitoring read key at kv/ci/$ENVIRONMENT/monitoring (field signoz_api_key)"
+        echo "::add-mask::$key"
+
+        # The deployment returns before the app serves: wait for the released version.
+        deadline=$((SECONDS + ${ACCEPT_WAIT_SECONDS:-300}))
+        until [ "$(curl -fsS --max-time 15 "${access[@]}" "https://$host/health" 2>/dev/null \
+          | jq -r '.version // empty' 2>/dev/null)" = "$version" ]; do
+          [ "$SECONDS" -lt "$deadline" ] || fail "https://$host/health does not report $version"
+          sleep 10
+        done
+
+        # The journey is the app's own, at the released tag.
+        git clone --quiet -c advice.detachedHead=false --depth 1 --branch "$version" \
+          https://github.com/wangzitian0/infra2-sdk.git "$RUNNER_TEMP/infra2-sdk"
+        cd "$code"
+        # exec replaces this shell, so the probe and the journey inherit no OpenBao credential.
+        exec env -i PATH="$PATH" HOME="$HOME" PYTHONPATH="$code" \
+          CF_ACCESS_CLIENT_ID="$CF_ACCESS_CLIENT_ID" CF_ACCESS_CLIENT_SECRET="$CF_ACCESS_CLIENT_SECRET" \
+          SIGNOZ_API_KEY="$key" \
+          "$python" -m "$module" canary "$ENVIRONMENT" --public "$RUNNER_TEMP/infra2-sdk/canary/todo/journey.py"
