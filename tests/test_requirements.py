@@ -210,3 +210,10 @@ def test_a_sentence_reads_the_states_of_its_formulas_in_a_full_run() -> None:
                 seen += 1
                 assert states[f"sentence:{law_id}/{link.sentence}"] in {"assumed", "proved"}
     assert seen > 40, seen
+
+
+def test_a_broken_story_leaves_only_with_its_file() -> None:
+    broken = Obligation("story:S-010-1", "story", "violated", "R-010")
+    assert compare([broken], []) == ([], [])
+    unknown = Obligation("story:S-010-1", "story", "cannot_tell", "R-010")
+    assert compare([broken], [unknown])[0]
