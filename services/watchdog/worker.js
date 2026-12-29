@@ -13,7 +13,7 @@ const OUTAGE_RETENTION_MS = 400 * 86400 * 1000;
 const EMAIL_HEARTBEAT_PERIOD_SEC = 604800;
 const EMAIL_DAILY_SEND_CAP = 100;
 const MANUAL_COALESCE_MS = 300 * 1000;
-const TRIGGER_TYPES = ["probe", "evaluate", "run", "notify_test", "status"];
+const TRIGGER_TYPES = ["probe", "evaluate", "run", "notify_test", "email_heartbeat", "status"];
 
 const SCHEDULE_SEEDS = [
   ["daily_report", 86400],
@@ -546,6 +546,58 @@ async function handleTrigger(request, env, url) {
     const res = await sendTestAlert(env);
     return jsonResp(res.ok ? 200 : 502, { type: "notify_test", ...res });
   }
+  if (reqType === "email_heartbeat") {
+    if (!env.WATCHDOG_DB) {
+      return jsonResp(503, {
+        type: "email_heartbeat",
+        ok: false,
+        delivery_ok: false,
+        channels: [],
+        error: "db_unavailable",
+      });
+    }
+    if (!(env.RESEND_API_KEY && env.ALERT_EMAIL_TO && env.ALERT_EMAIL_FROM)) {
+      return jsonResp(503, {
+        type: "email_heartbeat",
+        ok: false,
+        delivery_ok: false,
+        channels: [],
+        error: "email_channel_unconfigured",
+      });
+    }
+    const nowMs = Date.now();
+    const nowSec = Math.floor(nowMs / 1000);
+    const dayKey = new Date(nowMs).toISOString().slice(0, 10);
+    await initSchema(env.WATCHDOG_DB, nowSec);
+    const { row, meta } = await readCronMeta(env.WATCHDOG_DB);
+    const nextMeta = { ...meta };
+    const errObj = await runWeeklyEmailHeartbeat(
+      env,
+      env.WATCHDOG_DB,
+      nowSec,
+      dayKey,
+      nextMeta,
+      true,
+    );
+    if (!errObj?.status_code) {
+      await writeCronMeta(env.WATCHDOG_DB, Number(row?.last_sent_sec || 0), nextMeta);
+    }
+    if (!errObj) {
+      return jsonResp(200, {
+        type: "email_heartbeat",
+        ok: true,
+        delivery_ok: true,
+        channels: ["resend"],
+      });
+    }
+    return jsonResp(errObj.status_code || 502, {
+      type: "email_heartbeat",
+      ok: false,
+      delivery_ok: false,
+      channels: [],
+      error: errObj.error,
+    });
+  }
   if (reqType === "probe") {
     const result = await runWatchdog(env, { mode: "probe", targetFilter: target });
     if (result.notFound) {
@@ -621,9 +673,16 @@ function isSuppressedByHeartbeat(target, prodHb, nowMs, lastHealthyMs, prodHbMax
   return deliveredAtMs >= Math.max(recencyFloorMs, healthyFloorMs);
 }
 
-async function runWeeklyEmailHeartbeat(env, db, nowSec, dayKey, meta) {
+async function runWeeklyEmailHeartbeat(env, db, nowSec, dayKey, meta, force = false) {
   if (!(env.RESEND_API_KEY && env.ALERT_EMAIL_TO && env.ALERT_EMAIL_FROM)) {
-    return null;
+    if (!force) return null;
+    return {
+      id: "production:watchdog:email-heartbeat",
+      url: "resend:weekly_email_heartbeat",
+      error: "email_channel_unconfigured",
+      severity: "P1",
+      status_code: 503,
+    };
   }
   const emailRow = await db
     .prepare("SELECT period_sec, last_sent_sec FROM schedules WHERE name = ?")
@@ -631,7 +690,7 @@ async function runWeeklyEmailHeartbeat(env, db, nowSec, dayKey, meta) {
     .first();
   const periodSec = Number(emailRow?.period_sec || EMAIL_HEARTBEAT_PERIOD_SEC);
   const lastSentSec = Number(emailRow?.last_sent_sec || 0);
-  if (nowSec - lastSentSec < periodSec) {
+  if (!force && nowSec - lastSentSec < periodSec) {
     return null;
   }
   if (meta.email_day !== dayKey) {
@@ -639,7 +698,14 @@ async function runWeeklyEmailHeartbeat(env, db, nowSec, dayKey, meta) {
     meta.emails_today = 0;
   }
   if (Number(meta.emails_today || 0) >= EMAIL_DAILY_SEND_CAP) {
-    return null;
+    if (!force) return null;
+    return {
+      id: "production:watchdog:email-heartbeat",
+      url: "resend:weekly_email_heartbeat",
+      error: "email_daily_cap_reached",
+      severity: "P1",
+      status_code: 429,
+    };
   }
   meta.emails_today = Number(meta.emails_today || 0) + 1;
   try {
