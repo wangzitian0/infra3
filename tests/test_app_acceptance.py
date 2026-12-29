@@ -125,7 +125,7 @@ def _fake_public(
             result = {"aggregations": [{"series": series}]}
         return {"data": {"data": {"results": [result]}}}
 
-    names = {"shared": {"otlp": {"public_label": "monitor"}}}
+    names = {"shared": {"otlp": {"public_host": "monitor.example.invalid"}}}
     slot = {"domain": "app.example.invalid"}
     monkeypatch.setattr(acceptance, "run", run)
     monkeypatch.setattr(acceptance, "query_store", query_store)

@@ -93,13 +93,13 @@ locals {
   candidate_shared_routes = {
     for k, s in local.names.shared : k => {
       name             = "Infra3 Shared ${k}"
-      hostname         = "${s.public_label}.${local.domain}"
+      hostname         = s.public_host
       service          = "https://${s.at}.${local.internal_domain}:443"
       access           = lookup(local.facts.shared[k], "access", "human")
       allow_ci_staging = k == "otlp"
       environment      = "production"
       health_path      = lookup(local.facts.shared[k], "health_path", "/")
-    } if s.public_label != null
+    } if s.public_host != null
   }
 
   candidate_app_routes = {

@@ -8,19 +8,22 @@
       "at": "dokploy00",
       "port": 8200,
       "internal_host": "bao.in.zitian.party",
-      "public_label": null
+      "public_label": null,
+      "public_host": null
     },
     "otlp": {
       "at": "data00",
       "port": 4318,
       "internal_host": "otlp.in.zitian.party",
-      "public_label": "signoz-infra3"
+      "public_label": "signoz-infra3",
+      "public_host": "signoz-infra3.zitian.party"
     },
     "analytics": {
       "at": "data00",
       "port": 3000,
       "internal_host": "analytics.in.zitian.party",
-      "public_label": "openpanel"
+      "public_label": "openpanel",
+      "public_host": "openpanel.zitian.party"
     }
   },
   "instances": {

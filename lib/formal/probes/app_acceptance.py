@@ -259,7 +259,11 @@ def public_probe(app: str, env: str, journey: str) -> int:
     slot = slot_of(app, env)[0]
     names, facts = names_of(env), facts_of(env)
     link = f"https://{slot['domain']}"
-    store = f"https://{names['shared']['otlp']['public_label']}.{facts['domain']}"
+    store_host = names["shared"]["otlp"].get("public_host")
+    if not store_host:
+        print(f"CANNOT TELL: the {env} names declare no public host for the monitoring store")
+        return 3
+    store = f"https://{store_host}"
     closed = {f"{app}:{env}", "otlp"} - set(facts.get("public_routes") or ())
     if closed:
         print(f"CANNOT TELL: the {env} stack declares no public link for {sorted(closed)}")
