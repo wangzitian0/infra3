@@ -57,7 +57,7 @@ class Obligation:
     state: State
     law: str = ""
     gate: str = ""
-    rests_on: tuple[str, ...] = ()
+    rests_on: tuple[str, ...] = ()  # assumed or live symbols: the ratchet reads them as such
     detail: str = ""
     sensor: bool = False  # the state comes from a sensor error, not from a formula
 

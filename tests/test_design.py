@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 import z3
 
+from formal.engine import load_laws, load_priors, load_ratchet, verify_repo
+from formal.engine.assumptions import load_assumptions
 from formal.engine.cli import main
 from formal.engine.design import (
     Acceptance,
@@ -19,7 +21,7 @@ from formal.engine.design import (
     compare_with_code,
     judge_formulas,
 )
-from formal.engine.paths import DESIGN_PATH
+from formal.engine.paths import DESIGN_PATH, FACTS_PATH, load_facts
 
 
 class _World:
@@ -142,3 +144,12 @@ def test_a_proposed_design_is_judged_without_changing_code(
     assert "R-021/prod_rpo_within_diurnal" in out and "Rejecting cross-site WAN" in out
     assert "holds with code_prod_backup_period_hours=24" in out
     assert "CODE TO CHANGE: the code reads code_prod_backup_period_hours=24" in out
+
+
+@pytest.mark.proof
+def test_the_ledger_names_only_assumptions_as_what_a_row_rests_on() -> None:
+    """The ratchet fails a change for each name there that its base did not rest on."""
+    facts = load_facts(FACTS_PATH)
+    result = verify_repo(facts, load_laws(), load_ratchet(), priors=load_priors())
+    rested = {s for o in result.obligations if o.state == "assumed" for s in o.rests_on}
+    assert rested and rested <= set(load_assumptions()), rested - set(load_assumptions())

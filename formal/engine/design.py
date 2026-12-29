@@ -329,7 +329,6 @@ def check_acceptance(
                 "step",
                 worst(found or ["assumed"]),
                 gate=step,
-                rests_on=tuple(entry.shows),
                 detail="" if entry.approved_on else "the owner has not approved this list",
             )
         )
@@ -378,7 +377,7 @@ def judge_design(
                 worst(found),
                 verdict.ref.split("/")[0],
                 verdict.gate,
-                verdict.uses,
+                tuple(n for n in verdict.uses if n in assumed),
                 "; ".join(notes),
             )
         )
