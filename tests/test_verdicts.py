@@ -59,8 +59,11 @@ def test_one_missing_fact_names_the_clause_that_fell_back(
     full = _verify_without(monkeypatch, set()).obligations
     less = _verify_without(monkeypatch, {"worm_lock_enabled"}).obligations
     fell_back, _gained = compare(full, less)
-    assert len(fell_back) == 1, fell_back
-    assert fell_back[0].startswith("clause:R-021/worm_lock_enabled ")
+    # The clause, and the one requirement sentence that rests on it.
+    assert [line.split()[0] for line in fell_back] == [
+        "clause:R-021/worm_lock_enabled",
+        "sentence:R-021/54af4adb466b40bb",
+    ], fell_back
 
 
 def test_undecided_clauses_separates_possible_from_proved() -> None:
