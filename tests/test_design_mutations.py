@@ -1,4 +1,4 @@
-"""Deliberate breakages of the design, each run through `python -m formal.engine check`.
+"""Deliberate breakages of the design, each judged as `ci` judges it: `check`, then the ratchet.
 
 This list is the acceptance test of the formal framework (wangzitian0/infra3#254). A breakage that
 the check catches must stay caught. A breakage that it misses is a known gap, marked
@@ -20,12 +20,15 @@ from pathlib import Path
 
 import pytest
 
+from formal.engine.ledger import Obligation, compare, load
 from tests.pinned_copy import pin_canary_to_production
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LAWS = "formal/intent/confirmed.yaml"
 MODULES = "formal/pinned/modules.yaml"
 MILESTONES = "formal/intent/milestones.yaml"
+RATCHET = "formal/pinned/ratchet.yaml"
+DESIGN = "formal/model/design.yaml"
 
 Mutation = Callable[[Path], None]
 
@@ -129,6 +132,30 @@ def recovery_point_tightened_in_text(tree: Path) -> None:
     _law(tree, "R-021", "R-022", "prod RPO `<= 24h`", "prod RPO `<= 1h`")
 
 
+def formula_loosened_together_with_its_pin(tree: Path) -> None:
+    """The digest pin cannot help here: the change writes the new digest too."""
+    law, tag = "R-010", "zero_inbound_wan_ports"
+    pinned = re.search(rf'{tag}: "([0-9a-f]{{16}})"', (tree / RATCHET).read_text(encoding="utf-8"))
+    _edit(
+        tree,
+        "formal/model/specs/rescue_net.py",
+        "w.inbound_wan_port_count == 0",
+        "w.inbound_wan_port_count <= 1",
+    )
+    code = f"from formal.engine.verify import clause_pins; print(clause_pins()['{law}']['{tag}'])"
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tree,
+        env={"PYTHONPATH": str(tree), "PATH": "/usr/bin:/bin", "HOME": str(tree)},
+        capture_output=True,
+        text=True,
+    )
+    proc.check_returncode()
+    if pinned is None:
+        raise NotApplied(f"{RATCHET}: no pin of {tag}")
+    _edit(tree, RATCHET, pinned[1], proc.stdout.strip())
+
+
 # Module design.
 
 
@@ -162,6 +189,30 @@ def router_code_moved_to_sandbox_module(tree: Path) -> None:
 def design_opens_a_router_port(tree: Path) -> None:
     claim = "one inbound TCP 443 port forward on the home router"
     _unit(tree, "MOD-03", "MOD-04.edge", "zero WAN port forwards", claim)
+
+
+def design_stops_promising_the_backup_lock(tree: Path) -> None:
+    _edit(tree, DESIGN, "    worm_retention_days: 30\n", "")
+
+
+def code_drifts_from_the_design(tree: Path) -> None:
+    """47 hours still meets every requirement. Only the design says 48."""
+    _edit(
+        tree,
+        "services/homer/alerts.yaml",
+        "DAILY_BACKUP_STALE_ALERT_HOURS: 48",
+        "DAILY_BACKUP_STALE_ALERT_HOURS: 47",
+    )
+
+
+def design_and_code_back_up_prod_less_often(tree: Path) -> None:
+    _edit(tree, DESIGN, "code_prod_backup_period_hours: 24", "code_prod_backup_period_hours: 48")
+    _edit(
+        tree,
+        "scripts/backup_and_verify.sh",
+        "PROD_BACKUP_INTERVAL_HOURS=24",
+        "PROD_BACKUP_INTERVAL_HOURS=48",
+    )
 
 
 # Milestones.
@@ -213,16 +264,20 @@ CASES = [
     _case(module_consumes_a_higher_layer, expected="MODULES: "),
     _case(unseal_retry_loop_gives_up, expected="R-019 cold-boot violations"),
     _case(app_health_depends_on_telemetry, expected="R-016 "),
-    _case(inbound_ports_may_now_be_five, gap="no link from a sentence to its formula"),
-    _case(requirement_sentence_deleted, gap="no link from a formula back to a sentence"),
-    _case(requirement_sentence_added, gap="a sentence needs no formula"),
-    _case(recovery_point_tightened_in_text, gap="no link from a sentence to its formula"),
+    _case(inbound_ports_may_now_be_five, expected="REQUIREMENTS: "),
+    _case(requirement_sentence_deleted, expected="REQUIREMENTS: "),
+    _case(requirement_sentence_added, expected="REQUIREMENTS: "),
+    _case(recovery_point_tightened_in_text, expected="REQUIREMENTS: "),
+    _case(formula_loosened_together_with_its_pin, expected="REQUIREMENTS: S-010-1"),
     _case(network_law_moved_to_storage_module, gap="nothing checks which module enforces a law"),
     _case(module_drops_its_dependencies, gap="declared dependencies are not compared with code"),
     _case(router_code_moved_to_sandbox_module, gap="ownership is not tied to any guarantee"),
     _case(design_opens_a_router_port, gap="the design states nothing that a check reads"),
     _case(backup_milestone_drops_its_module, gap="a milestone does not say what it delivers"),
-    _case(cutover_no_longer_waits, gap="a milestone has no acceptance criteria"),
+    _case(cutover_no_longer_waits, expected="ACCEPTANCE: V-M3-05"),
+    _case(design_stops_promising_the_backup_lock, expected="DESIGN: V-M3-03"),
+    _case(code_drifts_from_the_design, expected="DESIGN: the code reads alert_daily"),
+    _case(design_and_code_back_up_prod_less_often, expected="DESIGN: V-M3-03"),
     _case(milestone_goal_reversed, gap="the goal text is read by nothing"),
     _case(retry_loop_broken_and_sensor_silenced, gap="a sensor has no known-bad input"),
 ]
@@ -249,21 +304,35 @@ def _node_dir() -> str:
     return str(Path(out.stdout.strip()).parent)
 
 
-def _check(tree: Path) -> subprocess.CompletedProcess[str]:
+def _run(tree: Path, module: str, command: str) -> subprocess.CompletedProcess[str]:
     python_dir = str(Path(sys.executable).parent)
     path = f"{python_dir}:/usr/bin:/bin:{_node_dir()}"
     env = {"PATH": path, "PYTHONPATH": str(tree), "HOME": str(tree)}
-    for argv in (["lib.names", "--generate"], ["formal.engine", "check"]):
-        proc = subprocess.run(
-            [sys.executable, "-m", *argv], cwd=tree, env=env, capture_output=True, text=True
-        )
-        if proc.returncode != 0:
-            break
-    output = proc.stdout + proc.stderr
-    if proc.returncode not in (0, 1) or "Traceback" in output:
+    proc = subprocess.run(
+        [sys.executable, "-m", module, command], cwd=tree, env=env, capture_output=True, text=True
+    )
+    if proc.returncode not in (0, 1) or "Traceback" in proc.stdout + proc.stderr:
         # Not an AssertionError, so an expected failure cannot hide it.
-        raise RuntimeError(f"a crash is not a verdict: {output[-3000:]}")
+        raise RuntimeError(f"a crash is not a verdict: {(proc.stdout + proc.stderr)[-3000:]}")
     return proc
+
+
+def _check(tree: Path) -> subprocess.CompletedProcess[str]:
+    proc = _run(tree, "lib.names", "--generate")
+    return proc if proc.returncode != 0 else _run(tree, "formal.engine", "check")
+
+
+def _ledger(tree: Path) -> list[Obligation]:
+    proc = _run(tree, "formal.engine", "ledger")
+    proc.check_returncode()
+    return load(proc.stdout)
+
+
+@pytest.fixture(scope="module")
+def unchanged(tmp_path_factory: pytest.TempPathFactory) -> list[Obligation]:
+    tree = _copy_tree(tmp_path_factory.mktemp("unchanged") / "repo")
+    _run(tree, "lib.names", "--generate").check_returncode()
+    return _ledger(tree)
 
 
 def test_the_unchanged_copy_passes(tmp_path: Path) -> None:
@@ -272,11 +341,15 @@ def test_the_unchanged_copy_passes(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(("mutate", "expected"), CASES)
-def test_check_rejects(tmp_path: Path, mutate: Mutation, expected: str) -> None:
+def test_the_gate_rejects(
+    tmp_path: Path, unchanged: list[Obligation], mutate: Mutation, expected: str
+) -> None:
     tree = _copy_tree(tmp_path / "repo")
     mutate(tree)
     proc = _check(tree)
     output = proc.stdout + proc.stderr
-    assert proc.returncode != 0, f"the check passed: {mutate.__name__}"
     errors = [line for line in output.splitlines() if "ERROR" in line]
-    assert any(expected in line for line in errors), errors or output[-3000:]
+    if proc.returncode == 0:
+        errors = compare(unchanged, _ledger(tree))[0]
+    assert errors, f"nothing rejects {mutate.__name__}"
+    assert any(expected in line for line in errors), errors

@@ -1,0 +1,584 @@
+# Which formulas stand for which requirement sentence (wangzitian0/infra3#264).
+# A link is keyed by the digest of the sentence: a reworded sentence loses its link until someone
+# reads it again and writes the new digest. A clause of another law is written `R-013/name`.
+# `unstated` lists formulas that no requirement sentence states. The owner decides each one:
+# add a sentence, or drop the formula.
+schema_version: 1
+links:
+  R-001:
+    # 1. $OWNER_GITHUB and $OWNER_EMAIL credentials, browser cookies, and private keys ...
+    - sentence: "bc321c68caaaeec0"
+      clauses:
+        - no_owner_cred_on_machine
+    # 2. $AI_EMAIL (via $AI_GITHUB and $OP_VAULT_AI_ID) holds custody of Cloudflare, R2, ...
+    - sentence: "c0e0acc9f929d308"
+      clauses:
+        - ai_holds_infra_custody
+      missing: "custody of Cloudflare, R2, Tailscale, Drive and ops00: the sensor reads code-owner paths only"
+    # 3. $BOT_EMAIL on ubuntu102 is authorized for $OP_VAULT_BOT_NAME, $R2_BOT_BUCKET, ...
+    - sentence: "9cabd571242dc03c"
+      clauses:
+        - bot_no_ai_or_prod_vault
+        - bot_no_prod_or_backup_r2
+        - bot_no_ops_shared_chrome
+      missing: "no access to the host node, the staging vault or ops00 beyond its shared browser"
+    # 4. Every pull request or escalation requiring $OWNER_GITHUB approval must include a ...
+    - sentence: "d5fbea6186b4c0ec"
+      clauses:
+        - owner_pr_causal_closure
+    # 5. Repository rulesets on $INFRA_REPO must grant $OWNER_GITHUB bypass rights so ...
+    - sentence: "053b683f21668b4b"
+      clauses:
+        - owner_can_self_merge
+  R-002:
+    # 1. ubuntu102 LVM-thin golden snapshot rollback stays within measured_p50_sec * ...
+    - sentence: "2f43acc8a33f4845"
+      clauses:
+        - bot_rollback_le_derived
+        - bot_memory_external
+    # 2. Externalized agent memory (independent Git repository and versioned ...
+    - sentence: "01a08e27d49bc34b"
+      clauses:
+        - bot_memory_external
+        - bot_memory_versioned
+    # 3. staging-reset restores ubuntu100 within measured_p50_sec * jitter_multiplier ...
+    - sentence: "daf390953a182a5e"
+      clauses:
+        - staging_reset_le_derived
+  R-003:
+    # 1. Annual allowed downtime is capped at 43.80 hours (99.50% availability out of ...
+    - sentence: "82b68eb4cc5538e1"
+      clauses:
+        - baseline_within_budget
+      missing: "the monthly availability ledger that records overrides"
+    # 2. The sum of the 8 empirical outage priors in formal/pinned/priors.yaml (16.55 ...
+    - sentence: "c78559a42de3966c"
+      clauses:
+        - baseline_within_budget
+        - drift_2x_within_budget
+        - fiber_shock_within_budget
+    # 3. Any availability measure with recurring cost or maintenance overhead that saves ...
+    - sentence: "d61bed335522ecc9"
+      clauses:
+        - costly_mitigation_saves_floor
+        - rejected_mitigations_pruned
+      missing: "a costly measure with another benefit than less downtime is not rejected"
+  R-004:
+    # 1. $HOST_NODE_NAME runs two host-direct outbound rescue channels bypassing ...
+    - sentence: "741ff535d8a85fdd"
+      clauses:
+        - gw_down_channel_survival
+      missing: "both channels exist while the gateway is up, the five Access apps and who reaches what"
+    # 2. When gateway00 is down and either single rescue channel fails, $AI_EMAIL (via ...
+    - sentence: "4fcca07ca235a9ca"
+      clauses:
+        - gw_down_channel_survival
+      missing: "which accounts reach the host, ops00, the router and the access points"
+    # 3. Rescue connectors enforce local access.required: true with audTag verification ...
+    - sentence: "bd04ffa1081a8091"
+      clauses:
+        - cf_local_audtag_enforced
+        - root_ssh_disabled
+        - ts_max_nodes_le_3
+        - ts_node_count_bounded
+      missing: "PermitOpen, the Tailscale host flags, and root SSH itself: its sensor reads LAN reservations"
+  R-005:
+    # 1. $HOST_NODE_NAME networking (host.fw), dual rescue channels, and out-of-pool ...
+    - sentence: "36e035bc32bede77"
+      clauses:
+        - rescue_outside_iac
+        - workstation_fw_restricted
+    # 2. Owner intent: IaC must not even be able to touch the rescue layer (board ...
+    - sentence: "2b18ebae5f813841"
+      clauses:
+        - iac_token_scoped_to_pool
+        - iac_declares_no_rescue_reach
+        - iac_grants_exclude_rescue
+    # 3. Owner intent: the rest of the network and firewall, and each new container or ...
+    - sentence: "865b26569e26d9aa"
+      clauses: []
+      note: "Owner intent about what IaC takes over. No formula judges it yet."
+    # 4. Before any manual network, firewall, or rescue edit on $HOST_NODE_NAME, an ...
+    - sentence: "b5ea16fcc100fe4c"
+      clauses:
+        - host_rollback_timer_pos
+        - host_rollback_timer_cap
+        - host_manual_edit_logged
+  R-008:
+    # 1. Operators on any phone or laptop with zero local VPN client can reach ...
+    - sentence: "afbeb0a5c31c42a2"
+      clauses:
+        - web_desktop_and_tty
+        - rescue_browser_app_count
+    # 2. Corporate workstations without VPN access reach designated internal control ...
+    - sentence: "e3880a3fc81c4713"
+      clauses:
+        - no_bypass_outside_vnc_ws
+      missing: "the named surfaces sit behind Access: only the bypass pattern is bounded"
+    # 3. If a PVE browser console WebSocket path requires an Access bypass, the bypass ...
+    - sentence: "bd0f23c8aa1a68d4"
+      clauses:
+        - no_bypass_outside_vnc_ws
+  R-009:
+    # 1. $HOST_NODE_NAME independently hosts all production, staging, shared telemetry, ...
+    - sentence: "ea995d209daf5fb9"
+      clauses:
+        - home_independent_of_vps
+    # 2. Disconnecting external VPS links for >= 7 consecutive days must leave home apps, ...
+    - sentence: "87cc10932aab6f4e"
+      clauses:
+        - vps_offline_autonomy_days
+        - vps_cutover_offline_autonomy
+    # 3. No enabled firewall flow connects home workload, data, gateway, or sandbox VMs ...
+    - sentence: "a7009bba5251a0b0"
+      clauses:
+        - home_independent_of_vps
+    # 4. Cross-site VPS federation and canary interfaces stay modular and disabled by ...
+    - sentence: "aecf2219b5475ac8"
+      clauses:
+        - vps_federation_disabled
+  R-010:
+    # 1. Inbound public port mappings on $ONT_LAN_IP must equal 0 across both IPv4 and ...
+    - sentence: "3778465a04237f74"
+      clauses:
+        - zero_inbound_wan_ports
+    # 2. $HOST_NODE_NAME must disable accepting public IPv6 Router Advertisements ...
+    - sentence: "c6d6c60778786d3d"
+      clauses:
+        - no_public_ipv6_ra
+    # 3. All pool VMs inside $INTERNAL_LAN_CIDR must block outbound TCP 25 connections to ...
+    - sentence: "d1272e67c76ceb4e"
+      clauses:
+        - pool_outbound_tcp25_blocked
+  R-011:
+    # 1. Pool VMs inside $INTERNAL_LAN_CIDR (single-hop, multi-hop pivot, or spoofed IP) ...
+    - sentence: "f4269e273605da2f"
+      clauses:
+        - pool_no_home_lan_multihop
+        - home_lan_no_ops
+    # 2. Non-gateway pool VMs enable ipfilter: true; gateway00 keeps ipfilter: false on ...
+    - sentence: "9eac1fc17b986f75"
+      clauses:
+        - non_gw_ipfilter_enabled
+        - gw_inner_ipfilter_false
+        - gw_outer_ipfilter_true
+        - ts_gw_no_host_or_ops
+    # 3. nonprod_app (ubuntu100) and bot_sandbox (ubuntu102) have zero single-hop or ...
+    - sentence: "5c6652b90d8f8a05"
+      clauses:
+        - nonprod_no_prod_multihop
+        - nonprod_no_prod_s3_multihop
+        - bot_no_prod_multihop
+        - bot_no_prod_s3_multihop
+        - nonprod_no_non_telemetry_data
+    # 4. bot_sandbox (ubuntu102) has zero single-hop or multi-hop pivot path (via TCP 22 ...
+    - sentence: "9528a9b58eeab748"
+      clauses:
+        - bot_no_ctrl_multihop
+    # 5. staging and .bot vault, R2, and Access tokens hold zero read, write, or deploy ...
+    - sentence: "9923897c2ad4e08c"
+      clauses:
+        - R-001/bot_no_ai_or_prod_vault
+        - staging_no_prod_vault_or_dk
+        - staging_no_prod_or_backup_r2
+        - bot_no_prod_or_backup_r2
+      missing: "the bot tokens reach neither Dokploy nor the OpenBao production paths"
+  R-012:
+    # 1. facts.yaml is the sole human-edited inventory for machines, subnets, ...
+    - sentence: "6dd9bb05f7d66573"
+      clauses:
+        - single_editable_facts
+        - compose_zero_hardcoded_internal_ips
+      missing: "address constants in code, playbooks and port tables: only compose files are read"
+    # 2. Derived multi-copy artifacts (names.json and docs/wiki/Requirements.md) are ...
+    - sentence: "70e11b6c39d9e9ee"
+      clauses:
+        - derived_files_parity
+    # 3. lib/names.py provides the global bijective name codec encode(app, env, version, ...
+    - sentence: "b27c306cfb2c9fd8"
+      clauses:
+        - names_bijective
+      missing: "adding a standard app edits only facts.yaml, its service directory and 1Password"
+    # 4. Pool-internal cross-VM traffic uses *.$INTERNAL_DOMAIN (in.$BASE_DOMAIN) with 0 ...
+    - sentence: "34cba2cd1fa80ddd"
+      clauses:
+        - internal_dns_zero_public
+        - compose_zero_hardcoded_internal_ips
+      missing: "only the gateway DNS and Tailscale Split DNS resolve the private names"
+  R-013:
+    # 1. Four 1Password vaults ($OP_VAULT_AI_ID, $OP_VAULT_PROD_NAME, ...
+    - sentence: "23a501426d60eff1"
+      clauses:
+        - no_connect_server
+        - no_reusable_ts_auth_key
+      missing: "the four vaults and their one-to-one service accounts"
+    # 2. Steady-state workloads and health checks execute 0 1Password API calls ...
+    - sentence: "60c85340f8a9fe6b"
+      clauses:
+        - runtime_op_qps_zero
+    # 3. OpenBao uses an encrypted persistent volume on dokploy00 and bounds automated ...
+    - sentence: "7429e5777bfa7add"
+      clauses:
+        - daily_op_cli_bound
+        - daily_op_http_fanout_bound
+        - unseal_calls_per_hr_bound
+      missing: "the encrypted persistent volume"
+    # 4. Application containers receive runtime secrets exclusively via vault-agent tmpfs ...
+    - sentence: "41f1c542a09219e2"
+      clauses:
+        - secrets_tmpfs_only
+        - env_sensitive_not_plain
+    # 5. GitHub Actions workflows reference only the fixed O(1) bootstrap secret ...
+    - sentence: "b99e5234dae35d4c"
+      clauses:
+        - ci_secrets_ratchet_held
+        - ci_secrets_o1_bounded
+  R-015:
+    # 1. Business applications and infra2-sdk require zero code changes across ...
+    - sentence: "c55fc6de6dc0179a"
+      clauses:
+        - sdk_no_code_rewrite
+        - env_producer_has_consumer
+        - env_optional_consumer_declared
+        - env_no_silent_fallback
+        - env_no_alias_names
+        - R-013/env_required_is_provided
+        - R-013/env_sensitive_not_plain
+    # 2. Application repositories release immutable vX.Y.Z versions independently via a ...
+    - sentence: "8299e7c74923552e"
+      clauses:
+        - no_cross_repo_ledger
+    # 3. Legacy self-hosted authentik identity middleware is retired in favor of ...
+    - sentence: "71f85753c2e4be02"
+      clauses:
+        - no_authentik_deployed
+        - portal_access_replaces_authentik
+    # 4. Shared platform telemetry outages (otlp, analytics) degrade application ...
+    - sentence: "ea2c6eb6a090105f"
+      clauses:
+        - telemetry_no_health_break
+  R-016:
+    # 1. Outside at most 3 declared platform exceptions (OpenBao, Traefik, OpenPanel), ...
+    - sentence: "e971e38f85f71242"
+      clauses:
+        - swap_touch_points_bounded
+        - platform_exceptions_bounded
+    # 2. modules/stack is the sole module permitted to declare the Dokploy OpenTofu ...
+    - sentence: "dd9595e9305c24c5"
+      clauses:
+        - dokploy_only_in_stack_module
+    # 3. Sidecar configuration files are inlined into Compose configs: blocks by ...
+    - sentence: "c09de9f14b954fbb"
+      clauses:
+        - sidecar_configs_inlined
+    # 4. The entire infrastructure must be rebuildable from bare metal using at most 3 ...
+    - sentence: "bece7c4d204d237b"
+      clauses:
+        - external_rebuild_sources_bounded
+    # 5. No persistent server stores irreplaceable state solely on local VM disks outside ...
+    - sentence: "6cfd32cc0962bfdd"
+      clauses:
+        - no_irreplaceable_local_state
+    # 6. Owner intent: PVE is installed on site, the Cloudflare and Tailscale doors open, ...
+    - sentence: "d1359a2d88b0c344"
+      clauses:
+        - machines_have_converge_code
+      missing: "PVE is installed by hand and ops00 by script: only converge code per machine is read"
+    # 7. Owner intent: rescue by hand from a clear document, management 100% by script, ...
+    - sentence: "db31fe6eb3289bf3"
+      clauses:
+        - planes_rebuild_demonstrated
+    # 8. Every operational repository file belongs to exactly one single-stratum unit in ...
+    - sentence: "6cc9587db9945041"
+      clauses:
+        - module_partition_clean
+        - module_encapsulation_clean
+        - stratified_downward_fault_immunity
+  R-017:
+    # 1. $INFRA_REPO stays public with mandatory workflow approval for outside ...
+    - sentence: "49df3301855793a4"
+      clauses:
+        - collaborators_only_pr
+        - external_wf_approval_required
+      missing: "the repository stays public and the limits are renewed every six months"
+    # 2. The GitHub production environment locks deployments to main under Single- ...
+    - sentence: "328a72a926b6ab80"
+      clauses:
+        - gh_prod_env_owner_on_main
+        - no_repo_prod_secrets
+        - pr_plan_gate_blocks_broken_plan
+    # 3. Tracked files, Wiki pages, and PR tofu plan comments (resource counts and names ...
+    - sentence: "836d04c23666b61a"
+      clauses:
+        - public_hygiene_clean
+    # 4. Third-party GitHub Actions referenced in workflows must be pinned to full ...
+    - sentence: "e196420c820dc881"
+      clauses:
+        - actions_sha_pinned
+    # 5. .github/CODEOWNERS locks the exact 12-path transitive human trust root ...
+    - sentence: "57d9b305392e7fc2"
+      clauses:
+        - ai_cannot_weaken_own_gate
+    # 6. The formal plan verifier executes under env -i with zero inherited CI/cloud ...
+    - sentence: "69e2b9ae1ac2502e"
+      clauses:
+        - verifier_clean_env_isolated
+        - pre_merge_write_debt_bounded
+        - pre_merge_zero_write_creds
+  R-018:
+    # 1. Merging code, Compose files, flow tables, or playbooks to $INFRA_REPO main must ...
+    - sentence: "fc3af9882c1f21ad"
+      clauses:
+        - main_merge_no_prod_mutation
+    # 2. production-pinned nodes resolve facts.yaml, playbooks, and Compose configs ...
+    - sentence: "48e4c8f27f5f4b8d"
+      clauses:
+        - single_iac_pointer
+        - no_unapproved_main_facts_read
+        - cutover_public_routes_pinned_in_prod
+    # 3. Promoting or rolling back (via git revert into train-X.Y.Z+1) uses Single- ...
+    - sentence: "078d8a192c1776c9"
+      clauses:
+        - prod_train_tag_dual_approval
+  R-019:
+    # 1. Every pool VM enables on_boot = true and follows monotonic boot_order (gateway00 ...
+    - sentence: "965e625f26d00281"
+      clauses:
+        - all_vms_onboot_and_ordered
+    # 2. OpenBao and dependent services retry unsealing autonomously until network ...
+    - sentence: "3808b15d3971fa79"
+      clauses:
+        - openbao_retries_until_wan
+        - post_wan_unseal_lag_within_ceiling
+      missing: "no 1Password call while the WAN is down"
+    # 3. Unseal retry horizon strictly exceeds ont_optical_cold_sync (60s * 2 = 120s); ...
+    - sentence: "df5ffd6fcaadd42a"
+      clauses:
+        - unseal_horizon_gt_ont_sync
+  R-020:
+    # 1. Every service deploys through one declarative modules/stack invocation, and ...
+    - sentence: "d245649b228aa9da"
+      clauses:
+        - one_service_one_stack_module
+        - dual_mode_triggers_all_envs
+      missing: "every service deploys through the module: only stray Dokploy declarations are refused"
+    # 2. preview advances strictly serially (active_runs <= 1, cancel-in-progress: false) ...
+    - sentence: "1f6f6b7d425d62e1"
+      clauses:
+        - serial_single_lane_runs
+        - no_cancel_in_progress
+        - preview_destroyed_after_run
+        - no_red_or_empty_train_minted
+        - red_rollback_ge_prod_pin
+    # 3. Owner intent: the real M2 goal is that the agent uses the To Do app itself and ...
+    - sentence: "968c33a5c9f1efcc"
+      clauses:
+        - agent_runs_todo_routine
+    # 4. All three environments promote the identical train-X.Y.Z manifest and sha256 ...
+    - sentence: "68a0ceedc7a7ba45"
+      clauses:
+        - same_manifest_and_digest_across_envs
+        - staging_no_full_prod_dump
+        - staging_reset_le_derived_sla
+        - prod_hooks_strictly_readonly
+        - staging_seed_benchmark_and_reset_ready
+  R-021:
+    # 1. Rejecting cross-site WAN write coupling on diurnal-reproducible workloads ...
+    - sentence: "e3a2c27b57c3d919"
+      clauses:
+        - reject_wan_write_coupling
+        - prod_rpo_within_diurnal
+        - nonprod_rpo_within_weekly
+        - daily_alert_gt_period_plus_run
+        - daily_alert_le_2x_period
+        - weekly_alert_gt_period_plus_run
+        - weekly_alert_le_2x_period
+    # 2. Persistent VMs (keep: true) enforce dual deletion protection in both OpenTofu ...
+    - sentence: "b816f557234c6527"
+      clauses:
+        - keep_vms_dual_delete_protected
+      missing: "a disposable VM can be rebuilt from code"
+    # 3. Encrypted backups use compliance-mode object lock rejecting runtime token ...
+    - sentence: "54af4adb466b40bb"
+      clauses:
+        - worm_lock_enabled
+        - worm_token_no_delete
+        - worm_retention_gt_verify_plus_restore
+      missing: "the backups are encrypted and the lock is in compliance mode"
+    # 4. Backup volumes verify the mount point before writing with capacity >= staged ...
+    - sentence: "f07323d2a100f12b"
+      clauses:
+        - backup_mount_verified
+        - host_backup_disk_ge_derived
+        - rustfs_disk_full_safety
+        - docker_driver_safety
+        - deploy_zero_trust_auth
+  R-022:
+    # 1. Active dependency-DAG boundary nodes — foundational roots with no lower runtime ...
+    - sentence: "0f3899e908bd650f"
+      clauses:
+        - l1_rescue_roots_monitored_out_of_band
+        - dag_roots_monitored
+        - dag_terminals_monitored
+        - inactive_vps_no_false_prod_alert
+      missing: "something monitors the two rescue daemons: the formula only says that both run"
+    # 2. Every architecture module (MOD-01..MOD-08) must expose at least one health or ...
+    - sentence: "4d625025b341f075"
+      clauses:
+        - all_eight_modules_monitored
+    # 3. Monitoring evaluators may run in upper internal strata provided every monitor ...
+    - sentence: "5933b99a0dfeb5c5"
+      clauses:
+        - in_domain_monitors_heartbeat_guarded
+        - oob_deadman_chain_verified
+        - p0_detect_positive
+        - p0_detect_plus_human_le_recovery
+        - hb_closed_loop_k_under_cron
+    # 4. Every monitored signal evaluates strictly to OK, FAULT, or UNKNOWN — missing ...
+    - sentence: "875c545e3a0aa643"
+      clauses:
+        - tri_state_missing_or_stale_never_green
+        - single_status_surface_aggregated
+      missing: "the status view asks for sign-in"
+    # 5. Out-of-band watchdog state persists exclusively in a dedicated Cloudflare D1 ...
+    - sentence: "3c11dd2b184ad7a1"
+      clauses:
+        - d1_three_table_decouples_kv_pool
+        - sla_hourly_bucket_accounting
+        - sla_hundred_year_footprint_within_d1
+        - sla_ledger_no_coalesce_backdating
+        - schedule_table_governs_ephemeral_reports
+    # 6. Notification routing physically isolates production real-time root-cause fault ...
+    - sentence: "1c6ab4b575513916"
+      clauses:
+        - channels_isolated_by_env_and_kind
+        - weekly_email_channel_heartbeat_active
+        - heterogeneous_delivery_fallback
+        - probe_debounce_ge_derived_k
+        - dag_root_cause_suppresses_cascades
+        - im_alerts_only_on_real_fault
+        - monitor_zero_prod_write_creds
+        - monitor_daily_writes_within_quota
+        - monitor_daily_invocations_within_quota
+        - monitor_daily_reads_within_quota
+        - watchdog_cron_triggers_within_quota
+        - watchdog_subrequests_within_quota
+        - public_fallback_enum_sanitized
+  R-023:
+    # 1. Alert storage warning precedes the host auto-prune ceiling with growth lead time ...
+    - sentence: "b9b66a067e7d8a22"
+      clauses:
+        - storage_warn_lead_time
+        - storage_halt_le_thin_max
+        - host_storage_guard_active
+      missing: "that the deployed guard unit verifies mountpoints (the probe passes its own flags)"
+    # 2. Long-running services declare restart policies, runtime guards export failures, ARP ...
+    - sentence: "33230be4f98182a6"
+      clauses:
+        - container_autostart_and_liveness
+        - host_kernel_arp_isolation
+      missing: "continuous export by the deployed unit; finding unhealthy or OOM-killed containers (the probe's docker stub lists none); PVE `ipfilter`/`macfilter` (R-011)"
+    # 3. Digital-worker (ubuntu102) tasks enforce hard upstream API/LLM spend quotas ...
+    - sentence: "d8165427dc5c7173"
+      clauses:
+        - l4_upstream_hard_quota
+  R-024:
+    # 1. Adding an internal pool VM requires zero Tailscale installation and zero public ...
+    - sentence: "24ca50841bb19d7e"
+      clauses:
+        - new_vm_no_tailscale
+        - new_vm_no_public_dns
+        - single_control_via_gateway
+    # 2. The bot_sandbox host (ubuntu102) never installs or runs tailscale/tailscaled, ...
+    - sentence: "ebea6c83f9657734"
+      clauses:
+        - bot_sandbox_no_tailscale
+    # 3. Tailscale remains strictly restricted to the declared rescue/management node set ...
+    - sentence: "fcef5b5a0f395e76"
+      clauses:
+        - bot_sandbox_no_tailscale
+        - R-004/ts_node_count_bounded
+        - ts_max_nodes_le_3
+      missing: "no workload VM runs Tailscale: the node count is derived from the inventory, not measured"
+  R-025:
+    # 1. Unique imperative control-plane glue across scripts/, .github/actions/, and ...
+    - sentence: "7220faa725c78e74"
+      clauses:
+        - glue_to_compose_ratio_le_bound
+    # 2. Platform orchestration reuses open-source tools, managed cloud primitives, and ...
+    - sentence: "ee99cd79ded47825"
+      clauses:
+        - no_duplicate_app_test_glue
+      missing: "open-source tools and managed services are reused"
+  R-026:
+    # 1. Define host usable RAM constant HOST_USABLE_RAM_GB = 60 (60.51 GiB measured) and ...
+    - sentence: "36bd6a0e634fda72"
+      clauses:
+        - usable_ram_matches_prior
+        - cluster_vcpu_matches_prior
+    # 2. Total vCPU overcommit is permitted provided every VM satisfies vcpu <= ...
+    - sentence: "e8a8ba2ad9d581a0"
+      clauses:
+        - max_vm_vcpu_le_cluster
+        - prod_weight_gt_nonprod
+    # 3. No VM may enable dynamic memory overcommit simultaneously at both the host ...
+    - sentence: "4efcefef394bfd2b"
+      clauses:
+        - no_dual_layer_overcommit
+        - burst_no_container_overcommit
+      note: "Asks more: container overcommit is refused even without a balloon."
+    # 4. The net_gateway role locks min_ram == max_ram on the host, disables ballooning, ...
+    - sentence: "0bfc57c476ea6860"
+      clauses:
+        - net_gw_no_balloon
+        - net_gw_swap_zero
+    # 5. Stateful roles (prod_app, shared_data, deploy_ctrl) lock min_ram == max_ram on ...
+    - sentence: "dcce7ea89983bd16"
+      clauses:
+        - stateful_no_balloon
+        - data_db_no_container_swap
+    # 6. Elastic burst roles (nonprod_app, bot_sandbox) require VM swap (>= 2 GiB) and ...
+    - sentence: "c48f5af5f276f2ca"
+      clauses:
+        - burst_balloon_enabled
+        - burst_swap_ge_2
+      note: "Asks more: ballooning is required, and the sentence only permits it."
+    # 7. Net pool guaranteed RAM floor: define POOL_RAM_BUDGET_GB = HOST_USABLE_RAM_GB - ...
+    - sentence: "2e16edd089e70649"
+      clauses:
+        - pool_ram_budget_positive
+        - min_ram_le_two_thirds
+    # 8. Net pool overcommit RAM ceiling: the sum of all pool VM max_ram values must ...
+    - sentence: "c0b096fb66cbad1c"
+      clauses:
+        - max_ram_le_four_thirds
+    # 9. Thin-pool disk limit: total virtual disks plus ops00 and the host backup volume ...
+    - sentence: "002167f85a515c31"
+      clauses:
+        - disk_within_thin_pool_limit
+        - all_disks_discard_enabled
+    # 10. User-upload buckets maintain live R2 sync copies while crawl buckets use home ...
+    - sentence: "e63e03e1561efa65"
+      clauses:
+        - vps_min_restore_drills_ge_2
+        - vps_restore_drills_ge_min
+      missing: "live R2 copies of uploads, crawl buckets on RustFS with T-1 backups, one app at a time"
+unstated:
+  - clause: R-001/no_fourth_entry_account
+    note: "Only the deprecated R-006 states that there is no fourth entry account."
+  - clause: R-008/no_fourth_entry_account
+    note: "Only the deprecated R-006 states that there is no fourth entry account."
+  - clause: R-011/no_reverse_prod_to_nonprod
+    note: "No sentence says production or data hosts may not open a path to non-production."
+  - clause: R-011/no_inbound_to_bot_sandbox
+    note: "No sentence says nothing may open a connection into the bot sandbox."
+  - clause: R-011/vps_canary_allowlist
+    note: "No sentence sets an allow list for flows from the canary VPS into the home network."
+  - clause: R-011/m3_migration_ssh_one_way
+    note: "Only the title of step V-M3-00 says the migration SSH runs one way."
+  - clause: R-017/no_retired_runner
+    note: "Only the deprecated R-007 and AGENTS.md say the in-home runner is retired."
+  - clause: R-021/worm_retention_gt_weekly_alert
+    note: "No sentence compares lock retention with the weekly stale alert."
+  - clause: R-026/prod_s3_dedicated_disk_isolated
+    note: "No sentence asks for a dedicated production object storage disk of 300 GiB."

@@ -142,16 +142,10 @@ class ProposalsFileModel(BaseModel):
 class RatchetModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal[1]
-    ratcheted_gates: list[GateId] = Field(default_factory=list)
-    max_assumed_facts: Annotated[int, Field(strict=True, ge=0)] = 0
     max_env_allow: Annotated[int, Field(strict=True, ge=0)] = 0
-    allowed_pending_rows: list[Annotated[str, Field(pattern=r"^R-\d{3}:V-M\d-\d{2}$")]] = Field(
-        default_factory=list
-    )
     pinned_clauses: dict[LawId, dict[NonEmptyStr, NonEmptyStr]] = Field(default_factory=dict)
-    undecided_clauses: list[Annotated[str, Field(pattern=r"^R-\d{3}:[a-z0-9_]+$")]] = Field(
-        default_factory=list
-    )
+    true_by_model: list[NonEmptyStr] = Field(default_factory=list)  # R-000/clause
+    undecided_clauses: list[NonEmptyStr] = Field(default_factory=list)  # R-000/clause
 
 
 def law_param(laws: list[dict[str, Any]], law_id: str, key: str, default: int) -> int:
@@ -194,17 +188,15 @@ def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError(f"{path} must be a YAML mapping")
     out: dict[str, Any] = {
-        "ratcheted_gates": list(data.get("ratcheted_gates") or ()),
-        "undecided_clauses": list(data.get("undecided_clauses") or ()),
-        "allowed_pending_rows": list(data.get("allowed_pending_rows") or ()),
         "pinned_clauses": dict(data.get("pinned_clauses") or {}),
+        "true_by_model": list(data.get("true_by_model") or ()),
+        "undecided_clauses": list(data.get("undecided_clauses") or ()),
     }
-    for key in ("max_assumed_facts", "max_env_allow"):
-        if key in data:
-            val = data[key]
-            if not is_strict_int(val) or val < 0:
-                raise ValueError(f"{path}: {key} must be a non-negative integer")
-            out[key] = val
+    if "max_env_allow" in data:
+        val = data["max_env_allow"]
+        if not is_strict_int(val) or val < 0:
+            raise ValueError(f"{path}: max_env_allow must be a non-negative integer")
+        out["max_env_allow"] = val
     return out
 
 
@@ -366,7 +358,6 @@ def validate_laws(
                     load_milestones(MILESTONES_PATH),
                     list(by_id.values()),
                     spec_gates_by_law(facts),
-                    ratchet=load_ratchet() if RATCHET_PATH.is_file() else None,
                 )
             )
 

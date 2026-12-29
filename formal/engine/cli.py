@@ -6,6 +6,8 @@ import argparse
 import json
 from pathlib import Path
 
+from formal.engine.assumptions import blocking
+from formal.engine.design import check_proposal, load_design
 from formal.engine.laws import (
     load_confirmed_laws,
     load_laws,
@@ -13,10 +15,11 @@ from formal.engine.laws import (
     load_ratchet,
     validate_law_files,
 )
-from formal.engine.paths import FACTS_PATH, WIKI_PATH, load_facts
+from formal.engine.ledger import compare, dump, ledger_at, load_waivers, merge_base
+from formal.engine.paths import DESIGN_PATH, FACTS_PATH, WIKI_PATH, load_facts
 from formal.engine.priors import load_priors
 from formal.engine.prove import prove_laws
-from formal.engine.verify import verify_repo, verify_stack_plan
+from formal.engine.verify import VerifyResult, verify_repo, verify_stack_plan
 from formal.engine.wiki import render_wiki
 
 
@@ -43,26 +46,85 @@ def _run_prove() -> int:
     return 0 if pr.consistent and not pr.errors else 1
 
 
-def _run_verify() -> int:
-    laws = load_laws()
-    ratchet = load_ratchet()
-    facts = load_facts(FACTS_PATH)
-    priors = load_priors()
-    vr = verify_repo(facts, laws, ratchet, priors=priors)
+def _verify_tree() -> VerifyResult:
+    return verify_repo(
+        load_facts(FACTS_PATH), load_laws(), load_ratchet(), priors=load_priors()
+    )
+
+
+def _run_ledger() -> int:
+    """Print the ledger. It is a report, so a broken obligation does not fail it."""
+    print(dump(_verify_tree().obligations))
+    return 0
+
+
+def _run_ratchet(base_ref: str | None) -> int:
+    base_ref = base_ref or merge_base()
+    base = ledger_at(base_ref)
+    if base is None:
+        print(f"Ratchet: {base_ref} is older than the ledger, so nothing can fall back from it")
+        return 0
+    regressions, gained = compare(base, _verify_tree().obligations, load_waivers())
+    print(f"Ratchet against {base_ref}: fell_back={len(regressions)} newly_proved={len(gained)}")
+    for oid in gained:
+        print(f"  PROVED: {oid}")
+    for line in regressions:
+        print(f"  ERROR (Ratchet): {line}")
+    return 1 if regressions else 0
+
+
+def _run_verify(deploy: bool = False) -> int:
+    vr = _verify_tree()
     print(
         f"Verify passed={len(vr.passed_checks)} assumed={len(vr.assumed_checks)} "
-        + f"assumed_facts={len(vr.assumed_facts)}/{vr.max_assumed_facts} "
+        + f"cannot_tell={len(vr.unknown_checks)} "
+        + f"assumed_facts={len(vr.assumed_facts)} "
         + f"pending_findings={len(vr.pending_findings)} hard_errors={len(vr.hard_errors)}"
     )
     for msg in vr.passed_checks:
         print(f"  PASS: {msg}")
     for msg in vr.assumed_checks:
         print(f"  ASSUMED: {msg}")
+    for msg in vr.unknown_checks:
+        print(f"  CANNOT TELL: {msg}")
     for msg in vr.pending_findings:
-        print(f"  PENDING (non-blocking until ratcheted): {msg}")
+        print(f"  PENDING (not built): {msg}")
     for msg in vr.hard_errors:
         print(f"  ERROR (Verify): {msg}")
-    return 0 if not vr.hard_errors else 1
+    for msg in vr.expired.values():
+        print(f"  EXPIRED: {msg}")
+    priority = {law["id"]: law["priority"] for law in load_laws()}
+    blocked = blocking(vr.expired, vr.obligations, priority) if deploy else []
+    for msg in blocked:
+        print(f"  ERROR (Deploy): {msg}")
+    return 1 if vr.hard_errors or blocked else 0
+
+
+def _run_design(path: Path) -> int:
+    """Judge a design, proposed or committed. What the code has to change is not a failure."""
+    vr = verify_repo(
+        load_facts(FACTS_PATH), load_laws(), load_ratchet(), priors=load_priors(), design_path=path
+    )
+    report = vr.design
+    if report is None:
+        print("  ERROR (Design): this tree carries no design")
+        return 1
+    errors = list(report.errors)
+    if path.resolve() != DESIGN_PATH.resolve():
+        try:
+            errors += check_proposal(load_design(path), load_design(DESIGN_PATH))
+        except (OSError, ValueError) as exc:
+            errors.append(str(exc))
+    follows = sum(v.state == "proved" for v in report.verdicts)
+    print(
+        f"Design {path.name}: follows={follows} fails={len(report.verdicts) - follows} "
+        + f"measured_from_code={len(report.measured)} code_to_change={len(report.code_gaps)}"
+    )
+    for err in errors:
+        print(f"  ERROR (Design): {err}")
+    for gap in report.code_gaps:
+        print(f"  CODE TO CHANGE: {gap}")
+    return 1 if errors else 0
 
 
 def _run_verify_plan(stack: str, plan_json_path: Path) -> int:
@@ -117,8 +179,22 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd")
     sub.add_parser("prove", help="Run Z3 consistency, non-redundancy, and survival theorems.")
     sub.add_parser("verify", help="Run Z3 repository conformance checks.")
-    sub.add_parser("check", help="Run both prove and verify.")
+    p_check = sub.add_parser("check", help="Run both prove and verify.")
+    p_check.add_argument(
+        "--deploy",
+        action="store_true",
+        help="Also fail when a P0 requirement rests on an expired assumption.",
+    )
     sub.add_parser("render-wiki", help="Render docs/wiki/Requirements.md.")
+    sub.add_parser("ledger", help="Print one state for each obligation as JSON.")
+    p_ratchet = sub.add_parser("ratchet", help="Fail when an obligation fell back since --base.")
+    p_ratchet.add_argument(
+        "--base", help="Commit to compare the tree with; default: where it left origin/main"
+    )
+    p_design = sub.add_parser(
+        "design", help="Judge a module design against the requirements, before its code exists."
+    )
+    p_design.add_argument("--design", type=Path, default=DESIGN_PATH, help="A proposed design file")
     p_plan = sub.add_parser(
         "verify-plan", help="Verify a single stack's `tofu show -json` plan against its laws."
     )
@@ -140,8 +216,14 @@ def main(argv: list[str] | None = None) -> int:
         return _run_prove()
     if args.cmd == "verify":
         return _run_verify()
+    if args.cmd == "design":
+        return _run_design(args.design)
     if args.cmd == "verify-plan":
         return _run_verify_plan(args.stack, args.plan_json)
+    if args.cmd == "ledger":
+        return _run_ledger()
+    if args.cmd == "ratchet":
+        return _run_ratchet(args.base)
     rc_p = _run_prove()
-    rc_v = _run_verify()
+    rc_v = _run_verify(getattr(args, "deploy", False))
     return 0 if rc_p == 0 and rc_v == 0 else 1

@@ -1,0 +1,43 @@
+# What each milestone step has to show, as requirement sentences (wangzitian0/infra3#273).
+# A step shows the sentences whose formulas it delivers, and it may ask again for sentences of
+# earlier steps. The owner approves each list by writing the date in `approved_on`. Until then the
+# step reads "assumed" at best. `V-M3-00` has no list: no requirement sentence says what it shows.
+schema_version: 1
+steps:
+  - step: V-M3-01
+    approved_on: null
+    shows:
+      - R-012/34cba2cd1fa80ddd  # cross-VM traffic uses internal names with no public DNS record
+      - R-012/6dd9bb05f7d66573  # facts.yaml is the only inventory; no second address or port list
+  - step: V-M3-02
+    approved_on: null
+    shows:
+      - R-015/71f85753c2e4be02  # authentik is retired in favour of Cloudflare Access
+  - step: V-M3-03
+    approved_on: null
+    shows:
+      - R-021/e3a2c27b57c3d919  # prod loses at most 24h of data, non-prod at most 168h; alerts fit
+      - R-021/54af4adb466b40bb  # backups are locked longer than verification plus restore
+  - step: V-M3-04
+    approved_on: null
+    shows:
+      - R-020/68a0ceedc7a7ba45  # the same release goes through all three environments
+  - step: V-M3-05
+    approved_on: null
+    shows:
+      - R-018/48e4c8f27f5f4b8d  # production runs only what production.json pins
+      - R-020/68a0ceedc7a7ba45  # before the cutover: staging is ready
+      - R-021/e3a2c27b57c3d919  # before the cutover: backups meet the recovery point
+      - R-021/54af4adb466b40bb  # before the cutover: backups are locked
+  - step: V-M3-06
+    approved_on: null
+    shows:
+      - R-009/87cc10932aab6f4e  # home keeps running for 7 days without the VPS
+      - R-018/48e4c8f27f5f4b8d  # before the old VPS stops: the cutover is in place
+  - step: V-M3-07
+    approved_on: null
+    shows:
+      - R-025/7220faa725c78e74  # imperative glue stays within its ratio
+      - R-025/ee99cd79ded47825  # no copy of the applications' test glue
+      - R-009/87cc10932aab6f4e  # before the VPS is wiped: home ran without it
+      - R-021/54af4adb466b40bb  # before the VPS is wiped: backups are locked

@@ -13,6 +13,7 @@ import z3
 
 from formal.engine import load_laws, load_priors, load_ratchet, verify_repo
 from formal.engine import verify as verify_mod
+from formal.engine.ledger import compare
 from formal.engine.live import LIVE_FACTS_REL, MAX_VALID_DAYS, apply_live_facts
 from formal.model.ir import build_repo_ir
 from formal.model.probes.monitoring_probes import probe_python_monitoring_modules
@@ -23,16 +24,14 @@ FACTS, LAWS, PRIORS, RATCHET = load_facts(FACTS_PATH), load_laws(), load_priors(
 DAY = date(2026, 12, 25)
 
 
-def _verify_without(
-    monkeypatch: pytest.MonkeyPatch, drop: set[str] | None, ratchet: dict[str, Any] = RATCHET
-) -> Any:
+def _verify_without(monkeypatch: pytest.MonkeyPatch, drop: set[str] | None) -> Any:
     """Verify the live repository after dropping the named facts (None drops every fact)."""
     ir = build_repo_ir(FACTS, PRIORS, LAWS)
     kept = {} if drop is None else {k: v for k, v in ir.scalar_bindings.items() if k not in drop}
     ir.scalar_bindings = kept
     monkeypatch.setattr(verify_mod, "build_repo_ir", lambda *_a, **_k: ir)
     monkeypatch.setattr(verify_mod, "apply_live_facts", lambda *_a: [])
-    return verify_repo(FACTS, LAWS, ratchet, priors=PRIORS)
+    return verify_repo(FACTS, LAWS, RATCHET, priors=PRIORS)
 
 
 @pytest.mark.proof
@@ -43,23 +42,32 @@ def test_no_gate_passes_without_facts(monkeypatch: pytest.MonkeyPatch) -> None:
     not_built = {("R-005", "V-M2-05"), ("R-016", "V-M2-10"), ("R-020", "V-M2-10")}
     popped = {by_row.pop(row) for row in not_built}
     assert popped == {"PENDING"}
-    assert set(by_row.values()) == {"FAIL"}
+    assert set(by_row.values()) == {"UNKNOWN"}
+    # Such rows do not fail `check`; the ratchet names each obligation that held and now does not.
+    monkeypatch.undo()
+    full = _verify_without(monkeypatch, set()).obligations
+    held = {o.id for o in full if o.state in ("proved", "assumed")}
+    # A design value that the code no longer shows reads not built; a clause reads cannot tell.
+    lost = held & {o.id for o in vr.obligations if o.state in ("cannot_tell", "not_built")}
+    fell_back, _gained = compare(full, vr.obligations)
+    assert len(lost) > 150 and {line.split()[0] for line in fell_back} == lost
 
 
 @pytest.mark.proof
-def test_one_missing_fact_names_the_law_and_clause(monkeypatch: pytest.MonkeyPatch) -> None:
-    errors = _verify_without(monkeypatch, {"worm_lock_enabled"}).hard_errors
-    assert len(errors) == 1
-    assert errors[0].startswith("R-021 [V-M2-01]:") and "R-021:worm_lock_enabled" in errors[0]
-
-
-@pytest.mark.proof
-def test_undecided_list_matches_exactly(monkeypatch: pytest.MonkeyPatch) -> None:
-    listed = RATCHET["undecided_clauses"]
-    shorter = {**RATCHET, "undecided_clauses": listed[1:]}
-    assert any(listed[0] in e for e in _verify_without(monkeypatch, set(), shorter).hard_errors)
-    stale = {**RATCHET, "undecided_clauses": [*listed, "R-021:worm_lock_enabled"]}
-    assert any("remove from" in e for e in _verify_without(monkeypatch, set(), stale).hard_errors)
+def test_one_missing_fact_names_the_clause_that_fell_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    full = _verify_without(monkeypatch, set()).obligations
+    less = _verify_without(monkeypatch, {"worm_lock_enabled"}).obligations
+    fell_back, _gained = compare(full, less)
+    # The clause, the one requirement sentence that rests on it, and each step that shows it.
+    assert [line.split()[0] for line in fell_back] == [
+        "clause:R-021/worm_lock_enabled",
+        "sentence:R-021/54af4adb466b40bb",
+        "step:V-M3-03",
+        "step:V-M3-05",
+        "step:V-M3-07",
+    ], fell_back
 
 
 def test_undecided_clauses_separates_possible_from_proved() -> None:
@@ -176,11 +184,11 @@ def _clause_edits() -> dict[str, Any]:
 @pytest.mark.parametrize("edit", ["removed", "weakened", "moved", "added"])
 def test_any_clause_edit_breaks_its_pin(monkeypatch: pytest.MonkeyPatch, edit: str) -> None:
     pins = RATCHET["pinned_clauses"]
-    assert verify_mod.clause_pin_errors(pins, RATCHET["undecided_clauses"]) == []
+    assert verify_mod.clause_pin_errors(pins) == []
     spec, change = verify_mod.SPECS["R-017"], _clause_edits()[edit]
     edited = replace(spec, clauses_fn=lambda w: change(spec.clauses_fn(w), w))
     monkeypatch.setitem(verify_mod.SPECS, "R-017", edited)
-    errors = verify_mod.clause_pin_errors(pins, [])
+    errors = verify_mod.clause_pin_errors(pins)
     assert len(errors) == 1 and "R-017:no_repo_prod_secrets" in errors[0]
 
 
@@ -193,9 +201,9 @@ def test_clause_forms_that_the_digest_would_blur_are_rejected() -> None:
 
 @pytest.mark.proof
 def test_verify_repo_enforces_the_pins() -> None:
-    bare = {**RATCHET, "pinned_clauses": {}, "undecided_clauses": ["R-999:nope"]}
+    bare = {**RATCHET, "pinned_clauses": {}}
     errors = "\n".join(verify_repo(FACTS, LAWS, bare, priors=PRIORS).hard_errors)
-    assert "CLAUSE_PIN: R-001:" in errors and "undecided R-999:nope" in errors
+    assert "CLAUSE_PIN: R-001:" in errors
 
 
 @pytest.mark.parametrize(
@@ -216,3 +224,11 @@ def test_evaluator_cannot_change_the_judge(tmp_path: Path, body: str) -> None:
     res = probe_python_monitoring_modules(script, report, alerts)
     assert res["ok"] is False and res["error"]
     assert verify_mod.undecided_clauses is judge
+
+
+@pytest.mark.proof
+def test_a_clause_that_the_axioms_prove_alone_has_to_be_listed() -> None:
+    unlisted = {**RATCHET, "true_by_model": []}
+    errors = verify_repo(FACTS, LAWS, unlisted, priors=PRIORS).hard_errors
+    named = [e.split()[1] for e in errors if e.startswith("PROVED_BY_MODEL:")]
+    assert sorted(named) == sorted(RATCHET["true_by_model"])
