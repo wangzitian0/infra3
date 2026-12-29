@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from functools import cache
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
@@ -77,13 +78,22 @@ def _make_unseal_probe_handler(state: dict[str, Any], op_log: Path) -> type[Base
 PROBE_CANNOT_RUN = "cannot tell"
 
 
+@cache
+def _interpreter_dir() -> tempfile.TemporaryDirectory[str]:
+    """A directory that holds only `python3`, linked to the interpreter below this venv."""
+    box = tempfile.TemporaryDirectory(prefix="probe-python-")
+    os.symlink(os.path.realpath(sys.executable), os.path.join(box.name, "python3"))
+    return box
+
+
 def _probe_path() -> str:
-    """PATH for a probe child, with this interpreter first.
+    """PATH for a probe child, with a `python3` that starts first.
 
     A version-manager shim for `python3` can refuse to start under the throwaway HOME of a probe.
+    The venv of the verifier stays off the path: its packages are not on the probed host.
     """
     inherited = os.environ.get("PATH", "/usr/bin:/bin")
-    return os.pathsep.join([os.path.dirname(sys.executable), inherited])
+    return os.pathsep.join([_interpreter_dir().name, inherited])
 
 
 def _tools_that_do_not_run(env: dict[str, str]) -> list[str]:
@@ -169,6 +179,7 @@ def probe_openbao_unseal_behavior(script_path: Path) -> list[str]:
 def _run_cmd(
     cmd: list[str], *, timeout: int = 15, check: bool = False, **kw: Any
 ) -> subprocess.CompletedProcess[str]:
+    kw.setdefault("env", {**os.environ, "PATH": _probe_path()})
     return subprocess.run(cmd, capture_output=True, text=True, check=check, timeout=timeout, **kw)
 
 

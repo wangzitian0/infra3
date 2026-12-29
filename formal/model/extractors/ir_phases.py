@@ -263,16 +263,17 @@ def bind_operations_and_lifecycle_ir(
         ir.pending_gates[("R-019", "V-M2-01")] = "scripts/openbao_unseal.sh not yet present"
     else:
         retry_errs = extract_openbao_retry_loop_errors(root)
-        cannot_run = [e for e in retry_errs if e.startswith(PROBE_CANNOT_RUN)]
-        if cannot_run and not bo_errs:
-            # No answer is not a violation: leave the fact unbound and fail the gate by name.
-            record_ir_error(ir, "R-019", "V-M2-01", cannot_run[0])
+        # No answer is not a violation, but only when nothing else was found wrong.
+        unanswered = not bo_errs and all(e.startswith(PROBE_CANNOT_RUN) for e in retry_errs)
+        if retry_errs and unanswered:
+            # Leave the fact unbound and fail the gate by name.
+            record_ir_error(ir, "R-019", "V-M2-01", retry_errs[0])
         else:
             b["openbao_boot_retries_until_wan"] = not (bo_errs or retry_errs)
-        if bo_errs or (retry_errs and not cannot_run):
-            ir.fail_context[("R-019", "V-M2-01")] = (
-                f"R-019 cold-boot violations: boot_order={bo_errs} retry_loop={retry_errs}"
-            )
+            if bo_errs or retry_errs:
+                ir.fail_context[("R-019", "V-M2-01")] = (
+                    f"R-019 cold-boot violations: boot_order={bo_errs} retry_loop={retry_errs}"
+                )
     return reset_sla_sec if reset_err is None else -1
 
 
