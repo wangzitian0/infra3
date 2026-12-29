@@ -2,7 +2,7 @@
 # The two files name the environment keys of the SDK contract and which of them are sensitive
 # (invariant I3 of R-013), so changing their bytes is an owner decision.
 # The infra2-sdk tag is not pinned here: a version bump with unchanged files only moves
-# services/canary/sdk.lock. Read by lib/formal/extractors/env_sdk.py.
+# services/canary/sdk.lock. Read by formal/model/extractors/env_sdk.py.
 schema_version: 1
 sha256:
   env.manifest.json: "0096f470b4a9edea31b53bbb324fe2f7c7413e7491d3d2d65367d73035ad2066"

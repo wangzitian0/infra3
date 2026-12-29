@@ -7,10 +7,10 @@ from typing import Any
 
 import z3
 
-from lib.engine.laws import validate_laws
-from lib.engine.paths import load_facts
-from lib.engine.priors import load_priors
-from lib.engine.registry import (
+from formal.engine.laws import validate_laws
+from formal.engine.paths import load_facts
+from formal.engine.priors import load_priors
+from formal.engine.registry import (
     PREDICATES,
     THEOREMS,
     PredicateFn,
@@ -18,7 +18,7 @@ from lib.engine.registry import (
     collect_symbol_names,
     ensure_formal_registered,
 )
-from lib.formal.world import GRAPH_EDGE_FIELDS, World, build_world, eval_true_graph_edges
+from formal.model.world import GRAPH_EDGE_FIELDS, World, build_world, eval_true_graph_edges
 
 
 @dataclass

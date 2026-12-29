@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from lib.formal.extractors.infra_hcl import (
+from formal.model.extractors.infra_hcl import (
     FORBIDDEN_FOUNDATION_TOKENS,
     STATEFUL_PROTECTED_RESOURCE_TYPES,
 )
-from lib.formal.extractors.monitoring import (
+from formal.model.extractors.monitoring import (
     bind_r022_monitoring_ir,
     bind_r022_slim_plan_ir,
     derive_watchdog_budget,
@@ -20,13 +20,13 @@ from lib.formal.extractors.monitoring import (
     extract_monitoring_and_watchdog_facts,
     parse_cron_interval_sec,
 )
-from lib.formal.extractors.plan_helpers import (
+from formal.model.extractors.plan_helpers import (
     check_plan_access,
     iter_active_plan_resources,
     seed_plan_module_facts,
 )
-from lib.formal.extractors.watchdog_sources import PLAN_DEFAULTS, summarize_watchdog_sources
-from lib.formal.ir_inventory import RepoIR
+from formal.model.extractors.watchdog_sources import PLAN_DEFAULTS, summarize_watchdog_sources
+from formal.model.ir_inventory import RepoIR
 
 _CLOUD_EDGE_RESOURCE_TYPES = frozenset(
     {

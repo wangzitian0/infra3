@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read GitHub settings with `gh` (read only) and record them in laws/live_facts.json."""
+"""Read GitHub settings with `gh` (read only) and record them in formal/pinned/live_facts.json."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "laws" / "live_facts.json"
-ENV_KEYS_OUT = ROOT / "laws" / "live_env_keys.json"
+OUT = ROOT / "formal" / "pinned" / "live_facts.json"
+ENV_KEYS_OUT = ROOT / "formal" / "pinned" / "live_env_keys.json"
 OWNER = "wangzitian0"
 REPO = f"repos/{OWNER}/infra3"
 REQUIRED_MAIN_CHECKS = frozenset({"ci", "iac_gate"})
@@ -110,7 +110,7 @@ def probe_gh_env_key_names() -> dict[str, list[str]]:
 def write_env_keys(today: str, root: Path = ROOT, out: Path = ENV_KEYS_OUT) -> dict[str, list[str]]:
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from lib.formal.extractors.env_workflow import (
+    from formal.model.extractors.env_workflow import (
         compute_gh_env_key_diffs,
         extract_wf_secret_refs,
     )

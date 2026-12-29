@@ -8,8 +8,8 @@ from typing import Any
 
 import hcl2
 
-from lib.formal.ir_inventory import OUT_OF_POOL_HOSTS
-from lib.formal.parsers import (
+from formal.model.ir_inventory import OUT_OF_POOL_HOSTS
+from formal.model.parsers import (
     extract_hcl_disks,
     extract_hcl_resources,
     extract_hcl_vm_resources,

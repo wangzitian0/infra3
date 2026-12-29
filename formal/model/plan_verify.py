@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from lib.formal.extractors.plan_stacks import (
+from formal.model.extractors.plan_stacks import (
     extract_10_base_plan_ir,
     extract_dokploy_module_plan_ir,
     extract_foundation_plan_ir,
     extract_secrets_plan_ir,
 )
-from lib.formal.ir_inventory import RepoIR
+from formal.model.ir_inventory import RepoIR
 from lib.ssot import REPO_ROOT
 
 __all__ = ["extract_stack_plan_ir"]

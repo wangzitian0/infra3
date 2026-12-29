@@ -1,56 +1,56 @@
-"""Stage 1 RepoIR binding phases split out of lib/formal/ir.py."""
+"""Stage 1 RepoIR binding phases split out of formal/model/ir.py."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-from lib.engine.derivation import (
+from formal.engine.derivation import (
     BACKUP_L2_KEYS,
     BACKUP_L3_KEYS,
     BREAKER_L2_KEYS,
     BREAKER_L3_KEYS,
 )
-from lib.engine.paths import REPO_ROOT
-from lib.formal.config_extract import extract_code_and_alert_facts
-from lib.formal.extractors.ansible_hosts import (
+from formal.engine.paths import REPO_ROOT
+from formal.model.config_extract import extract_code_and_alert_facts
+from formal.model.extractors.ansible_hosts import (
     extract_dokploy_unseal_fact,
     extract_dokploy_unseal_timers,
     extract_host_backup_timer_errors,
     extract_non_gw_tailscale_hits,
     extract_openbao_retry_loop_errors,
 )
-from lib.formal.extractors.base_dns import extract_vm_public_dns_coupling_errors
-from lib.formal.extractors.breakers import extract_circuit_breaker_facts
-from lib.formal.extractors.common import (
+from formal.model.extractors.base_dns import extract_vm_public_dns_coupling_errors
+from formal.model.extractors.breakers import extract_circuit_breaker_facts
+from formal.model.extractors.common import (
     extract_glue_to_compose_ratio_facts,
     find_authentik_hits,
     find_substring_hits,
 )
-from lib.formal.extractors.compose_and_stack import (
+from formal.model.extractors.compose_and_stack import (
     extract_compose_db_swap_errors,
     extract_module_stack_facts,
     extract_non_tmpfs_secret_mount_errors,
     extract_rustfs_and_driver_errors,
 )
-from lib.formal.extractors.m3_cutover import extract_m3_gate_facts
-from lib.formal.extractors.monitoring import (
+from formal.model.extractors.m3_cutover import extract_m3_gate_facts
+from formal.model.extractors.monitoring import (
     bind_r022_monitoring_ir,
     extract_monitoring_and_watchdog_facts,
 )
-from lib.formal.extractors.release_train import (
+from formal.model.extractors.release_train import (
     RELEASE_TASKS,
     extract_release_train_facts,
     extract_staging_reset_sla_sec,
 )
-from lib.formal.ir_inventory import (
+from formal.model.ir_inventory import (
     KEEP_TRUE_TIERS,
     VALID_TIERS,
     RepoIR,
     extract_capacity,
     record_ir_error,
 )
-from lib.formal.modules_ir import extract_module_contracts
+from formal.model.modules_ir import extract_module_contracts
 from lib.ssot import is_strict_int, machines_by_tier
 
 __all__ = ["bind_operations_and_lifecycle_ir", "bind_runtime_and_monitoring_ir"]

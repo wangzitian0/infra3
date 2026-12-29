@@ -17,7 +17,7 @@ import yaml
 from yamllint import config as yamllint_config
 from yamllint import linter as yamllint_linter
 
-from lib.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
+from formal.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
 
 _PKG_MODULES = frozenset({
     "ansible.builtin.apt", "apt", "ansible.builtin.package", "package",
@@ -473,7 +473,7 @@ def run_all_hygiene(root: Path = REPO_ROOT) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     if (sys.argv[1:] if argv is None else argv):
-        print("ERROR: lib.engine.hygiene takes no arguments", file=sys.stderr)
+        print("ERROR: formal.engine.hygiene takes no arguments", file=sys.stderr)
         return 2
     errors = run_all_hygiene(REPO_ROOT)
     if errors:

@@ -10,9 +10,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-from lib.engine.modules import load_modules
-from lib.engine.registry import RepoIR
-from lib.formal.parsers import hcl_unquote, load_hcl_file
+from formal.engine.modules import load_modules
+from formal.engine.registry import RepoIR
+from formal.model.parsers import hcl_unquote, load_hcl_file
 
 # Requirements the owner asked for that nothing on the repository can prove yet.
 NOT_BUILT = {
@@ -27,7 +27,7 @@ _OUTSIDE_IAC_RE = re.compile(
 
 
 def _iac_reach_into_rescue(root: Path) -> list[str]:
-    path = root / "laws" / "modules.yaml"
+    path = root / "formal" / "pinned" / "modules.yaml"
     doc = load_modules(path) if path.is_file() else load_modules()
     rescue = {s for s, d in doc["strata"].items() if d.get("plane") == "rescue"}
     hits = [

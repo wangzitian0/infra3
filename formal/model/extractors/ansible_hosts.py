@@ -9,10 +9,10 @@ from typing import Any
 
 from dotenv import dotenv_values
 
-from lib.engine.hygiene import _COPY_MODULES, _SVC_MODULES, iter_ansible_tasks
-from lib.engine.paths import REPO_ROOT
-from lib.formal.parsers import strict_yaml_load, yaml_installs_tailscale
-from lib.formal.probes.runtime_probes import probe_openbao_unseal_behavior
+from formal.engine.hygiene import _COPY_MODULES, _SVC_MODULES, iter_ansible_tasks
+from formal.engine.paths import REPO_ROOT
+from formal.model.parsers import strict_yaml_load, yaml_installs_tailscale
+from formal.model.probes.runtime_probes import probe_openbao_unseal_behavior
 
 
 def extract_ansible_pull_script_errors(root: Path) -> list[str]:

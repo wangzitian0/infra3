@@ -17,11 +17,11 @@ from pydantic import (
     model_validator,
 )
 
-from lib.engine.derivation import (
+from formal.engine.derivation import (
     derive_retry_breaker_k,
     derived_operation_bound_sec,
 )
-from lib.engine.paths import PRIORS_PATH
+from formal.engine.paths import PRIORS_PATH
 
 
 def _require_non_empty(val: str) -> str:

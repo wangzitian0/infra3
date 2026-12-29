@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from lib.engine import verify as verify_mod
-from lib.engine.laws import load_laws, load_ratchet
-from lib.engine.paths import REPO_ROOT, load_facts
-from lib.engine.verify import verify_repo
-from lib.formal.extractors.rescue_boundary import NOT_BUILT
-from lib.formal.ir import build_repo_ir
+from formal.engine import verify as verify_mod
+from formal.engine.laws import load_laws, load_ratchet
+from formal.engine.paths import REPO_ROOT, load_facts
+from formal.engine.verify import verify_repo
+from formal.model.extractors.rescue_boundary import NOT_BUILT
+from formal.model.ir import build_repo_ir
 
 REACH, REBUILD, TODO = (f"{law} [{gate}]:" for law, gate in NOT_BUILT)
 
@@ -21,7 +21,7 @@ REACH, REBUILD, TODO = (f"{law} [{gate}]:" for law, gate in NOT_BUILT)
 def _tree(dst: Path) -> Path:
     for rel in ("facts.yaml", "names.json", "production.json"):
         shutil.copy2(REPO_ROOT / rel, dst / rel)
-    for d in ("stacks", "modules", "services", "hosts", "scripts", ".github", "laws", "lib"):
+    for d in ("stacks", "modules", "services", "hosts", "scripts", ".github", "formal", "lib"):
         skip = shutil.ignore_patterns("__pycache__", ".terraform", "*.pyc")
         shutil.copytree(REPO_ROOT / d, dst / d, ignore=skip)
     return dst
@@ -46,7 +46,7 @@ def _add_host_bridge(root: Path) -> None:
 
 
 def _give_rescue_an_iac_path(root: Path) -> None:
-    mods = root / "laws" / "modules.yaml"
+    mods = root / "formal" / "pinned" / "modules.yaml"
     text = mods.read_text(encoding="utf-8")
     owned = "      - RUNBOOK.md\n"
     mods.write_text(text.replace(owned, owned + "      - stacks/rescue/\n"), encoding="utf-8")

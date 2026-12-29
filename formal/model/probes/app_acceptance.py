@@ -9,7 +9,7 @@ answer. A read-only run calls no model.
 
 What may write comes from the release train model; the checks are `/app/journey.py` of the
 image. Needs a route to the pool and INFRA3_SSH_USER:
-`python -m lib.formal.probes.app_acceptance canary staging`
+`python -m formal.model.probes.app_acceptance canary staging`
 
 With `--public <journey.py>` it uses only the links that users and the monitoring UI use, from
 anywhere. It first proves that both links are declared and answer through Cloudflare Access, so
@@ -33,8 +33,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from lib.formal.extractors.release_train import RELEASE_TASKS, RELEASE_TRAIN_HOOKS
-from lib.formal.parsers import strict_yaml_load
+from formal.model.extractors.release_train import RELEASE_TASKS, RELEASE_TRAIN_HOOKS
+from formal.model.parsers import strict_yaml_load
 
 ROOT = Path(__file__).resolve().parents[3]
 STORE = "sudo -n docker exec otlp-clickhouse clickhouse-client --user telemetry_reader"

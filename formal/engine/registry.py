@@ -11,12 +11,12 @@ from typing import TYPE_CHECKING, Any, Callable
 
 import z3
 
-from lib.engine.env_kinds import ENV_EDGE_KINDS, ENV_VAR_KINDS
-from lib.engine.paths import REPO_ROOT, load_facts
-from lib.engine.priors import load_priors
+from formal.engine.env_kinds import ENV_EDGE_KINDS, ENV_VAR_KINDS
+from formal.engine.paths import REPO_ROOT, load_facts
+from formal.engine.priors import load_priors
 
 if TYPE_CHECKING:
-    from lib.formal.world import World
+    from formal.model.world import World
 
 AxiomFn = Callable[[Any, dict[str, Any], dict[str, Any], list[dict[str, Any]]], list[z3.BoolRef]]
 PredicateFn = Callable[[Any], z3.BoolRef]
@@ -144,7 +144,7 @@ def detect_untracked_ir_literals(
     """Fail closed if a constant literal binding in an extractor file bypasses RepoIR.assume()."""
     targets = paths
     if targets is None:
-        targets = tuple(sorted((REPO_ROOT / "lib" / "formal").rglob("*.py")))
+        targets = tuple(sorted((REPO_ROOT / "formal" / "model").rglob("*.py")))
     if not targets:
         return ["literal-binding scan found no Python files to check"]
     errs: list[str] = []
@@ -246,7 +246,7 @@ THEOREMS: list[TheoremFn] = []
 
 def ensure_formal_registered() -> None:
     """Register unlocked domain axioms, release-train specs, and law specs once."""
-    for mod_name in ("lib.formal.axioms", "lib.formal.domains", "lib.formal.specs"):
+    for mod_name in ("formal.model.axioms", "formal.model.domains", "formal.model.specs"):
         if mod_name not in sys.modules:
             importlib.import_module(mod_name)
 

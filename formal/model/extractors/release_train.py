@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from lib.engine.priors import parse_strict_semver
-from lib.formal.parsers import hcl_unquote, load_hcl_file, strict_yaml_load, walk_hcl_tokens
+from formal.engine.priors import parse_strict_semver
+from formal.model.parsers import hcl_unquote, load_hcl_file, strict_yaml_load, walk_hcl_tokens
 
 TrainEnv = Literal["preview", "staging", "production"]
 TrainEvent = Literal["deploy", "benchmark", "audit", "reset"]

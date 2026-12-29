@@ -11,7 +11,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from lib.engine.registry import (
+from formal.engine.registry import (
     EDGE_KINDS,
     RepoIR,
     detect_untracked_ir_literals,

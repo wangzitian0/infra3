@@ -7,14 +7,14 @@ import re
 from pathlib import Path
 from typing import Any
 
-from lib.formal.extractors.watchdog_sources import (
+from formal.model.extractors.watchdog_sources import (
     REPO_DEFAULTS,
     SOURCES_REL,
     load_watchdog_sources,
     summarize_watchdog_sources,
 )
-from lib.formal.parsers import hcl_unquote, load_hcl_file, strict_yaml_load
-from lib.formal.probes.monitoring_probes import (
+from formal.model.parsers import hcl_unquote, load_hcl_file, strict_yaml_load
+from formal.model.probes.monitoring_probes import (
     probe_python_monitoring_modules,
     probe_watchdog_worker,
     probe_watchdog_worker_d1,
@@ -332,7 +332,7 @@ def _watchdog_workflow_scheduled(root: Path) -> bool:
 
 
 def _mod01_governance_monitored(root: Path, tf: dict[str, Any]) -> bool:
-    lf_path = root / "laws" / "live_facts.json"
+    lf_path = root / "formal" / "pinned" / "live_facts.json"
     if not lf_path.is_file():
         return False
     try:

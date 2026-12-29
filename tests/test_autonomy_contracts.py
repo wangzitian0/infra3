@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import z3
 
-from lib.engine import (
+from formal.engine import (
     PREDICATES,
     build_axioms,
     load_laws,
@@ -20,9 +20,9 @@ from lib.engine import (
     validate_priors,
     verify_repo,
 )
-from lib.formal.extractors.compose_and_stack import SDK_REQUIRED_ENV_TOKENS
-from lib.formal.specs.rescue_net import zero_client_browser_rescue_ok
-from lib.formal.world import build_world
+from formal.model.extractors.compose_and_stack import SDK_REQUIRED_ENV_TOKENS
+from formal.model.specs.rescue_net import zero_client_browser_rescue_ok
+from formal.model.world import build_world
 from lib.ssot import FACTS_PATH, load_facts
 
 

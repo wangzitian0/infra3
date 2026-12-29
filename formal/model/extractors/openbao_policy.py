@@ -8,8 +8,8 @@ from typing import Any
 
 import hcl2
 
-from lib.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
-from lib.formal.parsers import (
+from formal.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
+from formal.model.parsers import (
     extract_hcl_resources,
     hcl_unquote,
     load_hcl_file,

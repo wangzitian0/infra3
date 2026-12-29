@@ -11,12 +11,12 @@ from pathlib import Path
 
 import z3
 
-from lib.engine.paths import REPO_ROOT, load_facts
-from lib.engine.registry import RepoIR
-from lib.engine.verify import bind_ir_assertions
-from lib.formal.extractors.env_deploy import _compose_refs, _js_env_reads
-from lib.formal.extractors.env_graph import build_env_graph, extract_env_graph
-from lib.formal.world import build_world
+from formal.engine.paths import REPO_ROOT, load_facts
+from formal.engine.registry import RepoIR
+from formal.engine.verify import bind_ir_assertions
+from formal.model.extractors.env_deploy import _compose_refs, _js_env_reads
+from formal.model.extractors.env_graph import build_env_graph, extract_env_graph
+from formal.model.world import build_world
 
 TODAY = date(2026, 12, 26)
 _MODULE = (
@@ -70,8 +70,8 @@ def _tree(tmp: Path, *, sdk: str = "", extra: str = "", more: str = "") -> Path:
         "stacks/30-apps/staging/main.tf": _STACK % {"sdk": sdk, "extra": extra},
         "services/app/compose.yaml": _COMPOSE % {"more": more},
         ".github/workflows/iac.yml": "jobs: {}\n",
-        "laws/env_contract.yaml": "schema_version: 1\nallow: []\naliases: []\n",
-        "laws/live_env_keys.json": json.dumps(
+        "formal/pinned/env_contract.yaml": "schema_version: 1\nallow: []\naliases: []\n",
+        "formal/pinned/live_env_keys.json": json.dumps(
             {
                 "schema_version": 1,
                 "observed_on": TODAY.isoformat(),
@@ -385,8 +385,8 @@ def test_env_kinds_come_from_a_module_that_imports_nothing() -> None:
     no_extras = "sys.modules.update(dict.fromkeys(('z3', 'pydantic', 'packaging', 'hcl2')))"
     for blocked, module in (
         # env_graph imports env_workflow, which scripts/watchdog_report.py imports
-        (no_extras, "lib.formal.extractors.env_graph"),
-        ("sys.modules['lib.engine.registry'] = None", "lib.formal.env_world"),  # no cycle
+        (no_extras, "formal.model.extractors.env_graph"),
+        ("sys.modules['formal.engine.registry'] = None", "formal.model.env_world"),  # no cycle
     ):
         code = f"import sys\n{blocked}\nimport {module}\n"
         subprocess.run([sys.executable, "-c", code], cwd=REPO_ROOT, check=True)

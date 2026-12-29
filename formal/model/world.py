@@ -8,10 +8,10 @@ from typing import Any
 
 import z3
 
-from lib.engine.modules import load_modules
-from lib.engine.paths import REPO_ROOT, load_facts
-from lib.formal.env_world import EnvSymbols, EnvUniverse, env_symbols
-from lib.formal.extractors.env_graph import env_universe as repo_env_universe
+from formal.engine.modules import load_modules
+from formal.engine.paths import REPO_ROOT, load_facts
+from formal.model.env_world import EnvSymbols, EnvUniverse, env_symbols
+from formal.model.extractors.env_graph import env_universe as repo_env_universe
 
 __all__ = [
     "GRAPH_EDGE_FIELDS",

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import z3
 
-from lib.engine.registry import register_spec
-from lib.formal.world import World
+from formal.engine.registry import register_spec
+from formal.model.world import World
 
 
 @register_spec("R-001", "r001_sovereignty")

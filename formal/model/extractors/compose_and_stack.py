@@ -6,10 +6,10 @@ import re
 from pathlib import Path
 from typing import Any
 
-from lib.engine.paths import REPO_ROOT
-from lib.engine.priors import version_in_capability_interval
-from lib.formal.extractors.common import iter_repo_text_files
-from lib.formal.parsers import (
+from formal.engine.paths import REPO_ROOT
+from formal.engine.priors import version_in_capability_interval
+from formal.model.extractors.common import iter_repo_text_files
+from formal.model.parsers import (
     extract_hcl_providers,
     extract_rustfs_image_tags,
     hcl_unquote,

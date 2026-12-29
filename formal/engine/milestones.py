@@ -9,8 +9,8 @@ import networkx as nx
 import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from lib.engine.modules import REQUIRED_MODULES
-from lib.engine.paths import MILESTONES_PATH
+from formal.engine.modules import REQUIRED_MODULES
+from formal.engine.paths import MILESTONES_PATH
 
 __all__ = [
     "REQUIRED_PHASES",
@@ -139,7 +139,7 @@ class _MilestonesDoc(BaseModel):
 
 
 def load_milestones(path: Path = MILESTONES_PATH) -> dict[str, Any]:
-    """Load raw YAML dict from laws/milestones.yaml."""
+    """Load raw YAML dict from formal/intent/milestones.yaml."""
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{path} must parse to a YAML mapping")
@@ -159,7 +159,7 @@ def validate_milestones_doc(doc: dict[str, Any]) -> list[str]:
 
 
 def validate_milestones_file(path: Path = MILESTONES_PATH) -> list[str]:
-    """Validate laws/milestones.yaml from disk."""
+    """Validate formal/intent/milestones.yaml from disk."""
     try:
         doc = load_milestones(path)
     except (OSError, yaml.YAMLError, ValueError) as exc:

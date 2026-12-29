@@ -1,5 +1,5 @@
-"""Module entrypoint for `python3 -m lib.engine`."""
+"""Module entrypoint for `python3 -m formal.engine`."""
 
-from lib.engine.cli import main
+from formal.engine.cli import main
 
 raise SystemExit(main())

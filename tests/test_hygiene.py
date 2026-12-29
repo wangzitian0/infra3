@@ -5,15 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from lib.engine import load_laws, load_priors, load_ratchet, verify_repo
-from lib.engine.hygiene import (
+from formal.engine import load_laws, load_priors, load_ratchet, verify_repo
+from formal.engine.hygiene import (
     cjk_file_stats,
     validate_harness_links,
     validate_host_playbooks,
     validate_public_hygiene,
     validate_workflows,
 )
-from lib.formal.ir_inventory import (
+from formal.model.ir_inventory import (
     RepoIR,
     extract_capacity,
     extract_flows,
@@ -492,7 +492,7 @@ def test_host_playbooks_validate_yaml_and_ip_hygiene(tmp_path: Path) -> None:
 
 
 def test_compute_gh_env_key_diffs() -> None:
-    from lib.formal.extractors.env_workflow import compute_gh_env_key_diffs
+    from formal.model.extractors.env_workflow import compute_gh_env_key_diffs
 
     orphans, unpopulated = compute_gh_env_key_diffs(
         {"staging": ["A", "OLD"], "production": ["P"]},

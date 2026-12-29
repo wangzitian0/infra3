@@ -1294,8 +1294,8 @@ if args and args[0] == "restore":
     assert "must be distinct" in r_same.stderr
 
     # Invalid rustfs digest suffixes must still fail capability interval check.
-    from lib.engine.priors import load_priors, version_in_capability_interval
-    from lib.formal.parsers import extract_rustfs_image_tags
+    from formal.engine.priors import load_priors, version_in_capability_interval
+    from formal.model.parsers import extract_rustfs_image_tags
 
     cap = load_priors()["component_capabilities"]["rustfs_strict_full_disk_safety"]
     valid = extract_rustfs_image_tags(
@@ -1533,7 +1533,7 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
     assert wr.sanitize_public_problems(gprobs_drift) == ["governance_policy_drift"]
 
     # 3b. With gh_admin_ro_token, environment secret key drift is audited in sync vs missing.
-    from lib.formal.extractors.env_workflow import extract_wf_secret_refs
+    from formal.model.extractors.env_workflow import extract_wf_secret_refs
     from scripts.probe_live_facts import GH_ENVS
 
     wf_refs, _ = extract_wf_secret_refs(ROOT / ".github" / "workflows")

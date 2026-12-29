@@ -42,7 +42,7 @@ from typing import Any
 
 import yaml
 
-from lib.formal.extractors.env_hcl import (
+from formal.model.extractors.env_hcl import (
     UNKNOWN,
     Evaluator,
     File,
@@ -151,7 +151,7 @@ def _locals(blocks: Iterable[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
 
 def _read_module(root: Path, path: str) -> _Module | None:
     """The stack module at `path`, or None without a `rendered_env` local."""
-    from lib.formal.parsers import extract_hcl_resources
+    from formal.model.parsers import extract_hcl_resources
 
     main = root / path / "main.tf"
     if not main.is_file():
@@ -419,7 +419,7 @@ def _add_stack(g: Any, root: Path, stack: str, deployments: list[_Deployment]) -
 
 def _direct_composes(root: Path) -> Iterator[str]:
     """`dokploy_compose` resources under `stacks/`: no boundary would see their environment."""
-    from lib.formal.parsers import extract_hcl_resources
+    from formal.model.parsers import extract_hcl_resources
 
     for tf in sorted((root / "stacks").rglob("*.tf")):
         if ".terraform" in tf.parts:
@@ -479,7 +479,7 @@ def _js_env_reads(text: str) -> tuple[set[str], list[str]]:
 
 def add_b7(g: Any, root: Path) -> None:
     """Add one B7 boundary per `cloudflare_workers_script` and the script it embeds."""
-    from lib.formal.parsers import extract_hcl_resources, hcl_unquote
+    from formal.model.parsers import extract_hcl_resources, hcl_unquote
 
     for tf in sorted((root / "stacks").rglob("*.tf")):
         if ".terraform" in tf.parts:

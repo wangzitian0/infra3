@@ -7,9 +7,9 @@ import json
 import shutil
 from pathlib import Path
 
-from lib.engine.paths import REPO_ROOT
-from lib.formal.extractors.common import extract_glue_to_compose_ratio_facts
-from lib.formal.extractors.env_sdk import PIN_PATH, load_sdk_contract
+from formal.engine.paths import REPO_ROOT
+from formal.model.extractors.common import extract_glue_to_compose_ratio_facts
+from formal.model.extractors.env_sdk import PIN_PATH, load_sdk_contract
 
 
 def test_repo_sdk_contract_is_pinned_and_loads() -> None:

@@ -1,4 +1,4 @@
-"""Stage 1 six-facet extractor over laws/modules.yaml, stacks, composes, and CI workflows."""
+"""Stage 1 six-facet extractor over formal/pinned/modules.yaml, stacks, composes, and CI workflows."""
 
 from __future__ import annotations
 
@@ -9,12 +9,12 @@ from typing import Any
 
 import yaml
 
-from lib.engine.modules import load_modules, resolve_path_owner
-from lib.engine.paths import REPO_ROOT
-from lib.engine.registry import RepoIR
-from lib.formal.extractors.env_graph import extract_env_graph
-from lib.formal.extractors.env_workflow import local_workflow
-from lib.formal.parsers import (
+from formal.engine.modules import load_modules, resolve_path_owner
+from formal.engine.paths import REPO_ROOT
+from formal.engine.registry import RepoIR
+from formal.model.extractors.env_graph import extract_env_graph
+from formal.model.extractors.env_workflow import local_workflow
+from formal.model.parsers import (
     extract_hcl_providers,
     load_hcl_file,
     strict_yaml_load,
@@ -37,7 +37,7 @@ _PARTITION_ROOTS = (
     ".github",
     ".agents",
     ".claude",
-    "laws",
+    "formal",
     "lib",
 )
 _PARTITION_FILES = (
@@ -353,7 +353,7 @@ def _extract_verifier_clean_env(root: Path) -> bool:
     for cmd in logical_cmds:
         if (
             re.search(r"^\s*env\s+-i\b", cmd)
-            and "lib.engine verify-plan" in cmd
+            and "formal.engine verify-plan" in cmd
             and not secret_var_re.search(cmd)
         ):
             return True

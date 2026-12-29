@@ -3,7 +3,7 @@
 `services/canary/` holds `env.manifest.json` and `sdk_shared_env.yaml` copied byte for byte from
 the infra2-sdk tag in `sdk.lock`. The files decide which variables are sensitive (invariant I3),
 and `services/` is not CODEOWNERS-locked, so their hashes are also pinned in the owner-locked
-`laws/env_sdk_pin.yaml`: changing them is an owner decision. The tag is not pinned there, so a
+`formal/pinned/env_sdk_pin.yaml`: changing them is an owner decision. The tag is not pinned there, so a
 version bump with unchanged files needs no law edit. The loader fails closed on a hash mismatch
 with either file, on a lock tag that differs from `production.json apps.canary.version`, and on a
 deleted directory while the pin exists or `production.json` pins the app. Base dependencies only.
@@ -22,7 +22,7 @@ import yaml
 __all__ = ["PIN_PATH", "SDK_DIR", "VENDORED_FILES", "SdkContract", "load_sdk_contract"]
 
 SDK_DIR = "services/canary"
-PIN_PATH = "laws/env_sdk_pin.yaml"
+PIN_PATH = "formal/pinned/env_sdk_pin.yaml"
 _SDK_FILES = ("env.manifest.json", "sdk_shared_env.yaml")
 VENDORED_FILES = tuple(f"{SDK_DIR}/{name}" for name in _SDK_FILES)  # not text written here
 

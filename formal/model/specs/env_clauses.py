@@ -1,7 +1,7 @@
 """Z3 clauses over the environment-variable graph (World section 8), shared by R-013 and R-015.
 
 Every clause is quantified over the Boundary and EnvVar EnumSorts, so the clause text (and its
-pin in laws/ratchet.yaml) does not change when a variable is added. The extractors bind the
+pin in formal/pinned/ratchet.yaml) does not change when a variable is added. The extractors bind the
 relations; a violation names the boundary and variable in the unsat core.
 """
 
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import z3
 
-from lib.formal.world import World
+from formal.model.world import World
 
 __all__ = ["env_contract_clauses", "env_secret_clauses"]
 
@@ -44,7 +44,7 @@ def env_secret_clauses(w: World) -> list[Clause]:
 def env_contract_clauses(w: World) -> list[Clause]:
     e, (b, v) = w.env, _bv(w)
     return [
-        # I2: a produced variable is consumed, unless laws/env_contract.yaml declares why not.
+        # I2: a produced variable is consumed, unless formal/pinned/env_contract.yaml declares why not.
         (
             "V-M2-01",
             "env_producer_has_consumer",

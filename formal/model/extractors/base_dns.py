@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from lib.formal.parsers import extract_hcl_resources, hcl_unquote, load_hcl_file, walk_hcl_tokens
+from formal.model.parsers import extract_hcl_resources, hcl_unquote, load_hcl_file, walk_hcl_tokens
 
 
 def extract_public_internal_dns_records(root: Path, internal_domain: str) -> list[str]:

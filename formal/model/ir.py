@@ -6,27 +6,27 @@ import ipaddress
 from pathlib import Path
 from typing import Any
 
-from lib.engine.derivation import derive_l1_thresholds
-from lib.engine.hygiene import validate_harness_links
-from lib.engine.modules import load_modules
-from lib.engine.paths import CODEOWNERS_PATH, EXPECTED_OWNER_HANDLE, PRODUCTION_PATH, REPO_ROOT
-from lib.engine.priors import validate_priors
-from lib.formal.ci_gate_ir import extract_ci_gate_facts
-from lib.formal.extractors.ansible_hosts import extract_ansible_pull_script_errors
-from lib.formal.extractors.base_dns import extract_public_internal_dns_records
-from lib.formal.extractors.common import (
+from formal.engine.derivation import derive_l1_thresholds
+from formal.engine.hygiene import validate_harness_links
+from formal.engine.modules import load_modules
+from formal.engine.paths import CODEOWNERS_PATH, EXPECTED_OWNER_HANDLE, PRODUCTION_PATH, REPO_ROOT
+from formal.engine.priors import validate_priors
+from formal.model.ci_gate_ir import extract_ci_gate_facts
+from formal.model.extractors.ansible_hosts import extract_ansible_pull_script_errors
+from formal.model.extractors.base_dns import extract_public_internal_dns_records
+from formal.model.extractors.common import (
     check_cached_public_hygiene,
     find_substring_hits,
     parse_codeowners,
 )
-from lib.formal.extractors.infra_hcl import extract_access_facts, extract_foundation_facts
-from lib.formal.extractors.ir_phases import (
+from formal.model.extractors.infra_hcl import extract_access_facts, extract_foundation_facts
+from formal.model.extractors.ir_phases import (
     bind_operations_and_lifecycle_ir,
     bind_runtime_and_monitoring_ir,
 )
-from lib.formal.extractors.openbao_policy import extract_staging_secret_escalation_errors
-from lib.formal.extractors.rescue_boundary import extract_rescue_boundary
-from lib.formal.ir_inventory import (
+from formal.model.extractors.openbao_policy import extract_staging_secret_escalation_errors
+from formal.model.extractors.rescue_boundary import extract_rescue_boundary
+from formal.model.ir_inventory import (
     EDGE_KINDS,
     OUT_OF_POOL_HOSTS,
     PRODUCTION_PINNED_TIERS,
@@ -76,7 +76,7 @@ def build_repo_ir(
         "/production.json",
         "/.github/CODEOWNERS",
         "/laws/",
-        "/lib/engine/",
+        "/formal/engine/",
     }
     req_r17 = set((by_id.get("R-017") or {}).get("required_codeowners") or ())
     gh_gov = priors["vendor_and_platform_priors"]["github_public_repo_governance"]

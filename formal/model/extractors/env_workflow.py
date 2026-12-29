@@ -178,7 +178,7 @@ def _stack_variables(root: Path, stack: str) -> tuple[dict[str, bool], list[str]
 
     Values supplied through *.tfvars files are not modelled; CI passes everything as TF_VAR_*.
     """
-    from lib.formal.parsers import hcl_unquote, load_hcl_file
+    from formal.model.parsers import hcl_unquote, load_hcl_file
 
     out: dict[str, bool] = {}
     tfs = sorted((root / stack).glob("*.tf"))

@@ -9,10 +9,10 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from lib.engine.modules import resolve_path_owner
-from lib.engine.registry import RepoIR
-from lib.formal.extractors.env_workflow import local_workflow
-from lib.formal.parsers import load_hcl_file, strict_yaml_load, walk_hcl_tokens
+from formal.engine.modules import resolve_path_owner
+from formal.engine.registry import RepoIR
+from formal.model.extractors.env_workflow import local_workflow
+from formal.model.parsers import load_hcl_file, strict_yaml_load, walk_hcl_tokens
 
 __all__ = ["extract_ci_gate_facts"]
 
@@ -29,7 +29,7 @@ _PROD_STACK_DIRS = (
     "stacks/20-platform",
     "stacks/30-apps/production",
 )
-_FORMAL_ROOT_PATHS = ("pyproject.toml", "facts.yaml", "names.json", "laws", "lib")
+_FORMAL_ROOT_PATHS = ("pyproject.toml", "facts.yaml", "names.json", "formal", "lib")
 _FORBIDDEN_CI_CREDS = ("PROXMOX_", "PVE_", "TF_VAR_pve_", "RESCUE_")
 _GREP_TRIGGER_RE = re.compile(r"grep\s+-qE\s+'([^']+)'[^\n]*\n\s*prod_pr_plan=\"true\"")
 _GREP_PIN_RE = re.compile(r"grep\s+-qE\s+'([^']+)'[^\n]*\n\s*prod_pin_changed=\"true\"")
@@ -40,7 +40,7 @@ _REPO_PREFIXES = (
     "services/",
     "hosts/",
     "scripts/",
-    "laws/",
+    "formal/",
     "lib/",
     ".github/",
 )
@@ -239,8 +239,8 @@ def _check_plan_closure_and_gates(
         deps.update(
             {
                 "production.json",
-                "laws/ratchet.yaml",
-                "lib/formal/plan_verify.py",
+                "formal/pinned/ratchet.yaml",
+                "formal/model/plan_verify.py",
                 ".github/actions/iac/run_iac_stack.sh",
                 ".github/actions/iac/tfcmt.yaml",
                 ".github/workflows/iac.yml",
@@ -249,7 +249,7 @@ def _check_plan_closure_and_gates(
         if called:
             deps.add(str(plan_job["uses"]).removeprefix("./"))
         for dep in sorted(deps):
-            probe = f"{dep}/x" if dep in {"laws", "lib"} else dep
+            probe = f"{dep}/x" if dep in {"formal", "lib"} else dep
             if not trig_re.search(probe):
                 closure_ok = False
                 errs.append(f"iac.yml prod_pr_plan regex misses dependency {dep!r}")

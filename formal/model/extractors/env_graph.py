@@ -4,7 +4,7 @@ Every boundary is a pair (producer set, consumer set) of variable names. This mo
 facts; the policy (which pairs must hold) lives in Z3 spec clauses. Top-level imports are base
 dependencies only, so scripts that run without the [formal] extras can import it.
 
-B1 `B1.<github env>`: names configured as GitHub Environment secrets (laws/live_env_keys.json)
+B1 `B1.<github env>`: names configured as GitHub Environment secrets (formal/pinned/live_env_keys.json)
    against the `secrets.X` references of the jobs that run in that environment.
 B3 `B3.<workflow>/<job>/<stack>`: `TF_VAR_*` a job provides against the stack `variable` blocks
    (env_workflow.py). B4, B5 and B7 are in env_deploy.py.
@@ -22,9 +22,9 @@ from typing import Any, Literal
 
 import yaml
 
-from lib.engine.env_kinds import ENV_EDGE_KINDS, ENV_VAR_KINDS
-from lib.formal.extractors.env_sdk import load_sdk_contract
-from lib.formal.extractors.env_workflow import UNSCOPED, add_b3, extract_wf_secret_refs
+from formal.engine.env_kinds import ENV_EDGE_KINDS, ENV_VAR_KINDS
+from formal.model.extractors.env_sdk import load_sdk_contract
+from formal.model.extractors.env_workflow import UNSCOPED, add_b3, extract_wf_secret_refs
 
 __all__ = [
     "EnvGraph",
@@ -37,7 +37,7 @@ __all__ = [
 
 _Edges = dict[str, dict[tuple[str, ...], str]]
 _KINDS = (*ENV_EDGE_KINDS, *ENV_VAR_KINDS)
-# Gates whose verdict rests on laws/live_env_keys.json: R-013 through the B1 edges, R-015 through
+# Gates whose verdict rests on formal/pinned/live_env_keys.json: R-013 through the B1 edges, R-015 through
 # the producer/consumer clauses over those edges.
 _LIVE_KEY_GATES = (("R-013", "V-M2-05"), ("R-015", "V-M2-01"))
 
@@ -61,7 +61,7 @@ class EnvGraph:
 
 def load_live_env_keys(root: Path, ref_day: date) -> tuple[dict[str, list[str]], bool, list[str]]:
     """Return (GitHub Environment secret names, reading still fresh, errors)."""
-    ek_path = root / "laws" / "live_env_keys.json"
+    ek_path = root / "formal" / "pinned" / "live_env_keys.json"
     if not ek_path.is_file():
         is_repo = ek_path.parent.is_dir() or (root / "facts.yaml").is_file()
         if is_repo and (root / ".github" / "workflows").is_dir():
@@ -93,15 +93,15 @@ def load_live_env_keys(root: Path, ref_day: date) -> tuple[dict[str, list[str]],
         for k, v in gh_raw.items()
     ):
         return {}, False, ["live_env_keys:bad_github_environment_secrets"]
-    from lib.engine.live import MAX_VALID_DAYS
+    from formal.engine.live import MAX_VALID_DAYS
 
     fresh = ref_day <= obs_date + timedelta(days=MAX_VALID_DAYS)
     return {k: sorted(set(v)) for k, v in sorted(gh_raw.items())}, fresh, []
 
 
 def load_env_contract(root: Path) -> tuple[dict[str, list[dict[str, str]]], list[str]]:
-    """Load laws/env_contract.yaml (owner-locked allow-list and banned alias names)."""
-    path = root / "laws" / "env_contract.yaml"
+    """Load formal/pinned/env_contract.yaml (owner-locked allow-list and banned alias names)."""
+    path = root / "formal" / "pinned" / "env_contract.yaml"
     if not path.is_file():
         partial = not path.parent.is_dir() and not (root / "facts.yaml").is_file()
         return {"allow": [], "aliases": []}, ([] if partial else ["missing"])
@@ -205,8 +205,8 @@ def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
             g.add("env_cons", (b, name), "workflow:secrets")
             g.add("env_req", (b, name), "workflow:secrets (GitHub resolves a missing one to '')")
     add_b3(g, root)
-    from lib.formal.extractors.env_deploy import add_b4_b5, add_b7
-    from lib.formal.extractors.env_fallback import add_named_fallbacks
+    from formal.model.extractors.env_deploy import add_b4_b5, add_b7
+    from formal.model.extractors.env_fallback import add_named_fallbacks
 
     add_b4_b5(g, root)
     add_b7(g, root)
@@ -242,7 +242,7 @@ def extract_env_graph(ir: Any, root: Path, *, as_of: date | None = None) -> None
     if g.stale:
         for key in _LIVE_KEY_GATES:
             ir.pending_gates[key] = (
-                "laws/live_env_keys.json is older than 30 days; refresh it with "
+                "formal/pinned/live_env_keys.json is older than 30 days; refresh it with "
                 "scripts/probe_live_facts.py"
             )
     ir.env_boundaries = tuple(sorted(g.boundaries))

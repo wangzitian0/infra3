@@ -6,9 +6,9 @@ from typing import Any
 
 import z3
 
-from lib.engine.prove import law_assertions, prove_non_vacuous
-from lib.engine.registry import build_axioms, register_spec, register_theorems
-from lib.formal.world import World, build_world
+from formal.engine.prove import law_assertions, prove_non_vacuous
+from formal.engine.registry import build_axioms, register_spec, register_theorems
+from formal.model.world import World, build_world
 
 
 def zero_client_browser_rescue_ok(w: World) -> z3.BoolRef:

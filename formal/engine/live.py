@@ -7,8 +7,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
 
-from lib.engine.paths import LIVE_FACTS_REL
-from lib.engine.registry import RepoIR
+from formal.engine.paths import LIVE_FACTS_REL
+from formal.engine.registry import RepoIR
 
 __all__ = [
     "LIVE_FACTS_REL",

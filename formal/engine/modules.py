@@ -9,7 +9,7 @@ import networkx as nx
 import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from lib.engine.paths import MODULES_PATH
+from formal.engine.paths import MODULES_PATH
 
 __all__ = [
     "REQUIRED_FACETS",
@@ -175,7 +175,7 @@ class _ModulesDoc(BaseModel):
 
 
 def load_modules(path: Path = MODULES_PATH) -> dict[str, Any]:
-    """Load raw YAML dict from laws/modules.yaml."""
+    """Load raw YAML dict from formal/pinned/modules.yaml."""
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{path} must parse to a YAML mapping")
@@ -195,7 +195,7 @@ def validate_modules_doc(doc: dict[str, Any]) -> list[str]:
 
 
 def validate_modules_file(path: Path = MODULES_PATH) -> list[str]:
-    """Validate laws/modules.yaml from disk."""
+    """Validate formal/pinned/modules.yaml from disk."""
     try:
         doc = load_modules(path)
     except (OSError, yaml.YAMLError, ValueError) as exc:

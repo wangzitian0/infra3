@@ -10,16 +10,16 @@ import yaml
 import z3
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from lib.engine.milestones import (
+from formal.engine.milestones import (
     load_milestones,
     validate_milestone_orthogonality,
     validate_milestones_file,
 )
-from lib.engine.modules import (
+from formal.engine.modules import (
     validate_module_law_orthogonality,
     validate_modules_file,
 )
-from lib.engine.paths import (
+from formal.engine.paths import (
     CONFIRMED_PATH,
     MILESTONES_PATH,
     MODULES_PATH,
@@ -27,8 +27,8 @@ from lib.engine.paths import (
     RATCHET_PATH,
     is_strict_int,
 )
-from lib.engine.priors import known_prior_refs, load_priors, validate_priors
-from lib.engine.registry import (
+from formal.engine.priors import known_prior_refs, load_priors, validate_priors
+from formal.engine.registry import (
     PREDICATES,
     SPECS,
     PredicateFn,
@@ -36,7 +36,7 @@ from lib.engine.registry import (
     collect_symbol_names,
     ensure_formal_registered,
 )
-from lib.formal.world import (
+from formal.model.world import (
     GRAPH_EDGE_FIELDS,
     build_world,
     scalar_world_field_names,

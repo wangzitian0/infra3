@@ -1,8 +1,8 @@
-# Owner-locked env-var contract (laws/). Read by lib/formal/extractors/env_graph.py.
+# Owner-locked env-var contract (laws/). Read by formal/model/extractors/env_graph.py.
 # allow:   a (boundary, variable) pair the repository wires on one side only. Each entry declares
 #          a degraded or defaulted feature and carries its reason and its side: `unsupplied`
 #          (read but never produced) or `unread` (produced but never read). It excuses that
-#          direction only. laws/ratchet.yaml max_env_allow caps the number of entries: the list
+#          direction only. formal/pinned/ratchet.yaml max_env_allow caps the number of entries: the list
 #          cannot grow without a change there, but one entry can be swapped for another. An entry
 #          that no longer matches its side is itself an error.
 # aliases: names that must not appear on any boundary (one canonical name per meaning).

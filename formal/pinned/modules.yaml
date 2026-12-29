@@ -84,7 +84,7 @@ units:
       - CLAUDE.md
       - laws/
       - lib/__init__.py
-      - lib/engine/
+      - formal/engine/
       - production.json
       - pyproject.toml
     provides:
@@ -180,7 +180,7 @@ units:
       - hosts/dokploy00/
       - hosts/common/docker.yml
       - hosts/common/dokploy_worker.yml
-      - lib/formal/
+      - formal/model/
       - lib/names.py
       - lib/ssot.py
       - names.json
@@ -371,7 +371,7 @@ units:
       storage: "Verified /srv/backup mount, restic check/restore, R2 compliance lock target"
       compute: "Scheduled batch jobs bounded outside production steady-state latency"
       secrets: "Runtime backup token lacks lock-override/delete; live probe is read-only"
-      telemetry: "Backup staleness alerts and dated laws/live_facts.json snapshots"
+      telemetry: "Backup staleness alerts and dated formal/pinned/live_facts.json snapshots"
       ci: "Periodic systemd timers and manual audit invocation"
 
   - id: MOD-08.watchdog

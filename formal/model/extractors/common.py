@@ -7,8 +7,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from lib.engine.hygiene import validate_public_hygiene
-from lib.formal.extractors.env_sdk import VENDORED_FILES
+from formal.engine.hygiene import validate_public_hygiene
+from formal.model.extractors.env_sdk import VENDORED_FILES
 
 SCAN_TEXT_SUFFIXES = frozenset({".yml", ".yaml", ".tf", ".py", ".sh"})
 _AUTHENTIK_RE = re.compile(r"authentik", re.IGNORECASE)
@@ -156,7 +156,7 @@ _HYGIENE_CACHE: dict[tuple[str, str], list[str]] = {}
 
 
 def check_cached_public_hygiene(root: Path, facts: dict[str, Any]) -> list[str]:
-    """Run lib.engine.hygiene.validate_public_hygiene cached by SHA-256 content digest."""
+    """Run formal.engine.hygiene.validate_public_hygiene cached by SHA-256 content digest."""
     hasher = hashlib.sha256()
     for p in sorted(root.rglob("*")):
         if any(part in _HYGIENE_SKIP_PARTS for part in p.parts):

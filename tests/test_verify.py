@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from lib.engine import (
+from formal.engine import (
     detect_untracked_ir_literals,
     load_laws,
     load_priors,
@@ -20,24 +20,24 @@ from lib.engine import (
     verify_repo,
     verify_stack_plan,
 )
-from lib.engine import main as formal_cli_main
-from lib.engine.hygiene import validate_public_hygiene, validate_workflows
-from lib.engine.paths import FACTS_PATH, load_facts
-from lib.formal.extractors.ansible_hosts import (
+from formal.engine import main as formal_cli_main
+from formal.engine.hygiene import validate_public_hygiene, validate_workflows
+from formal.engine.paths import FACTS_PATH, load_facts
+from formal.model.extractors.ansible_hosts import (
     extract_ansible_pull_script_errors,
     extract_dokploy_unseal_fact,
     extract_openbao_retry_loop_errors,
 )
-from lib.formal.extractors.base_dns import extract_vm_public_dns_coupling_errors
-from lib.formal.extractors.compose_and_stack import (
+from formal.model.extractors.base_dns import extract_vm_public_dns_coupling_errors
+from formal.model.extractors.compose_and_stack import (
     extract_compose_db_swap_errors,
     extract_non_tmpfs_secret_mount_errors,
 )
-from lib.formal.extractors.release_train import (
+from formal.model.extractors.release_train import (
     RELEASE_TRAIN_HOOKS,
     extract_release_train_facts,
 )
-from lib.formal.ir_inventory import (
+from formal.model.ir_inventory import (
     RepoIR,
     compute_disk_summary,
     extract_capacity,
@@ -45,7 +45,7 @@ from lib.formal.ir_inventory import (
     validate_production_json,
     vps_canary_allowlist,
 )
-from lib.formal.parsers import extract_hcl_disks, extract_hcl_vm_resources
+from formal.model.parsers import extract_hcl_disks, extract_hcl_vm_resources
 from lib.names import build_names_table
 from lib.remote_dev import build_probe_script
 from lib.ssot import get_internal_domain
@@ -277,7 +277,7 @@ def test_codeowners_10_paths_owners_and_duplicates_enforced(tmp_path: Path) -> N
     assert len(co_lines) == 10
     assert "/laws/ @wangzitian0" in co_lines
     assert "/lib/__init__.py @wangzitian0" in co_lines
-    assert "/lib/engine/ @wangzitian0" in co_lines
+    assert "/formal/engine/ @wangzitian0" in co_lines
     assert "/pyproject.toml @wangzitian0" in co_lines
 
     bad_owner = tmp_path / "CO_owner"
@@ -652,7 +652,7 @@ def test_unseal_probe_interval_above_limit_fails_formal_cli(tmp_path: Path) -> N
         encoding="utf-8",
     )
     proc = subprocess.run(
-        [sys.executable, "-m", "lib.engine", "check"],
+        [sys.executable, "-m", "formal.engine", "check"],
         cwd=str(mutated),
         env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(mutated)},
         capture_output=True,
@@ -694,7 +694,7 @@ def test_ci_nonprod_policy_escalation_fails_formal_check_cli(tmp_path: Path) -> 
     )
 
     proc = subprocess.run(
-        [sys.executable, "-m", "lib.engine", "check"],
+        [sys.executable, "-m", "formal.engine", "check"],
         cwd=str(mutated),
         env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(mutated)},
         capture_output=True,
@@ -810,7 +810,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
 
     # 2. R-020: stack_converge is honestly writes=True (allowed once on deploy.op);
     # mounting a second writer, empty deploy.op, or any post/audit writer fails closed (#115).
-    from lib.formal.extractors.release_train import RELEASE_TASKS
+    from formal.model.extractors.release_train import RELEASE_TASKS
 
     assert RELEASE_TASKS["stack_converge"].writes is True
     assert "dual_mode_triggers_all_envs" not in vr_base.assumed_facts
@@ -1152,7 +1152,7 @@ def test_assumed_ratchet_and_untracked_literal_bypass_fail_closed(tmp_path: Path
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
 
     # 1. Exceeding max_assumed_facts via real ratchet.yaml schema & load_ratchet fails closed.
-    from lib.engine import validate_law_files
+    from formal.engine import validate_law_files
 
     ratchet_file = tmp_path / "ratchet.yaml"
     ratchet_file.write_text(
@@ -1167,9 +1167,9 @@ def test_assumed_ratchet_and_untracked_literal_bypass_fail_closed(tmp_path: Path
     assert any(e.startswith("ASSUMED_RATCHET:") for e in vr_tight.hard_errors)
 
     # 2. Untracked literal detector lives in locked engine and catches direct, folded, branched,
-    # update(), and helper dicts across unlocked lib/formal extractors (#113).
-    assert detect_untracked_ir_literals.__module__ == "lib.engine.registry"
-    assert RepoIR.__module__ == "lib.engine.registry"
+    # update(), and helper dicts across unlocked formal/model extractors (#113).
+    assert detect_untracked_ir_literals.__module__ == "formal.engine.registry"
+    assert RepoIR.__module__ == "formal.engine.registry"
     assert detect_untracked_ir_literals() == []
     fake_ir = tmp_path / "fake_ir.py"
     fake_ir.write_text(
@@ -1790,11 +1790,11 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
     """Valid D1 3-table Watchdog proves all 30 R-022 clauses; each breakage fails closed."""
     from copy import deepcopy
 
-    from lib.engine.verify import verify_stack_plan
+    from formal.engine.verify import verify_stack_plan
 
     repo_root = Path(__file__).resolve().parents[1]
     # The synthetic watchdog below probes no public route; tests/test_public_routes.py covers
-    # that, and `lib.engine check` proves it on the real tree.
+    # that, and `formal.engine check` proves it on the real tree.
     facts = {**load_facts(), "public_routes": []}
     laws = load_laws()
     priors = load_priors()
@@ -1812,7 +1812,7 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
         ".github",
         ".agents",
         ".claude",
-        "laws",
+        "formal",
         "lib",
         "hosts",
         "modules",

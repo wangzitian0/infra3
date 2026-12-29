@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from lib.formal.extractors.infra_hcl import extract_access_targets, validate_access_policies
-from lib.formal.ir_inventory import RepoIR
-from lib.formal.parsers import strict_yaml_load
+from formal.model.extractors.infra_hcl import extract_access_targets, validate_access_policies
+from formal.model.ir_inventory import RepoIR
+from formal.model.parsers import strict_yaml_load
 
 __all__ = [
     "check_plan_access",
@@ -173,7 +173,7 @@ def seed_plan_module_facts(
     compose_bodies: list[str] | None = None,
 ) -> None:
     """Derive plan-level module partition, encapsulation, and inline-config booleans."""
-    from lib.engine.modules import load_modules, resolve_path_owner
+    from formal.engine.modules import load_modules, resolve_path_owner
 
     mods = load_modules()
     owner, _winners = resolve_path_owner(f"{norm_stack}/", mods)

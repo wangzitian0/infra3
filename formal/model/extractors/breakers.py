@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from lib.formal.parsers import strict_yaml_load
-from lib.formal.probes.monitoring_probes import probe_python_monitoring_modules
-from lib.formal.probes.runtime_probes import probe_circuit_breaker_scripts
+from formal.model.parsers import strict_yaml_load
+from formal.model.probes.monitoring_probes import probe_python_monitoring_modules
+from formal.model.probes.runtime_probes import probe_circuit_breaker_scripts
 
 __all__ = ["extract_circuit_breaker_facts"]
 

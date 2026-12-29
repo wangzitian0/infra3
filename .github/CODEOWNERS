@@ -3,7 +3,7 @@
 /.github/workflows/ @wangzitian0
 /laws/ @wangzitian0
 /lib/__init__.py @wangzitian0
-/lib/engine/ @wangzitian0
+/formal/engine/ @wangzitian0
 /production.json @wangzitian0
 /pyproject.toml @wangzitian0
 /scripts/ansible_pull_run.sh @wangzitian0

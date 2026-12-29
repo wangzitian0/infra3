@@ -6,11 +6,11 @@ from typing import Any
 
 import z3
 
-from lib.engine.modules import compute_stratum_poset, load_modules
-from lib.engine.prove import law_assertions, prove_non_vacuous
-from lib.engine.registry import build_axioms, register_spec, register_theorems
-from lib.formal.specs.env_clauses import env_contract_clauses
-from lib.formal.world import World, build_world
+from formal.engine.modules import compute_stratum_poset, load_modules
+from formal.engine.prove import law_assertions, prove_non_vacuous
+from formal.engine.registry import build_axioms, register_spec, register_theorems
+from formal.model.specs.env_clauses import env_contract_clauses
+from formal.model.world import World, build_world
 
 
 @register_spec("R-002", "r002_reversion_sla")

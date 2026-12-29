@@ -11,9 +11,9 @@ from typing import Any
 from dotenv.parser import parse_stream
 from ruamel.yaml.error import YAMLError
 
-from lib.engine.derivation import L2_CODE_KEYS, L3_ALERT_KEYS
-from lib.formal.parsers import strict_yaml_load
-from lib.formal.probes.runtime_probes import probe_runtime_policy_facts
+from formal.engine.derivation import L2_CODE_KEYS, L3_ALERT_KEYS
+from formal.model.parsers import strict_yaml_load
+from formal.model.probes.runtime_probes import probe_runtime_policy_facts
 
 _ALERT_NAME_TOKENS = ("alert", "watchdog", "monitor")
 

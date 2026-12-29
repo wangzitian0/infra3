@@ -5,17 +5,17 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from lib.formal.extractors.infra_hcl import (
+from formal.model.extractors.infra_hcl import (
     FORBIDDEN_FOUNDATION_TOKENS,
     STATEFUL_PROTECTED_RESOURCE_TYPES,
     STATELESS_RESOURCE_TYPES,
 )
-from lib.formal.extractors.openbao_policy import (
+from formal.model.extractors.openbao_policy import (
     validate_openbao_approle_least_privilege,
     validate_openbao_policy_least_privilege,
 )
-from lib.formal.extractors.plan_10_base import extract_10_base_plan_ir
-from lib.formal.extractors.plan_helpers import (
+from formal.model.extractors.plan_10_base import extract_10_base_plan_ir
+from formal.model.extractors.plan_helpers import (
     check_plan_access,
     extract_compose_service_env_keys,
     extract_dokploy_compose_payload,
@@ -23,7 +23,7 @@ from lib.formal.extractors.plan_helpers import (
     iter_active_plan_resources,
     seed_plan_module_facts,
 )
-from lib.formal.ir_inventory import RepoIR, extract_flows
+from formal.model.ir_inventory import RepoIR, extract_flows
 from lib.ssot import get_internal_domain
 
 __all__ = [

@@ -10,19 +10,19 @@ from typing import Any, Literal
 
 import z3
 
-from lib.engine.laws import load_laws, spec_gates_by_law
-from lib.engine.live import apply_live_facts
-from lib.engine.milestones import (
+from formal.engine.laws import load_laws, spec_gates_by_law
+from formal.engine.live import apply_live_facts
+from formal.engine.milestones import (
     load_milestones,
     validate_milestone_orthogonality,
     validate_milestones_doc,
 )
-from lib.engine.modules import (
+from formal.engine.modules import (
     load_modules,
     validate_module_law_orthogonality,
     validate_modules_doc,
 )
-from lib.engine.paths import (
+from formal.engine.paths import (
     CODEOWNERS_PATH,
     FACTS_PATH,
     LIVE_FACTS_REL,
@@ -30,8 +30,8 @@ from lib.engine.paths import (
     REPO_ROOT,
     load_facts,
 )
-from lib.engine.priors import load_priors
-from lib.engine.registry import (
+from formal.engine.priors import load_priors
+from formal.engine.registry import (
     EDGE_KINDS,
     ENV_EDGE_KINDS,
     ENV_VAR_KINDS,
@@ -43,10 +43,10 @@ from lib.engine.registry import (
     detect_untracked_ir_literals,
     ensure_formal_registered,
 )
-from lib.formal.env_world import norm_universe
-from lib.formal.ir import build_repo_ir
-from lib.formal.plan_verify import extract_stack_plan_ir
-from lib.formal.world import World, build_world
+from formal.model.env_world import norm_universe
+from formal.model.ir import build_repo_ir
+from formal.model.plan_verify import extract_stack_plan_ir
+from formal.model.world import World, build_world
 
 VerifyStatus = Literal["PASS", "ASSUMED", "PENDING", "FAIL"]
 PlanVerifyStatus = Literal["PASS", "FAIL", "NOT_COVERED"]
@@ -365,11 +365,11 @@ def clause_pins() -> dict[str, dict[str, str]]:
 
 
 def clause_pin_errors(pinned: dict[str, dict[str, str]], undecided: list[str]) -> list[str]:
-    """Compare the clauses in code with the owner-locked pins in laws/ratchet.yaml."""
+    """Compare the clauses in code with the owner-locked pins in formal/pinned/ratchet.yaml."""
     have = {f"{lid}:{t}": d for lid, tags in clause_pins().items() for t, d in tags.items()}
     want = {f"{lid}:{t}": d for lid, tags in pinned.items() for t, d in tags.items()}
     return [
-        f"CLAUSE_PIN: {c} differs from laws/ratchet.yaml (code {have.get(c)}, pin {want.get(c)})"
+        f"CLAUSE_PIN: {c} differs from formal/pinned/ratchet.yaml (code {have.get(c)}, pin {want.get(c)})"
         for c in sorted(have.keys() | want.keys())
         if have.get(c) != want.get(c)
     ] + [f"CLAUSE_PIN: undecided {c} is not a clause" for c in undecided if c not in have]
@@ -473,7 +473,7 @@ def verify_repo(
     max_allow = int(ratchet.get("max_env_allow", 0))
     if len(ir.env_edges_by_kind["env_allow"]) > max_allow:
         result.hard_errors.append(
-            f"ENV_ALLOW_RATCHET: {len(ir.env_edges_by_kind['env_allow'])} laws/env_contract.yaml "
+            f"ENV_ALLOW_RATCHET: {len(ir.env_edges_by_kind['env_allow'])} formal/pinned/env_contract.yaml "
             f"allow entries exceed ratchet ceiling {max_allow}"
         )
     if len(ir.assumed_facts) > max_assumed:

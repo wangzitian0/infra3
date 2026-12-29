@@ -3,7 +3,7 @@ ratcheted_gates:
   - V-M1-01
 # Both limits below may only go down. Raising one is an owner decision.
 max_assumed_facts: 45
-# Length of the allow list in laws/env_contract.yaml; it may only shrink.
+# Length of the allow list in formal/pinned/env_contract.yaml; it may only shrink.
 max_env_allow: 22
 undecided_clauses:
   - R-002:bot_rollback_le_derived  # no measured rollback time yet
