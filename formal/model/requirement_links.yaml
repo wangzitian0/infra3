@@ -45,10 +45,6 @@ links:
     - sentence: "daf390953a182a5e"
       clauses:
         - staging_reset_le_derived
-    # 4. Outbound actions to untrusted third parties enforce a recall delay >= ...
-    - sentence: "ff28966dfc6d1a4d"
-      clauses:
-        - egress_recall_ge_derived
   R-003:
     # 1. Annual allowed downtime is capped at 43.80 hours (99.50% availability out of ...
     - sentence: "82b68eb4cc5538e1"
@@ -469,25 +465,23 @@ links:
         - watchdog_subrequests_within_quota
         - public_fallback_enum_sanitized
   R-023:
-    # 1. Alert storage warning precedes the code crawler-halt threshold with growth lead ...
-    - sentence: "2901f69e842c7f48"
+    # 1. Alert storage warning precedes the host auto-prune ceiling with growth lead time ...
+    - sentence: "b9b66a067e7d8a22"
       clauses:
         - storage_warn_lead_time
         - storage_halt_le_thin_max
-        - storage_watchdog_auto_halt
-    # 2. Automated container restart checks (excluding ephemeral jobs) and static-address ...
-    - sentence: "252638695c32492e"
+        - host_storage_guard_active
+    # 2. Long-running services declare restart policies, runtime guards export failures, ARP ...
+    - sentence: "33230be4f98182a6"
       clauses:
-        - container_autostart_and_arp
-      missing: "out-of-band OOM tracking"
-    # 3. Digital-worker (ubuntu102) tasks enforce hard upstream API quotas, bound retries ...
-    - sentence: "73d678bb3ce78120"
+        - container_autostart_and_liveness
+        - host_kernel_arp_isolation
+      missing: "PVE `ipfilter`/`macfilter`, which this sentence takes from R-011"
+      note: "the probe's docker stub lists no container, so finding unhealthy or OOM-killed ones is not exercised"
+    # 3. Digital-worker (ubuntu102) tasks enforce hard upstream API/LLM spend quotas ...
+    - sentence: "d8165427dc5c7173"
       clauses:
         - l4_upstream_hard_quota
-        - retry_breaker_le_k
-        - error_page_ge_retry_max
-        - alert_pages_on_breaker_open
-        - egress_recall_ge_derived
   R-024:
     # 1. Adding an internal pool VM requires zero Tailscale installation and zero public ...
     - sentence: "24ca50841bb19d7e"
