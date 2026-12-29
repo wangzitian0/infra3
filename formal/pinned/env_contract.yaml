@@ -77,29 +77,29 @@ allow:
 - boundary: B7.watchdog
   var: ALERT_WEBHOOK_URL
   side: unsupplied
-  reason: Optional webhook delivery; guarded by an if on line 718 of worker.js, no binding means the webhook
+  reason: Optional webhook delivery; guarded by an if on line 997 of worker.js, no binding means the webhook
     channel is off.
 - boundary: B7.watchdog
   var: WATCHDOG_AUTH_TOKEN
   side: unsupplied
-  reason: Optional override of the trigger bearer token; worker.js line 332 falls back to WATCHDOG_STATUS_TOKEN,
+  reason: Optional override of the trigger bearer token; worker.js line 489 falls back to WATCHDOG_STATUS_TOKEN,
     which is bound.
 - boundary: B7.watchdog
   var: WATCHDOG_DEADMAN_PING_URL
   side: unsupplied
-  reason: Optional dead-man ping; guarded by an if on line 677 of worker.js, no binding means no ping.
+  reason: Optional dead-man ping; guarded by an if on line 953 of worker.js, no binding means no ping.
 - boundary: B7.watchdog
   var: WATCHDOG_RENOTIFY_SECONDS
   side: unsupplied
-  reason: In-code default 21600 seconds (worker.js line 606).
+  reason: In-code default 21600 seconds (worker.js line 857).
 - boundary: B7.watchdog
   var: WATCHDOG_RETRY_MS
   side: unsupplied
-  reason: In-code default 0 or 5000 ms (worker.js line 516).
+  reason: In-code default 0 or 5000 ms (worker.js line 746).
 - boundary: B7.watchdog
   var: WATCHDOG_STATUS_MAX_AGE_SECONDS
   side: unsupplied
-  reason: In-code default 1200 seconds (worker.js line 255).
+  reason: In-code default 1200 seconds (worker.js line 404).
 aliases:
 - canonical: S3_ACCESS_KEY
   alias: S3_ACCESS_KEY_ID

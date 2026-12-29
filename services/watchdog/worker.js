@@ -764,7 +764,8 @@ async function runWatchdog(env, options) {
     }
   }
 
-  const bootstrappedSec = Number(cronMeta.bootstrapped_sec || nowSec);
+  const hasBootstrapAnchor = dbReady && Number.isFinite(Number(cronMeta.bootstrapped_sec));
+  const bootstrappedSec = hasBootstrapAnchor ? Number(cronMeta.bootstrapped_sec) : 0;
   const hbFailures = [];
   if (evalHeartbeats && hbDefs.length > 0) {
     for (const h of hbDefs) {
@@ -775,7 +776,10 @@ async function runWatchdog(env, options) {
       const staleId = `${key}:heartbeat-stale`;
       const badId = `${key}:heartbeat-unhealthy`;
       const inColdStartGrace =
-        sendCronAlerts && !opts.isManual && nowSec - bootstrappedSec <= maxAgeSec;
+        sendCronAlerts &&
+        !opts.isManual &&
+        hasBootstrapAnchor &&
+        nowSec - bootstrappedSec <= maxAgeSec;
       if (!rec || !rec.last_seen_sec || nowSec - Number(rec.last_seen_sec) > maxAgeSec) {
         if (!inColdStartGrace) {
           const ageTxt = rec?.last_seen_sec
@@ -811,6 +815,7 @@ async function runWatchdog(env, options) {
 
   const prevEmailHbOk = cronMeta.email_hb_ok;
   const prevEmailsToday = cronMeta.emails_today;
+  const prevEmailDay = cronMeta.email_day;
   let emailHbFailure = null;
   if (sendCronAlerts && dbReady) {
     try {
@@ -904,7 +909,8 @@ async function runWatchdog(env, options) {
         JSON.stringify(nextMeta.streaks) !== JSON.stringify(cronMeta.streaks || {}) ||
         JSON.stringify(nextMeta.failing_urls) !== JSON.stringify(cronMeta.failing_urls || []) ||
         nextMeta.email_hb_ok !== prevEmailHbOk ||
-        nextMeta.emails_today !== prevEmailsToday;
+        nextMeta.emails_today !== prevEmailsToday ||
+        nextMeta.email_day !== prevEmailDay;
       const skipManualNoop =
         opts.isManual &&
         !transitioned &&

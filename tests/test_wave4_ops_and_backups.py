@@ -629,7 +629,7 @@ for (const code of [19001, 0, 0]) {{
 }}
 const sentAfterReject = webhookCalls.length - sentBefore;
 
-// 7. A storage fault does not hold back the alert.
+// 7. A storage fault does not hold back alerts (even with healthy HTTP targets on cron).
 const broken = async () => {{ throw new Error("d1_down"); }};
 const brokenDb = {{
   prepare() {{ return {{ bind() {{ return this; }}, run: broken, first: broken, all: broken }}; }},
@@ -642,6 +642,19 @@ waited = [];
 await worker.scheduled({{}}, brokenEnv, {{ waitUntil: (p) => waited.push(p) }});
 await Promise.allSettled(waited);
 const sentWithBrokenKv = webhookCalls.length - sentBeforeKvFault;
+statusMap = {{ "https://a.example/health": 200, "https://b.example/access": 200 }};
+const brokenHbEnv = {{
+  ...brokenEnv,
+  WATCHDOG_HEARTBEATS_JSON: JSON.stringify([{{
+    environment: "production", name: "platform-alerting-probes",
+    intervalSeconds: 60, missMultiplier: 3, maxAgeSeconds: 180, severity: "P0",
+  }}]),
+}};
+const sentBeforeBrokenHb = webhookCalls.length;
+waited = [];
+await worker.scheduled({{}}, brokenHbEnv, {{ waitUntil: (p) => waited.push(p) }});
+await Promise.allSettled(waited);
+const sentWithBrokenHb = webhookCalls.length - sentBeforeBrokenHb;
 
 console.log(JSON.stringify({{
   unauthRootStatus: unauthRoot.status,
@@ -658,6 +671,7 @@ console.log(JSON.stringify({{
   incidentMinutes,
   sentAfterReject,
   sentWithBrokenKv,
+  sentWithBrokenHb,
   outageKeptAfterReject: keptAfterReject,
 }}));
 """
@@ -683,6 +697,7 @@ console.log(JSON.stringify({{
         "incidentMinutes": 6,
         "sentAfterReject": 2,
         "sentWithBrokenKv": 1,
+        "sentWithBrokenHb": 1,
         "outageKeptAfterReject": True,
     }
 

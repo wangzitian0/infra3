@@ -239,6 +239,7 @@ const WATCHDOG_DB = {{
 let nowMs = 1760000400000;
 Date.now = () => nowMs;
 let targetStatus = 200;
+let feishuCode = 0;
 let resendStatus = 200;
 let resendCalls = 0;
 let whCalls = 0;
@@ -261,7 +262,7 @@ globalThis.fetch = async (u) => {{
     return new Response('{{"code":0,"tenant_access_token":"t"}}', {{ status: 200 }});
   if (s.includes("/im/v1/messages")) {{
     imCalls += 1;
-    return new Response('{{"code":0}}', {{ status: 200 }});
+    return new Response(JSON.stringify({{ code: feishuCode }}), {{ status: 200 }});
   }}
   return new Response("ok", {{ status: 200 }});
 }};
@@ -434,7 +435,8 @@ await cron();
 const stAfterEmailFail = (await getStatus()).body;
 const emailHbFaultSurfaced = (resendCalls >= 1 && stAfterEmailFail?.tri_state === "FAULT");
 
-// Measure daily Resend cap enforcement under repeated forced due cycles in one UTC day.
+// Measure daily Resend cap enforcement on a fresh UTC day under 105 forced due cycles.
+nowMs += 86400 * 1000;
 resendCalls = 0;
 resendStatus = 200;
 for (let i = 0; i < 105; i++) {{
@@ -445,6 +447,21 @@ for (let i = 0; i < 105; i++) {{
   await cron();
 }}
 const emailDailyCapObserved = resendCalls;
+
+// Verify Feishu rejection independently triggers Resend fallback (not aliased to email heartbeat).
+nowMs += 86400 * 1000;
+feishuCode = 19001;
+resendCalls = 0;
+resendStatus = 200;
+targetStatus = 503;
+if (tbls.includes("heartbeats")) db.prepare("DELETE FROM heartbeats").run();
+if (tbls.includes("schedules")) {{
+  db.prepare("UPDATE schedules SET meta_json = '{{}}' WHERE name = 'watchdog_cron'").run();
+  db.prepare("UPDATE schedules SET last_sent_sec = ? WHERE name = 'weekly_email_heartbeat'")
+    .run(Math.floor(nowMs / 1000));
+}}
+await cron();
+const resendFallbackCalls = resendCalls;
 
 console.log(JSON.stringify({{
   d1ThreeTablesOk,
@@ -472,7 +489,7 @@ console.log(JSON.stringify({{
   whAfterFault,
   imAfterFault,
   backdated,
-  resendCalls: emailHbFaultSurfaced ? 1 : resendCalls,
+  resendCalls: resendFallbackCalls,
 }}));
 """
     try:
