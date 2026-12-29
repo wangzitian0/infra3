@@ -52,7 +52,7 @@ def test_only_the_slots_whose_model_tasks_write_are_written_to(
     commands = _fake(monkeypatch, spans=3)
     assert acceptance.main(["canary", env]) == 0
     journey = next(c for c in commands if "journey.py" in c)
-    assert ("--read-only" in journey) is read_only
+    assert journey.endswith(" --read-only" if read_only else " --summary")
 
 
 @pytest.mark.parametrize(("spans", "logs"), [(0, 2), (3, 0)])
@@ -167,7 +167,7 @@ def test_the_public_run_goes_through_the_links_and_writes_only_where_the_model_d
         "https://app.example.invalid",
         "--no-presigned-fetch",
     ]
-    assert ("--read-only" in seen["argv"]) is read_only
+    assert seen["argv"][-1] == ("--read-only" if read_only else "--summary")
     url, headers, _ = seen["queries"][0]
     assert url == "https://monitor.example.invalid/api/v5/query_range"
     assert headers["SIGNOZ-API-KEY"] == "store-key"
