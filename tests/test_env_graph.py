@@ -20,7 +20,7 @@ from lib.formal.extractors.env_graph import (
 )
 from lib.formal.world import build_world
 
-TODAY = date(2026, 12, 26)
+TODAY = date(2026, 12, 29)
 
 
 def _write(root: Path, rel: str, text: str) -> None:

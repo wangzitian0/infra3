@@ -1,7 +1,7 @@
-"""The release acceptance step: what it runs, with which code and which credentials.
+"""The release acceptance action: what it runs, with which code and which credentials.
 
-The step's own script runs under bash. The network, the clone and the Python interpreter are
-stand-ins that record what reached them.
+The action's own scripts run under bash. uv, the network and Docker are stand-ins that record
+what reached them, and the probe module is a small stand-in in a throwaway repository.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,25 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 ACTION = ROOT / ".github" / "actions" / "accept" / "action.yml"
 
+PROBE = """import json
+from pathlib import Path
+
+
+def released(app, env):
+    if env != "production":
+        return "v2"
+    with open("production.json", encoding="utf-8") as file:
+        return json.load(file)["apps"][app]["version"]
+
+
+def slot_of(app, env):
+    return ({"domain": f"{env}.{app}.example.test"},)
+
+
+def gated(url):
+    ungated = Path.home() / "ungated"
+    return not (ungated.exists() and ungated.read_text() in url)
+"""
 CURL = """#!/usr/bin/env python3
 import json, os, sys
 url = next(a for a in sys.argv[1:] if a.startswith("https://"))
@@ -29,99 +49,135 @@ elif "/v1/kv/data/ci/" in url:
         sys.exit(22)
     print(json.dumps({"data": {"data": {"signoz_api_key": "read-key"}}}))
 else:
-    print(json.dumps({"version": os.environ["STUB_SERVED"]}))
+    served = {"version": "v2", "image_digest": os.environ["STUB_DIGEST"]}
+    served["git_sha"] = os.environ.get("STUB_SHA", "unknown")
+    print(json.dumps(served))
 """
-GIT = """#!/usr/bin/env bash
-if [ "$1" = clone ]; then mkdir -p "${@: -1}/canary/todo"; exit 0; fi
-exec /usr/bin/git "$@"
+UV = """#!/usr/bin/env bash
+echo "$@" >> "$HOME/uv.args"
 """
+DOCKER = """#!/usr/bin/env bash
+case "$1" in
+  create) echo "$2" > "$HOME/image"; echo container-1 ;;
+  cp) echo "from $(cat "$HOME/image")" > "$3" ;;
+esac
+"""
+# The probe run is recorded; every other call goes to the real interpreter.
 PYTHON = """#!/usr/bin/env bash
 if [ "$1" = -m ]; then
-  out="$(dirname "$0")/../../../probe"
-  env > "$out.env"; printf '%s\\n' "$@" > "$out.args"; cat marker > "$out.code"
-  cat production.json > "$out.pins"
+  env > "$HOME/probe.env"; printf '%s\\n' "$@" > "$HOME/probe.args"
+  cat marker > "$HOME/probe.code"; cat "${{@: -1}}" > "$HOME/probe.journey"
   exit 0
 fi
-cat > /dev/null
-echo "app.example.test v2"
+exec {python} "$@"
 """
 
 
-def script() -> str:
-    return yaml.safe_load(ACTION.read_text(encoding="utf-8"))["runs"]["steps"][-1]["run"]
+def scripts() -> list[str]:
+    steps = yaml.safe_load(ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+    return [step["run"] for step in steps if "run" in step]
 
 
-def executable(path: Path, text: str) -> None:
+def write(path: Path, text: str, mode: int = 0o644) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
-    path.chmod(0o755)
+    path.chmod(mode)
 
 
 def git(repo: Path, *args: str) -> str:
     done = subprocess.run(
         ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t", *args],
-        capture_output=True, text=True, check=True,
+        capture_output=True,
+        text=True,
+        check=True,
     )
     return done.stdout.strip()
 
 
-@pytest.fixture
-def release(tmp_path: Path):
-    """A repository whose production pin is one commit behind main."""
+def commit(repo: Path, marker: str, domain: str) -> str:
+    """One state of the repository: its own code marker, names and staging image."""
+    write(repo / "marker", f"{marker}\n")
+    names = {"shared": {"bao": {"internal_host": f"bao.in.{domain}"}}}
+    write(repo / "names.json", json.dumps(names))
+    image = f"registry.example.test/app:v2@sha256:{marker}"
+    write(repo / "services" / "canary" / "compose.yaml", f"services:\n  app:\n    image: {image}\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", marker)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def repository(tmp_path: Path, probe: str) -> tuple[Path, str]:
+    """A repository whose production pin is one commit behind main, and that pin."""
     repo = tmp_path / "repo"
-    (repo / "lib" / "formal" / "probes").mkdir(parents=True)
-    (repo / "lib" / "formal" / "probes" / "app_acceptance.py").write_text("", encoding="utf-8")
-    names = {"shared": {"bao": {"internal_host": "bao.in.example.test"}}}
-    (repo / "names.json").write_text(json.dumps(names), encoding="utf-8")
-    (repo / "marker").write_text("pinned\n", encoding="utf-8")
+    for package in ("lib", "lib/formal", "lib/formal/probes"):
+        write(repo / package / "__init__.py", "")
+    write(repo / "lib" / "formal" / "probes" / "app_acceptance.py", probe)
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    git(repo, "add", "-A")
-    git(repo, "commit", "-qm", "pinned")
-    pins = {"iac": git(repo, "rev-parse", "HEAD"), "apps": {"canary": {"version": "v2"}}}
-    (repo / "production.json").write_text(json.dumps(pins), encoding="utf-8")
-    (repo / "marker").write_text("main\n", encoding="utf-8")
-    git(repo, "add", "-A")
-    git(repo, "commit", "-qm", "promote")
+    pin = commit(repo, "pinned", "approved.test")
+    release = {"version": "v2", "images": {"app": "sha256:approved"}}
+    write(repo / "production.json", json.dumps({"iac": pin, "apps": {"canary": release}}))
+    commit(repo, "main", "unapproved.test")
+    return repo, pin
 
-    executable(tmp_path / "bin" / "curl", CURL)
-    executable(tmp_path / "bin" / "git", GIT)
-    executable(tmp_path / "runner" / "accept_venv" / "bin" / "python", PYTHON)
 
-    def run(environment: str, **extra: str) -> subprocess.CompletedProcess[str]:
-        env = {
-            "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
-            "HOME": str(tmp_path),
-            "RUNNER_TEMP": str(tmp_path / "runner"),
-            "STUB_LOG": str(tmp_path / "urls"),
-            "STUB_SERVED": "v2",
-            "ACCEPT_WAIT_SECONDS": "0",
-            "ENVIRONMENT": environment,
-            "CF_ACCESS_CLIENT_ID": "gate-id",
-            "CF_ACCESS_CLIENT_SECRET": "gate-secret",
-            "BAO_TOKEN": "",
-            "BAO_ROLE_ID": "",
-            "BAO_SECRET_ID": "",
-            **extra,
-        }
-        return subprocess.run(
-            ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script()],
-            cwd=repo, env=env, capture_output=True, text=True, timeout=60, check=False,
+def run_step(tmp_path: Path, repo: Path, environment: str, **extra: str):
+    write(tmp_path / "bin" / "curl", CURL, 0o755)
+    write(tmp_path / "bin" / "uv", UV, 0o755)
+    write(tmp_path / "bin" / "docker", DOCKER, 0o755)
+    python = tmp_path / "runner" / "accept_venv" / "bin" / "python"
+    write(python, PYTHON.format(python=sys.executable), 0o755)
+    env = {
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "RUNNER_TEMP": str(tmp_path / "runner"),
+        "STUB_LOG": str(tmp_path / "urls"),
+        "STUB_DIGEST": "sha256:main",
+        "ACCEPT_WAIT_SECONDS": "0",
+        "ENVIRONMENT": environment,
+        "CF_ACCESS_CLIENT_ID": "gate-id",
+        "CF_ACCESS_CLIENT_SECRET": "gate-secret",
+        "BAO_TOKEN": "",
+        "BAO_ROLE_ID": "",
+        "BAO_SECRET_ID": "",
+        **extra,
+    }
+    for script in scripts():
+        done = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
         )
+        if done.returncode:
+            break
+    return done
 
-    return tmp_path, run
+
+def installed_from(tmp_path: Path) -> str:
+    """The project whose declared libraries the action installed."""
+    return read(tmp_path, "uv.args").splitlines()[-1].split()[-1]
+
+
+def read(tmp_path: Path, name: str) -> str:
+    return (tmp_path / name).read_text(encoding="utf-8")
 
 
 def probe_env(tmp_path: Path) -> dict[str, str]:
-    lines = (tmp_path / "probe.env").read_text(encoding="utf-8").splitlines()
+    lines = read(tmp_path, "probe.env").splitlines()
     return dict(line.split("=", 1) for line in lines if "=" in line)
 
 
-def test_staging_logs_in_with_the_approle_and_hands_the_probe_the_read_key_only(release) -> None:
-    tmp_path, run = release
-    done = run("staging", BAO_ROLE_ID="role", BAO_SECRET_ID="secret")
+def test_staging_logs_in_with_the_approle_and_hands_the_probe_the_read_key_only(tmp_path) -> None:
+    repo, _ = repository(tmp_path, PROBE)
+    done = run_step(tmp_path, repo, "staging", BAO_ROLE_ID="role", BAO_SECRET_ID="secret")
     assert done.returncode == 0, done.stderr
-    assert (tmp_path / "probe.code").read_text(encoding="utf-8") == "main\n"
-    args = (tmp_path / "probe.args").read_text(encoding="utf-8").split()
+    assert read(tmp_path, "probe.code") == "main\n"
+    assert installed_from(tmp_path) == f"{repo}[formal]"
+    assert read(tmp_path, "probe.journey") == "from registry.example.test/app@sha256:main\n"
+    args = read(tmp_path, "probe.args").split()
     assert args[:4] == ["-m", "lib.formal.probes.app_acceptance", "canary", "staging"]
     seen = probe_env(tmp_path)
     assert seen["SIGNOZ_API_KEY"] == "read-key"
@@ -130,28 +186,59 @@ def test_staging_logs_in_with_the_approle_and_hands_the_probe_the_read_key_only(
     assert "token-from-approle" not in seen.values()
 
 
-def test_production_runs_the_pinned_code_with_the_pins_of_main(release) -> None:
-    tmp_path, run = release
-    done = run("production", BAO_TOKEN="root-token")
+def test_production_takes_code_host_and_image_from_what_was_approved(tmp_path) -> None:
+    repo, pin = repository(tmp_path, PROBE)
+    done = run_step(
+        tmp_path, repo, "production", BAO_TOKEN="root-token",
+        STUB_DIGEST="sha256:approved", STUB_SHA=pin,
+    )  # fmt: skip
     assert done.returncode == 0, done.stderr
-    assert (tmp_path / "probe.code").read_text(encoding="utf-8") == "pinned\n"
-    pins = json.loads((tmp_path / "probe.pins").read_text(encoding="utf-8"))
-    assert pins["apps"]["canary"]["version"] == "v2"
+    assert read(tmp_path, "probe.code") == "pinned\n"
+    # Nothing of main is built or read while the job holds production access.
+    assert installed_from(tmp_path) == f"{tmp_path / 'runner' / 'pinned'}[formal]"
+    # main names another OpenBao host and another image; neither is used.
+    assert read(tmp_path, "probe.journey") == "from registry.example.test/app@sha256:approved\n"
+    urls = read(tmp_path, "urls")
+    assert "https://bao.approved.test/v1/kv/data/ci/production/monitoring" in urls
+    assert "unapproved" not in urls
+    assert "approle" not in urls
     assert "root-token" not in probe_env(tmp_path).values()
-    assert "approle" not in (tmp_path / "urls").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(
-    ("extra", "reason"),
+    ("environment", "extra", "reason"),
     [
-        ({"STUB_NO_KEY": "1", "BAO_TOKEN": "t"}, "no monitoring read key"),
-        ({"STUB_SERVED": "v1", "BAO_TOKEN": "t"}, "does not report v2"),
-        ({}, "no OpenBao credential"),
+        ("staging", {"STUB_NO_KEY": "1", "BAO_TOKEN": "t"}, "no monitoring read key"),
+        ("staging", {"STUB_DIGEST": "sha256:old", "BAO_TOKEN": "t"}, "does not serve v2"),
+        (
+            "production",
+            {"STUB_DIGEST": "sha256:approved", "STUB_SHA": "the-old-pin", "BAO_TOKEN": "t"},
+            "does not serve v2",
+        ),
+        ("staging", {}, "no OpenBao credential"),
     ],
 )
-def test_it_fails_before_the_probe_runs(release, extra: dict[str, str], reason: str) -> None:
-    tmp_path, run = release
-    done = run("staging", **extra)
+def test_it_fails_before_the_probe_runs(tmp_path, environment, extra, reason) -> None:
+    repo, _ = repository(tmp_path, PROBE)
+    done = run_step(tmp_path, repo, environment, **extra)
     assert done.returncode != 0
     assert reason in done.stderr
     assert not (tmp_path / "probe.env").exists()
+
+
+@pytest.mark.parametrize("host", ["bao.", "staging.canary."])
+def test_nothing_secret_goes_to_a_host_without_the_access_gate(tmp_path, host) -> None:
+    repo, _ = repository(tmp_path, PROBE)
+    write(tmp_path / "ungated", host)
+    done = run_step(tmp_path, repo, "staging", BAO_ROLE_ID="role", BAO_SECRET_ID="secret")
+    assert done.returncode != 0
+    assert "no Access gate answers" in done.stderr
+    assert not (tmp_path / "urls").exists()
+
+
+def test_a_pin_without_the_public_probe_fails_with_the_reason(tmp_path) -> None:
+    repo, pin = repository(tmp_path, "")
+    done = run_step(tmp_path, repo, "production", BAO_TOKEN="t")
+    assert done.returncode != 0
+    assert f"the probe of {pin} cannot accept through the public link" in done.stderr
+    assert not (tmp_path / "urls").exists()

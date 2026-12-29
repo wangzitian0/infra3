@@ -18,7 +18,7 @@ from lib.formal.extractors.env_deploy import _compose_refs, _js_env_reads
 from lib.formal.extractors.env_graph import build_env_graph, extract_env_graph
 from lib.formal.world import build_world
 
-TODAY = date(2026, 12, 26)
+TODAY = date(2026, 12, 29)
 _MODULE = (
     "locals {\n  rendered_env = { for k, s in var.compose_stacks : k => merge(\n"
     "    s.sdk_env == null ? {} : { for ek, ev in "

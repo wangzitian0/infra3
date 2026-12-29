@@ -73,7 +73,7 @@ Check: `systemctl start infra3-backup-verify` succeeds, and `/var/lib/infra3/bac
 
 ## 6. Release acceptance
 
-After a staging apply and after a production release, `iac.yml` drives the To Do app through its public link and reads its telemetry (`.github/actions/accept/`). Production runs the code of the commit that `production.json` pins, and only reads.
+After a staging apply and after a production release, `iac.yml` drives the To Do app through its public link and reads its telemetry (`.github/actions/accept/`). Production runs the code of the commit that `production.json` pins with the journey inside the image that it names, and only reads.
 
 It needs, per environment:
 
