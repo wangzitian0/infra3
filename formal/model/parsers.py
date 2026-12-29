@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import hcl2
+import yaml
 from ruamel.yaml import YAML
 from ruamel.yaml.constructor import DuplicateKeyError
 from ruamel.yaml.error import YAMLError
@@ -181,17 +182,40 @@ def _assert_scalar_yaml_keys(obj: Any) -> None:
             _assert_scalar_yaml_keys(item)
 
 
-def strict_yaml_load(text: str, rel: str, errs: list[str]) -> Any:
-    """Load YAML with ruamel.yaml duplicate-key and non-scalar-key rejection."""
+@lru_cache(maxsize=512)
+def _parse_strict_yaml(text: str) -> tuple[str | None, bytes]:
+    """Cache YAML 1.2 parse by content as bytes so each caller gets an independent copy."""
     yml = YAML(typ="safe")
     yml.allow_duplicate_keys = False
     try:
         data = yml.load(text)
     except DuplicateKeyError as exc:
-        errs.append(f"{rel}: conflicting duplicate key in YAML: {exc}")
-        return {}
+        return (str(exc), b"")
     _assert_scalar_yaml_keys(data)
-    return data
+    return (None, pickle.dumps(data))
+
+
+def strict_yaml_load(text: str, rel: str, errs: list[str]) -> Any:
+    """Load YAML with ruamel.yaml duplicate-key and non-scalar-key rejection."""
+    dup_err, payload = _parse_strict_yaml(text)
+    if dup_err is not None:
+        errs.append(f"{rel}: conflicting duplicate key in YAML: {dup_err}")
+        return {}
+    return pickle.loads(payload)
+
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@lru_cache(maxsize=512)
+def _parse_safe_yaml(text: str) -> bytes:
+    """Cache PyYAML safe parse by text content via libyaml CSafeLoader when available."""
+    return pickle.dumps(yaml.load(text, Loader=_YAML_SAFE_LOADER))
+
+
+def load_yaml_text(text: str) -> Any:
+    """Load YAML 1.1 text from cache and return an independent mutable object."""
+    return pickle.loads(_parse_safe_yaml(text))
 
 
 def yaml_installs_tailscale(path: Path) -> list[str]:

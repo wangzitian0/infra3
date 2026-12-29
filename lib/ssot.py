@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pickle
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, TypeGuard
 
@@ -11,10 +13,17 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 FACTS_PATH = REPO_ROOT / "facts.yaml"
 NAMES_PATH = REPO_ROOT / "names.json"
 PRODUCTION_PATH = REPO_ROOT / "production.json"
+_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@lru_cache(maxsize=64)
+def _parse_facts_text(text: str) -> bytes:
+    """Cache facts.yaml parse by text content so each caller gets an independent copy."""
+    return pickle.dumps(yaml.load(text, Loader=_SAFE_LOADER))
 
 
 def load_facts(path: Path = FACTS_PATH) -> dict[str, Any]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = pickle.loads(_parse_facts_text(path.read_text(encoding="utf-8")))
     if not isinstance(data, dict):
         raise ValueError(f"{path} must parse to a YAML mapping")
     return data

@@ -26,6 +26,7 @@ import yaml
 from formal.engine.env_kinds import ENV_EDGE_KINDS, ENV_VAR_KINDS
 from formal.model.extractors.env_sdk import load_sdk_contract
 from formal.model.extractors.env_workflow import UNSCOPED, add_b3, extract_wf_secret_refs
+from formal.model.parsers import load_yaml_text
 
 __all__ = [
     "EnvGraph",
@@ -131,7 +132,7 @@ def load_env_contract(root: Path) -> tuple[dict[str, list[dict[str, str]]], list
         aliases: list[_Entry]
 
     try:
-        doc = _Doc.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+        doc = _Doc.model_validate(load_yaml_text(path.read_text(encoding="utf-8")))
     except (OSError, yaml.YAMLError, ValidationError) as exc:
         return {"allow": [], "aliases": []}, [f"invalid:{str(exc)[:200]}"]
     keys = [(e.boundary, e.var) for e in doc.allow]

@@ -262,6 +262,7 @@ def test_an_extractor_cannot_switch_the_guards_off_by_editing_the_facts(
     )
 
 
+@pytest.mark.proof
 def test_an_axiom_builder_cannot_edit_the_laws_the_judge_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

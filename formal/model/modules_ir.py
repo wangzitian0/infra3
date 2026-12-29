@@ -17,6 +17,7 @@ from formal.model.extractors.env_workflow import local_workflow
 from formal.model.parsers import (
     extract_hcl_providers,
     load_hcl_file,
+    load_yaml_text,
     strict_yaml_load,
     walk_hcl_tokens,
 )
@@ -386,7 +387,7 @@ def _extract_ci_secret_bindings(
         txt = wf.read_text(encoding="utf-8")
         all_secrets.update(_SECRET_REF_RE.findall(txt))
         try:
-            doc = yaml.safe_load(txt)
+            doc = load_yaml_text(txt)
         except yaml.YAMLError:
             continue
         if not isinstance(doc, dict):
