@@ -81,6 +81,7 @@ fault_checks = {
                     disk_pct=int(alerts["STORAGE_WARN_PCT"])),
     "u102_unit": hf("ubuntu102", "host:ubuntu102:containers",
                     unhealthy_containers=["systemd:infra3-bot-otlp-heartbeat.service"]),
+    "oom": hf("prod00", "host:prod00:oom", oom_count=2),
     "app_down": hf("prod00", "app:canary-app:down", running_containers=[]),
 }
 

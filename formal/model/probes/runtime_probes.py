@@ -199,13 +199,47 @@ def probe_circuit_breaker_scripts(guard_sh: Path) -> dict[str, bool]:
     }
     with tempfile.TemporaryDirectory() as tmp:
         tdir = Path(tmp)
-        r_hi = _run_cmd(["bash", str(guard_sh), "--check-storage", "--mock-pct", "90"])
-        r_lo = _run_cmd(["bash", str(guard_sh), "--check-storage", "--mock-pct", "40"])
+        bin_dir = tdir / "bin"
+        bin_dir.mkdir()
+        docker_log = tdir / "docker.log"
+        docker_stub = bin_dir / "docker"
+        docker_stub.write_text(
+            f"#!/bin/sh\necho \"$*\" >> {str(docker_log)!r}\n"
+            'if [ "$1" = "info" ]; then exit 0; fi\n'
+            'if [ "$1" = "image" ] && [ "$2" = "prune" ]; then exit 0; fi\n'
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        docker_stub.chmod(0o755)
+        systemctl_stub = bin_dir / "systemctl"
+        systemctl_stub.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = "--failed" ]; then '
+            'echo "infra3-test.service loaded failed failed test"; fi\n'
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        systemctl_stub.chmod(0o755)
+        stub_env = {**os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}"}
+
+        r_hi = subprocess.run(
+            ["bash", str(guard_sh), "--check-storage", "--mock-pct", "90"],
+            env=stub_env, capture_output=True, text=True, check=False, timeout=15,
+        )
+        hi_log = docker_log.read_text(encoding="utf-8") if docker_log.is_file() else ""
+        docker_log.unlink(missing_ok=True)
+        r_lo = subprocess.run(
+            ["bash", str(guard_sh), "--check-storage", "--mock-pct", "40"],
+            env=stub_env, capture_output=True, text=True, check=False, timeout=15,
+        )
+        lo_log = docker_log.read_text(encoding="utf-8") if docker_log.is_file() else ""
         storage_prune_ok = (
             r_hi.returncode == 0
-            and "STATUS=PRUNE" in r_hi.stdout
+            and "STATUS=PRUNE " in r_hi.stdout
+            and "image prune -f --filter until=72h" in hi_log
             and r_lo.returncode == 0
-            and "STATUS=OK" in r_lo.stdout
+            and "STATUS=OK " in r_lo.stdout
+            and "prune" not in lo_log
         )
 
         mount_snap = tdir / "mount_snap.json"
@@ -219,6 +253,19 @@ def probe_circuit_breaker_scripts(guard_sh: Path) -> dict[str, bool]:
             mdoc = json.loads(mount_snap.read_text(encoding="utf-8"))
             mount_ok = "mount:/srv/test:unmounted" in (mdoc.get("unhealthy_containers") or [])
 
+        sysd_snap = tdir / "sysd_snap.json"
+        r_sysd = subprocess.run(
+            [
+                "bash", str(guard_sh), "--mock-pct", "20", "--no-backup",
+                "--check-systemd", "--snapshot-out", str(sysd_snap),
+            ],
+            env=stub_env, capture_output=True, text=True, check=False, timeout=15,
+        )
+        systemd_ok = False
+        if r_sysd.returncode == 0 and sysd_snap.is_file():
+            ydoc = json.loads(sysd_snap.read_text(encoding="utf-8"))
+            systemd_ok = "systemd:infra3-test.service" in (ydoc.get("unhealthy_containers") or [])
+
         snap_file = tdir / "snap.json"
         r_snap = _run_cmd([
             "bash", str(guard_sh), "--mock-pct", "20", "--no-backup",
@@ -231,6 +278,7 @@ def probe_circuit_breaker_scripts(guard_sh: Path) -> dict[str, bool]:
     return {
         "storage_prune_ok": storage_prune_ok,
         "mount_ok": mount_ok,
+        "systemd_ok": systemd_ok,
         "snap_ok": snap_ok,
     }
 

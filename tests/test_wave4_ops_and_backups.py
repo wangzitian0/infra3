@@ -1991,18 +1991,54 @@ def test_r023_arp_sysctl_extractor_rejects_arp_announce_zero(tmp_path: Path) -> 
 
     ok_res = extract_circuit_breaker_facts(copy_root)
     assert ok_res["present"] is True
+    assert ok_res["storage_guard_ok"] is True
+    assert ok_res["container_liveness_ok"] is True
     assert ok_res["arp_sysctl_ok"] is True
 
     tasks_copy = copy_root / "hosts" / "common" / "tasks.yml"
+    orig_tasks = tasks_copy.read_text(encoding="utf-8")
     tasks_copy.write_text(
-        tasks_copy.read_text(encoding="utf-8").replace(
+        orig_tasks.replace(
             "net.ipv4.conf.all.arp_announce = 2",
             "net.ipv4.conf.all.arp_announce = 0",
         ),
         encoding="utf-8",
     )
-    bad_res = extract_circuit_breaker_facts(copy_root)
-    assert bad_res["arp_sysctl_ok"] is False
+    assert extract_circuit_breaker_facts(copy_root)["arp_sysctl_ok"] is False
+
+    # Disabling the ARP copy task with `when: false` must also fail.
+    tasks_copy.write_text(
+        orig_tasks.replace(
+            "  when: not (infra3_converge_reloads_phase | default(false) | bool)\n"
+            "  ansible.builtin.copy:\n"
+            "    dest: /etc/sysctl.d/50-infra3-arp.conf",
+            "  when: false\n"
+            "  ansible.builtin.copy:\n"
+            "    dest: /etc/sysctl.d/50-infra3-arp.conf",
+        ),
+        encoding="utf-8",
+    )
+    assert extract_circuit_breaker_facts(copy_root)["arp_sysctl_ok"] is False
+
+    # Putting the sysctl path only in a shell comment must not satisfy reload-stamp tracking.
+    tasks_copy.write_text(
+        orig_tasks.replace(
+            'check_and_run sysctl "sysctl --system" /etc/sysctl.d/50-infra3-arp.conf',
+            '# /etc/sysctl.d/50-infra3-arp.conf\n      check_and_run sysctl "sysctl --system"',
+        ),
+        encoding="utf-8",
+    )
+    assert extract_circuit_breaker_facts(copy_root)["arp_sysctl_ok"] is False
+    tasks_copy.write_text(orig_tasks, encoding="utf-8")
+
+    # Dropping the non-reload-phase common/tasks.yml import on one host must fail.
+    data_pb = copy_root / "hosts" / "data00" / "playbook.yml"
+    orig_data_pb = data_pb.read_text(encoding="utf-8")
+    data_pb.write_text(
+        orig_data_pb.replace("ansible.builtin.import_tasks: ../common/tasks.yml", "debug: {}", 1),
+        encoding="utf-8",
+    )
+    assert extract_circuit_breaker_facts(copy_root)["arp_sysctl_ok"] is False
 
 
 def test_gateway00_guarded_without_backup_and_converge_reloads_wired() -> None:

@@ -391,7 +391,7 @@
         - /usr/local/bin/infra3-bot-guardian
         - /var/lib/infra3-bot-guardian
 
-    - name: Run the runtime and guardian guards every minute
+    - name: Run the runtime guards every minute
       ansible.builtin.import_tasks: ../common/runtime_guards.yml
       vars:
         guard_path: /

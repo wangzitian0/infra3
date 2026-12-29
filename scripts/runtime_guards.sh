@@ -80,9 +80,14 @@ fi
 if [ "$do_storage" = "1" ]; then
   if [ "$pct" -ge "$STORAGE_HALT_PCT" ]; then
     if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-      docker image prune -f --filter "until=72h" >/dev/null || true
+      if docker image prune -f --filter "until=72h" >/dev/null; then
+        echo "STATUS=PRUNE pct=${pct} threshold=${STORAGE_HALT_PCT}"
+      else
+        echo "STATUS=PRUNE_FAILED pct=${pct} threshold=${STORAGE_HALT_PCT}"
+      fi
+    else
+      echo "STATUS=PRUNE_SKIPPED pct=${pct} threshold=${STORAGE_HALT_PCT} reason=no_docker"
     fi
-    echo "STATUS=PRUNE pct=${pct} threshold=${STORAGE_HALT_PCT}"
   else
     echo "STATUS=OK pct=${pct} threshold=${STORAGE_HALT_PCT}"
   fi

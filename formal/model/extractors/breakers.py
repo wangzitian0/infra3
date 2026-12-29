@@ -46,6 +46,84 @@ def _guard_hosts(root: Path, facts: dict[str, Any] | None = None) -> tuple[str, 
     )
 
 
+def _is_disabled_when(when_val: Any) -> bool:
+    if when_val is False:
+        return True
+    if isinstance(when_val, str) and when_val.strip().lower() == "false":
+        return True
+    if isinstance(when_val, list):
+        return any(_is_disabled_when(item) for item in when_val)
+    return False
+
+
+def _iter_tasks(doc: Any) -> list[dict[str, Any]]:
+    if not isinstance(doc, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in doc:
+        if not isinstance(item, dict):
+            continue
+        if isinstance(item.get("tasks"), list):
+            out.extend(t for t in item["tasks"] if isinstance(t, dict))
+        else:
+            out.append(item)
+    return out
+
+
+def _playbook_imports_ok(root: Path, hosts: tuple[str, ...], errs: list[str]) -> bool:
+    all_ok = True
+    for h in hosts:
+        pb = root / "hosts" / h / "playbook.yml"
+        if not pb.is_file():
+            all_ok = False
+            continue
+        yerrs: list[str] = []
+        doc = strict_yaml_load(pb.read_text(encoding="utf-8"), f"{h}/playbook.yml", yerrs)
+        errs.extend(yerrs)
+        has_base_tasks = False
+        has_guard_tasks = False
+        for task in _iter_tasks(doc):
+            if _is_disabled_when(task.get("when")):
+                continue
+            imp = task.get("ansible.builtin.import_tasks")
+            if imp == "../common/tasks.yml":
+                tvars = task.get("vars")
+                reloads_only = isinstance(tvars, dict) and bool(
+                    tvars.get("infra3_converge_reloads_phase")
+                )
+                if not reloads_only:
+                    has_base_tasks = True
+            elif imp == "../common/runtime_guards.yml":
+                has_guard_tasks = True
+        if not (has_base_tasks and has_guard_tasks):
+            all_ok = False
+    return all_ok
+
+
+def _parse_runtime_guards_unit(guard_yml: Path, errs: list[str]) -> tuple[str, str]:
+    yerrs: list[str] = []
+    doc = strict_yaml_load(guard_yml.read_text(encoding="utf-8"), "runtime_guards.yml", yerrs)
+    errs.extend(yerrs)
+    exec_start = ""
+    timer_content = ""
+    for task in _iter_tasks(doc):
+        if _is_disabled_when(task.get("when")):
+            continue
+        copy_spec = task.get("ansible.builtin.copy")
+        if not isinstance(copy_spec, dict):
+            continue
+        dest = copy_spec.get("dest")
+        content = str(copy_spec.get("content") or "")
+        if dest == "/etc/systemd/system/infra3-runtime-guards.service":
+            for raw in content.splitlines():
+                line = raw.strip()
+                if line.startswith("ExecStart="):
+                    exec_start = line.split("=", 1)[1].strip()
+        elif dest == "/etc/systemd/system/infra3-runtime-guards.timer":
+            timer_content = content
+    return exec_start, timer_content
+
+
 def _check_arp_sysctl_task(tasks_yml: Path, errs: list[str]) -> bool:
     yerrs: list[str] = []
     doc = strict_yaml_load(tasks_yml.read_text(encoding="utf-8"), "tasks.yml", yerrs)
@@ -53,10 +131,12 @@ def _check_arp_sysctl_task(tasks_yml: Path, errs: list[str]) -> bool:
     if yerrs or not isinstance(doc, list):
         return False
     found_values: dict[str, str] | None = None
+    reg_name = ""
     applies_sysctl = False
     stamp_tracks_arp = False
-    for task in doc:
-        if not isinstance(task, dict):
+    tasks = _iter_tasks(doc)
+    for task in tasks:
+        if _is_disabled_when(task.get("when")):
             continue
         copy_spec = task.get("ansible.builtin.copy")
         if isinstance(copy_spec, dict) and copy_spec.get("dest") == _ARP_SYSCTL_PATH:
@@ -68,16 +148,33 @@ def _check_arp_sysctl_task(tasks_yml: Path, errs: list[str]) -> bool:
                 k, v = line.split("=", 1)
                 parsed[k.strip()] = v.strip()
             found_values = parsed
-        cmd_spec = task.get("ansible.builtin.command")
-        if isinstance(cmd_spec, dict) and cmd_spec.get("cmd") == f"sysctl -p {_ARP_SYSCTL_PATH}":
-            applies_sysctl = True
-        elif isinstance(cmd_spec, str) and f"sysctl -p {_ARP_SYSCTL_PATH}" in cmd_spec:
-            applies_sysctl = True
-        shell_spec = task.get("ansible.builtin.shell")
-        if isinstance(shell_spec, str) and _ARP_SYSCTL_PATH in shell_spec:
-            stamp_tracks_arp = True
-    if found_values is None:
+            reg_name = str(task.get("register") or "").strip()
+    if found_values is None or not reg_name:
         return False
+    for task in tasks:
+        when_val = task.get("when")
+        if _is_disabled_when(when_val):
+            continue
+        cmd_spec = task.get("ansible.builtin.command")
+        cmd_str = ""
+        if isinstance(cmd_spec, dict):
+            cmd_str = str(cmd_spec.get("cmd") or "").strip()
+        elif isinstance(cmd_spec, str):
+            cmd_str = cmd_spec.strip()
+        if cmd_str == f"sysctl -p {_ARP_SYSCTL_PATH}":
+            when_items = (
+                when_val if isinstance(when_val, list) else ([when_val] if when_val else [])
+            )
+            if any(isinstance(w, str) and f"{reg_name}.changed" in w for w in when_items):
+                applies_sysctl = True
+        shell_spec = task.get("ansible.builtin.shell")
+        if isinstance(shell_spec, str):
+            for raw in shell_spec.splitlines():
+                line = raw.strip()
+                if line.startswith("#"):
+                    continue
+                if 'check_and_run sysctl "sysctl --system"' in line and _ARP_SYSCTL_PATH in line:
+                    stamp_tracks_arp = True
     return (
         all(found_values.get(k) == v for k, v in _REQUIRED_ARP_SYSCTLS.items())
         and applies_sysctl
@@ -103,26 +200,20 @@ def extract_circuit_breaker_facts(
         return {"present": False}
 
     errs: list[str] = []
-    guard_txt = guard_yml.read_text(encoding="utf-8")
-    playbooks_ok = all(
-        (root / "hosts" / h / "playbook.yml").is_file()
-        and "../common/tasks.yml"
-        in (root / "hosts" / h / "playbook.yml").read_text(encoding="utf-8")
-        and "../common/runtime_guards.yml"
-        in (root / "hosts" / h / "playbook.yml").read_text(encoding="utf-8")
-        for h in _guard_hosts(root, facts)
-    )
+    playbooks_ok = _playbook_imports_ok(root, _guard_hosts(root, facts), errs)
     if not playbooks_ok:
         errs.append(
-            "not all managed hosts import ../common/tasks.yml and ../common/runtime_guards.yml"
+            "not all managed hosts import base ../common/tasks.yml and ../common/runtime_guards.yml"
         )
+    exec_start, timer_content = _parse_runtime_guards_unit(guard_yml, errs)
+    exec_tokens = set(exec_start.split())
 
     probe = probe_circuit_breaker_scripts(guard_sh)
     storage_guard_ok = (
         probe["storage_prune_ok"]
         and probe["mount_ok"]
-        and "--check-storage" in guard_txt
-        and "OnUnitActiveSec=1min" in guard_txt
+        and "--check-storage" in exec_tokens
+        and "OnUnitActiveSec=1min" in timer_content
         and playbooks_ok
     )
     if not storage_guard_ok:
@@ -151,17 +242,22 @@ def extract_circuit_breaker_facts(
     fault_checks = py.get("fault_checks") or {}
     container_liveness_ok = (
         not bad_restart
-        and "--check-systemd" in guard_txt
+        and "--check-systemd" in exec_tokens
         and playbooks_ok
+        and probe["systemd_ok"]
         and probe["snap_ok"]
-        and bool(fault_checks.get("u102_disk") and fault_checks.get("u102_unit"))
+        and bool(
+            fault_checks.get("u102_disk")
+            and fault_checks.get("u102_unit")
+            and fault_checks.get("oom")
+        )
     )
     if not container_liveness_ok:
         errs.append("runtime_guards -> alert_runner liveness telemetry or restart check failed")
 
     arp_sysctl_ok = (
         playbooks_ok
-        and "--check-arp" not in guard_txt
+        and "--check-arp" not in exec_tokens
         and _check_arp_sysctl_task(tasks_yml, errs)
     )
     if not arp_sysctl_ok:
