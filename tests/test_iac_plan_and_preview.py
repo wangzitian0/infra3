@@ -131,10 +131,20 @@ if any("/commits/" in a and a.endswith("/pulls") for a in args):
             "merge_commit_sha": {merge_sha!r},
         }}
         print(json.dumps([pr]))
+elif any("/pulls/99/files" in a for a in args):
+    assert "--paginate" in args
+    name = "README.md" if mode == "no_pin" else "production.json"
+    print(json.dumps([{{"filename": name}}]))
 elif any("/issues/99/comments" in a for a in args):
     assert "--paginate" in args
-    print(json.dumps([{{"user": {{"login": "github-actions[bot]"}}, "body": {m_real!r}}}]))
-    print(json.dumps([{{"user": {{"login": "attacker"}}, "body": {m_spoof!r}}}]))
+    bot = {{"login": "github-actions[bot]"}}
+    before, after = "2026-12-25T23:00:00Z", "2026-12-26T01:00:00Z"
+    edited = after if mode == "edited_after_merge" else before
+    print(json.dumps([{{"user": bot, "updated_at": edited, "body": {m_real!r}}}]))
+    other = {{"login": "attacker"}}
+    print(json.dumps([{{"user": other, "updated_at": before, "body": {m_spoof!r}}}]))
+    if mode == "posted_after_merge":
+        print(json.dumps([{{"user": bot, "updated_at": after, "body": {m_spoof!r}}}]))
 """,
         encoding="utf-8",
     )
@@ -167,6 +177,30 @@ elif any("/issues/99/comments" in a for a in args):
     )
     assert stale_head.returncode != 0
     assert f"head={old_head_sha}" in stale_head.stderr
+
+    # Only what was on the PR when the owner merged it counts.
+    later = subprocess.run(
+        ["bash", str(WRAPPER), "verify-pr-changeset", "stacks/10-base", str(p1)],
+        env={**base_env, "STUB_PR_MODE": "posted_after_merge"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert later.returncode == 0, later.stderr
+
+    for bad_mode, reason in (
+        ("edited_after_merge", "has no verified github-actions[bot] plan changeset marker"),
+        ("no_pin", "does not change production.json"),
+    ):
+        bad = subprocess.run(
+            ["bash", str(WRAPPER), "verify-pr-changeset", "stacks/10-base", str(p1)],
+            env={**base_env, "STUB_PR_MODE": bad_mode},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert bad.returncode != 0
+        assert reason in bad.stderr, bad.stderr
 
     for bad_mode in ("none", "two"):
         bad = subprocess.run(
@@ -256,9 +290,7 @@ def test_preview_train_generates_zero_secret_compose_overrides_and_pinback(
         text=True,
         check=True,
     )
-    ready_line = next(
-        x for x in pinback.stdout.splitlines() if x.startswith("PREVIEW_DRY_RUN ")
-    )
+    ready_line = next(x for x in pinback.stdout.splitlines() if x.startswith("PREVIEW_DRY_RUN "))
     payload = json.loads(ready_line.split("PREVIEW_DRY_RUN ", 1)[1])
     assert payload["pinned_back"] == ["canary"]
     assert payload["apps"]["canary"] == prod_pin["apps"]["canary"]

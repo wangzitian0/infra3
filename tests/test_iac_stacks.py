@@ -536,6 +536,65 @@ def test_run_iac_stack_binds_apply_to_plan_sha256_and_destroy_targets(tmp_path: 
     assert "unsupported OpenTofu action sequence" in p_unk.stderr
 
 
+def test_apply_refuses_a_change_set_the_release_pr_did_not_record(tmp_path: Path) -> None:
+    state_file, log_file, plan_file = (tmp_path / n for n in ("s.json", "tofu.log", "p.tfplan"))
+    # One change that the formal plan check accepts.
+    policy = 'path "kv/data/canary/staging/*" {\n  capabilities = ["read"]\n}\n'
+    after = {"name": "infra3-staging-canary", "policy": policy}
+    resource = {
+        "address": 'vault_policy.staging_apps["canary:staging"]',
+        "mode": "managed",
+        "type": "vault_policy",
+        "name": "staging_apps",
+        "index": "canary:staging",
+        "provider_name": "registry.opentofu.org/hashicorp/vault",
+        "change": {"actions": ["create"], "before": None, "after": after},
+    }
+    state_file.write_text(json.dumps({"plan": {"resource_changes": [resource]}}), encoding="utf-8")
+    bin_dir = _make_stub_tofu(tmp_path, state_file, log_file)
+    stack, head, bind = "stacks/15-secrets/prod", "d" * 40, "c" * 40
+    gh = bin_dir / "gh"
+    gh.write_text(
+        f"""#!/usr/bin/env python3
+import json, os, sys
+path = next(a for a in sys.argv[1:] if a.startswith("repos/"))
+if path.endswith("/pulls"):
+    pr = {{"number": 7, "merged_at": "2026-12-26T00:00:00Z", "base": {{"ref": "main"}}}}
+    print(json.dumps([{{**pr, "head": {{"sha": {head!r}}}, "merge_commit_sha": "b" * 40}}]))
+elif "/files" in path:
+    print(json.dumps([{{"filename": "production.json"}}]))
+else:
+    marker = "- Plan changeset (`{stack}` head=`{head}` iac=`{bind}`): `%s`"
+    bot = {{"login": "github-actions[bot]"}}
+    body = marker % os.environ["STUB_RECORDED"]
+    print(json.dumps([{{"user": bot, "updated_at": "2026-12-25T00:00:00Z", "body": body}}]))
+""",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+
+    planned = _run_wrapper(bin_dir, "plan-summary", stack, {}, plan_file)
+    assert planned.returncode == 0, planned.stderr
+    actual = _run_wrapper(bin_dir, "plan-changeset-sha256", str(plan_file), {}).stdout.strip()
+    env = {
+        "EXPECTED_PLAN_SHA256": _extract_sha256(planned.stdout),
+        "REQUIRE_PR_CHANGESET_MATCH": "1",
+        "GITHUB_TOKEN": "stub-token",
+        "REPO": "owner/repo",
+        "GITHUB_COMMIT_SHA": "b" * 40,
+        "PLAN_BIND_SHA": bind,
+        # A value from the environment must not stand in for the release PR.
+        "EXPECTED_CHANGESET_SHA256": actual,
+        "EXPECTED_PR_HEAD_SHA": "e" * 40,
+    }
+
+    for recorded, applies in (("0" * 64, False), (actual, True)):
+        log_file.write_text("", encoding="utf-8")
+        done = _run_wrapper(bin_dir, "apply", stack, {**env, "STUB_RECORDED": recorded}, plan_file)
+        assert (done.returncode == 0) is applies, done.stderr
+        assert ("apply " in log_file.read_text(encoding="utf-8")) is applies
+
+
 def test_iac_workflow_enforces_encrypted_plan_artifact_and_single_stack_apply() -> None:
     wf = (ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8")
     assert "run-name:" in wf
