@@ -6,6 +6,7 @@ from datetime import date
 
 import pytest
 import z3
+from pydantic import ValidationError
 
 from formal.engine import load_laws
 from formal.engine.ledger import Obligation, compare
@@ -52,6 +53,7 @@ def _stories(given: dict[str, bool | int], verdict: str, judged: date | None = N
         given=given,
         verdict=verdict,
         judged_on=judged,
+        judged_clauses=[CLAUSE] if judged else [],
     )
     return Stories(schema_version=1, stories=[story])
 
@@ -59,6 +61,12 @@ def _stories(given: dict[str, bool | int], verdict: str, judged: date | None = N
 def _judge(stories: Stories, axioms: list = []) -> tuple[list[str], list[Obligation]]:
     clauses = {CLAUSE: _World.ports == 0}
     return judge_stories(stories, _links("closed"), clauses, _World, axioms)
+
+
+def _sentences(
+    links: Links, judged: list[Obligation], stories: Stories, clause_state: str = "proved"
+) -> list[Obligation]:
+    return sentence_obligations(SENTENCES, links, judged, stories, {CLAUSE: clause_state})
 
 
 def test_a_complete_link_has_no_error() -> None:
@@ -127,17 +135,53 @@ def test_a_judged_story_confirms_its_sentence_and_removing_it_is_a_fall() -> Non
     ledgers = []
     for stories in (before, after):
         _errors, judged = _judge(stories)
-        rows = [*judged, *sentence_obligations(SENTENCES, links, judged, stories)]
+        rows = [*judged, *_sentences(links, judged, stories)]
         states.append([o.state for o in rows])
         ledgers.append(rows)
     assert states == [["proved", "proved"], ["assumed", "assumed"]]
-    fell_back, _gained = compare(ledgers[0], ledgers[1], set())
+    fell_back, _gained = compare(ledgers[0], ledgers[1])
     assert len(fell_back) == 2
 
 
 def test_a_reworded_sentence_needs_no_waiver() -> None:
     old = Obligation("sentence:R-010/aaaa", "sentence", "proved", "R-010")
-    assert compare([old], [], set()) == ([], [])
+    assert compare([old], []) == ([], [])
+
+
+@pytest.mark.parametrize("state", ["assumed", "not_built", "cannot_tell", "violated"])
+def test_a_sentence_holds_no_better_than_its_formulas(state: str) -> None:
+    stories = _stories({"ports": 1}, "reject", date(2026, 1, 1))
+    _errors, judged = _judge(stories)
+    assert [o.state for o in _sentences(_links("closed"), judged, stories, state)] == [state]
+
+
+def test_a_sentence_that_the_formulas_miss_in_part_is_never_proved() -> None:
+    stories = _stories({"ports": 1}, "reject", date(2026, 1, 1))
+    _errors, judged = _judge(stories)
+    links = _links("closed")
+    links.links["R-010"][0].missing = "the other ports"
+    rows = _sentences(links, judged, stories)
+    assert [(o.state, o.detail) for o in rows] == [("assumed", "the other ports")]
+
+
+def test_a_judged_story_reads_assumed_once_its_link_changes() -> None:
+    stories = _stories({"ports": 1}, "reject", date(2026, 1, 1))
+    clauses = {CLAUSE: _World.ports == 0, "R-010/other": _World.ports < 1}
+    errors, judged = judge_stories(stories, _links("other"), clauses, _World, [])
+    assert errors == [] and [o.state for o in judged] == ["assumed"]
+    assert "link changed" in judged[0].detail
+
+
+def test_a_judgement_names_the_formulas_it_was_given_for() -> None:
+    unnamed = _stories({"ports": 1}, "reject").stories[0].model_dump()
+    with pytest.raises(ValidationError, match="go together"):
+        Story.model_validate(unnamed | {"judged_on": date(2026, 1, 1)})
+
+
+def test_no_answer_from_the_solver_is_not_a_reject(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(z3.Solver, "check", lambda *_a: z3.unknown)
+    errors, judged = _judge(_stories({"ports": 1}, "reject"))
+    assert "cannot tell" in errors[0] and judged[0].state == "violated"
 
 
 def test_the_files_of_this_repository_are_complete() -> None:

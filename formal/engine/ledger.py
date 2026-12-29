@@ -41,7 +41,8 @@ WORDS: dict[str, str] = {
     "cannot_tell": "cannot tell",
     "violated": "broken",
 }
-# A sentence or a story goes away only with an edit to an owner-locked file.
+# A sentence goes away only with its law, and a story only with its file: both are owner-locked.
+# Removing the link of a sentence that stays fails `check`.
 OWNER_KINDS = {"sentence", "story"}
 # An extractor or probe that could not measure starts its error with this.
 CANNOT_TELL = "cannot tell"
