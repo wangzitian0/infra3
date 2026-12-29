@@ -1048,6 +1048,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         e.startswith("R-022 [V-M2-09]:") and "sla_ledger_no_coalesce_backdating" in e
         for e in vr_backdate.hard_errors
     )
+    assert "if (failures.length > 0 && env.ALERT_WEBHOOK_URL)" in orig_wd
     wd_js.write_text(
         orig_wd.replace(
             "if (failures.length > 0 && env.ALERT_WEBHOOK_URL)",
@@ -1061,10 +1062,11 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         e.startswith("R-022 [V-M2-09]:") and "im_alerts_only_on_real_fault" in e
         for e in vr_wh_storm.hard_errors
     )
+    assert "if (failures.length > 0 && hasFeishu)" in orig_wd
     wd_js.write_text(
         orig_wd.replace(
-            "if (failures.length > 0 && env.FEISHU_APP_ID",
-            "if (env.FEISHU_APP_ID",
+            "if (failures.length > 0 && hasFeishu)",
+            "if (hasFeishu)",
             1,
         ),
         encoding="utf-8",
