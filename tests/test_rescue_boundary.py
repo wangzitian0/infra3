@@ -45,6 +45,12 @@ def _add_host_bridge(root: Path) -> None:
     tf.write_text(body, encoding="utf-8")
 
 
+def _add_host_firewall_rules(root: Path) -> None:
+    tf = root / "stacks" / "00-foundation" / "host.tf"
+    kind = "proxmox_virtual_environment_firewall_rules"
+    tf.write_text(f'resource "{kind}" "host" {{\n  node_name = "n"\n}}\n', encoding="utf-8")
+
+
 def _give_rescue_an_iac_path(root: Path) -> None:
     mods = root / "formal" / "pinned" / "modules.yaml"
     text = mods.read_text(encoding="utf-8")
@@ -62,6 +68,7 @@ def _drop_converge_code(root: Path) -> None:
     [
         (REACH, _add_tailnet_resource),
         (REACH, _add_host_bridge),
+        (REACH, _add_host_firewall_rules),
         (REACH, _give_rescue_an_iac_path),
         (REBUILD, _drop_converge_code),
     ],

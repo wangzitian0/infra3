@@ -24,6 +24,21 @@ NOT_BUILT = {
 _OUTSIDE_IAC_RE = re.compile(
     r"^(tailscale(_|$)|proxmox_(virtual_environment_)?(network_|node_firewall|cluster_firewall))"
 )
+# These are IaC only when bound to one guest: without one they set host or datacenter rules.
+_GUEST_FIREWALL_RE = re.compile(r"^proxmox_(virtual_environment_)?firewall_(rules|ipset|alias)$")
+
+
+def _outside_iac(kind: str, block: Any) -> list[str]:
+    """Names of what one `resource` or `provider` block reaches outside the IaC boundary."""
+    if _OUTSIDE_IAC_RE.match(kind):
+        return [kind]
+    if not _GUEST_FIREWALL_RE.match(kind):
+        return []
+    return [
+        f"{kind}.{hcl_unquote(name)} has no vm_id or container_id"
+        for name, body in block.items()
+        if all(body.get(key) in (None, "null") for key in ("vm_id", "container_id"))
+    ]
 
 
 def _iac_reach_into_rescue(root: Path) -> list[str]:
@@ -47,8 +62,8 @@ def _iac_reach_into_rescue(root: Path) -> list[str]:
             hits.append(f"{rel}: {exc}")
             continue
         for block in (*(ast.get("resource") or ()), *(ast.get("provider") or ())):
-            names = (str(hcl_unquote(raw)) for raw in block)
-            hits.extend(f"{rel}: {n}" for n in names if _OUTSIDE_IAC_RE.match(n))
+            for raw, body in block.items():
+                hits.extend(f"{rel}: {hit}" for hit in _outside_iac(str(hcl_unquote(raw)), body))
     return hits
 
 

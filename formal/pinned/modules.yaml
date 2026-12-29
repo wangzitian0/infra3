@@ -8,7 +8,7 @@ strata:
   L1_Rescue:
     below: [L0_Cloud]
     plane: rescue
-    description: "Bare-metal PVE host, direct Rescue Tunnel, Tailscale (<=3 nodes), out-of-pool ops00. No IaC. Boundary rule (derived): a change that needs node or datacenter permission is hand or host-script work; one that needs only resource-pool permission, or is a business object, is IaC"
+    description: "Bare-metal PVE host, direct Rescue Tunnel, Tailscale (<=3 nodes), out-of-pool ops00, and the datacenter firewall switch. No IaC. Boundary rule (derived): a change that needs node or datacenter permission is hand or host-script work; one that needs only resource-pool permission, or is a business object, is IaC"
   L2_CloudEdge:
     below: [L0_Cloud]
     plane: cloud
@@ -144,7 +144,7 @@ units:
       compute: "gateway00 pinned RAM, balloon=false, swap=0, highest CPU weight"
       secrets: "Applied from ops00 via op run; Tunnel token out-of-band"
       telemetry: "Static-range ARP conflict and gateway reachability health probes"
-      ci: "IaC: ops00-only stacks/00-foundation wrapper with AES-GCM encrypted plans; the internal bridge and datacenter firewall switch stay with host scripts"
+      ci: "IaC: ops00-only stacks/00-foundation wrapper with AES-GCM encrypted plans; the datacenter firewall switch is rescue plane and only read here; the internal bridge is managed by hand for now"
 
   - id: MOD-04.edge
     module: MOD-04
