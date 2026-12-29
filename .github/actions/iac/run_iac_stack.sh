@@ -238,9 +238,13 @@ verify_pr_changeset() {
       exit 1
     }
     # R-018: the owner approves a release PR, so it must change the pin, and only what was on it
-    # at the merge counts. Anyone with write access can edit a comment or add one later.
-    GH_TOKEN="$GITHUB_TOKEN" gh api --paginate "repos/${repo_slug}/pulls/${pr_num}/files?per_page=100" \
-      | jq -es 'add | any(.[]; .filename == "production.json")' >/dev/null || {
+    # at the merge counts.
+    local pr_files
+    pr_files="$(GH_TOKEN="$GITHUB_TOKEN" gh api --paginate "repos/${repo_slug}/pulls/${pr_num}/files?per_page=100")" || {
+      echo "ERROR: cannot list the files of PR #${pr_num}" >&2
+      exit 1
+    }
+    printf '%s' "$pr_files" | jq -es 'add | any(.[]; .filename == "production.json")' >/dev/null || {
       echo "ERROR: PR #${pr_num} does not change production.json, so it is not a release PR" >&2
       exit 1
     }
@@ -772,6 +776,8 @@ case "$CMD" in
     verify_formal_plan "$ARG2" "$tmp_dir/plan.json"
     verify_destroy_targets "$tmp_dir/plan.json"
     if [ "${REQUIRE_PR_CHANGESET_MATCH:-0}" = "1" ]; then
+      # An apply that requires a match reads it from the release PR, never from the environment.
+      unset EXPECTED_CHANGESET_SHA256 EXPECTED_PR_HEAD_SHA
       verify_pr_changeset "$ARG2" "$tmp_dir/plan.json"
     fi
     apply_ok=1
