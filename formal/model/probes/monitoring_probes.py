@@ -98,6 +98,7 @@ cascade_ok = (
     "gateway-dns" in fg and bg.get("openbao", {}).get("suppressed") is True
     and bg.get("rustfs", {}).get("suppressed") is True
     and "clickhouse-otlp" in fc and bc.get("signoz", {}).get("suppressed") is True
+    and ar["evaluate_host_faults"]({}, th, now_ts=now, expected_hosts=eh, clickhouse_ok=False) == []
 )
 
 chats, hb_posts = set(), []
@@ -145,6 +146,13 @@ wr["send_feishu_report"](
 pub_leaks = (not issues) or any(
     t in b for b in issues for t in ("bao.in.example.invalid", "tok_x", "http://")
 )
+missing_ok = missing_ok and bool(wr["assess_watchdog_health"]({
+    "ok": True, "age_sec": 10, "tri_state": "UNKNOWN",
+    "heartbeats": {
+        "production:platform-alerting-probes": {"ok": None, "tri_state": "UNKNOWN", "age_sec": 10}
+    },
+    "active_alerts": {},
+}))
 
 print(json.dumps({
     "healthy_clean": len(chk(base)) == 0, "missing_or_stale_ok": missing_ok,
@@ -420,7 +428,29 @@ const schedRows = tbls.includes("schedules")
   : [];
 const schedNames = new Set(schedRows.map((r) => r.name));
 const reqScheds = ["daily_report", "weekly_report", "monthly_report", "weekly_email_heartbeat"];
-const schedulesTableOk = reqScheds.every((n) => schedNames.has(n));
+const schedEnv = {{
+  ...env,
+  WATCHDOG_HEARTBEATS_JSON: JSON.stringify([
+    ...JSON.parse(env.WATCHDOG_HEARTBEATS_JSON),
+    {{ environment: "production", name: "ops-checks-scheduler", maxAgeSeconds: 93600,
+       severity: "P0" }},
+  ]),
+}};
+await worker.fetch(new Request("https://w.example/heartbeat", {{
+  method: "POST",
+  headers: {{ Authorization: "Bearer hb", "Content-Type": "application/json" }},
+  body: JSON.stringify({{
+    schema: 2, environment: "production", name: "ops-checks-scheduler",
+    ok: true, report_mode: "daily", detail: "daily_report_sent",
+  }}),
+}}), schedEnv);
+const stWithRollups = (await getStatus()).body;
+const dailySchedOk = Number(stWithRollups?.schedules?.daily_report?.last_sent_sec || 0) > 0;
+const rollupExp = Number(
+  stWithRollups?.sla_rollups?.["production:platform-alerting-probes"]?.hours_7d?.expected || 0
+);
+const schedulesTableOk =
+  reqScheds.every((n) => schedNames.has(n)) && dailySchedOk && rollupExp >= 60;
 const emailRow = schedRows.find((r) => r.name === "weekly_email_heartbeat");
 const emailHbPeriodSec = emailRow ? Number(emailRow.period_sec) : 0;
 

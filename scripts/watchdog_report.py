@@ -23,13 +23,28 @@ if str(REPO_ROOT) not in sys.path:
 from scripts.availability_ledger import compute_ledger  # noqa: E402
 
 ISSUE_TITLE = "[watchdog] Out-of-band watchdog or report delivery failure"
-MAX_WORKER_AGE_SEC = 1200
-MAX_PROD_HB_AGE_SEC = 900
+
+
+def _load_prod_hb_max_age_sec() -> int:
+    try:
+        rows = json.loads((REPO_ROOT / "services/watchdog/sources.json").read_text("utf-8"))
+        for row in rows if isinstance(rows, list) else ():
+            if isinstance(row, dict) and row.get("name") == "platform-alerting-probes":
+                if (val := int(row["maxAgeSeconds"])) > 0:
+                    return val
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return 180
+
+
+MAX_WORKER_AGE_SEC = 480
+MAX_PROD_HB_AGE_SEC = _load_prod_hb_max_age_sec()
 PUBLIC_PROBLEM_CODES = (
     ("worker_unhealthy_or_stale", "worker_unhealthy_or_stale"),
     ("worker_api_error", "worker_unhealthy_or_stale"),
     ("missing_prod_probe_heartbeat", "missing_prod_probe_heartbeat"),
     ("prod_probe_heartbeat_stale", "prod_probe_heartbeat_stale"),
+    ("prod_probe_heartbeat_unknown", "prod_probe_heartbeat_unknown"),
     ("prod_alert_pipeline_unhealthy", "prod_alert_pipeline_unhealthy"),
     ("active_alerts=", "active_watchdog_alerts_present"),
     ("report_delivery_failed", "report_delivery_failed"),
@@ -121,8 +136,9 @@ def assess_watchdog_health(
 ) -> list[str]:
     problems: list[str] = []
     age = status.get("age_sec")
-    if not status.get("ok") or age is None or int(age) > MAX_WORKER_AGE_SEC:
-        problems.append(f"worker_unhealthy_or_stale(ok={status.get('ok')}, age_sec={age})")
+    tri = status.get("tri_state")
+    if not status.get("ok") or tri == "UNKNOWN" or age is None or int(age) > MAX_WORKER_AGE_SEC:
+        problems.append(f"worker_unhealthy_or_stale(ok={status.get('ok')}, tri={tri}, age={age})")
     prod_hb = (status.get("heartbeats") or {}).get("production:platform-alerting-probes")
     if not isinstance(prod_hb, dict):
         problems.append("missing_prod_probe_heartbeat")
@@ -135,8 +151,11 @@ def assess_watchdog_health(
         )
         if hb_age > MAX_PROD_HB_AGE_SEC:
             problems.append(f"prod_probe_heartbeat_stale({hb_age}s)")
-        if prod_hb.get("ok") is False:
+        p_ok, p_tri = prod_hb.get("ok"), prod_hb.get("tri_state")
+        if p_ok is False:
             problems.append(f"prod_alert_pipeline_unhealthy({prod_hb.get('detail')})")
+        elif p_ok is not True or p_tri in ("UNKNOWN", "FAULT"):
+            problems.append(f"prod_probe_heartbeat_unknown(tri_state={p_tri}, ok={p_ok})")
     if status.get("active_alerts"):
         rem = sorted(set(status["active_alerts"].keys()) - set(ignore_alert_ids))
         if rem:
@@ -432,9 +451,15 @@ def build_report_card(
         f"  - `{h}`: disk={v.get('disk')}% bkp_h={v.get('bkp_h')} age={v.get('age_s')}s"
         for h, v in sorted(hosts.items())
     ]
+    d1_p = ((status.get("sla_rollups") or {}).get("production:platform-alerting-probes")) or {}
+    r7, r30 = d1_p.get("hours_7d") or {}, d1_p.get("hours_30d") or {}
+    if int(r7.get("expected") or 0) > 0 or int(r30.get("expected") or 0) > 0:
+        a7, a30, den, tag = r7, r30, "expected", " (D1 hourly)"
+    else:
+        a7, a30, den, tag = w7, w30, "total", ""
     probe_line = (
-        f"7d={w7.get('healthy', 0)}/{w7.get('total', 0)} · "
-        f"30d={w30.get('healthy', 0)}/{w30.get('total', 0)}"
+        f"7d={a7.get('healthy', 0)}/{a7.get(den, 0)} · "
+        f"30d={a30.get('healthy', 0)}/{a30.get(den, 0)}{tag}"
     )
     lines = [
         f"**Status:** `{state_txt}` ({mode} report)",
@@ -828,6 +853,7 @@ def main(argv: list[str] | None = None) -> int:
                 "environment": "production",
                 "name": "ops-checks-scheduler",
                 "ok": not delivery_err,
+                "report_mode": mode,
                 "detail": delivery_err or f"{mode}_report_sent",
             },
         )

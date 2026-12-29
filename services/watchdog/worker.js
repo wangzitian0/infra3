@@ -372,6 +372,7 @@ async function handleHeartbeat(request, env) {
 
     // Only an explicit v2 ok=true verdict clears active stale/unhealthy alerts (#159).
     if (!isLiveness && isV2 && incomingOk === true) {
+      await maybeUpdateReportSchedule(db, environment, name, body, detail, nowSec);
       const { row, meta } = await readCronMeta(db);
       if (meta.active_alerts && typeof meta.active_alerts === "object") {
         const nextAlerts = { ...meta.active_alerts };
@@ -401,16 +402,21 @@ async function handleHeartbeat(request, env) {
 
 async function buildStatusPayload(env) {
   const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
+  const nowBucket = Math.floor(nowSec / 3600);
   const maxAgeSec = Number(env.WATCHDOG_STATUS_MAX_AGE_SECONDS || 1200);
   const ready = await hasSchema(env.WATCHDOG_DB);
   let meta = {};
   const heartbeats = {};
+  let slaRollups = {};
+  let schedules = {};
   let anyHbUnknown = false;
   let anyHbFault = false;
   if (ready) {
     try {
+      const hbDefs = parseHeartbeats(env);
       meta = (await readCronMeta(env.WATCHDOG_DB)).meta;
-      for (const h of parseHeartbeats(env)) {
+      for (const h of hbDefs) {
         const key = `${h.environment}:${h.name}`;
         const row = await env.WATCHDOG_DB.prepare("SELECT * FROM heartbeats WHERE source = ?")
           .bind(key)
@@ -443,8 +449,12 @@ async function buildStatusPayload(env) {
             }
           : { tri_state: "UNKNOWN", ok: null, age_sec: null };
       }
+      slaRollups = await readSlaRollups(env.WATCHDOG_DB, hbDefs, nowBucket);
+      schedules = await readSchedulesSummary(env.WATCHDOG_DB, nowSec);
     } catch {
       meta = {};
+      slaRollups = {};
+      schedules = {};
     }
   }
   const runTs = Number(meta.last_run_ms || 0);
@@ -471,6 +481,8 @@ async function buildStatusPayload(env) {
     suppressed: Array.isArray(meta.suppressed) ? meta.suppressed : [],
     open_outages: outages.filter((o) => o.end === null).slice(-10),
     heartbeats,
+    sla_rollups: slaRollups,
+    schedules,
   };
 }
 
@@ -993,27 +1005,41 @@ function updateOutages(existing, down, nowMs) {
 
 async function sendAlert(env, failures, currentFailures, meta, dayKey) {
   const mode = String(env.ALERT_DELIVERY_MODE || "").trim();
+  const hasFeishu = Boolean(env.FEISHU_APP_ID && env.FEISHU_APP_SECRET && env.FEISHU_CHAT_ID);
   let deliveredAny = false;
   if (failures.length > 0 && env.ALERT_WEBHOOK_URL) {
-    await fetch(env.ALERT_WEBHOOK_URL, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        msg_type: "text",
-        content: {
-          text: [
-            "[infra3] RED: watchdog cannot reach",
-            ...failures.map((f) => `${f.url} (${f.status ?? f.error})`),
-          ].join("\n"),
-        },
-      }),
-    }).then(async (r) => {
-      const reply = r.ok ? await r.json() : { code: `http_${r.status}` };
-      if (reply.code !== 0) throw new Error(`webhook_rejected_${reply.code}`);
-    });
-    deliveredAny = true;
+    try {
+      await fetch(env.ALERT_WEBHOOK_URL, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          msg_type: "text",
+          content: {
+            text: [
+              "[infra3] RED: watchdog cannot reach",
+              ...failures.map((f) => `${f.url} (${f.status ?? f.error})`),
+            ].join("\n"),
+          },
+        }),
+      }).then(async (r) => {
+        const reply = r.ok ? await r.json() : { code: `http_${r.status}` };
+        if (reply.code !== 0) throw new Error(`webhook_rejected_${reply.code}`);
+      });
+      deliveredAny = true;
+    } catch (whErr) {
+      if (hasFeishu) {
+        try {
+          await sendFeishuAppCard(env, failures);
+        } catch (feishuErr) {
+          await sendResendFallback(env, failures, feishuErr, meta, dayKey);
+        }
+      } else {
+        await sendResendFallback(env, failures, whErr, meta, dayKey);
+      }
+      throw whErr;
+    }
   }
-  if (failures.length > 0 && env.FEISHU_APP_ID && env.FEISHU_APP_SECRET && env.FEISHU_CHAT_ID) {
+  if (failures.length > 0 && hasFeishu) {
     try {
       await sendFeishuAppCard(env, failures);
       deliveredAny = true;
@@ -1212,4 +1238,111 @@ async function probe(url, headers, expectedStatuses) {
   } catch (err) {
     return { url, error: String(err) };
   }
+}
+
+const REPORT_MODE_TO_SCHEDULE = {
+  daily: "daily_report",
+  weekly: "weekly_report",
+  monthly: "monthly_report",
+};
+
+function resolveReportScheduleName(body, detail) {
+  const mode = String(body?.report_mode || "")
+    .trim()
+    .toLowerCase();
+  if (Object.hasOwn(REPORT_MODE_TO_SCHEDULE, mode)) {
+    return REPORT_MODE_TO_SCHEDULE[mode];
+  }
+  const det = String(detail || "").trim();
+  if (det.startsWith("daily_report_sent")) return "daily_report";
+  if (det.startsWith("weekly_report_sent")) return "weekly_report";
+  if (det.startsWith("monthly_report_sent")) return "monthly_report";
+  return null;
+}
+
+async function maybeUpdateReportSchedule(db, environment, name, body, detail, nowSec) {
+  if (environment !== "production" || name !== "ops-checks-scheduler") return;
+  const scheduleName = resolveReportScheduleName(body, detail);
+  if (!scheduleName) return;
+  await db
+    .prepare("UPDATE schedules SET last_sent_sec = ? WHERE name = ?")
+    .bind(nowSec, scheduleName)
+    .run();
+}
+
+async function readSlaRollups(db, hbDefs, nowBucket) {
+  const toInt = (v) => {
+    const n = Number(v || 0);
+    return Number.isFinite(n) ? Math.trunc(n) : 0;
+  };
+  const b7 = nowBucket - 168 + 1;
+  const b30 = nowBucket - 720 + 1;
+  const b365 = nowBucket - 8760 + 1;
+  const seen = new Set();
+  const out = {};
+  for (const h of hbDefs) {
+    const key = `${h.environment}:${h.name}`;
+    if (seen.has(key)) continue;
+    if (hbIntervalSec(h) > 3600 && key !== "production:platform-alerting-probes") continue;
+    seen.add(key);
+    const row = await db
+      .prepare(
+        "SELECT " +
+          "COALESCE(SUM(CASE WHEN hour_bucket >= ? THEN 1 ELSE 0 END), 0) AS b7, " +
+          "COALESCE(SUM(CASE WHEN hour_bucket >= ? THEN expected ELSE 0 END), 0) AS e7, " +
+          "COALESCE(SUM(CASE WHEN hour_bucket >= ? THEN received ELSE 0 END), 0) AS r7, " +
+          "COALESCE(SUM(CASE WHEN hour_bucket >= ? THEN healthy ELSE 0 END), 0) AS h7, " +
+          "COALESCE(SUM(CASE WHEN hour_bucket >= ? THEN 1 ELSE 0 END), 0) AS b30, " +
+          "COALESCE(SUM(CASE WHEN hour_bucket >= ? THEN expected ELSE 0 END), 0) AS e30, " +
+          "COALESCE(SUM(CASE WHEN hour_bucket >= ? THEN received ELSE 0 END), 0) AS r30, " +
+          "COALESCE(SUM(CASE WHEN hour_bucket >= ? THEN healthy ELSE 0 END), 0) AS h30, " +
+          "COALESCE(COUNT(*), 0) AS b365, " +
+          "COALESCE(SUM(expected), 0) AS e365, " +
+          "COALESCE(SUM(received), 0) AS r365, " +
+          "COALESCE(SUM(healthy), 0) AS h365 " +
+          "FROM sla_hourly WHERE source = ? AND hour_bucket >= ?",
+      )
+      .bind(b7, b7, b7, b7, b30, b30, b30, b30, key, b365)
+      .first();
+    out[key] = {
+      hours_7d: {
+        buckets: toInt(row?.b7),
+        expected: toInt(row?.e7),
+        received: toInt(row?.r7),
+        healthy: toInt(row?.h7),
+      },
+      hours_30d: {
+        buckets: toInt(row?.b30),
+        expected: toInt(row?.e30),
+        received: toInt(row?.r30),
+        healthy: toInt(row?.h30),
+      },
+      hours_365d: {
+        buckets: toInt(row?.b365),
+        expected: toInt(row?.e365),
+        received: toInt(row?.r365),
+        healthy: toInt(row?.h365),
+      },
+    };
+  }
+  return out;
+}
+
+async function readSchedulesSummary(db, nowSec) {
+  const res = await db
+    .prepare(
+      "SELECT name, period_sec, last_sent_sec FROM schedules " +
+        "WHERE name IN ('daily_report','weekly_report','monthly_report','weekly_email_heartbeat')",
+    )
+    .all();
+  const out = {};
+  for (const row of res?.results || []) {
+    const lastSent = Number(row.last_sent_sec || 0);
+    out[row.name] = {
+      period_sec: Number(row.period_sec || 0),
+      last_sent_sec: lastSent,
+      age_sec: lastSent > 0 ? Math.max(0, nowSec - lastSent) : null,
+    };
+  }
+  return out;
 }

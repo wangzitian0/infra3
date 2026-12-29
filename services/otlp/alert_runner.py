@@ -418,6 +418,7 @@ def evaluate_host_faults(
     expected_hosts: tuple[str, ...] = EXPECTED_HOSTS,
     optional_hosts: tuple[str, ...] = (),
     expected_prod_app_containers: tuple[str, ...] = DEFAULT_EXPECTED_PROD_APP_CONTAINERS,
+    clickhouse_ok: bool = True,
 ) -> list[dict[str, str]]:
     faults: list[dict[str, str]] = []
     optional_set = set(optional_hosts)
@@ -426,7 +427,7 @@ def evaluate_host_faults(
         env_name = "staging" if host in STAGING_HOSTS else "production"
         snap = snapshots.get(host)
         if not isinstance(snap, dict) or not snap:
-            if not is_optional:
+            if not is_optional and clickhouse_ok:
                 faults.append(
                     {
                         "id": f"host:{host}:stale",
@@ -453,7 +454,7 @@ def evaluate_host_faults(
             continue
         age = now_ts - gen_ts
         if age > HOST_STALE_SEC:
-            if is_optional:
+            if is_optional or not clickhouse_ok:
                 continue
             faults.append(
                 {
@@ -743,7 +744,8 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
     ledger = _read_json(ledger_file, {"days": {}})
 
     specs = build_probe_specs(cfg)
-    probe_results, _ = evaluate_probes_with_deps(specs)
+    probe_results, failed_probes = evaluate_probes_with_deps(specs)
+    clickhouse_ok = "clickhouse-otlp" not in failed_probes
     raw_expected = (cfg.get("EXPECTED_GUARD_HOSTS") or "").strip()
     expected_hosts = tuple(
         sorted(
@@ -757,8 +759,12 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
         if raw_optional
         else DEFAULT_OPTIONAL_HOSTS
     )
-    snapshots = fetch_host_snapshots(
-        cfg, expected_hosts=expected_hosts, optional_hosts=optional_hosts
+    snapshots = (
+        fetch_host_snapshots(
+            cfg, expected_hosts=expected_hosts, optional_hosts=optional_hosts
+        )
+        if clickhouse_ok
+        else {}
     )
     raw_expected_apps = (cfg.get("EXPECTED_PROD_APP_CONTAINERS") or "").strip()
     expected_prod_apps = (
@@ -773,6 +779,7 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
         expected_hosts=expected_hosts,
         optional_hosts=optional_hosts,
         expected_prod_app_containers=expected_prod_apps,
+        clickhouse_ok=clickhouse_ok,
     )
 
     signals: dict[str, dict[str, Any]] = {}
@@ -803,6 +810,8 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
     optional_set = set(optional_hosts)
     for prev_id in list(items.keys()):
         if prev_id.startswith("host:") and prev_id not in signals:
+            if not clickhouse_ok:
+                continue
             parts = prev_id.split(":")
             host = parts[1] if len(parts) > 1 else "unknown"
             # Do not fabricate RESOLVED for an optional host that stopped reporting.
@@ -930,12 +939,13 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
 
 def _loop() -> None:
     while True:
+        t0 = time.monotonic()
         try:
             with _STATE_LOCK:
                 run_cycle()
         except Exception as exc:
             print(f"probe_cycle_error err={type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-        time.sleep(LOOP_INTERVAL_SEC)
+        time.sleep(max(1.0, LOOP_INTERVAL_SEC - (time.monotonic() - t0)))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -975,6 +985,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         alerts = list(payload.get("alerts") or [payload])[:20]
         sent = 0
+        prod_delivered = False
+        err_msg: str | None = None
         for item in alerts:
             labels = item.get("labels") or payload.get("commonLabels") or {}
             ann = item.get("annotations") or {}
@@ -998,9 +1010,19 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 deliver_card(cfg, card, env_name=env_route)
                 sent += 1
+                if env_route == "production":
+                    prod_delivered = True
             except Exception as exc:
-                self._reply(502, {"error": str(exc), "sent": sent})
-                return
+                err_msg = str(exc)
+                break
+        if prod_delivered:
+            with _STATE_LOCK:
+                st = _read_json(STATE_FILE, {"items": {}, "last_delivery_ok_at": None})
+                st["last_delivery_ok_at"] = int(time.time())
+                _write_json(STATE_FILE, st)
+        if err_msg is not None:
+            self._reply(502, {"error": err_msg, "sent": sent})
+            return
         self._reply(200, {"status": "accepted", "sent": sent})
 
     def _reply(self, code: int, body: dict[str, Any]) -> None:
