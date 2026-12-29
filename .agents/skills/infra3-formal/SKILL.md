@@ -40,7 +40,7 @@ Note: `formal/model/domains/` is an empty compatibility package imported by lock
 | Input binding | `ASSUMED` (subset `PROXY`) | Unverified assumption (`ir.assume()`) or weaker surface check (`ir.proxy()`, never overridden by `LIVE`); **both count toward `max_assumed_facts`** (exceeding it fails `formal.engine check`). |
 | `(Law, Gate)` verdict | `PASS` | Z3 `UNSAT` entailment from `EXTRACTED`/`LIVE` inputs only, zero assumptions or undecided clauses. |
 | `(Law, Gate)` verdict | `ASSUMED` | Transitional yellow: depends on assumed/proxy inputs or an allowlisted `undecided_clauses` entry; never `PASS`, and stays non-blocking even on `ratcheted_gates` (bounded globally by `max_assumed_facts`). |
-| `(Law, Gate)` verdict | `PENDING` / `FAIL` | Unratcheted gates exempt **only `PENDING`** (missing unratcheted deliverable); once its gate enters `ratcheted_gates`, `PENDING` becomes `FAIL`. Any actual violation on **any** gate (ratcheted or unratcheted), unallowlisted undecided clause, or `verify-plan` immediately reports `FAIL` and blocks CI. |
+| `(Law, Gate)` verdict | `PENDING` / `FAIL` | Unratcheted gates exempt **only `PENDING`** (missing unratcheted deliverable); once its gate enters `ratcheted_gates`, `PENDING` becomes `FAIL`. Only the rows named in `allowed_pending_rows` may read `PENDING`, so no other row can fall back to not built. Any actual violation on **any** gate (ratcheted or unratcheted), unallowlisted undecided clause, or `verify-plan` immediately reports `FAIL` and blocks CI. |
 
 ### Dimension 3 — Provenance basis tags (4 tags)
 

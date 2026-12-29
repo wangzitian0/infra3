@@ -1,10 +1,19 @@
 schema_version: 1
 ratcheted_gates:
   - V-M1-01
-# Both limits below may only go down. Raising one is an owner decision.
+# Every limit below may only go down. Raising one is an owner decision.
 max_assumed_facts: 45
 # Length of the allow list in formal/pinned/env_contract.yaml; it may only shrink.
 max_env_allow: 22
+# The only rows that may read "not built". Any other row falling back to it fails the check.
+# The list may only shrink. Adding a row is an owner decision. The engine does not check the
+# age of the reading for the last two; tests/test_verify.py pins the exact rows seen today.
+allowed_pending_rows:
+  - R-005:V-M2-05  # not built yet
+  - R-016:V-M2-10  # not built yet
+  - R-020:V-M2-10  # not built yet
+  - R-013:V-M2-05  # only while the live environment-key reading is older than 30 days
+  - R-015:V-M2-01  # only while the live environment-key reading is older than 30 days
 undecided_clauses:
   - R-002:bot_rollback_le_derived  # no measured rollback time yet
   - R-003:costly_mitigation_saves_floor  # general rule; the repository holds no value for it

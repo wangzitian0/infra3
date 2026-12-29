@@ -100,3 +100,18 @@ def test_a_false_reading_of_a_not_built_half_turns_its_gate_red(
     monkeypatch.setattr(verify_mod, "build_repo_ir", with_reading)
     vr = verify_repo(load_facts(), load_laws(), load_ratchet())
     assert any(e.startswith(gate) for e in vr.hard_errors), vr.hard_errors
+
+
+@pytest.mark.proof
+def test_a_proved_row_that_falls_back_to_not_built_turns_the_check_red(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def moved_back(*args, **kwargs):
+        ir = build_repo_ir(*args, **kwargs)
+        ir.pending_gates[("R-005", "V-M2-02")] = "not built: moved back"
+        return ir
+
+    monkeypatch.setattr(verify_mod, "build_repo_ir", moved_back)
+    vr = verify_repo(load_facts(), load_laws(), load_ratchet())
+    expected = "PENDING_RATCHET: R-005 [V-M2-02]"
+    assert any(e.startswith(expected) for e in vr.hard_errors), vr.hard_errors

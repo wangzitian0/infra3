@@ -13,6 +13,7 @@ from formal.engine.derivation import (
     derived_min_backup_disk_gib,
     derived_operation_bound_sec,
 )
+from formal.engine.laws import spec_gates_by_law
 from formal.engine.priors import parse_strict_semver
 from formal.model.config_extract import extract_code_and_alert_facts
 from formal.model.parsers import (
@@ -88,8 +89,11 @@ def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
     root = _copy_base_tree(tmp_path)
     facts, laws, base_ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
     # Minimal partial root omits .github/workflows/iac.yml and stacks/ (tests R-021/R-023 only).
+    # Most of the tree is missing here, so any row may read not built.
+    every_row = [f"{law}:{g}" for law, gates in spec_gates_by_law(facts).items() for g in gates]
     ratchet = {
         **base_ratchet,
+        "allowed_pending_rows": every_row,
         "max_assumed_facts": 60,
         "undecided_clauses": [
             *base_ratchet["undecided_clauses"],
