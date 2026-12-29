@@ -300,7 +300,9 @@ def validate_public_hygiene(
     return errors
 
 
-def _check_local_action_refs(obj: Any, root: Path, resolved_root: Path, rel: str) -> list[str]:
+def _check_local_action_refs(
+    obj: Any, root: Path, resolved_root: Path, rel: str, *, step: bool = False
+) -> list[str]:
     errs: list[str] = []
     if isinstance(obj, dict):
         ref = obj.get("uses")
@@ -311,13 +313,17 @@ def _check_local_action_refs(obj: Any, root: Path, resolved_root: Path, rel: str
             except ValueError:
                 errs.append(f"local action escapes repository root: {ref!r} at {rel}")
             else:
-                if not any((target / f).is_file() for f in ("action.yml", "action.yaml")):
+                # A step's local `uses` names an action directory; a job's may name a workflow file.
+                manifests = (target / "action.yml", target / "action.yaml")
+                if not step and target.parent == resolved_root / ".github" / "workflows":
+                    manifests = (target,)
+                if not any(m.is_file() for m in manifests):
                     errs.append(f"missing local action manifest for {ref!r} at {rel}")
         for val in obj.values():
-            errs.extend(_check_local_action_refs(val, root, resolved_root, rel))
+            errs.extend(_check_local_action_refs(val, root, resolved_root, rel, step=step))
     elif isinstance(obj, list):
         for item in obj:
-            errs.extend(_check_local_action_refs(item, root, resolved_root, rel))
+            errs.extend(_check_local_action_refs(item, root, resolved_root, rel, step=True))
     return errs
 
 

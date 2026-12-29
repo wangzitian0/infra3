@@ -1,0 +1,53 @@
+name: Drift
+
+# Reports a change made to production around the pipeline. It plans and never applies.
+# It is not a job in iac.yml: sharing that concurrency group would replace a queued release.
+on:
+  schedule:
+    - cron: "41 3 * * *" # daily
+  # No inputs: a dispatch cannot pick the code or the commit that this file runs with secrets.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drift
+  cancel-in-progress: false
+
+env:
+  # The stacks that iac-plan.yml plans. tests/test_drift.py holds the two equal.
+  DRIFT_STACKS: >-
+    stacks/10-base stacks/15-secrets/prod stacks/10-base/nodes
+    stacks/20-platform stacks/30-apps/production
+
+jobs:
+  drift_plan:
+    name: drift_plan
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/iac-plan.yml
+    with:
+      drift: true
+    secrets: inherit
+
+  # A separate job: it holds no production secret, and it still reports when drift_plan dies.
+  drift_report:
+    name: drift_report
+    needs: [drift_plan]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Open or update the drift issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRIFT_RESULTS: ${{ needs.drift_plan.outputs.results }}
+        run: bash .github/actions/iac/drift_report.sh

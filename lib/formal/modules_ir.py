@@ -13,6 +13,7 @@ from lib.engine.modules import load_modules, resolve_path_owner
 from lib.engine.paths import REPO_ROOT
 from lib.engine.registry import RepoIR
 from lib.formal.extractors.env_graph import extract_env_graph
+from lib.formal.extractors.env_workflow import local_workflow
 from lib.formal.parsers import (
     extract_hcl_providers,
     load_hcl_file,
@@ -411,7 +412,8 @@ def _extract_ci_secret_bindings(
             # A job guarded by a top-level refs/heads/main conjunct never executes on PRs.
             if not has_prt and _is_main_ref_conjunctive(cond):
                 continue
-            j_raw = yaml.dump(jbody)
+            # A called workflow's secrets are the calling job's: it has no trigger of its own.
+            j_raw = yaml.dump([jbody, local_workflow(root, jbody.get("uses"))])
             j_secs = set(_SECRET_REF_RE.findall(j_raw))
             j_writes = sorted(j_secs & write_caps)
             if j_writes:

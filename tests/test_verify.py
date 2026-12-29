@@ -574,6 +574,20 @@ def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
     )
     assert any("unpinned-uses" in e for e in validate_workflows(tmp_path))
 
+    # A called workflow is a file: only a job may name one, and only under .github/workflows.
+    (tmp_path / "stray.yml").write_text("on: workflow_call\njobs: {}\n")
+    as_job, as_step = "    uses: {}\n", "    steps:\n      - uses: {}\n"
+    for form, ref, resolves in (
+        (as_job, "./.github/workflows/ci.yml", True),
+        (as_step, "./.github/workflows/ci.yml", False),
+        (as_job, "./.github/workflows/ghost.yml", False),
+        (as_job, "./stray.yml", False),
+    ):
+        (wf / "caller.yml").write_text("on: push\njobs:\n  c:\n" + form.format(ref))
+        errs = validate_workflows(tmp_path)
+        assert any("missing local action manifest" in e and ref in e for e in errs) is not resolves
+    (wf / "caller.yml").unlink()
+
     (tmp_path / "broken_link").symlink_to(tmp_path / "nonexistent")
     ts_ula = "fd7a" + ":115c:a1e0::1234"
     padded_ip = "010.073" + ".001.040"

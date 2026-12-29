@@ -11,6 +11,7 @@ from typing import Any
 
 from lib.engine.modules import resolve_path_owner
 from lib.engine.registry import RepoIR
+from lib.formal.extractors.env_workflow import local_workflow
 from lib.formal.parsers import load_hcl_file, strict_yaml_load, walk_hcl_tokens
 
 __all__ = ["extract_ci_gate_facts"]
@@ -213,6 +214,19 @@ def _check_plan_closure_and_gates(
         str(s.get("run") or "") for s in (val_job.get("steps") or ()) if isinstance(s, dict)
     )
 
+    # The plan job may call a local workflow: judge the steps that it runs there.
+    raw_plan_job = jobs.get("plan_production_pr")
+    plan_job = raw_plan_job if isinstance(raw_plan_job, dict) else {}
+    called = local_workflow(root, plan_job.get("uses"))
+    plan_jobs = [plan_job, *((called or {}).get("jobs") or {}).values()]
+    plan_run = "\n".join(
+        str(s.get("run") or "")
+        for j in plan_jobs
+        if isinstance(j, dict)
+        for s in (j.get("steps") or ())
+        if isinstance(s, dict)
+    )
+
     # 2. Extract prod_pr_plan regex and verify closure over all stack/AST/formal_root deps.
     m_trig = _GREP_TRIGGER_RE.search(val_run)
     closure_ok = partition_ok and pr_unfiltered and m_trig is not None
@@ -232,17 +246,14 @@ def _check_plan_closure_and_gates(
                 ".github/workflows/iac.yml",
             }
         )
+        if called:
+            deps.add(str(plan_job["uses"]).removeprefix("./"))
         for dep in sorted(deps):
             probe = f"{dep}/x" if dep in {"laws", "lib"} else dep
             if not trig_re.search(probe):
                 closure_ok = False
                 errs.append(f"iac.yml prod_pr_plan regex misses dependency {dep!r}")
 
-    raw_plan_job = jobs.get("plan_production_pr")
-    plan_job = raw_plan_job if isinstance(raw_plan_job, dict) else {}
-    plan_run = "\n".join(
-        str(s.get("run") or "") for s in (plan_job.get("steps") or ()) if isinstance(s, dict)
-    )
     for req_tok in _FORMAL_ROOT_PATHS:
         if req_tok not in plan_run:
             closure_ok = False
@@ -306,7 +317,7 @@ def _check_plan_closure_and_gates(
             recheck_ok = False
             errs.append(f"iac.yml jobs.production apply for {stack_rel} missing PR changeset check")
 
-    if "github.event.pull_request.head.sha" not in json.dumps(plan_job) or (
+    if "github.event.pull_request.head.sha" not in json.dumps(plan_jobs) or (
         "PR_HEAD_SHA=" not in plan_run
     ):
         recheck_ok = False

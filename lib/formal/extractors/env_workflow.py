@@ -22,6 +22,7 @@ __all__ = [
     "add_b3",
     "compute_gh_env_key_diffs",
     "extract_wf_secret_refs",
+    "local_workflow",
     "workflow_files",
 ]
 
@@ -38,6 +39,7 @@ _ACCESS_RE = re.compile(
     r"(?:\s*\.\s*(?P<dot>[A-Za-z_]\w*)|\s*\[\s*'(?P<key>\w+)'\s*\])?"
 )
 _WRAPPER = "run_iac_stack.sh"
+_LOCAL_WORKFLOW_RE = re.compile(r"\./\.github/workflows/[\w.-]+\.ya?ml")
 _NO_TF_CMDS = frozenset(  # wrapper commands that never run tofu on a stack
     {
         "fmt-check",
@@ -67,6 +69,23 @@ def _yaml_files(wf_dir: Path) -> list[Path]:
 
 def workflow_files(root: Path) -> list[Path]:
     return _yaml_files(root / ".github" / "workflows")
+
+
+def local_workflow(root: Path, uses: object) -> dict[str, Any] | None:
+    """The workflow that a job's `uses: ./.github/workflows/<file>` calls, else None.
+
+    A called workflow runs on its caller's events, so what its jobs read and run counts for the
+    calling job.
+    """
+    path = str(uses or "")
+    if not _LOCAL_WORKFLOW_RE.fullmatch(path) or not (root / path).is_file():
+        return None
+    try:
+        doc = yaml.safe_load((root / path).read_text(encoding="utf-8"))
+    except yaml.YAMLError:
+        return None
+    on = doc.get("on", doc.get(True)) if isinstance(doc, dict) else None
+    return doc if isinstance(on, dict) and "workflow_call" in on else None
 
 
 def _walk_strings(node: Any) -> list[str]:
@@ -219,9 +238,11 @@ def add_b3(g: Any, root: Path) -> None:
             doc = _as_dict(yaml.safe_load(wf.read_text(encoding="utf-8")))
         except yaml.YAMLError:
             continue  # reported once by the B1 pass
+        is_called = "workflow_call" in _as_dict(doc.get("on", doc.get(True)))
         for job, body in _as_dict(doc.get("jobs")).items():
             body = _as_dict(body)
-            if "uses" in body:
+            # A local called workflow is bound as a file of its own; no other call is modelled.
+            if "uses" in body and (is_called or local_workflow(root, body["uses"]) is None):
                 err(f"reusable_workflow_job_not_modelled:{wf.name}:{job}")
             base = _tf_var_keys(doc.get("env")) | _tf_var_keys(body.get("env"))
             per_stack: dict[str, list[set[str]]] = {}

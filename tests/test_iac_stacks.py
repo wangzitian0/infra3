@@ -13,6 +13,7 @@ from pathlib import Path
 
 import hcl2
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -1013,8 +1014,10 @@ def test_tfcmt_merge_to_apply_contracts() -> None:
     assert 'to   = module.platform.dokploy_domain.route["homer:portal"]' in plat_tf
 
     iac_wf = (ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8")
-    assert "plan_production_pr:" in iac_wf
-    assert "environment: production-plan" in iac_wf
+    jobs = yaml.safe_load(iac_wf)["jobs"]
+    assert jobs["plan_production_pr"]["uses"] == "./.github/workflows/iac-plan.yml"
+    plan_wf = yaml.safe_load((ROOT / ".github/workflows/iac-plan.yml").read_text(encoding="utf-8"))
+    assert plan_wf["jobs"]["plan"]["environment"] == "production-plan"
     assert "github.event.pull_request.user.login == 'wangzitian0'" in iac_wf
     assert (
         "github.event_name == 'push' && needs.validate.outputs.prod_pin_changed == 'true'"
