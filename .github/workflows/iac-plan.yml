@@ -229,6 +229,9 @@ jobs:
             echo "FAIL: missing data00/prod00 server IDs in stacks/10-base/nodes state" >&2
             exit 1
           fi
+          # Public logs: mask before a later step's env block prints them.
+          echo "::add-mask::${data00_id}"
+          echo "::add-mask::${prod00_id}"
           echo "data00_id=${data00_id}" >> "$GITHUB_OUTPUT"
           echo "prod00_id=${prod00_id}" >> "$GITHUB_OUTPUT"
 
