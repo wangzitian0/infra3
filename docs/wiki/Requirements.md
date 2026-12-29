@@ -4,6 +4,51 @@
 
 This page is deterministically generated from `formal/intent/confirmed.yaml`, `formal/model/proposals.yaml`, `formal/pinned/priors.yaml`, and `formal/pinned/ratchet.yaml`. The status board also judges the files of this repository.
 
+## Requirements
+
+Sentences: 0 confirmed by a judged story, 98 linked to formulas by an agent only, 1 without a formula. Stories: 0 judged, 19 waiting.
+
+### Stories waiting for the owner
+
+Say for each one whether the situation is allowed. The verdict shown is what the formulas
+say today.
+
+| Story | Requirement | Situation | Formulas say |
+| --- | --- | --- | --- |
+| `S-010-1` | `R-010` | The home router forwards one port from the internet to a service. | reject |
+| `S-010-2` | `R-010` | The home router forwards no port at all. | pass |
+| `S-009-1` | `R-009` | The rented VPS is unreachable for 7 days and nothing at home needs it. | pass |
+| `S-009-2` | `R-009` | A home application cannot start while the rented VPS is unreachable. | reject |
+| `S-012-1` | `R-012` | A compose file reaches the database through a fixed internal IP address. | reject |
+| `S-012-2` | `R-012` | One internal name has a public DNS record. | reject |
+| `S-015-1` | `R-015` | The portal moves behind Cloudflare Access, and the old login service keeps running. | reject |
+| `S-015-2` | `R-015` | The portal is behind Cloudflare Access only, and the old login service is gone. | pass |
+| `S-018-1` | `R-018` | Production serves a public route from an image tag that can move. | reject |
+| `S-020-1` | `R-020` | Staging is seeded with a full copy of the production database. | reject |
+| `S-020-2` | `R-020` | A production release hook writes data on its own, besides applying the approved manifest. | reject |
+| `S-020-3` | `R-020` | Resetting staging takes 200 seconds. | reject |
+| `S-021-1` | `R-021` | The daily backup runs every 24 hours, and a missing one raises an alert only after 72 hours. | reject |
+| `S-021-2` | `R-021` | A backup stays locked for 1 day, while finding it corrupt takes a day and restoring takes more. | reject |
+| `S-025-1` | `R-025` | Hand-written control scripts grow to four times the size of the service manifests. | reject |
+| `S-025-2` | `R-025` | Hand-written control scripts are twice the size of the service manifests. | pass |
+| `S-025-3` | `R-025` | This repository keeps its own copy of the test steps of an application. | reject |
+| `S-026-1` | `R-026` | The old VPS is wiped after a single restore drill. | reject |
+| `S-026-2` | `R-026` | The old VPS is wiped after two restore drills have passed. | pass |
+
+### Formulas that no sentence states
+
+Each one needs a sentence, or has to go.
+
+| Formula | Note |
+| --- | --- |
+| `R-011/no_reverse_prod_to_nonprod` | No sentence says production or data hosts may not open a path to non-production. |
+| `R-011/no_inbound_to_bot_sandbox` | No sentence says nothing may open a connection into the bot sandbox. |
+| `R-011/vps_canary_allowlist` | No sentence sets an allow list for flows to the canary VPS. |
+| `R-011/m3_migration_ssh_one_way` | Only the title of step V-M3-00 says the migration SSH runs one way. |
+| `R-017/no_retired_runner` | Only AGENTS.md says the in-home runner is retired. |
+| `R-021/worm_retention_gt_weekly_alert` | No sentence compares lock retention with the weekly stale alert. |
+| `R-026/prod_s3_dedicated_disk_isolated` | No sentence asks for a dedicated production object storage disk of 300 GiB. |
+
 ## Status Board
 
 One state for each clause. `python3 -m formal.engine ledger` prints the same as JSON.
