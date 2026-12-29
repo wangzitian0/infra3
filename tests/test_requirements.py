@@ -9,7 +9,10 @@ import z3
 from pydantic import ValidationError
 
 from formal.engine import load_laws
+from formal.engine.laws import load_ratchet
 from formal.engine.ledger import Obligation, compare
+from formal.engine.paths import FACTS_PATH, load_facts
+from formal.engine.priors import load_priors
 from formal.engine.requirements import (
     Link,
     Links,
@@ -24,6 +27,7 @@ from formal.engine.requirements import (
     sentence_digest,
     sentence_obligations,
 )
+from formal.engine.verify import verify_repo
 
 SENTENCE = "At most zero ports are open."
 DIGEST = sentence_digest(SENTENCE)
@@ -190,3 +194,19 @@ def test_the_files_of_this_repository_are_complete() -> None:
     linked = {(law, link.sentence) for law, rows in links.links.items() for link in rows}
     assert linked == {(law, d) for law, rows in sentences.items() for d in rows}
     assert {(s.law, s.sentence) for s in stories.stories} <= linked
+
+
+def test_a_sentence_reads_the_states_of_its_formulas_in_a_full_run() -> None:
+    """The group rule is tested above; this is the wiring: a full run must reach the formulas."""
+    result = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), priors=load_priors())
+    states = {o.id: o.state for o in result.obligations}
+    links = load_links()
+    seen = 0
+    for law_id, entries in links.links.items():
+        for link in entries:
+            refs = [ref if "/" in ref else f"{law_id}/{ref}" for ref in link.clauses]
+            clauses = [states.get(f"clause:{ref}") for ref in refs]
+            if clauses and all(state == "proved" for state in clauses):
+                seen += 1
+                assert states[f"sentence:{law_id}/{link.sentence}"] in {"assumed", "proved"}
+    assert seen > 40, seen
