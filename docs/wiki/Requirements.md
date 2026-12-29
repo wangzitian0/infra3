@@ -89,6 +89,56 @@ Each one needs a sentence, or has to go.
 | `R-021/worm_retention_gt_weekly_alert` | No sentence compares lock retention with the weekly stale alert. |
 | `R-026/prod_s3_dedicated_disk_isolated` | No sentence asks for a dedicated production object storage disk of 300 GiB. |
 
+## Assumptions
+
+Open: 41. Never confirmed: 41. No longer assumed: 4.
+After the due date the assumption reads "cannot tell", and a promotion fails if a P0
+requirement rests on it.
+
+| Assumed fact | Ends by | How | Issue | Last confirmed | Due |
+| --- | --- | --- | --- | --- | --- |
+| `access_browser_app_count` | api_read | Count the browser applications in the Cloudflare Access apps API. | #267 | never | 2027-03-29 |
+| `app_releases_require_infra_ledger` | api_read | Read the release workflows of the application repositories. | #267 | never | 2027-03-29 |
+| `backup_mount_verified_before_write` | repository | Add the mount guard to the backup script and test it (#116). | #267 | never | 2027-03-29 |
+| `bot_access_prod_or_backup_r2` | api_read | List the bucket scopes of the bot's R2 tokens in the Cloudflare API. | #267 | never | 2027-03-29 |
+| `bot_identity_count` | inspection | List the accounts that hold the bot role. | #267 | never | 2027-03-29 |
+| `bot_memory_and_r2_versioned` | host_probe | Overwrite a probe object in the bot bucket and read the old version back (#60). | #267 | never | 2027-03-29 |
+| `bot_memory_external_preserved` | drill | Run the V-M2-08 rebuild drill and compare the bot memory. | #267 | never | 2027-03-29 |
+| `burst_container_dynamic_overcommit` | host_probe | Read the cgroup limits of the containers on the burst guest. | #267 | never | 2027-03-29 |
+| `cf_local_audtag_enforced` | host_probe | Read the audTag rule in the cloudflared config of the L1 host. | #267 | never | 2027-03-29 |
+| `collaborators_only_pr` | api_read | Read the repository interaction limit from the GitHub API. | #267 | never | 2027-03-29 |
+| `component_swap_touch_points` | repository | Count the files that change to swap one shared component. | #267 | never | 2027-03-29 |
+| `daily_op_cli_calls` | host_probe | Count 1Password CLI calls over 24 hours from host telemetry. | #267 | never | 2027-03-29 |
+| `deploy_uses_cf_tcp_tunnel_forwarder` | host_probe | Read the last production deploy run and find the tunnel forwarder step. | #267 | never | 2027-03-29 |
+| `external_rebuild_source_count` | inspection | Count the sources a bare-metal rebuild reads, from the last drill. | #267 | never | 2027-03-29 |
+| `external_wf_approval_required` | api_read | Read the fork workflow approval setting from the GitHub API. | #267 | never | 2027-03-29 |
+| `home_lan_device_reaches_ops` | host_probe | Connect from a home LAN device to the workstation VM and expect a refusal. | #267 | never | 2027-03-29 |
+| `host_accepts_public_ipv6_ra` | host_probe | Read accept_ra of the public interface on the L1 host. | #267 | never | 2027-03-29 |
+| `host_manual_edit_logged_to_drive` | inspection | Compare the host change history with the private operations log. | #267 | never | 2027-03-29 |
+| `host_outbound_cf` | host_probe | Check that the cloudflared service of the L1 host is active and connected. | #267 | never | 2027-03-29 |
+| `host_outbound_ts` | host_probe | Check that the tailscaled service of the L1 host is active and connected. | #267 | never | 2027-03-29 |
+| `host_rollback_timer_minutes` | drill | Make a harmless host edit and let the rollback timer undo it. | #267 | never | 2027-03-29 |
+| `inbound_wan_port_count` | inspection | Open the port forwarding table of the home router. | #267 | never | 2027-03-29 |
+| `irreplaceable_local_only_state` | drill | Run the V-M2-10 rebuild drill and list what could not be restored. | #267 | never | 2027-03-29 |
+| `judicial_identity_count` | inspection | List the accounts that hold the agent role. | #267 | never | 2027-03-29 |
+| `l4_upstream_hard_quota_enforced` | inspection | Read the spend caps in each model provider console. | #267 | never | 2027-03-29 |
+| `owner_cred_on_any_machine` | inspection | Search each server for a login of the owner account. | #267 | never | 2027-03-29 |
+| `owner_identity_count` | inspection | List the accounts that hold the owner role. | #267 | never | 2027-03-29 |
+| `owner_in_bypass_actors` | api_read | Read the bypass actors of the main ruleset. | #267 | never | 2027-03-29 |
+| `owner_pr_includes_causal_closure` | inspection | Read the last owner-reviewed pull requests for cause and effect. | #267 | never | 2027-03-29 |
+| `platform_swap_exceptions` | repository | Compute the exceptions from the declared components. | #267 | never | 2027-03-29 |
+| `prod_data_reproducible_in_diurnal_cycle` | decision | The owner says whether a day of production data may be lost and re-made. | #267 | never | 2027-03-29 |
+| `reject_wan_write_coupling` | decision | The owner says whether a production write may wait for an offsite copy. | #267 | never | 2027-03-29 |
+| `reusable_ts_auth_key_in_op` | api_read | List the item titles and types of the agent vault. | #267 | never | 2027-03-29 |
+| `runtime_op_qps` | host_probe | Show from telemetry that no 1Password CLI process runs in steady state. | #267 | never | 2027-03-29 |
+| `staging_access_prod_or_backup_r2` | api_read | List the bucket scopes of the staging R2 tokens in the Cloudflare API. | #267 | never | 2027-03-29 |
+| `telemetry_outage_breaks_health` | host_probe | Stop the telemetry collector in staging and read the application health. | #267 | never | 2027-03-29 |
+| `ts_gw_reaches_host_or_ops` | api_read | Read the Tailscale policy from its API and test the two paths in it. | #267 | never | 2027-03-29 |
+| `vps_restore_drills_before_wipe` | drill | Run and record the V-M3-07 restore drills before the VPS is wiped. | #267 | never | 2027-03-29 |
+| `workstation_fw_restricted_to_host` | host_probe | Read the firewall file of the workstation VM on the L1 host. | #267 | never | 2027-03-29 |
+| `worm_lock_enabled` | api_read | Read the lock rules of the backup bucket from the R2 API. | #267 | never | 2027-03-29 |
+| `worm_machine_token_can_delete` | host_probe | Try to delete a probe object with the backup token in a locked test bucket. | #267 | never | 2027-03-29 |
+
 ## Status Board
 
 One state for each clause. `python3 -m formal.engine ledger` prints the same as JSON.

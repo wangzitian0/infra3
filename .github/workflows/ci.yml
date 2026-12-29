@@ -66,6 +66,10 @@ jobs:
           # What the base pins for production is a floor too, so a fall that reached main stays red.
           pinned="$(git show "$base:production.json" | jq -r .iac)"
           .venv/bin/python -m formal.engine ratchet --base "$pinned"
+          # A promotion may not rest on an expired assumption under a P0 requirement.
+          if ! git diff --quiet "$base" HEAD -- production.json; then
+            .venv/bin/python -m formal.engine check --deploy
+          fi
           bash -n scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
           shellcheck scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
           bash .github/actions/iac/run_iac_stack.sh fmt-check
