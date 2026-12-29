@@ -489,7 +489,6 @@ def verify_repo(
     by_model = set(ratchet.get("true_by_model") or ())
     model_alone = premise_solver(axioms)
     model_sound = model_alone.check() == z3.sat
-    _judge_requirements(result, laws, w, axioms)
 
     for law in laws:
         if law.get("status") not in {"Confirmed", "Deprecated-Pending"}:
@@ -607,6 +606,7 @@ def verify_repo(
                 )
             record_finding(result, gate, lid, Finding(status, text, gate=gate, rests_on=rests))
 
+    _judge_requirements(result, laws, w, axioms)  # A sentence reads its formulas' states.
     return result
 
 
