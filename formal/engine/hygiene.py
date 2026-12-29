@@ -83,6 +83,23 @@ description = "1Password Service Account token"
 regex = '''\\bops_[A-Za-z0-9_-]{20,}'''
 keywords = ["ops_"]
 
+[[rules]]
+id = "anthropic-api-key"
+description = "Anthropic API key or OAuth token"
+regex = '''\\bsk-ant-[A-Za-z0-9_-]{32,}'''
+keywords = ["sk-ant-"]
+
+[[rules]]
+id = "tailscale-key"
+description = "Tailscale auth, API, OAuth client or webhook key"
+regex = '''\\btskey-[a-z]+-[A-Za-z0-9-]{16,}'''
+keywords = ["tskey-"]
+
+[[rules]]
+id = "proxmox-api-token"
+description = "Proxmox VE API token (user@realm!id=uuid)"
+regex = '''(?i)[\\w.-]+@[\\w.-]+![a-z][\\w.-]*=[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'''
+
 [allowlist]
 paths = [
   '''(^|/)\\.git/''',

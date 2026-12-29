@@ -324,6 +324,23 @@ def test_public_hygiene_catches_leaks(tmp_path: Path) -> None:
         assert any("rescue_host" in e and host in e for e in validate_public_hygiene(tmp_path))
 
 
+@pytest.mark.parametrize(
+    "made_up",
+    [
+        "sk-ant-" + "api03-" + "a1B2c3D4e5" * 9,
+        "sk-ant-" + "oat01-" + "a1B2c3D4e5" * 9,
+        "tskey-" + "auth-" + "kA1B2c3CNTRL-" + "a1B2c3D4e5" * 3,
+        "ci@pve" + "!bot=" + "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+        "PVEAPIToken=" + "root@pam" + "!ops=" + "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+    ],
+    ids=["anthropic-api", "anthropic-oauth", "tailscale", "pve", "pve-header"],
+)
+def test_public_hygiene_catches_more_token_forms(tmp_path: Path, made_up: str) -> None:
+    (tmp_path / "notes.md").write_text(f"value {made_up}\n", encoding="utf-8")
+    errors = validate_public_hygiene(tmp_path)
+    assert any("gitleaks secret scan failed" in e for e in errors)
+
+
 def test_cjk_per_file_five_percent_threshold(tmp_path: Path) -> None:
     over = tmp_path / "over_5pct.md"
     over.write_text("\u4e2d\u6587\u6d4b\u8bd5\uff1a\u3002" + ("a" * 94), encoding="utf-8")
