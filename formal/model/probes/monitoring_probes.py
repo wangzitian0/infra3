@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-import yaml
+from formal.model.parsers import load_yaml_text
 
 __all__ = [
     "probe_python_monitoring_modules",
@@ -191,7 +191,7 @@ def probe_python_monitoring_modules(
         job = {
             "alert_runner_src": alert_runner_py.read_text(encoding="utf-8"),
             "watchdog_report_src": watchdog_report_py.read_text(encoding="utf-8"),
-            "alerts": yaml.safe_load(alerts_yaml.read_text(encoding="utf-8")),
+            "alerts": load_yaml_text(alerts_yaml.read_text(encoding="utf-8")),
             "now": 1_700_000_000,
         }
         with tempfile.TemporaryDirectory() as empty:

@@ -60,6 +60,7 @@ from tests.pinned_copy import pin_canary_to_production
 _CO_PATH = Path(__file__).resolve().parents[1] / ".github" / "CODEOWNERS"
 
 
+@pytest.mark.proof
 def test_live_repo_verify_passes() -> None:
     disk = compute_disk_summary(load_facts(FACTS_PATH))
     assert disk["total_disk_gib"] == 1272
@@ -768,9 +769,7 @@ def test_disabled_or_optional_env_host_backup_timer_fails_r021(tmp_path: Path) -
     )
 
 
-@pytest.mark.proof
-def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None:
-    """Deliberate mutations to R-020, R-022, and R-025 artifacts fail verify_repo."""
+def _copy_pinned_repo(tmp_path: Path) -> tuple[Path, Path, str, str]:
     repo_root = Path(__file__).resolve().parents[1]
     mutated = tmp_path / "repo"
     shutil.copytree(
@@ -779,12 +778,18 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         symlinks=True,
         ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc", ".pytest_cache"),
     )
-    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
     prod_path = mutated / "production.json"
-    orig_prod = prod_path.read_text(encoding="utf-8")
-
-    canary_compose = mutated / "services" / "canary" / "compose.yaml"
     prod_tag, pinned_digest = pin_canary_to_production(mutated)
+    return mutated, prod_path, prod_tag, pinned_digest
+
+
+@pytest.mark.proof
+def test_r020_workflow_hooks_and_digest_breakages_fail_closed(tmp_path: Path) -> None:
+    """Deliberate mutations to R-020 workflow, hooks, digest, and reset SLA fail closed."""
+    mutated, prod_path, prod_tag, pinned_digest = _copy_pinned_repo(tmp_path)
+    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
+    orig_prod = prod_path.read_text(encoding="utf-8")
+    canary_compose = mutated / "services" / "canary" / "compose.yaml"
 
     # Baseline copy passes cleanly.
     vr_base = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
@@ -879,7 +884,17 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     assert any(e.startswith("R-020 [V-M2-07]:") for e in vr_reset_dup.hard_errors)
     reset_sh.write_text(orig_reset, encoding="utf-8")
 
-    # 3b. R-020: non-prod staging upgrade (>= prod_pin) passes without deadlocking production.json,
+
+@pytest.mark.proof
+def test_r020_staging_pin_and_uncommitted_app_breakages_fail_closed(tmp_path: Path) -> None:
+    """Staging upgrade passes; downgrade and uncommitted production app fail closed."""
+    mutated, prod_path, prod_tag, pinned_digest = _copy_pinned_repo(tmp_path)
+    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
+    orig_prod = prod_path.read_text(encoding="utf-8")
+    canary_compose = mutated / "services" / "canary" / "compose.yaml"
+    orig_canary = canary_compose.read_text(encoding="utf-8")
+
+    # Non-prod staging upgrade (>= prod_pin) passes without deadlocking production.json,
     # whereas downgrading staging below production.json fails red_rollback_ge_prod_pin.
     stg_vars = mutated / "stacks" / "30-apps" / "staging" / "variables.tf"
     orig_stg_vars = stg_vars.read_text(encoding="utf-8")
@@ -959,10 +974,14 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
         and "newapp" in e
         for e in vr_uncommitted_app.hard_errors
     ), vr_uncommitted_app.hard_errors
-    canary_compose.write_text(orig_canary, encoding="utf-8")
-    stg_vars.write_text(orig_stg_vars, encoding="utf-8")
 
-    # 4. R-022: decoupled topological monitoring deliberate breakages fail closed.
+
+@pytest.mark.proof
+def test_r022_monitoring_wiring_and_alert_breakages_fail_closed(tmp_path: Path) -> None:
+    """Deliberate mutations to R-022 monitoring wiring and alert logic fail closed."""
+    mutated, prod_path, _prod_tag, _pinned_digest = _copy_pinned_repo(tmp_path)
+    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
+
     wd_sources = mutated / "services" / "watchdog" / "sources.json"
     orig_sources = wd_sources.read_text(encoding="utf-8")
     mutated_sources = orig_sources.replace('"maxAgeSeconds": 180', '"maxAgeSeconds": 5400', 1)
@@ -1089,7 +1108,14 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     )
     rep_py.write_text(orig_rep, encoding="utf-8")
 
-    # 5. R-025: bloating glue in stacks/ or scripts/ above 3:1 or adding app test glue fails.
+
+@pytest.mark.proof
+def test_r017_and_r025_hygiene_pin_and_glue_breakages_fail_closed(tmp_path: Path) -> None:
+    """Deliberate mutations to R-017 action pins/hygiene and R-025 glue ratio fail closed."""
+    mutated, prod_path, _prod_tag, _pinned_digest = _copy_pinned_repo(tmp_path)
+    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
+
+    # R-025: bloating glue in stacks/ or scripts/ above 3:1 or adding app test glue fails.
     bloat_sh = mutated / "stacks" / "bloat_glue.sh"
     bloat_sh.write_text("#!/usr/bin/env bash\n" + ("echo glue\n" * 2000), encoding="utf-8")
     vr_bloat = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
@@ -1099,7 +1125,7 @@ def test_r020_r022_r025_deliberate_breakages_fail_closed(tmp_path: Path) -> None
     )
     bloat_sh.unlink()
 
-    # 6. R-017: tag-pinned workflow action and leaked local path fail R-017.
+    # R-017: tag-pinned workflow action and leaked local path fail R-017.
     ci_yml = mutated / ".github" / "workflows" / "ci.yml"
     orig_ci = ci_yml.read_text(encoding="utf-8")
     # Whatever commit is pinned today, so that an action bump cannot make the mutation a no-op.
@@ -1585,19 +1611,8 @@ def test_r024_vm_public_dns_coupling_rejected(tmp_path: Path) -> None:
     assert any("managed_routes_tainted_by_machines" in e for e in alias_errs), alias_errs
 
 
-@pytest.mark.proof
-def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Path) -> None:
-    """Real D1 3-table Watchdog proves all 30 R-022 clauses; each breakage fails closed."""
-    from copy import deepcopy
-
-    from formal.engine.verify import verify_stack_plan
-
+def _copy_d1_repo(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parents[1]
-    facts = load_facts()
-    laws = load_laws()
-    priors = load_priors()
-    ratchet = deepcopy(load_ratchet())
-
     for rel in (
         "facts.yaml",
         "names.json",
@@ -1621,20 +1636,25 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
         else:
             shutil.copy2(src, tmp_path / rel)
 
-    wd_tf = tmp_path / "stacks" / "10-base" / "watchdog.tf"
-    wd_js = tmp_path / "services" / "watchdog" / "worker.js"
-    wd_sources = tmp_path / "services" / "watchdog" / "sources.json"
-    wd_yml = tmp_path / ".github" / "workflows" / "watchdog.yml"
-    orig_tf = wd_tf.read_text(encoding="utf-8")
-    orig_js = wd_js.read_text(encoding="utf-8")
-    orig_sources = wd_sources.read_text(encoding="utf-8")
-    orig_wd_yml = wd_yml.read_text(encoding="utf-8")
 
-    def restore() -> None:
-        wd_tf.write_text(orig_tf, encoding="utf-8")
-        wd_js.write_text(orig_js, encoding="utf-8")
-        wd_sources.write_text(orig_sources, encoding="utf-8")
-        wd_yml.write_text(orig_wd_yml, encoding="utf-8")
+def _mutate_text(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert old in text, (path.name, old)
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+@pytest.mark.proof
+def test_r022_d1_three_table_baseline_and_plan_verifier(tmp_path: Path) -> None:
+    """Real D1 3-table Watchdog proves all 30 R-022 clauses and catches plan-level regressions."""
+    from copy import deepcopy
+
+    from formal.engine.verify import verify_stack_plan
+
+    facts = load_facts()
+    laws = load_laws()
+    priors = load_priors()
+    ratchet = deepcopy(load_ratchet())
+    _copy_d1_repo(tmp_path)
 
     vr_ok = verify_repo(
         facts,
@@ -1650,97 +1670,6 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
     )
     assert any(m.startswith("R-022 [V-M2-09]:") for m in vr_ok.passed_checks)
 
-    def _mutate(path: Path, old: str, new: str) -> None:
-        text = path.read_text(encoding="utf-8")
-        assert old in text, (path.name, old)
-        path.write_text(text.replace(old, new), encoding="utf-8")
-
-    def _add_extra_sources(count: int) -> None:
-        data = json.loads(orig_sources)
-        data.extend(
-            {"environment": "production", "name": f"extra-source-{i}", "severity": "P2"}
-            for i in range(count)
-        )
-        wd_sources.write_text(json.dumps(data), encoding="utf-8")
-
-    bloated_col = 'raw_dump TEXT DEFAULT \'' + ("x" * 200) + '\', PRIMARY KEY (source, hour_bucket)'
-    kv_bind = (
-        '  bindings = [\n    {\n      type = "kv_namespace"\n      name = "WATCHDOG_STATE"\n'
-        '      namespace_id = "legacy"\n    },\n'
-    )
-    cases = [
-        (
-            "d1_three_table_decouples_kv_pool",
-            lambda: _mutate(wd_tf, "  bindings = [\n", kv_bind),
-        ),
-        (
-            "hb_closed_loop_k_under_cron",
-            lambda: (
-                _mutate(wd_sources, '"intervalSeconds": 60', '"intervalSeconds": 120'),
-                _mutate(wd_sources, '"maxAgeSeconds": 180', '"maxAgeSeconds": 360'),
-            ),
-        ),
-        (
-            "sla_hourly_bucket_accounting",
-            lambda: _mutate(wd_js, "Math.floor(nowSec / 3600)", "Math.floor(nowSec / 86400)"),
-        ),
-        (
-            "sla_hourly_bucket_accounting",
-            lambda: _mutate(
-                wd_js,
-                "MIN(sla_hourly.received + 1, MAX(sla_hourly.expected, excluded.expected))",
-                "sla_hourly.received + 1",
-            ),
-        ),
-        (
-            "sla_hundred_year_footprint_within_d1",
-            lambda: _mutate(wd_js, "PRIMARY KEY (source, hour_bucket)", bloated_col),
-        ),
-        (
-            "weekly_email_channel_heartbeat_active",
-            lambda: _mutate(
-                wd_js,
-                "const EMAIL_HEARTBEAT_PERIOD_SEC = 604800;",
-                "const EMAIL_HEARTBEAT_PERIOD_SEC = 1209600;",
-            ),
-        ),
-        (
-            "weekly_email_channel_heartbeat_active",
-            lambda: _mutate(
-                wd_js, "const EMAIL_DAILY_SEND_CAP = 100;", "const EMAIL_DAILY_SEND_CAP = 150;"
-            ),
-        ),
-        (
-            "schedule_table_governs_ephemeral_reports",
-            lambda: _mutate(wd_js, '  ["daily_report", 86400],\n', ""),
-        ),
-        (
-            "schedule_table_governs_ephemeral_reports",
-            lambda: _mutate(wd_yml, "contents: read", "contents: write"),
-        ),
-        (
-            "sla_hundred_year_footprint_within_d1",
-            lambda: _add_extra_sources(8),
-        ),
-    ]
-    for want_tag, mutate in cases:
-        restore()
-        mutate()
-        vr_bad = verify_repo(
-            facts,
-            laws,
-            ratchet,
-            codeowners_path=tmp_path / ".github" / "CODEOWNERS",
-            production_path=tmp_path / "production.json",
-            root=tmp_path,
-            priors=priors,
-        )
-        assert any(
-            e.startswith("R-022 [V-M2-09]:") and want_tag in e for e in vr_bad.hard_errors
-        ), (want_tag, vr_bad.hard_errors)
-
-    # Restore valid D1 artifacts and check plan-level D1 + KV leak rejection.
-    restore()
     d1_plan = {
         "planned_values": {
             "root_module": {
@@ -1805,3 +1734,94 @@ def test_r022_d1_three_table_closed_loop_convergence_and_breakages(tmp_path: Pat
     res_cron = verify_stack_plan("stacks/10-base", cron_over_plan)
     assert res_cron.status == "FAIL"
     assert any("cron_triggers=5" in e for e in res_cron.errors), res_cron.errors
+
+
+_D1_BREAKAGE_CASES = [
+    ("kv_pool", "d1_three_table_decouples_kv_pool"),
+    ("hb_closed_loop", "hb_closed_loop_k_under_cron"),
+    ("sla_daily_bucket", "sla_hourly_bucket_accounting"),
+    ("sla_received_uncapped", "sla_hourly_bucket_accounting"),
+    ("sla_bloated_column", "sla_hundred_year_footprint_within_d1"),
+    ("email_period", "weekly_email_channel_heartbeat_active"),
+    ("email_cap", "weekly_email_channel_heartbeat_active"),
+    ("schedule_missing_daily", "schedule_table_governs_ephemeral_reports"),
+    ("watchdog_wf_write", "schedule_table_governs_ephemeral_reports"),
+    ("extra_sources", "sla_hundred_year_footprint_within_d1"),
+]
+
+
+@pytest.mark.proof
+@pytest.mark.parametrize(("case_id", "want_tag"), _D1_BREAKAGE_CASES)
+def test_r022_d1_three_table_breakage_cases(tmp_path: Path, case_id: str, want_tag: str) -> None:
+    """Each D1 3-table Watchdog breakage fails R-022 [V-M2-09] independently."""
+    from copy import deepcopy
+
+    facts = load_facts()
+    laws = load_laws()
+    priors = load_priors()
+    ratchet = deepcopy(load_ratchet())
+    _copy_d1_repo(tmp_path)
+
+    wd_tf = tmp_path / "stacks" / "10-base" / "watchdog.tf"
+    wd_js = tmp_path / "services" / "watchdog" / "worker.js"
+    wd_sources = tmp_path / "services" / "watchdog" / "sources.json"
+    wd_yml = tmp_path / ".github" / "workflows" / "watchdog.yml"
+
+    if case_id == "kv_pool":
+        kv_bind = (
+            '  bindings = [\n    {\n      type = "kv_namespace"\n      name = "WATCHDOG_STATE"\n'
+            '      namespace_id = "legacy"\n    },\n'
+        )
+        _mutate_text(wd_tf, "  bindings = [\n", kv_bind)
+    elif case_id == "hb_closed_loop":
+        _mutate_text(wd_sources, '"intervalSeconds": 60', '"intervalSeconds": 120')
+        _mutate_text(wd_sources, '"maxAgeSeconds": 180', '"maxAgeSeconds": 360')
+    elif case_id == "sla_daily_bucket":
+        _mutate_text(wd_js, "Math.floor(nowSec / 3600)", "Math.floor(nowSec / 86400)")
+    elif case_id == "sla_received_uncapped":
+        _mutate_text(
+            wd_js,
+            "MIN(sla_hourly.received + 1, MAX(sla_hourly.expected, excluded.expected))",
+            "sla_hourly.received + 1",
+        )
+    elif case_id == "sla_bloated_column":
+        bloated_col = (
+            "raw_dump TEXT DEFAULT '" + ("x" * 200) + "', PRIMARY KEY (source, hour_bucket)"
+        )
+        _mutate_text(wd_js, "PRIMARY KEY (source, hour_bucket)", bloated_col)
+    elif case_id == "email_period":
+        _mutate_text(
+            wd_js,
+            "const EMAIL_HEARTBEAT_PERIOD_SEC = 604800;",
+            "const EMAIL_HEARTBEAT_PERIOD_SEC = 1209600;",
+        )
+    elif case_id == "email_cap":
+        _mutate_text(
+            wd_js, "const EMAIL_DAILY_SEND_CAP = 100;", "const EMAIL_DAILY_SEND_CAP = 150;"
+        )
+    elif case_id == "schedule_missing_daily":
+        _mutate_text(wd_js, '  ["daily_report", 86400],\n', "")
+    elif case_id == "watchdog_wf_write":
+        _mutate_text(wd_yml, "contents: read", "contents: write")
+    elif case_id == "extra_sources":
+        data = json.loads(wd_sources.read_text(encoding="utf-8"))
+        data.extend(
+            {"environment": "production", "name": f"extra-source-{i}", "severity": "P2"}
+            for i in range(8)
+        )
+        wd_sources.write_text(json.dumps(data), encoding="utf-8")
+    else:
+        raise AssertionError(f"unknown D1 breakage case: {case_id}")
+
+    vr_bad = verify_repo(
+        facts,
+        laws,
+        ratchet,
+        codeowners_path=tmp_path / ".github" / "CODEOWNERS",
+        production_path=tmp_path / "production.json",
+        root=tmp_path,
+        priors=priors,
+    )
+    assert any(
+        e.startswith("R-022 [V-M2-09]:") and want_tag in e for e in vr_bad.hard_errors
+    ), (case_id, want_tag, vr_bad.hard_errors)

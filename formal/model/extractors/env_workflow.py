@@ -17,6 +17,8 @@ from typing import Any
 
 import yaml
 
+from formal.model.parsers import load_yaml_text
+
 __all__ = [
     "UNSCOPED",
     "add_b3",
@@ -81,7 +83,7 @@ def local_workflow(root: Path, uses: object) -> dict[str, Any] | None:
     if not _LOCAL_WORKFLOW_RE.fullmatch(path) or not (root / path).is_file():
         return None
     try:
-        doc = yaml.safe_load((root / path).read_text(encoding="utf-8"))
+        doc = load_yaml_text((root / path).read_text(encoding="utf-8"))
     except yaml.YAMLError:
         return None
     on = doc.get("on", doc.get(True)) if isinstance(doc, dict) else None
@@ -123,7 +125,7 @@ def extract_wf_secret_refs(
     fallbacks: list[str] = []
     for wf in _yaml_files(wf_dir):
         try:
-            doc = yaml.safe_load(wf.read_text(encoding="utf-8"))
+            doc = load_yaml_text(wf.read_text(encoding="utf-8"))
         except yaml.YAMLError:
             fallbacks.append(f"{wf.name}:yaml_error")
             continue
@@ -235,7 +237,7 @@ def add_b3(g: Any, root: Path) -> None:
             err(f"composite_action_not_modelled:{action.relative_to(root)}")
     for wf in workflow_files(root):
         try:
-            doc = _as_dict(yaml.safe_load(wf.read_text(encoding="utf-8")))
+            doc = _as_dict(load_yaml_text(wf.read_text(encoding="utf-8")))
         except yaml.YAMLError:
             continue  # reported once by the B1 pass
         is_called = "workflow_call" in _as_dict(doc.get("on", doc.get(True)))

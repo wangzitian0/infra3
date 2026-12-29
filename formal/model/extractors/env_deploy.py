@@ -40,8 +40,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from formal.model.extractors.env_hcl import (
     UNKNOWN,
     Evaluator,
@@ -50,6 +48,7 @@ from formal.model.extractors.env_hcl import (
     Typed,
     top_blocks,
 )
+from formal.model.parsers import load_yaml_text
 
 __all__ = ["add_b4_b5", "add_b7"]
 
@@ -369,7 +368,7 @@ def _words(node: Any) -> Iterator[str]:
 
 def _compose_refs(path: Path) -> tuple[set[str], set[str], set[str]]:
     """Return (all read variables, required ones, ones with a default at every use)."""
-    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    doc = load_yaml_text(path.read_text(encoding="utf-8"))
     req: set[str] = set()
     defaulted: set[str] = set()
     bare = _passed_through(doc)
@@ -392,7 +391,7 @@ def _add_stack(g: Any, root: Path, stack: str, deployments: list[_Deployment]) -
         g.boundaries.add(b5)
         refs, req, dflt = _compose_refs(d.compose)
         rel = d.compose.relative_to(root).as_posix()
-        for name in sorted(set(_words(yaml.safe_load(d.compose.read_text(encoding="utf-8"))))):
+        for name in sorted(set(_words(load_yaml_text(d.compose.read_text(encoding="utf-8"))))):
             g.mentions.setdefault((name, b5), rel)
         for v in sorted(refs):
             if v in d.delivered:

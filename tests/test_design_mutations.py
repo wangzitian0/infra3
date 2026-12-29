@@ -11,17 +11,22 @@ is an error, never an expected failure.
 
 from __future__ import annotations
 
+import fcntl
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from formal.engine.ledger import Obligation, compare, load
+from formal.engine.ledger import Obligation, compare, dump, load
 from tests.pinned_copy import pin_canary_to_production
+
+pytestmark = pytest.mark.proof
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LAWS = "formal/intent/confirmed.yaml"
@@ -283,16 +288,21 @@ CASES = [
 ]
 
 
-def _copy_tree(target: Path) -> Path:
-    shutil.copytree(
-        REPO_ROOT,
-        target,
-        symlinks=True,
-        ignore=shutil.ignore_patterns(".git", ".venv", ".claude", "__pycache__", ".pytest_cache"),
-    )
-    (target / ".claude").mkdir()
-    (target / ".claude" / "skills").symlink_to("../.agents/skills")
-    pin_canary_to_production(target)
+_LEDGER_MARKER = "\n---INFRA3-LEDGER-JSON---\n"
+_GATE_SCRIPT = (
+    "import sys\n"
+    "from formal.engine.cli import main\n"
+    "rc = main(['check'])\n"
+    "if rc == 0:\n"
+    f"    sys.stdout.write({_LEDGER_MARKER!r})\n"
+    "    sys.stdout.flush()\n"
+    "    rc = main(['ledger'])\n"
+    "raise SystemExit(rc)\n"
+)
+
+
+def _copy_tree(template: Path, target: Path) -> Path:
+    shutil.copytree(template, target, symlinks=True)
     return target
 
 
@@ -304,22 +314,32 @@ def _node_dir() -> str:
     return str(Path(out.stdout.strip()).parent)
 
 
-def _run(tree: Path, module: str, command: str) -> subprocess.CompletedProcess[str]:
+def _run_cmd(tree: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
     python_dir = str(Path(sys.executable).parent)
     path = f"{python_dir}:/usr/bin:/bin:{_node_dir()}"
     env = {"PATH": path, "PYTHONPATH": str(tree), "HOME": str(tree)}
-    proc = subprocess.run(
-        [sys.executable, "-m", module, command], cwd=tree, env=env, capture_output=True, text=True
-    )
+    proc = subprocess.run(args, cwd=tree, env=env, capture_output=True, text=True)
     if proc.returncode not in (0, 1) or "Traceback" in proc.stdout + proc.stderr:
         # Not an AssertionError, so an expected failure cannot hide it.
         raise RuntimeError(f"a crash is not a verdict: {(proc.stdout + proc.stderr)[-3000:]}")
     return proc
 
 
-def _check(tree: Path) -> subprocess.CompletedProcess[str]:
-    proc = _run(tree, "lib.names", "--generate")
-    return proc if proc.returncode != 0 else _run(tree, "formal.engine", "check")
+def _run(tree: Path, module: str, command: str) -> subprocess.CompletedProcess[str]:
+    return _run_cmd(tree, [sys.executable, "-m", module, command])
+
+
+def _sync_names(tree: Path, template: Path) -> subprocess.CompletedProcess[str] | None:
+    if (tree / "facts.yaml").read_bytes() == (template / "facts.yaml").read_bytes():
+        return None
+    return _run(tree, "lib.names", "--generate")
+
+
+def _check(tree: Path, template: Path) -> subprocess.CompletedProcess[str]:
+    proc = _sync_names(tree, template)
+    if proc is not None and proc.returncode != 0:
+        return proc
+    return _run(tree, "formal.engine", "check")
 
 
 def _ledger(tree: Path) -> list[Obligation]:
@@ -329,27 +349,80 @@ def _ledger(tree: Path) -> list[Obligation]:
 
 
 @pytest.fixture(scope="module")
-def unchanged(tmp_path_factory: pytest.TempPathFactory) -> list[Obligation]:
-    tree = _copy_tree(tmp_path_factory.mktemp("unchanged") / "repo")
-    _run(tree, "lib.names", "--generate").check_returncode()
-    return _ledger(tree)
+def _base_tree(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    from lib.names import build_names_table, render_json
+    from lib.ssot import load_facts
+
+    tpl = tmp_path_factory.mktemp("base_tree") / "repo"
+    shutil.copytree(
+        REPO_ROOT,
+        tpl,
+        symlinks=True,
+        ignore=shutil.ignore_patterns(".git", ".venv", ".claude", "__pycache__", ".pytest_cache"),
+    )
+    (tpl / ".claude").mkdir()
+    (tpl / ".claude" / "skills").symlink_to("../.agents/skills")
+    pin_canary_to_production(tpl)
+    (tpl / "names.json").write_text(
+        render_json(build_names_table(load_facts(tpl / "facts.yaml"))), encoding="utf-8"
+    )
+    return tpl
 
 
-def test_the_unchanged_copy_passes(tmp_path: Path) -> None:
-    proc = _check(_copy_tree(tmp_path / "repo"))
+@pytest.fixture(scope="module")
+def unchanged(tmp_path_factory: pytest.TempPathFactory, _base_tree: Path) -> list[Obligation]:
+    uid = os.environ.get("PYTEST_XDIST_TESTRUNUID")
+    if not uid:
+        return _ledger(_copy_tree(_base_tree, tmp_path_factory.mktemp("unchanged") / "repo"))
+    shared_dir = tmp_path_factory.getbasetemp().parent
+    lock_path = shared_dir / f"unchanged-ledger-{uid}.lock"
+    ledger_path = shared_dir / f"unchanged-ledger-{uid}.json"
+    with lock_path.open("a+") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        if ledger_path.is_file():
+            return load(ledger_path.read_text(encoding="utf-8"))
+        rows = _ledger(_copy_tree(_base_tree, tmp_path_factory.mktemp("unchanged") / "repo"))
+        fd, tmp_name = tempfile.mkstemp(dir=shared_dir, suffix=".json")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                out.write(dump(rows))
+            os.replace(tmp_name, ledger_path)
+        except BaseException:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
+        return rows
+
+
+def test_the_unchanged_copy_passes(tmp_path: Path, _base_tree: Path) -> None:
+    proc = _check(_copy_tree(_base_tree, tmp_path / "repo"), _base_tree)
     assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-3000:]
 
 
 @pytest.mark.parametrize(("mutate", "expected"), CASES)
 def test_the_gate_rejects(
-    tmp_path: Path, unchanged: list[Obligation], mutate: Mutation, expected: str
+    tmp_path: Path,
+    _base_tree: Path,
+    unchanged: list[Obligation],
+    mutate: Mutation,
+    expected: str,
 ) -> None:
-    tree = _copy_tree(tmp_path / "repo")
+    tree = _copy_tree(_base_tree, tmp_path / "repo")
     mutate(tree)
-    proc = _check(tree)
-    output = proc.stdout + proc.stderr
-    errors = [line for line in output.splitlines() if "ERROR" in line]
-    if proc.returncode == 0:
-        errors = compare(unchanged, _ledger(tree))[0]
+    names_proc = _sync_names(tree, _base_tree)
+    if names_proc is not None and names_proc.returncode != 0:
+        output = names_proc.stdout + names_proc.stderr
+        errors = [line for line in output.splitlines() if "ERROR" in line]
+    else:
+        proc = _run_cmd(tree, [sys.executable, "-c", _GATE_SCRIPT])
+        if proc.returncode != 0:
+            if _LEDGER_MARKER in proc.stdout:
+                raise RuntimeError(
+                    f"ledger failed after check passed: {(proc.stdout + proc.stderr)[-3000:]}"
+                )
+            output = proc.stdout + proc.stderr
+            errors = [line for line in output.splitlines() if "ERROR" in line]
+        else:
+            ledger_json = proc.stdout.split(_LEDGER_MARKER, 1)[1]
+            errors = compare(unchanged, load(ledger_json))[0]
     assert errors, f"nothing rejects {mutate.__name__}"
     assert any(expected in line for line in errors), errors

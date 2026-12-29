@@ -377,6 +377,7 @@ def test_ten_adversarial_counterexample_traps_caught() -> None:
     assert {"R-021", "R-023"} <= core10
 
 
+@pytest.mark.proof
 def test_requirements_wiki_matches_rendered_output() -> None:
     expected = render_wiki(
         load_confirmed_laws(),

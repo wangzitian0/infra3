@@ -16,6 +16,8 @@ from typing import Any
 
 import yaml
 
+from formal.model.parsers import load_yaml_text
+
 __all__ = ["add_named_fallbacks"]
 
 # `secrets.X`, `secrets['X']` and any letter case, as GitHub accepts them. The second operand is
@@ -84,13 +86,13 @@ def add_named_fallbacks(g: Any, root: Path) -> None:
 
     for wf in sorted((root / ".github" / "workflows").glob("*.y*ml")):
         try:
-            doc = yaml.safe_load(wf.read_text(encoding="utf-8"))
+            doc = load_yaml_text(wf.read_text(encoding="utf-8"))
         except yaml.YAMLError:
             continue  # env_workflow.py reports it
         pairs = (p for text in _strings(doc) for p in _EXPR_RE.findall(text))
         found(wf.name, ((a.upper(), b.upper()) for a, b in pairs if a.upper() != b.upper()))
     for compose in sorted((root / "services").glob("*/compose.y*ml")):
-        doc = yaml.safe_load(compose.read_text(encoding="utf-8"))
+        doc = load_yaml_text(compose.read_text(encoding="utf-8"))
         rel = compose.relative_to(root).as_posix()
         for text in _strings(doc):
             pairs = _COMPOSE_RE.findall(text.replace("$$", ""))

@@ -20,6 +20,8 @@ from typing import Any
 
 import yaml
 
+from formal.model.parsers import load_yaml_text
+
 __all__ = ["PIN_PATH", "SDK_DIR", "VENDORED_FILES", "SdkContract", "load_sdk_contract"]
 
 SDK_DIR = "services/canary"
@@ -53,7 +55,7 @@ def _pin_errors(root: Path, sdk_dir: Path) -> list[str]:
     if not (root / PIN_PATH).parent.is_dir() and not (root / "facts.yaml").is_file():
         return []
     try:
-        pin = dict(yaml.safe_load((root / PIN_PATH).read_text(encoding="utf-8"))["sha256"])
+        pin = dict(load_yaml_text((root / PIN_PATH).read_text(encoding="utf-8"))["sha256"])
     except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError) as exc:
         return [f"{PIN_PATH} unreadable: {type(exc).__name__}"]
     return [
@@ -96,7 +98,7 @@ def load_sdk_contract(root: Path) -> tuple[SdkContract | None, list[str]]:
     try:
         manifest = json.loads((d / "env.manifest.json").read_text(encoding="utf-8"))
         fields = {str(f["env"]): dict(f) for f in manifest["fields"]}
-        shared = yaml.safe_load((d / "sdk_shared_env.yaml").read_text(encoding="utf-8"))
+        shared = load_yaml_text((d / "sdk_shared_env.yaml").read_text(encoding="utf-8"))
         if shared["schema_version"] != 3 or manifest["contract_version"] != 3:
             return None, ["SDK contract schema is not v3"]
         sens = {
