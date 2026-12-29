@@ -208,7 +208,7 @@ def test_a_sensor_error_that_does_not_repeat_is_no_reading(tmp_path: Path) -> No
 @pytest.mark.parametrize("now", ["not_built", "cannot_tell", None])
 def test_a_broken_obligation_may_not_be_relabelled(now: str | None) -> None:
     head = [_o(now)] if now else []
-    (line,), _gained = compare([_o("violated")], head)
+    (line,) = compare([_o("violated")], head)[0]
     assert "was broken" in line
     assert compare([_o("violated")], [_o("proved")])[0] == []
 
@@ -217,7 +217,7 @@ def test_an_open_question_is_not_closed_by_borrowing_an_assumption() -> None:
     other = _o("assumed", "clause:R-002/y", rests_on=("wan_coupling",))
     base = [other, _o("cannot_tell")]
     head = [other, _o("assumed", rests_on=("wan_coupling",))]
-    (line,), _gained = compare(base, head)
+    (line,) = compare(base, head)[0]
     assert "assumed for something else" in line
     # Code that did not exist may rest on what was already assumed once it is built.
     assert compare([other, _o("not_built")], head) == ([], [])

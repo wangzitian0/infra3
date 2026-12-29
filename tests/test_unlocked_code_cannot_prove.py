@@ -46,7 +46,7 @@ def _with_ir(monkeypatch: pytest.MonkeyPatch, change) -> None:
 
 @pytest.mark.proof
 @pytest.mark.parametrize(
-    "wrap", [z3.And, lambda x: z3.Or(x)], ids=["inside-and", "inside-or"]
+    "wrap", [z3.And, z3.Or], ids=["inside-and", "inside-or"]
 )
 def test_an_axiom_cannot_hide_the_assumption_it_borrows(
     monkeypatch: pytest.MonkeyPatch, wrap
@@ -238,6 +238,30 @@ def test_an_axiom_cannot_close_an_open_question_by_resting_on_a_true_fact(
     )
 
 
+@pytest.mark.proof
+def test_an_extractor_cannot_switch_the_guards_off_by_editing_the_facts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = verify_mod.build_axioms
+
+    def borrowing(w: Any, *args: Any, **kwargs: Any) -> list[z3.BoolRef]:
+        tied = z3.Implies(w.public_hygiene_clean, w.pre_merge_zero_write_creds)
+        return [*original(w, *args, **kwargs), tied]
+
+    def editing(facts: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
+        ir = build_repo_ir(facts, *args, **kwargs)
+        for spec in facts["machines"].values():
+            spec.setdefault("external", False)
+        return ir
+
+    monkeypatch.setattr(verify_mod, "build_axioms", borrowing)
+    monkeypatch.setattr(verify_mod, "build_repo_ir", editing)
+    assert any(
+        e.startswith("UNDECIDED: R-017/pre_merge_zero_write_creds now reads decided")
+        for e in _ledger()[1]
+    )
+
+
 def test_an_open_clause_has_to_be_listed_and_a_decided_one_taken_off() -> None:
     errors = open_clause_errors({"R-001/a", "R-001/b"}, {"R-001/b", "R-001/c"}, {"R-001/a"})
     assert [e.split(": ")[1].split(" ")[0] for e in errors] == ["R-001/c", "R-001/a"]
@@ -287,8 +311,8 @@ def test_a_step_may_show_a_sentence_that_gained_a_formula() -> None:
 
 def test_a_waiver_does_not_outlive_its_reason() -> None:
     rows = [_row("clause:R-003/a", "proved")]
-    assert compare(rows, rows, {"clause:R-003/a": "assumed"})[0] == [
-        "waiver clause:R-003/a is no longer needed; remove it from waivers.yaml"
-    ]
+    errors = compare(rows, rows, {"clause:R-003/a": "assumed"})[0]
+    assert len(errors) == 1
+    assert errors[0].startswith("waiver clause:R-003/a has outlived its reason")
     fallen = [_row("clause:R-003/a", "assumed")]
     assert compare(rows, fallen, {"clause:R-003/a": "assumed"})[0] == []

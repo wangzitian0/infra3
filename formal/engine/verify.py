@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -578,8 +579,12 @@ def verify_repo(
     """Bind Stage 1 RepoIR onto the single Stage 2b Z3 specs and solve every clause."""
     ensure_formal_registered()
     ref_priors = priors if priors is not None else load_priors()
+    # Decided before any unlocked code runs, and that code gets its own copy of the facts: an
+    # extractor or an axiom that edited the shared dict would otherwise switch the guards off.
+    on_repo = root == REPO_ROOT
+    on_repo_facts = on_repo and facts == load_facts()
     ir = build_repo_ir(
-        facts,
+        copy.deepcopy(facts),
         ref_priors,
         laws,
         codeowners_path=codeowners_path,
@@ -591,7 +596,8 @@ def verify_repo(
     live_errs = apply_live_facts(ir, root / LIVE_FACTS_REL, today)
     open_assumptions = {k: v for k, v in ir.assumed_facts.items() if k not in ir.live_facts}
     w = build_world("ir_", facts=facts, env_universe=(ir.env_boundaries, ir.env_vars))
-    axioms = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w, facts, ref_priors, laws))]
+    built = build_axioms(w, copy.deepcopy(facts), ref_priors, laws)
+    axioms = [(f"ax_{i}", a) for i, a in enumerate(built)]
     core_facts, env_facts, env_names = _split_env_facts(w, ir, axioms)
     bound_scalars = set(ir.scalar_bindings)
     inter_deps = _build_intermediate_axiom_deps(w, axioms, bound_scalars)
@@ -639,7 +645,7 @@ def verify_repo(
     result.hard_errors.extend(clause_pin_errors(pinned))
     # One set of formulas, built once: what is pinned, solved, linked and designed against.
     compiled: Compiled = {lid: list(spec.clauses_fn(w)) for lid, spec in SPECS.items()}
-    if root == REPO_ROOT and facts == load_facts():  # other facts expand other formulas
+    if on_repo_facts:  # other facts expand other formulas
         result.hard_errors.extend(solved_pin_errors(compiled, w.prefix, pinned))
     for raw_lit_err in detect_untracked_ir_literals():
         result.hard_errors.append(f"ASSUMED_BYPASS: {raw_lit_err}")
@@ -781,7 +787,7 @@ def verify_repo(
                 )
             record_finding(result, gate, lid, Finding(status, text, gate=gate, rests_on=rests))
 
-    if root == REPO_ROOT and facts == load_facts():  # other facts open other clauses
+    if on_repo:  # as on main: the list holds whatever facts were passed
         listed = set(ratchet.get("undecided_clauses") or ())
         result.hard_errors.extend(open_clause_errors(listed, undecided, decided))
     _judge_requirements(result, laws, compiled, w, axioms)  # reads the formulas' states

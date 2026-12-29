@@ -3,9 +3,10 @@ schema_version: 1
 # What was proved before a change may not fall back after it: `formal.engine ratchet` computes
 # that from the base commit, so no list here records progress.
 max_env_allow: 20
-# Clauses that no fact decides yet. The check fails when a clause is open and not listed, and
-# when a listed one reads decided: closing an open question is an owner decision, because an
-# axiom (not owner-reviewed) could otherwise close it by resting on any true fact.
+# Built clauses that no fact decides yet. The check fails when such a clause is not listed, and
+# when a listed one reads decided: closing it is an owner decision, because an axiom (not
+# owner-reviewed) could otherwise close it by resting on any true fact. A clause that is not
+# built yet is not covered.
 undecided_clauses:
   - R-002/bot_rollback_le_derived  # no measured rollback time yet
   - R-003/costly_mitigation_saves_floor  # general rule; the repository holds no value for it

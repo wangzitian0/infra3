@@ -187,7 +187,8 @@ def compare(
         if f"assumption:{sym}" not in declared and waived.get(f"assumption:{sym}") != "assumed"
     )
     regressions.extend(
-        f"waiver {ident} is no longer needed; remove it from waivers.yaml"
+        f"waiver {ident} has outlived its reason; remove it from waivers.yaml, or change `to` "
+        "to the state it reads now"
         for ident, to in sorted(waived.items())
         if _outlived(ident, to, new)
     )
