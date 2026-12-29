@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 from functools import cache
@@ -220,7 +221,7 @@ def probe_circuit_breaker_scripts(guard_sh: Path) -> dict[str, bool]:
             encoding="utf-8",
         )
         systemctl_stub.chmod(0o755)
-        stub_env = {**os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}"}
+        stub_env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{_probe_path()}"}
 
         r_hi = subprocess.run(
             ["bash", str(guard_sh), "--check-storage", "--mock-pct", "90"],
