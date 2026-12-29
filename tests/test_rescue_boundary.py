@@ -45,6 +45,12 @@ def _add_host_bridge(root: Path) -> None:
     tf.write_text(body, encoding="utf-8")
 
 
+def _add_host_firewall_rules(root: Path) -> None:
+    tf = root / "stacks" / "00-foundation" / "host.tf"
+    kind = "proxmox_virtual_environment_firewall_rules"
+    tf.write_text(f'resource "{kind}" "host" {{\n  node_name = "n"\n}}\n', encoding="utf-8")
+
+
 def _give_rescue_an_iac_path(root: Path) -> None:
     mods = root / "formal" / "pinned" / "modules.yaml"
     text = mods.read_text(encoding="utf-8")
@@ -62,6 +68,7 @@ def _drop_converge_code(root: Path) -> None:
     [
         (REACH, _add_tailnet_resource),
         (REACH, _add_host_bridge),
+        (REACH, _add_host_firewall_rules),
         (REACH, _give_rescue_an_iac_path),
         (REBUILD, _drop_converge_code),
     ],
@@ -93,3 +100,18 @@ def test_a_false_reading_of_a_not_built_half_turns_its_gate_red(
     monkeypatch.setattr(verify_mod, "build_repo_ir", with_reading)
     vr = verify_repo(load_facts(), load_laws(), load_ratchet())
     assert any(e.startswith(gate) for e in vr.hard_errors), vr.hard_errors
+
+
+@pytest.mark.proof
+def test_a_proved_row_that_falls_back_to_not_built_turns_the_check_red(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def moved_back(*args, **kwargs):
+        ir = build_repo_ir(*args, **kwargs)
+        ir.pending_gates[("R-005", "V-M2-02")] = "not built: moved back"
+        return ir
+
+    monkeypatch.setattr(verify_mod, "build_repo_ir", moved_back)
+    vr = verify_repo(load_facts(), load_laws(), load_ratchet())
+    expected = "PENDING_RATCHET: R-005 [V-M2-02]"
+    assert any(e.startswith(expected) for e in vr.hard_errors), vr.hard_errors

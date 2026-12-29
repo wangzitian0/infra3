@@ -145,6 +145,9 @@ class RatchetModel(BaseModel):
     ratcheted_gates: list[GateId] = Field(default_factory=list)
     max_assumed_facts: Annotated[int, Field(strict=True, ge=0)] = 0
     max_env_allow: Annotated[int, Field(strict=True, ge=0)] = 0
+    allowed_pending_rows: list[Annotated[str, Field(pattern=r"^R-\d{3}:V-M\d-\d{2}$")]] = Field(
+        default_factory=list
+    )
     pinned_clauses: dict[LawId, dict[NonEmptyStr, NonEmptyStr]] = Field(default_factory=dict)
     undecided_clauses: list[Annotated[str, Field(pattern=r"^R-\d{3}:[a-z0-9_]+$")]] = Field(
         default_factory=list
@@ -193,6 +196,7 @@ def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
     out: dict[str, Any] = {
         "ratcheted_gates": list(data.get("ratcheted_gates") or ()),
         "undecided_clauses": list(data.get("undecided_clauses") or ()),
+        "allowed_pending_rows": list(data.get("allowed_pending_rows") or ()),
         "pinned_clauses": dict(data.get("pinned_clauses") or {}),
     }
     for key in ("max_assumed_facts", "max_env_allow"):

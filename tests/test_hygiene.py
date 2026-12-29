@@ -102,7 +102,7 @@ def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
     over_vcpu["machines"]["prod00"]["cpu"] = 10
     assert any("max_vm_vcpu_le_cluster" in e for e in _validate_capacity(over_vcpu))
 
-    # Disk overflow includes ops00_disk_gib (40 GiB).
+    # Disk overflow counts the ops00 disk too (part of the 1272 GiB below).
     facts2 = copy.deepcopy(load_facts(FACTS_PATH))
     facts2["machines"]["prod00"]["disk_gib"] = 360  # 1272 + 200 = 1472 > 1385.5
     assert any("disk_within_thin_pool_limit" in e for e in _validate_capacity(facts2))

@@ -7,6 +7,8 @@
 #     [--confirm-approved-sha <40-hex>] \
 #     [--expected-plan-sha256 <64-hex>] \
 #     [--confirm-destroy-targets <addr1,addr2>]
+# verify-firewalls and apply also read the datacenter firewall switch and never write it: the
+# API token needs Sys.Audit on / without propagation, on top of its pool grants.
 set -euo pipefail
 set +x
 
@@ -171,7 +173,7 @@ trap 'if [ -n "$tmp_dir" ] && [ -d "$tmp_dir" ]; then rm -rf "$tmp_dir"; fi' EXI
 verify_pve_vm_firewalls() {
   local startup_mode="${1:-strict}"
   python3 - "$REPO_ROOT/facts.yaml" "$startup_mode" <<'PY'
-import json, os, pathlib, ssl, sys, urllib.request, yaml
+import json, os, pathlib, ssl, sys, urllib.error, urllib.request, yaml
 
 facts = yaml.safe_load(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 startup_mode = sys.argv[2]
@@ -183,16 +185,39 @@ ctx.check_hostname = False
 ctx.verify_mode = ssl.CERT_NONE
 
 
-def pve_get(subpath: str):
+def api_get(path: str):
     req = urllib.request.Request(
-        f"{endpoint}/api2/json/nodes/{node}/qemu/{subpath}",
+        f"{endpoint}/api2/json/{path}",
         headers={"Authorization": f"PVEAPIToken={token}"},
     )
     with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
         return json.loads(resp.read().decode("utf-8")).get("data")
 
 
+def pve_get(subpath: str):
+    return api_get(f"nodes/{node}/qemu/{subpath}")
+
+
 failures, checked = [], 0
+
+# The datacenter switch belongs to the rescue plane: it is set by hand and only read here.
+# With it off, PVE applies none of the VM rules checked below. PVE reads a value above 1 as
+# a temporary enable that lapses, so only 1 counts as on.
+try:
+    switch = (api_get("cluster/firewall/options") or {}).get("enable")
+except urllib.error.HTTPError as exc:
+    if exc.code != 403:
+        raise
+    failures.append(
+        "datacenter: the firewall switch cannot be read (HTTP 403); "
+        "the API token needs Sys.Audit on / without propagation"
+    )
+else:
+    if switch != 1:
+        failures.append(f"datacenter: the firewall switch is not on (enable={switch})")
+    else:
+        print("PASS: datacenter firewall switch is on (enable=1, read only)")
+
 for name, m in sorted((facts.get("machines") or {}).items()):
     if m.get("external"):
         continue
@@ -274,8 +299,11 @@ case "$CMD" in
     bash "$IAC_HELPER" verify-formal-plan "stacks/00-foundation" "$tmp_dir/plan.json"
     bash "$IAC_HELPER" verify-destroy-targets "$tmp_dir/plan.json"
     tofu -chdir="$STACK_DIR" apply -input=false "$PLAN_FILE"
+    drift_rc=0
+    tofu -chdir="$STACK_DIR" plan -input=false -no-color -detailed-exitcode >/dev/null || drift_rc=$?
+    [ "$drift_rc" -eq 0 ] || echo "FAIL: post-apply plan exit $drift_rc (2 means drift)" >&2
     verify_pve_vm_firewalls post-apply
-    tofu -chdir="$STACK_DIR" plan -input=false -no-color -detailed-exitcode >/dev/null
+    [ "$drift_rc" -eq 0 ] || exit "$drift_rc"
     echo "PASS: stacks/00-foundation converged with 0 post-apply drift and 6/6 PVE VM firewalls active"
     ;;
 esac

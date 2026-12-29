@@ -620,6 +620,16 @@ def verify_repo(
             detail = _build_gate_summary(lid, gate, ir, violated, sorted(flow_hits))
             record_finding(result, ratcheted, default_gate, lid, Finding("FAIL", detail, gate=gate))
 
+    # Rows are named, not counted: an expired environment-key reading also reads not built, and
+    # a count would turn the check red with time.
+    allowed_pending = set(ratchet.get("allowed_pending_rows") or ())
+    result.hard_errors.extend(
+        f"PENDING_RATCHET: {law_id} [{gate}] reads not built, but allowed_pending_rows does not "
+        "name it"
+        for law_id, gate, status, _rests in result.board
+        if status == "PENDING" and f"{law_id}:{gate}" not in allowed_pending
+    )
+
     return result
 
 
