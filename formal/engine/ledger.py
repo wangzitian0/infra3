@@ -112,6 +112,12 @@ def compare(
     for was in sorted(base, key=lambda o: o.id):
         now = new.get(was.id)
         if was.state == "violated":
+            # It may be fixed. It may not be relabelled as unbuilt or unknown.
+            to = now.state if now else "gone"
+            hidden = to in {"not_built", "cannot_tell", "gone"}
+            if hidden and waived.get(was.id) != to:
+                word = WORDS.get(to, to)
+                regressions.append(f"{was.id} [{was.gate}] was broken and now reads {word}")
             continue
         if now is None:
             if waived.get(was.id) != "gone":
@@ -121,6 +127,18 @@ def compare(
                 f"{was.id} [{now.gate}] fell back from {WORDS[was.state]} to "
                 f"{WORDS[now.state]}: {now.detail}"
             )
+    # An open question may not be closed by borrowing what was assumed for something else.
+    known = _assumptions(base)
+    regressions.extend(
+        f"{o.id} [{o.gate}] was cannot tell and now rests on {', '.join(borrowed)}, "
+        "which was assumed for something else"
+        for o in sorted(head, key=lambda o: o.id)
+        if o.state == "assumed"
+        and o.id in old
+        and old[o.id].state == "cannot_tell"
+        and (borrowed := sorted(set(o.rests_on) & known))
+        and waived.get(o.id) != "assumed"
+    )
     # Without this, assuming an open question would count as progress.
     regressions.extend(
         f"assumption:{sym} is new: the change assumes what its base did not"
@@ -186,7 +204,8 @@ def ledger_at(ref: str, root: Path = REPO_ROOT) -> list[Obligation] | None:
 
     None means that the commit is older than the ledger. A later commit that cannot print one
     raises: a measurement that was not taken is not a pass. So does a reading with sensor errors
-    that a second reading does not repeat.
+    or broken obligations that a second reading does not repeat: a flaky probe would otherwise set
+    a floor of "broken", under which anything passes.
     """
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp) / "base"
@@ -195,7 +214,7 @@ def ledger_at(ref: str, root: Path = REPO_ROOT) -> list[Obligation] | None:
             if not (tree / _LEDGER_FILE).is_file() and not _descends_from_ledger(ref, root):
                 return None
             rows = _print_ledger(tree, ref)
-            if any(o.sensor for o in rows):
+            if any(o.sensor or o.state == "violated" for o in rows):
                 again = _print_ledger(tree, ref)
                 if {(o.id, o.state) for o in rows} != {(o.id, o.state) for o in again}:
                     raise RuntimeError(f"cannot tell: two readings of {ref} differ")

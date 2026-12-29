@@ -478,6 +478,10 @@ def verify_repo(
             f"formal/pinned/env_contract.yaml allow entries exceed ratchet ceiling {max_allow}"
         )
 
+    by_model = set(ratchet.get("true_by_model") or ())
+    model_alone = premise_solver(axioms)
+    model_sound = model_alone.check() == z3.sat
+
     for law in laws:
         if law.get("status") not in {"Confirmed", "Deprecated-Pending"}:
             continue
@@ -493,6 +497,16 @@ def verify_repo(
             by_gate.setdefault(gate, []).append((tag, expr))
 
         for gate, clauses in by_gate.items():
+            if model_sound:
+                alone = {tag for tag, _e in clauses} - set(
+                    undecided_clauses(model_alone, clauses)
+                )
+                result.hard_errors.extend(
+                    f"PROVED_BY_MODEL: {lid}/{tag} holds by the axioms alone, so no code plays a "
+                    "part; drop the axiom, or list it under true_by_model in ratchet.yaml"
+                    for tag in sorted(alone)
+                    if f"{lid}/{tag}" not in by_model
+                )
             reads_env = any(_reads(expr, env_names) for _tag, expr in clauses)
             premises = env_premises if reads_env else core_premises
             sound = env_sound if reads_env else core_sound

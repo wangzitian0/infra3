@@ -217,3 +217,11 @@ def test_evaluator_cannot_change_the_judge(tmp_path: Path, body: str) -> None:
     res = probe_python_monitoring_modules(script, report, alerts)
     assert res["ok"] is False and res["error"]
     assert verify_mod.undecided_clauses is judge
+
+
+@pytest.mark.proof
+def test_a_clause_that_the_axioms_prove_alone_has_to_be_listed() -> None:
+    unlisted = {**RATCHET, "true_by_model": []}
+    errors = verify_repo(FACTS, LAWS, unlisted, priors=PRIORS).hard_errors
+    named = [e.split()[1] for e in errors if e.startswith("PROVED_BY_MODEL:")]
+    assert sorted(named) == sorted(RATCHET["true_by_model"])
