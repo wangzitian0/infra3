@@ -15,6 +15,7 @@ from typing import Any
 
 __all__ = [
     "probe_circuit_breaker_scripts",
+    "PROBE_CANNOT_RUN",
     "probe_openbao_unseal_behavior",
     "probe_runtime_policy_facts",
 ]
@@ -72,6 +73,36 @@ def _make_unseal_probe_handler(state: dict[str, Any], op_log: Path) -> type[Base
     return _Handler
 
 
+# A probe that could not run says nothing about the script it probes. Its errors start with this.
+PROBE_CANNOT_RUN = "cannot tell"
+
+
+def _probe_path() -> str:
+    """PATH for a probe child, with this interpreter first.
+
+    A version-manager shim for `python3` can refuse to start under the throwaway HOME of a probe.
+    """
+    inherited = os.environ.get("PATH", "/usr/bin:/bin")
+    return os.pathsep.join([os.path.dirname(sys.executable), inherited])
+
+
+def _tools_that_do_not_run(env: dict[str, str]) -> list[str]:
+    """Run each tool that the unseal script needs, in the environment of the probe."""
+    failed: list[str] = []
+    for name, args in (("bash", ["-c", ":"]), ("python3", ["-c", ""]), ("curl", ["--version"])):
+        try:
+            proc = subprocess.run(
+                [name, *args], env=env, capture_output=True, text=True, check=False, timeout=10
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            failed.append(f"{name}: {type(exc).__name__}")
+            continue
+        if proc.returncode != 0:
+            lines = (proc.stderr or proc.stdout).strip().splitlines()
+            failed.append(f"{name} exited {proc.returncode}: {lines[0][:160] if lines else ''}")
+    return failed
+
+
 def probe_openbao_unseal_behavior(script_path: Path) -> list[str]:
     """Run scripts/openbao_unseal.sh against a loopback mock simulating 4 WAN outages."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -79,6 +110,10 @@ def probe_openbao_unseal_behavior(script_path: Path) -> list[str]:
         token_file = tdir / "op.token"
         token_file.write_text("test-op-token\n", encoding="utf-8")
         op_log = tdir / "op.log"
+        base_env = {"PATH": _probe_path(), "HOME": tmp}
+        broken = _tools_that_do_not_run(base_env)
+        if broken:
+            return [f"{PROBE_CANNOT_RUN}: the unseal probe could not run ({'; '.join(broken)})"]
         fake_op = tdir / "fake_op"
         fake_op.write_text(
             f'#!/usr/bin/env bash\necho "$*" >> "{op_log}"\necho "test-unseal-share"\n',
@@ -92,8 +127,7 @@ def probe_openbao_unseal_behavior(script_path: Path) -> list[str]:
         thread.start()
         try:
             env = {
-                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-                "HOME": tmp,
+                **base_env,
                 "OPENBAO_ADDR": f"http://127.0.0.1:{port}",
                 "UNSEAL_WAN_PROBE_URL": f"http://127.0.0.1:{port}/wan",
                 "OP_SERVICE_ACCOUNT_TOKEN_FILE": str(token_file),

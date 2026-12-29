@@ -51,6 +51,7 @@ from formal.model.ir_inventory import (
     record_ir_error,
 )
 from formal.model.modules_ir import extract_module_contracts
+from formal.model.probes.runtime_probes import PROBE_CANNOT_RUN
 from lib.ssot import is_strict_int, machines_by_tier
 
 __all__ = ["bind_operations_and_lifecycle_ir", "bind_runtime_and_monitoring_ir"]
@@ -262,8 +263,13 @@ def bind_operations_and_lifecycle_ir(
         ir.pending_gates[("R-019", "V-M2-01")] = "scripts/openbao_unseal.sh not yet present"
     else:
         retry_errs = extract_openbao_retry_loop_errors(root)
-        b["openbao_boot_retries_until_wan"] = not (bo_errs or retry_errs)
-        if bo_errs or retry_errs:
+        cannot_run = [e for e in retry_errs if e.startswith(PROBE_CANNOT_RUN)]
+        if cannot_run and not bo_errs:
+            # No answer is not a violation: leave the fact unbound and fail the gate by name.
+            record_ir_error(ir, "R-019", "V-M2-01", cannot_run[0])
+        else:
+            b["openbao_boot_retries_until_wan"] = not (bo_errs or retry_errs)
+        if bo_errs or (retry_errs and not cannot_run):
             ir.fail_context[("R-019", "V-M2-01")] = (
                 f"R-019 cold-boot violations: boot_order={bo_errs} retry_loop={retry_errs}"
             )
