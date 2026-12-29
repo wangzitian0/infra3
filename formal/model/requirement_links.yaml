@@ -14,13 +14,14 @@ links:
     - sentence: "c0e0acc9f929d308"
       clauses:
         - ai_holds_infra_custody
-        - no_fourth_entry_account
+      missing: "custody of Cloudflare, R2, Tailscale, Drive and ops00: the sensor reads code-owner paths only"
     # 3. $BOT_EMAIL on ubuntu102 is authorized for $OP_VAULT_BOT_NAME, $R2_BOT_BUCKET, ...
     - sentence: "9cabd571242dc03c"
       clauses:
         - bot_no_ai_or_prod_vault
         - bot_no_prod_or_backup_r2
         - bot_no_ops_shared_chrome
+      missing: "no access to the host node, the staging vault or ops00 beyond its shared browser"
     # 4. Every pull request or escalation requiring $OWNER_GITHUB approval must include a ...
     - sentence: "d5fbea6186b4c0ec"
       clauses:
@@ -53,6 +54,7 @@ links:
     - sentence: "82b68eb4cc5538e1"
       clauses:
         - baseline_within_budget
+      missing: "the monthly availability ledger that records overrides"
     # 2. The sum of the 8 empirical outage priors in formal/pinned/priors.yaml (16.55 ...
     - sentence: "c78559a42de3966c"
       clauses:
@@ -64,15 +66,18 @@ links:
       clauses:
         - costly_mitigation_saves_floor
         - rejected_mitigations_pruned
+      missing: "a costly measure with another benefit than less downtime is not rejected"
   R-004:
     # 1. $HOST_NODE_NAME runs two host-direct outbound rescue channels bypassing ...
     - sentence: "741ff535d8a85fdd"
       clauses:
         - gw_down_channel_survival
+      missing: "both channels exist while the gateway is up, the five Access apps and who reaches what"
     # 2. When gateway00 is down and either single rescue channel fails, $AI_EMAIL (via ...
     - sentence: "4fcca07ca235a9ca"
       clauses:
         - gw_down_channel_survival
+      missing: "which accounts reach the host, ops00, the router and the access points"
     # 3. Rescue connectors enforce local access.required: true with audTag verification ...
     - sentence: "bd04ffa1081a8091"
       clauses:
@@ -80,6 +85,7 @@ links:
         - root_ssh_disabled
         - ts_max_nodes_le_3
         - ts_node_count_bounded
+      missing: "PermitOpen, the Tailscale host flags, and root SSH itself: its sensor reads LAN reservations"
   R-005:
     # 1. $HOST_NODE_NAME networking (host.fw), dual rescue channels, and out-of-pool ...
     - sentence: "36e035bc32bede77"
@@ -108,11 +114,11 @@ links:
       clauses:
         - web_desktop_and_tty
         - rescue_browser_app_count
-        - no_fourth_entry_account
     # 2. Corporate workstations without VPN access reach designated internal control ...
     - sentence: "e3880a3fc81c4713"
       clauses:
         - no_bypass_outside_vnc_ws
+      missing: "the named surfaces sit behind Access: only the bypass pattern is bounded"
     # 3. If a PVE browser console WebSocket path requires an Access bypass, the bypass ...
     - sentence: "bd0f23c8aa1a68d4"
       clauses:
@@ -176,15 +182,18 @@ links:
     # 5. staging and .bot vault, R2, and Access tokens hold zero read, write, or deploy ...
     - sentence: "9923897c2ad4e08c"
       clauses:
+        - R-001/bot_no_ai_or_prod_vault
         - staging_no_prod_vault_or_dk
         - staging_no_prod_or_backup_r2
         - bot_no_prod_or_backup_r2
+      missing: "the bot tokens reach neither Dokploy nor the OpenBao production paths"
   R-012:
     # 1. facts.yaml is the sole human-edited inventory for machines, subnets, ...
     - sentence: "6dd9bb05f7d66573"
       clauses:
         - single_editable_facts
         - compose_zero_hardcoded_internal_ips
+      missing: "address constants in code, playbooks and port tables: only compose files are read"
     # 2. Derived multi-copy artifacts (names.json and docs/wiki/Requirements.md) are ...
     - sentence: "70e11b6c39d9e9ee"
       clauses:
@@ -193,17 +202,20 @@ links:
     - sentence: "b27c306cfb2c9fd8"
       clauses:
         - names_bijective
+      missing: "adding a standard app edits only facts.yaml, its service directory and 1Password"
     # 4. Pool-internal cross-VM traffic uses *.$INTERNAL_DOMAIN (in.$BASE_DOMAIN) with 0 ...
     - sentence: "34cba2cd1fa80ddd"
       clauses:
         - internal_dns_zero_public
         - compose_zero_hardcoded_internal_ips
+      missing: "only the gateway DNS and Tailscale Split DNS resolve the private names"
   R-013:
     # 1. Four 1Password vaults ($OP_VAULT_AI_ID, $OP_VAULT_PROD_NAME, ...
     - sentence: "23a501426d60eff1"
       clauses:
         - no_connect_server
         - no_reusable_ts_auth_key
+      missing: "the four vaults and their one-to-one service accounts"
     # 2. Steady-state workloads and health checks execute 0 1Password API calls ...
     - sentence: "60c85340f8a9fe6b"
       clauses:
@@ -214,6 +226,7 @@ links:
         - daily_op_cli_bound
         - daily_op_http_fanout_bound
         - unseal_calls_per_hr_bound
+      missing: "the encrypted persistent volume"
     # 4. Application containers receive runtime secrets exclusively via vault-agent tmpfs ...
     - sentence: "41f1c542a09219e2"
       clauses:
@@ -274,6 +287,7 @@ links:
     - sentence: "d1359a2d88b0c344"
       clauses:
         - machines_have_converge_code
+      missing: "PVE is installed by hand and ops00 by script: only converge code per machine is read"
     # 7. Owner intent: rescue by hand from a clear document, management 100% by script, ...
     - sentence: "db31fe6eb3289bf3"
       clauses:
@@ -290,6 +304,7 @@ links:
       clauses:
         - collaborators_only_pr
         - external_wf_approval_required
+      missing: "the repository stays public and the limits are renewed every six months"
     # 2. The GitHub production environment locks deployments to main under Single- ...
     - sentence: "328a72a926b6ab80"
       clauses:
@@ -339,6 +354,7 @@ links:
       clauses:
         - openbao_retries_until_wan
         - post_wan_unseal_lag_within_ceiling
+      missing: "no 1Password call while the WAN is down"
     # 3. Unseal retry horizon strictly exceeds ont_optical_cold_sync (60s * 2 = 120s); ...
     - sentence: "df5ffd6fcaadd42a"
       clauses:
@@ -349,6 +365,7 @@ links:
       clauses:
         - one_service_one_stack_module
         - dual_mode_triggers_all_envs
+      missing: "every service deploys through the module: only stray Dokploy declarations are refused"
     # 2. preview advances strictly serially (active_runs <= 1, cancel-in-progress: false) ...
     - sentence: "1f6f6b7d425d62e1"
       clauses:
@@ -384,12 +401,14 @@ links:
     - sentence: "b816f557234c6527"
       clauses:
         - keep_vms_dual_delete_protected
+      missing: "a disposable VM can be rebuilt from code"
     # 3. Encrypted backups use compliance-mode object lock rejecting runtime token ...
     - sentence: "54af4adb466b40bb"
       clauses:
         - worm_lock_enabled
         - worm_token_no_delete
         - worm_retention_gt_verify_plus_restore
+      missing: "the backups are encrypted and the lock is in compliance mode"
     # 4. Backup volumes verify the mount point before writing with capacity >= staged ...
     - sentence: "f07323d2a100f12b"
       clauses:
@@ -406,6 +425,7 @@ links:
         - dag_roots_monitored
         - dag_terminals_monitored
         - inactive_vps_no_false_prod_alert
+      missing: "something monitors the two rescue daemons: the formula only says that both run"
     # 2. Every architecture module (MOD-01..MOD-08) must expose at least one health or ...
     - sentence: "4d625025b341f075"
       clauses:
@@ -423,6 +443,7 @@ links:
       clauses:
         - tri_state_missing_or_stale_never_green
         - single_status_surface_aggregated
+      missing: "the status view asks for sign-in"
     # 5. Out-of-band watchdog state persists exclusively in a dedicated Cloudflare D1 ...
     - sentence: "3c11dd2b184ad7a1"
       clauses:
@@ -458,6 +479,7 @@ links:
     - sentence: "252638695c32492e"
       clauses:
         - container_autostart_and_arp
+      missing: "out-of-band OOM tracking"
     # 3. Digital-worker (ubuntu102) tasks enforce hard upstream API quotas, bound retries ...
     - sentence: "73d678bb3ce78120"
       clauses:
@@ -480,7 +502,10 @@ links:
     # 3. Tailscale remains strictly restricted to the declared rescue/management node set ...
     - sentence: "fcef5b5a0f395e76"
       clauses:
+        - bot_sandbox_no_tailscale
+        - R-004/ts_node_count_bounded
         - ts_max_nodes_le_3
+      missing: "no workload VM runs Tailscale: the node count is derived from the inventory, not measured"
   R-025:
     # 1. Unique imperative control-plane glue across scripts/, .github/actions/, and ...
     - sentence: "7220faa725c78e74"
@@ -490,6 +515,7 @@ links:
     - sentence: "ee99cd79ded47825"
       clauses:
         - no_duplicate_app_test_glue
+      missing: "open-source tools and managed services are reused"
   R-026:
     # 1. Define host usable RAM constant HOST_USABLE_RAM_GB = 60 (60.51 GiB measured) and ...
     - sentence: "36bd6a0e634fda72"
@@ -506,6 +532,7 @@ links:
       clauses:
         - no_dual_layer_overcommit
         - burst_no_container_overcommit
+      note: "Asks more: container overcommit is refused even without a balloon."
     # 4. The net_gateway role locks min_ram == max_ram on the host, disables ballooning, ...
     - sentence: "0bfc57c476ea6860"
       clauses:
@@ -521,6 +548,7 @@ links:
       clauses:
         - burst_balloon_enabled
         - burst_swap_ge_2
+      note: "Asks more: ballooning is required, and the sentence only permits it."
     # 7. Net pool guaranteed RAM floor: define POOL_RAM_BUDGET_GB = HOST_USABLE_RAM_GB - ...
     - sentence: "2e16edd089e70649"
       clauses:
@@ -540,17 +568,22 @@ links:
       clauses:
         - vps_min_restore_drills_ge_2
         - vps_restore_drills_ge_min
+      missing: "live R2 copies of uploads, crawl buckets on RustFS with T-1 backups, one app at a time"
 unstated:
+  - clause: R-001/no_fourth_entry_account
+    note: "Only the deprecated R-006 states that there is no fourth entry account."
+  - clause: R-008/no_fourth_entry_account
+    note: "Only the deprecated R-006 states that there is no fourth entry account."
   - clause: R-011/no_reverse_prod_to_nonprod
     note: "No sentence says production or data hosts may not open a path to non-production."
   - clause: R-011/no_inbound_to_bot_sandbox
     note: "No sentence says nothing may open a connection into the bot sandbox."
   - clause: R-011/vps_canary_allowlist
-    note: "No sentence sets an allow list for flows to the canary VPS."
+    note: "No sentence sets an allow list for flows from the canary VPS into the home network."
   - clause: R-011/m3_migration_ssh_one_way
     note: "Only the title of step V-M3-00 says the migration SSH runs one way."
   - clause: R-017/no_retired_runner
-    note: "Only AGENTS.md says the in-home runner is retired."
+    note: "Only the deprecated R-007 and AGENTS.md say the in-home runner is retired."
   - clause: R-021/worm_retention_gt_weekly_alert
     note: "No sentence compares lock retention with the weekly stale alert."
   - clause: R-026/prod_s3_dedicated_disk_isolated

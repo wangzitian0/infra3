@@ -6,7 +6,8 @@ This page is deterministically generated from `formal/intent/confirmed.yaml`, `f
 
 ## Requirements
 
-Sentences: 0 confirmed by a judged story, 98 linked to formulas by an agent only, 1 without a formula. Stories: 0 judged, 19 waiting.
+Sentences: 99. Confirmed by a judged story: 0. Formulas miss a part: 26. Without a formula: 1. Linked by an agent only: 72.
+Stories: 0 judged, 20 waiting.
 
 ### Stories waiting for the owner
 
@@ -19,6 +20,7 @@ say today.
 | `S-010-2` | `R-010` | The home router forwards no port at all. | pass |
 | `S-009-1` | `R-009` | The rented VPS is unreachable for 7 days and nothing at home needs it. | pass |
 | `S-009-2` | `R-009` | A home application cannot start while the rented VPS is unreachable. | reject |
+| `S-009-3` | `R-009` | Home was only shown to run for 3 days without the rented VPS. | reject |
 | `S-012-1` | `R-012` | A compose file reaches the database through a fixed internal IP address. | reject |
 | `S-012-2` | `R-012` | One internal name has a public DNS record. | reject |
 | `S-015-1` | `R-015` | The portal moves behind Cloudflare Access, and the old login service keeps running. | reject |
@@ -28,12 +30,48 @@ say today.
 | `S-020-2` | `R-020` | A production release hook writes data on its own, besides applying the approved manifest. | reject |
 | `S-020-3` | `R-020` | Resetting staging takes 200 seconds. | reject |
 | `S-021-1` | `R-021` | The daily backup runs every 24 hours, and a missing one raises an alert only after 72 hours. | reject |
-| `S-021-2` | `R-021` | A backup stays locked for 1 day, while finding it corrupt takes a day and restoring takes more. | reject |
+| `S-021-2` | `R-021` | A backup stays locked for 2 days, finding it corrupt takes a day and restoring takes another. | reject |
 | `S-025-1` | `R-025` | Hand-written control scripts grow to four times the size of the service manifests. | reject |
 | `S-025-2` | `R-025` | Hand-written control scripts are twice the size of the service manifests. | pass |
 | `S-025-3` | `R-025` | This repository keeps its own copy of the test steps of an application. | reject |
 | `S-026-1` | `R-026` | The old VPS is wiped after a single restore drill. | reject |
 | `S-026-2` | `R-026` | The old VPS is wiped after two restore drills have passed. | pass |
+
+### Sentences and formulas that differ
+
+What the formulas of a sentence leave out, or ask beyond it.
+
+| Requirement | Sentence | Left out | Note |
+| --- | --- | --- | --- |
+| `R-001` | `$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of … | custody of Cloudflare, R2, Tailscale, Drive and ops00: the sensor reads code-owner paths only |  |
+| `R-001` | `$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$… | no access to the host node, the staging vault or ops00 beyond its shared browser |  |
+| `R-003` | Annual allowed downtime is capped at `43.80` hours (`99.50%` availabil… | the monthly availability ledger that records overrides |  |
+| `R-003` | Any availability measure with recurring cost or maintenance overhead t… | a costly measure with another benefit than less downtime is not rejected |  |
+| `R-004` | `$HOST_NODE_NAME` runs two host-direct outbound rescue channels bypass… | both channels exist while the gateway is up, the five Access apps and who reaches what |  |
+| `R-004` | When `gateway00` is down and either single rescue channel fails, `$AI_… | which accounts reach the host, ops00, the router and the access points |  |
+| `R-004` | Rescue connectors enforce local `access.required: true` with `audTag` … | PermitOpen, the Tailscale host flags, and root SSH itself: its sensor reads LAN reservations |  |
+| `R-005` | Owner intent: the rest of the network and firewall, and each new conta… | the whole sentence | Owner intent about what IaC takes over. No formula judges it yet. |
+| `R-008` | Corporate workstations without VPN access reach designated internal co… | the named surfaces sit behind Access: only the bypass pattern is bounded |  |
+| `R-011` | `staging` and `.bot` vault, R2, and Access tokens hold zero read, writ… | the bot tokens reach neither Dokploy nor the OpenBao production paths |  |
+| `R-012` | `facts.yaml` is the sole human-edited inventory for machines, subnets,… | address constants in code, playbooks and port tables: only compose files are read |  |
+| `R-012` | `lib/names.py` provides the global bijective name codec `encode(app, e… | adding a standard app edits only facts.yaml, its service directory and 1Password |  |
+| `R-012` | Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DO… | only the gateway DNS and Tailscale Split DNS resolve the private names |  |
+| `R-013` | Four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_… | the four vaults and their one-to-one service accounts |  |
+| `R-013` | OpenBao uses an encrypted persistent volume on `dokploy00` and bounds … | the encrypted persistent volume |  |
+| `R-016` | Owner intent: PVE is installed on site, the Cloudflare and Tailscale d… | PVE is installed by hand and ops00 by script: only converge code per machine is read |  |
+| `R-017` | `$INFRA_REPO` stays public with mandatory workflow approval for outsid… | the repository stays public and the limits are renewed every six months |  |
+| `R-019` | OpenBao and dependent services retry unsealing autonomously until netw… | no 1Password call while the WAN is down |  |
+| `R-020` | Every service deploys through one declarative `modules/stack` invocati… | every service deploys through the module: only stray Dokploy declarations are refused |  |
+| `R-021` | Persistent VMs (`keep: true`) enforce dual deletion protection in both… | a disposable VM can be rebuilt from code |  |
+| `R-021` | Encrypted backups use compliance-mode object lock rejecting runtime to… | the backups are encrypted and the lock is in compliance mode |  |
+| `R-022` | Active dependency-DAG boundary nodes — foundational roots with no lowe… | something monitors the two rescue daemons: the formula only says that both run |  |
+| `R-022` | Every monitored signal evaluates strictly to `OK`, `FAULT`, or `UNKNOW… | the status view asks for sign-in |  |
+| `R-023` | Automated container restart checks (excluding ephemeral jobs) and stat… | out-of-band OOM tracking |  |
+| `R-024` | Tailscale remains strictly restricted to the declared rescue/managemen… | no workload VM runs Tailscale: the node count is derived from the inventory, not measured |  |
+| `R-025` | Platform orchestration reuses open-source tools, managed cloud primiti… | open-source tools and managed services are reused |  |
+| `R-026` | No VM may enable dynamic memory overcommit simultaneously at both the … |  | Asks more: container overcommit is refused even without a balloon. |
+| `R-026` | Elastic burst roles (`nonprod_app`, `bot_sandbox`) require VM swap (`>… |  | Asks more: ballooning is required, and the sentence only permits it. |
+| `R-026` | User-upload buckets maintain live R2 sync copies while crawl buckets u… | live R2 copies of uploads, crawl buckets on RustFS with T-1 backups, one app at a time |  |
 
 ### Formulas that no sentence states
 
@@ -41,11 +79,13 @@ Each one needs a sentence, or has to go.
 
 | Formula | Note |
 | --- | --- |
+| `R-001/no_fourth_entry_account` | Only the deprecated R-006 states that there is no fourth entry account. |
+| `R-008/no_fourth_entry_account` | Only the deprecated R-006 states that there is no fourth entry account. |
 | `R-011/no_reverse_prod_to_nonprod` | No sentence says production or data hosts may not open a path to non-production. |
 | `R-011/no_inbound_to_bot_sandbox` | No sentence says nothing may open a connection into the bot sandbox. |
-| `R-011/vps_canary_allowlist` | No sentence sets an allow list for flows to the canary VPS. |
+| `R-011/vps_canary_allowlist` | No sentence sets an allow list for flows from the canary VPS into the home network. |
 | `R-011/m3_migration_ssh_one_way` | Only the title of step V-M3-00 says the migration SSH runs one way. |
-| `R-017/no_retired_runner` | Only AGENTS.md says the in-home runner is retired. |
+| `R-017/no_retired_runner` | Only the deprecated R-007 and AGENTS.md say the in-home runner is retired. |
 | `R-021/worm_retention_gt_weekly_alert` | No sentence compares lock retention with the weekly stale alert. |
 | `R-026/prod_s3_dedicated_disk_isolated` | No sentence asks for a dedicated production object storage disk of 300 GiB. |
 

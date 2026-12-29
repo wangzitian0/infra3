@@ -15,7 +15,7 @@ from formal.engine.paths import LIVE_FACTS_REL, REPO_ROOT, load_facts
 from formal.engine.priors import load_priors
 from formal.engine.prove import prove_laws
 from formal.engine.registry import PREDICATES, SPECS
-from formal.engine.requirements import load_links, load_stories
+from formal.engine.requirements import active_sentences, load_links, load_stories
 from formal.engine.verify import VerifyResult, verify_repo
 
 
@@ -60,18 +60,29 @@ def _cell(obligation: Obligation) -> str:
     return obligation.detail.replace("|", "\\|")[:160]
 
 
-def _requirement_board(vr: VerifyResult) -> list[str]:
-    """What the owner judges: stories, sentences without a formula, formulas without a sentence."""
+def _requirement_board(vr: VerifyResult, laws: list[dict[str, Any]]) -> list[str]:
+    """What the owner judges: stories, sentences the formulas miss, formulas without a sentence."""
     links, stories = load_links(), load_stories()
-    sentences = Counter(o.state for o in vr.obligations if o.kind == "sentence")
+    texts = active_sentences(laws)
     states = {o.id.removeprefix("story:"): o.state for o in vr.obligations if o.kind == "story"}
     waiting = [s for s in stories.stories if states.get(s.id) != "proved"]
+    judged = {(s.law, s.sentence) for s in stories.stories if states.get(s.id) == "proved"}
+    rows = [
+        (law_id, link)
+        for law_id in texts
+        for link in links.links.get(law_id) or ()
+        if link.sentence in texts[law_id]
+    ]
+    bare = sum(1 for _law, link in rows if not link.clauses)
+    partly = sum(1 for _law, link in rows if link.clauses and link.missing)
+    confirmed = sum(1 for law, link in rows if not link.missing and (law, link.sentence) in judged)
     lines = [
         "## Requirements",
         "",
-        f"Sentences: {sentences['proved']} confirmed by a judged story, {sentences['assumed']} "
-        + f"linked to formulas by an agent only, {sentences['not_built']} without a formula. "
-        + f"Stories: {len(stories.stories) - len(waiting)} judged, {len(waiting)} waiting.",
+        f"Sentences: {len(rows)}. Confirmed by a judged story: {confirmed}. Formulas miss a part: "
+        + f"{partly}. Without a formula: {bare}. Linked by an agent only: "
+        + f"{len(rows) - confirmed - partly - bare}.",
+        f"Stories: {len(stories.stories) - len(waiting)} judged, {len(waiting)} waiting.",
         "",
         "### Stories waiting for the owner",
         "",
@@ -81,7 +92,23 @@ def _requirement_board(vr: VerifyResult) -> list[str]:
         "| Story | Requirement | Situation | Formulas say |",
         "| --- | --- | --- | --- |",
     ]
-    lines += [f"| `{s.id}` | `{s.law}` | {s.story} | {s.verdict} |" for s in waiting]
+    for s in waiting:
+        says = "does not agree" if states.get(s.id) == "violated" else s.verdict
+        lines.append(f"| `{s.id}` | `{s.law}` | {s.story} | {says} |")
+    lines += [
+        "",
+        "### Sentences and formulas that differ",
+        "",
+        "What the formulas of a sentence leave out, or ask beyond it.",
+        "",
+        "| Requirement | Sentence | Left out | Note |",
+        "| --- | --- | --- | --- |",
+    ]
+    for law_id, link in rows:
+        if link.missing or link.note:
+            start = texts[law_id][link.sentence][:70].replace("|", "\\|")
+            left = link.missing or ("the whole sentence" if not link.clauses else "")
+            lines.append(f"| `{law_id}` | {start}… | {left} | {link.note} |")
     lines += [
         "",
         "### Formulas that no sentence states",
@@ -179,7 +206,7 @@ def render_wiki(
         + "and `formal/pinned/ratchet.yaml`. "
         + "The status board also judges the files of this repository.",
         "",
-        *_requirement_board(vr),
+        *_requirement_board(vr, all_laws),
         *_status_board(vr, as_of, ms_doc),
         "## Confirmed & Deprecated Laws (`formal/intent/confirmed.yaml`)",
         "",

@@ -15,9 +15,9 @@ from typing import Any, Literal
 
 import yaml
 import z3
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from formal.engine.ledger import Obligation
+from formal.engine.ledger import Obligation, worst
 from formal.engine.paths import LINKS_PATH, STORIES_PATH
 
 Facts = list[tuple[str, z3.BoolRef]]
@@ -32,6 +32,7 @@ class _Strict(BaseModel):
 class Link(_Strict):
     sentence: str = Field(pattern=r"^[0-9a-f]{16}$")
     clauses: list[str] = Field(default_factory=list)
+    missing: str = ""  # the part of the sentence that no formula states
     note: str = ""
 
 
@@ -54,6 +55,13 @@ class Story(_Strict):
     given: dict[str, bool | int] = Field(min_length=1)
     verdict: Literal["pass", "reject"]
     judged_on: date | None = Field(default=None, strict=False)
+    judged_clauses: list[str] = Field(default_factory=list)  # the formulas the owner judged
+
+    @model_validator(mode="after")
+    def _judged_together(self) -> Story:
+        if bool(self.judged_on) != bool(self.judged_clauses):
+            raise ValueError(f"{self.id}: judged_on and judged_clauses go together")
+        return self
 
 
 class Stories(_Strict):
@@ -141,10 +149,14 @@ def _given(w: Any, name: str, value: bool | int) -> z3.BoolRef:
 
 
 def _sat(premises: Facts, extra: Iterable[z3.BoolRef]) -> bool:
+    """Whether the premises and `extra` can hold together. No answer is an error, not a "no"."""
     solver = z3.Solver()
     solver.set("random_seed", 0)
     solver.add(*[expr for _label, expr in premises], *extra)
-    return solver.check() == z3.sat
+    answer = solver.check()
+    if answer == z3.unknown:
+        raise ValueError(f"cannot tell: the solver gave no answer ({solver.reason_unknown()})")
+    return answer == z3.sat
 
 
 def judge_stories(
@@ -180,6 +192,8 @@ def judge_stories(
         else:
             state = "proved" if story.judged_on else "assumed"
             detail = story.story
+            if story.judged_on and sorted(story.judged_clauses) != sorted(refs):
+                state, detail = "assumed", "the link changed since the owner judged this story"
         obligations.append(
             Obligation(f"story:{story.id}", "story", state, story.law, detail=detail)
         )
@@ -187,9 +201,14 @@ def judge_stories(
 
 
 def sentence_obligations(
-    sentences: dict[str, dict[str, str]], links: Links, judged: list[Obligation], stories: Stories
+    sentences: dict[str, dict[str, str]],
+    links: Links,
+    judged: list[Obligation],
+    stories: Stories,
+    clause_states: dict[str, str],
 ) -> list[Obligation]:
-    """A link is the agent's reading until the owner has judged a story of that sentence."""
+    """A sentence holds no better than its formulas. It reads proved only when the owner judged a
+    story of it and nothing of it is left without a formula."""
     agreed = {o.id.removeprefix("story:") for o in judged if o.state == "proved"}
     confirmed = {(s.law, s.sentence) for s in stories.stories if s.id in agreed}
     out: list[Obligation] = []
@@ -200,8 +219,12 @@ def sentence_obligations(
             if not link.clauses:
                 state, detail = "not_built", link.note
             else:
-                state = "proved" if (law_id, link.sentence) in confirmed else "assumed"
-                detail = texts[link.sentence][:120]
+                read = (law_id, link.sentence) in confirmed and not link.missing
+                state = worst(
+                    ["proved" if read else "assumed"]
+                    + [clause_states.get(_full(law_id, ref), "cannot_tell") for ref in link.clauses]
+                )
+                detail = link.missing or texts[link.sentence][:120]
             out.append(
                 Obligation(
                     f"sentence:{law_id}/{link.sentence}", "sentence", state, law_id, detail=detail

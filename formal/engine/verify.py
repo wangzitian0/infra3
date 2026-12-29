@@ -628,7 +628,10 @@ def _judge_requirements(
     errors, judged = judge_stories(stories, links, clauses, w, axioms)
     result.hard_errors.extend(f"REQUIREMENTS: {err}" for err in errors)
     result.obligations.extend(judged)
-    result.obligations.extend(sentence_obligations(sentences, links, judged, stories))
+    states = {
+        o.id.removeprefix("clause:"): o.state for o in result.obligations if o.kind == "clause"
+    }
+    result.obligations.extend(sentence_obligations(sentences, links, judged, stories, states))
 
 
 def _violated_clauses(
