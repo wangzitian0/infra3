@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -23,6 +24,7 @@ from formal.engine import (
 from formal.engine import main as formal_cli_main
 from formal.engine.hygiene import validate_public_hygiene, validate_workflows
 from formal.engine.paths import FACTS_PATH, load_facts
+from formal.model.extractors import ansible_hosts, ir_phases
 from formal.model.extractors.ansible_hosts import (
     extract_ansible_pull_script_errors,
     extract_dokploy_unseal_fact,
@@ -37,6 +39,7 @@ from formal.model.extractors.release_train import (
     RELEASE_TRAIN_HOOKS,
     extract_release_train_facts,
 )
+from formal.model.ir import build_repo_ir
 from formal.model.ir_inventory import (
     RepoIR,
     compute_disk_summary,
@@ -46,6 +49,8 @@ from formal.model.ir_inventory import (
     vps_canary_allowlist,
 )
 from formal.model.parsers import extract_hcl_disks, extract_hcl_vm_resources
+from formal.model.probes import runtime_probes
+from formal.model.probes.runtime_probes import probe_openbao_unseal_behavior
 from lib.names import build_names_table
 from lib.remote_dev import build_probe_script
 from lib.ssot import get_internal_domain
@@ -1489,6 +1494,79 @@ def test_r019_openbao_retry_loop_guard(tmp_path: Path) -> None:
     unseal.write_text(no_probe, encoding="utf-8")
     probe_errs = extract_openbao_retry_loop_errors(tmp_path)
     assert any("retry_aborted_during_wan_outage" in e for e in probe_errs), probe_errs
+
+
+def _failing_python3(bin_dir: Path) -> Path:
+    bin_dir.mkdir()
+    shim = bin_dir / "python3"
+    shim.write_text("#!/bin/sh\necho 'shim: no version is set' >&2\nexit 1\n", encoding="utf-8")
+    shim.chmod(0o755)
+    return bin_dir
+
+
+def test_r019_probe_uses_this_interpreter_not_a_broken_shim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    shim_dir = _failing_python3(tmp_path / "bin")
+    monkeypatch.setenv("PATH", f"{shim_dir}{os.pathsep}{os.environ['PATH']}")
+    assert probe_openbao_unseal_behavior(repo_root / "scripts" / "openbao_unseal.sh") == []
+
+
+def test_r019_probe_that_cannot_run_is_not_a_violation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    shim_dir = _failing_python3(tmp_path / "bin")
+    # Only `python3` is broken here: `bash` and `curl` still resolve.
+    monkeypatch.setattr(runtime_probes, "_probe_path", lambda: f"{shim_dir}:/usr/bin:/bin")
+    errs = probe_openbao_unseal_behavior(repo_root / "scripts" / "openbao_unseal.sh")
+    assert len(errs) == 1 and errs[0].startswith(f"{runtime_probes.PROBE_CANNOT_RUN}:"), errs
+    assert "(python3 exited 1: shim: no version is set)" in errs[0]
+
+    ansible_hosts._UNSEAL_PROBE_CACHE.clear()
+    try:
+        ir = build_repo_ir(load_facts(FACTS_PATH), load_priors(), load_laws())
+    finally:
+        ansible_hosts._UNSEAL_PROBE_CACHE.clear()
+    assert "openbao_boot_retries_until_wan" not in ir.scalar_bindings
+    assert ir.extraction_errors[("R-019", "V-M2-01")][0].startswith(
+        runtime_probes.PROBE_CANNOT_RUN
+    )
+    assert ("R-019", "V-M2-01") not in ir.fail_context
+
+
+def test_r019_probe_does_not_lend_the_verifier_packages(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    script = (repo_root / "scripts" / "openbao_unseal.sh").read_text(encoding="utf-8")
+    head, body = script.split("\n", 1)
+    needs_z3 = tmp_path / "openbao_unseal.sh"
+    needs_z3.write_text(f"{head}\npython3 -c 'import z3' || exit 7\n{body}", encoding="utf-8")
+    needs_z3.chmod(0o755)
+    errs = probe_openbao_unseal_behavior(needs_z3)
+    assert any("rc=7" in e for e in errs), errs
+
+
+def test_r019_static_violation_survives_a_probe_that_cannot_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    found = ["dokploy_unseal_fact=PENDING:x", f"{runtime_probes.PROBE_CANNOT_RUN}: y"]
+    monkeypatch.setattr(ir_phases, "extract_openbao_retry_loop_errors", lambda _root: found)
+    ir = build_repo_ir(load_facts(FACTS_PATH), load_priors(), load_laws())
+    assert ir.scalar_bindings["openbao_boot_retries_until_wan"] is False
+    assert "dokploy_unseal_fact" in ir.fail_context[("R-019", "V-M2-01")]
+
+
+def test_r023_probe_uses_this_interpreter_not_a_broken_shim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    shim_dir = _failing_python3(tmp_path / "bin")
+    monkeypatch.setenv("PATH", f"{shim_dir}{os.pathsep}{os.environ['PATH']}")
+    probe = runtime_probes.probe_circuit_breaker_scripts(
+        scripts / "runtime_guards.sh", scripts / "bot_os_guardian.py"
+    )
+    assert probe == {"storage_toggle_ok": True, "arp_ok": True, "snap_ok": True}
 
 
 def test_r024_vm_public_dns_coupling_rejected(tmp_path: Path) -> None:
