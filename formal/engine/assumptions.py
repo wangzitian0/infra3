@@ -98,10 +98,12 @@ def judge_assumptions(
     confirmations: dict[str, Confirmation],
     today: date,
     read: Set[str] = frozenset(),
+    bound: Set[str] = frozenset(),
 ) -> tuple[list[str], dict[str, str], list[Obligation]]:
     """Errors, the expired assumptions, and one obligation for each declared one.
 
-    `open_symbols` are still assumed; `read` are closed by a fresh live reading."""
+    `open_symbols` are still assumed; `read` are closed by a fresh live reading; `bound` are the
+    symbols that code gives a value."""
     errors = [
         f"{s}: assumed, and not declared in assumptions.yaml"
         for s in sorted(open_symbols - set(registry))
@@ -117,6 +119,9 @@ def judge_assumptions(
         if any(d and d > latest for d in dates):
             errors.append(f"{symbol}: confirmed on a future date")
         state = "assumed" if symbol in open_symbols else "proved"
+        if state == "proved" and entry.discharge == "repository" and symbol not in bound | read:
+            state = "cannot_tell"
+            errors.append(f"{symbol}: nothing assumes it and no code gives it a value")
         if state == "proved" and entry.discharge != "repository" and symbol not in read:
             state = "cannot_tell"
             errors.append(

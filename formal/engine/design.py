@@ -308,7 +308,14 @@ def check_acceptance(
     for step, entry in entries.items():
         before = ancestors.get(step, set()) | {step}
         found: list[State] = [] if entry.approved_on else ["assumed"]
-        parts = tuple(f"sentence:{sentence}" for sentence in entry.shows)
+        # Formulas, not sentences: a sentence keeps its id when it gains a formula.
+        parts = tuple(
+            f"{kind}:{ref}"
+            for sentence in entry.shows
+            for ref in sentences.get(sentence, ())
+            for kind in ("clause", "design")
+            if kind == "clause" or f"design:{ref}" in states
+        )
         for sentence in entry.shows:
             refs = sentences.get(sentence)
             if not refs:

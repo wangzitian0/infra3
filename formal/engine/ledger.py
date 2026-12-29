@@ -119,6 +119,17 @@ def _only_gained(was: Obligation, now: Obligation, rows: Mapping[str, Obligation
     return all(p in rows and RANK[rows[p].state] >= RANK[was.state] for p in was.parts)
 
 
+def _outlived(ident: str, to: str, rows: Mapping[str, Obligation]) -> bool:
+    """Whether what a waiver excused is back. It would then excuse the next fall in silence."""
+    owner, _, part = ident.partition("#")
+    row = rows.get(owner)
+    if row is None:
+        return False
+    if part:
+        return part in row.parts
+    return to == "gone" or RANK[row.state] > RANK[to]
+
+
 def compare(
     base: list[Obligation], head: list[Obligation], waived: Mapping[str, str] | None = None
 ) -> tuple[list[str], list[str]]:
@@ -151,7 +162,7 @@ def compare(
         # makes the sentence say less, whatever its state then reads.
         if now is not None and was.kind == "sentence":
             regressions.extend(
-                f"{was.id} [{now.gate}] no longer stands on {part}"
+                f"{was.id} [{now.gate}] no longer stands on {part} (waiver id {was.id}#{part})"
                 for part in sorted(set(was.parts) - set(now.parts))
                 if waived.get(f"{was.id}#{part}") != "gone"
             )
@@ -174,6 +185,11 @@ def compare(
         f"assumption:{sym} is new: the change assumes what its base did not"
         for sym in sorted(_assumptions(head) - _assumptions(base))
         if f"assumption:{sym}" not in declared and waived.get(f"assumption:{sym}") != "assumed"
+    )
+    regressions.extend(
+        f"waiver {ident} is no longer needed; remove it from waivers.yaml"
+        for ident, to in sorted(waived.items())
+        if _outlived(ident, to, new)
     )
     gained = sorted(
         o.id

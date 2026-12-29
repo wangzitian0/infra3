@@ -517,6 +517,19 @@ def solved_pin_errors(
     ]
 
 
+def open_clause_errors(listed: set[str], undecided: set[str], decided: set[str]) -> list[str]:
+    """Compare the clauses that no fact decides with the owner-locked list of them."""
+    errors = [
+        f"UNDECIDED: {c}: no fact decides it; list it under undecided_clauses in ratchet.yaml"
+        for c in sorted(undecided - listed)
+    ]
+    errors.extend(
+        f"UNDECIDED: {c} now reads decided; take it off undecided_clauses in ratchet.yaml"
+        for c in sorted(listed & decided)
+    )
+    return errors
+
+
 def premise_solver(premises: list[tuple[str, z3.BoolRef]]) -> z3.Solver:
     solver = z3.Solver()
     solver.set("random_seed", 0)
@@ -602,6 +615,7 @@ def verify_repo(
             load_confirmations(),
             today,
             read=set(ir.live_facts),
+            bound=set(ir.scalar_bindings),
         )
         result.hard_errors.extend(f"ASSUMPTIONS: {err}" for err in assume_errs)
         result.obligations.extend(declared)
@@ -637,6 +651,8 @@ def verify_repo(
         )
 
     by_model = set(ratchet.get("true_by_model") or ())
+    undecided: set[str] = set()
+    decided: set[str] = set()
     model_alone = premise_solver(axioms)
     model_sound = model_alone.check() == z3.sat
 
@@ -710,11 +726,14 @@ def verify_repo(
                         states[tag] = ("violated", (), "the facts contradict it")
                         continue
                     if tag in open_ones:
+                        undecided.add(f"{lid}/{tag}")
                         states[tag] = ("cannot_tell", (), "no fact decides it")
                         continue
-                    backing = _gate_assumed_symbols(
+                    decided.add(f"{lid}/{tag}")
+                    by_text = _gate_assumed_symbols(
                         w, [(tag, expr)], open_assumptions, bound_scalars, inter_deps
-                    ) or resting(expr, reads_env)
+                    )
+                    backing = sorted(set(by_text) | set(resting(expr, reads_env)))
                     if backing:
                         states[tag] = ("assumed", tuple(backing), "")
                     else:
@@ -762,6 +781,9 @@ def verify_repo(
                 )
             record_finding(result, gate, lid, Finding(status, text, gate=gate, rests_on=rests))
 
+    if root == REPO_ROOT and facts == load_facts():  # other facts open other clauses
+        listed = set(ratchet.get("undecided_clauses") or ())
+        result.hard_errors.extend(open_clause_errors(listed, undecided, decided))
     _judge_requirements(result, laws, compiled, w, axioms)  # reads the formulas' states
     if root == REPO_ROOT:  # A partial test tree carries no design.
         _judge_design(

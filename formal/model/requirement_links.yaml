@@ -471,13 +471,13 @@ links:
         - storage_warn_lead_time
         - storage_halt_le_thin_max
         - host_storage_guard_active
+      missing: "that the deployed guard unit verifies mountpoints (the probe passes its own flags)"
     # 2. Long-running services declare restart policies, runtime guards export failures, ARP ...
     - sentence: "33230be4f98182a6"
       clauses:
         - container_autostart_and_liveness
         - host_kernel_arp_isolation
-      missing: "PVE `ipfilter`/`macfilter`, which this sentence takes from R-011"
-      note: "the probe's docker stub lists no container, so finding unhealthy or OOM-killed ones is not exercised"
+      missing: "continuous export by the deployed unit; finding unhealthy or OOM-killed containers (the probe's docker stub lists none); PVE `ipfilter`/`macfilter` (R-011)"
     # 3. Digital-worker (ubuntu102) tasks enforce hard upstream API/LLM spend quotas ...
     - sentence: "d8165427dc5c7173"
       clauses:

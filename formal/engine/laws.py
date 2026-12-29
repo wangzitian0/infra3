@@ -145,6 +145,7 @@ class RatchetModel(BaseModel):
     max_env_allow: Annotated[int, Field(strict=True, ge=0)] = 0
     pinned_clauses: dict[LawId, dict[NonEmptyStr, NonEmptyStr]] = Field(default_factory=dict)
     true_by_model: list[NonEmptyStr] = Field(default_factory=list)  # R-000/clause
+    undecided_clauses: list[NonEmptyStr] = Field(default_factory=list)  # R-000/clause
 
 
 def law_param(laws: list[dict[str, Any]], law_id: str, key: str, default: int) -> int:
@@ -189,6 +190,7 @@ def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
     out: dict[str, Any] = {
         "pinned_clauses": dict(data.get("pinned_clauses") or {}),
         "true_by_model": list(data.get("true_by_model") or ()),
+        "undecided_clauses": list(data.get("undecided_clauses") or ()),
     }
     if "max_env_allow" in data:
         val = data["max_env_allow"]

@@ -6,7 +6,7 @@ This page is deterministically generated from `formal/intent/confirmed.yaml`, `f
 
 ## Requirements
 
-Sentences: 98. Confirmed by a judged story: 0. Formulas miss a part: 26. Without a formula: 1. Linked by an agent only: 71.
+Sentences: 98. Confirmed by a judged story: 0. Formulas miss a part: 27. Without a formula: 1. Linked by an agent only: 70.
 Stories: 0 judged, 20 waiting.
 
 ### Stories waiting for the owner
@@ -66,7 +66,8 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-021` | Encrypted backups use compliance-mode object lock rejecting runtime to… | the backups are encrypted and the lock is in compliance mode |  |
 | `R-022` | Active dependency-DAG boundary nodes — foundational roots with no lowe… | something monitors the two rescue daemons: the formula only says that both run |  |
 | `R-022` | Every monitored signal evaluates strictly to `OK`, `FAULT`, or `UNKNOW… | the status view asks for sign-in |  |
-| `R-023` | Long-running services declare Docker restart policies, per-host runtim… | PVE `ipfilter`/`macfilter`, which this sentence takes from R-011 | the probe's docker stub lists no container, so finding unhealthy or OOM-killed ones is not exercised |
+| `R-023` | Alert storage warning precedes the host auto-prune ceiling with growth… | that the deployed guard unit verifies mountpoints (the probe passes its own flags) |  |
+| `R-023` | Long-running services declare Docker restart policies, per-host runtim… | continuous export by the deployed unit; finding unhealthy or OOM-killed containers (the probe's docker stub lists none); PVE `ipfilter`/`macfilter` (R-011) |  |
 | `R-024` | Tailscale remains strictly restricted to the declared rescue/managemen… | no workload VM runs Tailscale: the node count is derived from the inventory, not measured |  |
 | `R-025` | Platform orchestration reuses open-source tools, managed cloud primiti… | open-source tools and managed services are reused |  |
 | `R-026` | No VM may enable dynamic memory overcommit simultaneously at both the … |  | Asks more: container overcommit is refused even without a balloon. |

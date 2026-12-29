@@ -14,14 +14,19 @@ import pytest
 import z3
 
 from formal.engine import verify as verify_mod
-from formal.engine.assumptions import Assumption, Confirmation, check_confirmations
+from formal.engine.assumptions import (
+    Assumption,
+    Confirmation,
+    check_confirmations,
+    judge_assumptions,
+)
 from formal.engine.design import Acceptance, Design, Step, check_acceptance, check_proposal
 from formal.engine.laws import load_laws, load_ratchet
 from formal.engine.ledger import Obligation, compare
 from formal.engine.paths import load_facts
 from formal.engine.registry import ensure_formal_registered
 from formal.engine.requirements import Link, Links, Stories, Story, sentence_obligations
-from formal.engine.verify import verify_repo
+from formal.engine.verify import open_clause_errors, verify_repo
 from formal.model.ir import build_repo_ir
 
 
@@ -115,7 +120,8 @@ def test_a_sentence_may_not_lose_a_formula_in_silence() -> None:
     base = [_row(SENTENCE, "cannot_tell", "clause:R-003/a", "clause:R-003/b")]
     head = [_row(SENTENCE, "assumed", "clause:R-003/a")]
     fell, _ = compare(base, head)
-    assert fell == [f"{SENTENCE} [] no longer stands on clause:R-003/b"]
+    assert len(fell) == 1
+    assert fell[0].startswith(f"{SENTENCE} [] no longer stands on clause:R-003/b")
     assert compare(base, head, {f"{SENTENCE}#clause:R-003/b": "gone"})[0] == []
 
 
@@ -213,3 +219,76 @@ def test_a_sentence_split_across_steps_is_shown_where_it_completes() -> None:
         acceptance, ["V-M3-01", "V-M3-05"], sentences, gates, ancestors, {}
     )
     assert errors == []
+
+
+@pytest.mark.proof
+def test_an_axiom_cannot_close_an_open_question_by_resting_on_a_true_fact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = verify_mod.build_axioms
+
+    def borrowing(w: Any, *args: Any, **kwargs: Any) -> list[z3.BoolRef]:
+        tied = z3.Implies(w.public_hygiene_clean, w.pre_merge_zero_write_creds)
+        return [*original(w, *args, **kwargs), tied]
+
+    monkeypatch.setattr(verify_mod, "build_axioms", borrowing)
+    assert any(
+        e.startswith("UNDECIDED: R-017/pre_merge_zero_write_creds now reads decided")
+        for e in _ledger()[1]
+    )
+
+
+def test_an_open_clause_has_to_be_listed_and_a_decided_one_taken_off() -> None:
+    errors = open_clause_errors({"R-001/a", "R-001/b"}, {"R-001/b", "R-001/c"}, {"R-001/a"})
+    assert [e.split(": ")[1].split(" ")[0] for e in errors] == ["R-001/c", "R-001/a"]
+
+
+@pytest.mark.proof
+def test_every_assumption_a_clause_needs_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The text walk finds one assumption of the clause and stops short of a second one."""
+    clause = "clause:R-013/daily_op_http_fanout_bound"
+    assert _ledger()[0][clause].rests_on == ("daily_op_cli_calls",)
+    original = verify_mod.build_axioms
+
+    def hidden(w: Any, *args: Any, **kwargs: Any) -> list[z3.BoolRef]:
+        limit = "op_account_daily_http_limit"
+        return [
+            z3.And(z3.Implies(w.collaborators_only_pr, a)) if limit in str(a) else a
+            for a in original(w, *args, **kwargs)
+        ]
+
+    monkeypatch.setattr(verify_mod, "build_axioms", hidden)
+    assert set(_ledger()[0][clause].rests_on) == {"daily_op_cli_calls", "collaborators_only_pr"}
+
+
+def test_a_repository_assumption_needs_code_that_gives_it_a_value() -> None:
+    registry = {"a": Assumption(discharge="repository", how="h", issue=1, since=date(2026, 1, 1))}
+    errors, _, (row,) = judge_assumptions(set(), registry, {}, date(2026, 1, 2))
+    assert row.state == "cannot_tell" and "no code gives it a value" in errors[0]
+
+
+def test_a_step_may_show_a_sentence_that_gained_a_formula() -> None:
+    gates = {"R-021/a": "V-M3-05", "R-021/b": "V-M3-05"}
+    acceptance = Acceptance(
+        schema_version=1,
+        steps=[Step(step="V-M3-05", approved_on=None, shows=["R-021/aaaa"])],
+    )
+
+    def step(refs: list[str], sentence_state: str) -> list[Obligation]:
+        states = {"sentence:R-021/aaaa": sentence_state}
+        return check_acceptance(acceptance, ["V-M3-05"], {"R-021/aaaa": refs}, gates, {}, states)[1]
+
+    old = _row("clause:R-021/a", "assumed")
+    new = _row("clause:R-021/b", "cannot_tell")
+    before = [old, *step(["R-021/a"], "assumed")]
+    after = [old, new, *step(["R-021/a", "R-021/b"], "cannot_tell")]
+    assert compare(before, after)[0] == []
+
+
+def test_a_waiver_does_not_outlive_its_reason() -> None:
+    rows = [_row("clause:R-003/a", "proved")]
+    assert compare(rows, rows, {"clause:R-003/a": "assumed"})[0] == [
+        "waiver clause:R-003/a is no longer needed; remove it from waivers.yaml"
+    ]
+    fallen = [_row("clause:R-003/a", "assumed")]
+    assert compare(rows, fallen, {"clause:R-003/a": "assumed"})[0] == []

@@ -73,7 +73,7 @@ def test_a_future_confirmation_and_a_confirmation_of_nothing_are_errors() -> Non
 )
 def test_only_a_repository_assumption_is_closed_by_code(discharge: str) -> None:
     registry = {"a": Assumption(discharge=discharge, how="x", issue=1, since=SINCE)}
-    errors, _expired, (row,) = judge_assumptions(set(), registry, {}, SINCE)
+    errors, _expired, (row,) = judge_assumptions(set(), registry, {}, SINCE, bound={"a"})
     if discharge == "repository":
         assert errors == [] and row.state == "proved"
     else:
