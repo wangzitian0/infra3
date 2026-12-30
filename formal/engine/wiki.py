@@ -21,7 +21,7 @@ from formal.engine.milestones import compute_gate_ancestors, load_milestones
 from formal.engine.modules import load_modules
 from formal.engine.paths import LIVE_FACTS_REL, REPO_ROOT, load_facts
 from formal.engine.priors import load_priors
-from formal.engine.prove import prove_laws
+from formal.engine.prove import ProofResult, prove_laws
 from formal.engine.registry import PREDICATES, SPECS
 from formal.engine.requirements import active_sentences, load_links, load_stories
 from formal.engine.verify import VerifyResult, verify_repo
@@ -350,6 +350,8 @@ def render_wiki(
     ratchet: dict[str, Any],
     priors: dict[str, Any] | None = None,
     facts: dict[str, Any] | None = None,
+    *,
+    proof: ProofResult | None = None,
 ) -> str:
     ref_priors = priors if priors is not None else load_priors()
     ref_facts = facts if facts is not None else load_facts()
@@ -357,7 +359,7 @@ def render_wiki(
     vr, as_of = _judge(all_laws, ratchet, ref_priors, ref_facts)
     ms_doc = load_milestones()
     gate_reads = _step_reads(vr, ms_doc)
-    proof = prove_laws(all_laws, facts=ref_facts, priors=ref_priors)
+    proof = proof if proof is not None else prove_laws(all_laws, facts=ref_facts, priors=ref_priors)
     d = derive_l1_thresholds(ref_priors)
 
     lines = [

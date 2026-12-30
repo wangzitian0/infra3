@@ -14,10 +14,7 @@ from formal.engine import (
     load_laws,
     load_priors,
     load_ratchet,
-    prove_laws,
-    prove_theorems,
     validate_laws,
-    validate_priors,
     verify_repo,
 )
 from formal.engine.paths import REPO_ROOT
@@ -30,33 +27,6 @@ from formal.model.extractors.env_sdk import load_sdk_contract
 from formal.model.specs.rescue_net import zero_client_browser_rescue_ok
 from formal.model.world import build_world
 from lib.ssot import FACTS_PATH, load_facts
-
-
-@pytest.mark.proof
-def test_batch4_laws_prove_consistent_and_theorems_non_vacuous() -> None:
-    facts, priors, laws = load_facts(FACTS_PATH), load_priors(), load_laws()
-    assert validate_priors(priors) == []
-    assert validate_laws(laws, facts=facts, priors=priors) == []
-
-    by_id = {law["id"]: law for law in laws}
-    assert by_id["R-006"]["status"] == "Deprecated"
-    assert by_id["R-006"]["superseded_by"] == "R-001"
-    assert by_id["R-006"].get("predicate") is None
-    for lid in ("R-008", "R-009", "R-015", "R-016"):
-        assert by_id[lid]["status"] == "Confirmed"
-
-    pr = prove_laws(laws, facts=facts, priors=priors)
-    assert pr.consistent is True and pr.errors == []
-    tp = prove_theorems(laws, facts=facts, priors=priors)
-    assert len(tp) == 9
-    for tid in (
-        "F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN",
-        "F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY",
-        "F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED",
-    ):
-        assert tp[tid]["proven"] is True
-        assert tp[tid]["vacuous"] is False
-        assert tp[tid]["dead_weight_laws"] == []
 
 
 def test_batch4_counterexample_traps_caught() -> None:

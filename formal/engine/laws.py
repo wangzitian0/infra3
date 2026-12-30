@@ -26,6 +26,7 @@ from formal.engine.paths import (
     PROPOSALS_PATH,
     RATCHET_PATH,
     is_strict_int,
+    load_yaml_file,
 )
 from formal.engine.priors import known_prior_refs, load_priors, validate_priors
 from formal.engine.registry import (
@@ -161,7 +162,7 @@ def law_param(laws: list[dict[str, Any]], law_id: str, key: str, default: int) -
 
 
 def load_confirmed_laws(path: Path = CONFIRMED_PATH) -> list[dict[str, Any]]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = load_yaml_file(path)
     if not isinstance(data, dict) or not isinstance(data.get("laws"), list):
         raise ValueError(f"{path} must contain a top-level 'laws' list")
     return data["laws"]
@@ -170,7 +171,7 @@ def load_confirmed_laws(path: Path = CONFIRMED_PATH) -> list[dict[str, Any]]:
 def load_proposals(path: Path = PROPOSALS_PATH) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = load_yaml_file(path)
     if not isinstance(data, dict) or not isinstance(data.get("proposals"), list):
         raise ValueError(f"{path} must contain a top-level 'proposals' list")
     return data["proposals"]
@@ -184,7 +185,7 @@ def load_laws(
 
 
 def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = load_yaml_file(path)
     if not isinstance(data, dict):
         raise ValueError(f"{path} must be a YAML mapping")
     out: dict[str, Any] = {
@@ -217,7 +218,7 @@ def validate_law_files(
         checks.append((proposals_path, ProposalsFileModel))
     for path, model_cls in checks:
         try:
-            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+            raw = load_yaml_file(path)
             model_cls.model_validate(raw)
         except (OSError, yaml.YAMLError, ValidationError) as exc:
             errors.append(f"{path.name}: {exc}")

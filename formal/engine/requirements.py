@@ -13,12 +13,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
-import yaml
 import z3
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from formal.engine.ledger import Obligation, worst
-from formal.engine.paths import LINKS_PATH, STORIES_PATH
+from formal.engine.paths import LINKS_PATH, STORIES_PATH, load_yaml_file
 
 Facts = list[tuple[str, z3.BoolRef]]
 # Clause ids are "R-010/zero_inbound_wan_ports"; a link may drop the law when it is its own.
@@ -77,7 +76,7 @@ def sentence_digest(text: str) -> str:
 
 
 def _load[T: BaseModel](model: type[T], path: Path) -> T:
-    return model.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    return model.model_validate(load_yaml_file(path))
 
 
 def load_links(path: Path = LINKS_PATH) -> Links:

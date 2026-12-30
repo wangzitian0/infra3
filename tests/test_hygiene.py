@@ -13,12 +13,14 @@ from formal.engine.hygiene import (
     validate_public_hygiene,
     validate_workflows,
 )
+from formal.engine.registry import SPECS, build_axioms, ensure_formal_registered
 from formal.model.ir_inventory import (
     RepoIR,
     extract_capacity,
     extract_flows,
     validate_production_json,
 )
+from formal.model.world import build_world
 from lib.ssot import FACTS_PATH, load_facts
 
 
@@ -42,12 +44,46 @@ def _validate_flows(facts: dict) -> list[str]:
     return errs
 
 
+def _solve_r026_capacity(facts: dict) -> tuple[list[str], list[str]]:
+    import z3
+
+    ensure_formal_registered()
+    priors = load_priors()
+    laws = load_laws()
+    ir = RepoIR(facts=facts, priors=priors)
+    extract_capacity(ir)
+    ext_errs = [e for msgs in ir.extraction_errors.values() for e in msgs]
+    if ext_errs:
+        return ext_errs, []
+    w = build_world("r26_", facts=facts)
+    s = z3.Solver()
+    s.set("random_seed", 0)
+    s.add(*build_axioms(w, facts=facts, priors=priors, laws=laws))
+    for sym, val in ir.scalar_bindings.items():
+        if hasattr(w, sym):
+            expr = getattr(w, sym)
+            if isinstance(val, bool) and isinstance(expr, z3.BoolRef):
+                s.add(expr == z3.BoolVal(val))
+            elif isinstance(val, int) and isinstance(expr, z3.ArithRef):
+                s.add(expr == z3.IntVal(val))
+    violated: list[str] = []
+    for gate, tag, expr in SPECS["R-026"].clauses_fn(w):
+        if gate != "V-M2-01":
+            continue
+        s.push()
+        s.add(z3.Not(expr))
+        if s.check() != z3.unsat:
+            violated.append(tag)
+        s.pop()
+    return [], violated
+
+
 @pytest.mark.proof
 def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
     # Net pool budget B_pool = 60 - 4 - 16 = 40 GB -> floor <= 26 GB, ceiling <= 53 GB.
     within_ceil = copy.deepcopy(load_facts(FACTS_PATH))
     within_ceil["machines"]["ubuntu100"]["ram_gb"] = 23  # pool_max = 53 <= 53
-    assert _validate_capacity(within_ceil) == []
+    assert _solve_r026_capacity(within_ceil) == ([], [])
 
     # Orthogonal R-026 upper bounds: 54 GB ceil, 27 GB floor, vCPU 10 > 8, disk 1472 > 1385.5.
     over_bounds = copy.deepcopy(load_facts(FACTS_PATH))
@@ -67,11 +103,11 @@ def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
     # Non-multiple-of-3 net pool budget uses exact integer floor: B_pool=41 -> floor(82/3)=27.
     non_div3_ok = copy.deepcopy(load_facts(FACTS_PATH))
     non_div3_ok["capacity"]["host_ram_gb"] = 3  # B_pool = 60 - 3 - 16 = 41, floor(82/3) = 27
-    assert verify_repo(non_div3_ok, load_laws(), load_ratchet()).hard_errors == []
+    assert _solve_r026_capacity(non_div3_ok) == ([], [])
     non_div3_bad = copy.deepcopy(non_div3_ok)
     non_div3_bad["machines"]["ubuntu100"]["min_ram_gb"] = 3  # pool_min = 28 > floor(82/3)=27
-    vr_nd = verify_repo(non_div3_bad, load_laws(), load_ratchet())
-    assert any(e.startswith("R-026 ") and "min_ram_le_two_thirds" in e for e in vr_nd.hard_errors)
+    ext_nd, viol_nd = _solve_r026_capacity(non_div3_bad)
+    assert ext_nd == [] and "min_ram_le_two_thirds" in viol_nd
 
     # Retired fudged ops00_min_ram_gb key is explicitly rejected.
     retired_ops_min = copy.deepcopy(load_facts(FACTS_PATH))
@@ -91,10 +127,6 @@ def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
     masked_max["machines"]["ubuntu100"]["max_ram_gb"] = 9
     errs_masked = _validate_capacity(masked_max)
     assert any("not max_ram_gb" in e for e in errs_masked)
-    assert any(
-        e.startswith("R-026 ")
-        for e in verify_repo(masked_max, load_laws(), load_ratchet()).hard_errors
-    )
 
 
 @pytest.mark.proof

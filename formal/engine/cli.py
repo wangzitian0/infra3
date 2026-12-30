@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 from pathlib import Path
 
 from formal.engine.assumptions import blocking
@@ -15,20 +16,20 @@ from formal.engine.laws import (
     load_ratchet,
     validate_law_files,
 )
-from formal.engine.ledger import compare, dump, ledger_at, load_waivers, merge_base
-from formal.engine.paths import DESIGN_PATH, FACTS_PATH, WIKI_PATH, load_facts
+from formal.engine.ledger import Obligation, compare, dump, ledger_at, load_waivers, merge_base
+from formal.engine.paths import DESIGN_PATH, FACTS_PATH, REPO_ROOT, WIKI_PATH, load_facts
 from formal.engine.priors import load_priors
-from formal.engine.prove import prove_laws
+from formal.engine.prove import ProofResult, prove_laws
 from formal.engine.verify import VerifyResult, verify_repo, verify_stack_plan
 from formal.engine.wiki import render_wiki
 
 
-def _run_prove() -> int:
+def _run_prove_result() -> tuple[int, ProofResult | None]:
     file_errs = validate_law_files()
     if file_errs:
         for err in file_errs:
             print(f"  ERROR (Law schema): {err}")
-        return 1
+        return 1, None
     laws = load_laws()
     facts = load_facts(FACTS_PATH)
     priors = load_priors()
@@ -43,7 +44,12 @@ def _run_prove() -> int:
         print(f"  ADVISORY: {notice}")
     for err in pr.errors:
         print(f"  ERROR (Proof): {err}")
-    return 0 if pr.consistent and not pr.errors else 1
+    return (0 if pr.consistent and not pr.errors else 1), pr
+
+
+def _run_prove() -> int:
+    rc, _pr = _run_prove_result()
+    return rc
 
 
 def _verify_tree() -> VerifyResult:
@@ -58,13 +64,14 @@ def _run_ledger() -> int:
     return 0
 
 
-def _run_ratchet(base_ref: str | None) -> int:
+def _run_ratchet(base_ref: str | None, head_obligations: list[Obligation] | None = None) -> int:
     base_ref = base_ref or merge_base()
     base = ledger_at(base_ref)
     if base is None:
         print(f"Ratchet: {base_ref} is older than the ledger, so nothing can fall back from it")
         return 0
-    regressions, gained = compare(base, _verify_tree().obligations, load_waivers())
+    obligations = head_obligations if head_obligations is not None else _verify_tree().obligations
+    regressions, gained = compare(base, obligations, load_waivers())
     print(f"Ratchet against {base_ref}: fell_back={len(regressions)} newly_proved={len(gained)}")
     for oid in gained:
         print(f"  PROVED: {oid}")
@@ -73,8 +80,22 @@ def _run_ratchet(base_ref: str | None) -> int:
     return 1 if regressions else 0
 
 
-def _run_verify(deploy: bool = False) -> int:
+def _resolve_rev(ref: str) -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "rev-parse", "--verify", f"{ref}^{{commit}}"],
+        capture_output=True,
+        text=True,
+    )
+    return proc.stdout.strip() if proc.returncode == 0 else ref
+
+
+def _run_verify_result(
+    deploy: bool = False, ledger_out: Path | None = None
+) -> tuple[int, VerifyResult]:
     vr = _verify_tree()
+    if ledger_out is not None:
+        ledger_out.parent.mkdir(parents=True, exist_ok=True)
+        ledger_out.write_text(dump(vr.obligations), encoding="utf-8")
     print(
         f"Verify passed={len(vr.passed_checks)} assumed={len(vr.assumed_checks)} "
         + f"cannot_tell={len(vr.unknown_checks)} "
@@ -97,7 +118,12 @@ def _run_verify(deploy: bool = False) -> int:
     blocked = blocking(vr.expired, vr.obligations, priority) if deploy else []
     for msg in blocked:
         print(f"  ERROR (Deploy): {msg}")
-    return 1 if vr.hard_errors or blocked else 0
+    return (1 if vr.hard_errors or blocked else 0), vr
+
+
+def _run_verify(deploy: bool = False, ledger_out: Path | None = None) -> int:
+    rc, _vr = _run_verify_result(deploy=deploy, ledger_out=ledger_out)
+    return rc
 
 
 def _run_design(path: Path) -> int:
@@ -151,12 +177,13 @@ def _run_verify_plan(stack: str, plan_json_path: Path) -> int:
     return 2 if res.status == "NOT_COVERED" else 1
 
 
-def _cmd_render_wiki(check_only: bool) -> int:
+def _cmd_render_wiki(check_only: bool, *, proof: ProofResult | None = None) -> int:
     rendered = render_wiki(
         load_confirmed_laws(),
         load_proposals(),
         load_ratchet(),
         priors=load_priors(),
+        proof=proof,
     )
     if check_only:
         if not WIKI_PATH.is_file():
@@ -178,12 +205,34 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="4-stage formal engine for infra3.")
     sub = parser.add_subparsers(dest="cmd")
     sub.add_parser("prove", help="Run Z3 consistency, non-redundancy, and survival theorems.")
-    sub.add_parser("verify", help="Run Z3 repository conformance checks.")
+    p_verify = sub.add_parser("verify", help="Run Z3 repository conformance checks.")
+    p_verify.add_argument(
+        "--ledger-out", type=Path, help="Write computed obligation ledger JSON to this path."
+    )
     p_check = sub.add_parser("check", help="Run both prove and verify.")
     p_check.add_argument(
         "--deploy",
         action="store_true",
         help="Also fail when a P0 requirement rests on an expired assumption.",
+    )
+    p_check.add_argument(
+        "--check-wiki",
+        action="store_true",
+        help="Verify docs/wiki/Requirements.md reusing this run's proof result.",
+    )
+    p_check.add_argument(
+        "--ratchet",
+        action="store_true",
+        help="Compare obligations against merge-base with origin/main.",
+    )
+    p_check.add_argument(
+        "--ratchet-base",
+        action="append",
+        default=[],
+        help="Compare obligations against this base commit (repeatable, deduplicated by SHA).",
+    )
+    p_check.add_argument(
+        "--ledger-out", type=Path, help="Write computed obligation ledger JSON to this path."
     )
     sub.add_parser("render-wiki", help="Render docs/wiki/Requirements.md.")
     sub.add_parser("ledger", help="Print one state for each obligation as JSON.")
@@ -208,14 +257,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Verify docs/wiki/Requirements.md matches formal/.",
     )
     args = parser.parse_args(argv)
-    if args.check_wiki:
+    if args.cmd is None and args.check_wiki:
         return _cmd_render_wiki(check_only=True)
     if args.cmd == "render-wiki":
         return _cmd_render_wiki(check_only=False)
     if args.cmd == "prove":
         return _run_prove()
     if args.cmd == "verify":
-        return _run_verify()
+        return _run_verify(ledger_out=args.ledger_out)
     if args.cmd == "design":
         return _run_design(args.design)
     if args.cmd == "verify-plan":
@@ -224,6 +273,25 @@ def main(argv: list[str] | None = None) -> int:
         return _run_ledger()
     if args.cmd == "ratchet":
         return _run_ratchet(args.base)
-    rc_p = _run_prove()
-    rc_v = _run_verify(getattr(args, "deploy", False))
-    return 0 if rc_p == 0 and rc_v == 0 else 1
+    rc_p, pr = _run_prove_result()
+    rc_v, vr = _run_verify_result(
+        getattr(args, "deploy", False), ledger_out=getattr(args, "ledger_out", None)
+    )
+    rc_w = 0
+    if args.cmd == "check" and args.check_wiki:
+        rc_w = _cmd_render_wiki(check_only=True, proof=pr) if rc_p == 0 else 1
+    rc_r = 0
+    if args.cmd == "check" and (args.ratchet or args.ratchet_base):
+        refs = list(args.ratchet_base)
+        if args.ratchet and not refs:
+            refs = [None]
+        seen_shas: set[str] = set()
+        for raw_ref in refs:
+            if raw_ref is not None:
+                resolved = _resolve_rev(raw_ref)
+                if resolved in seen_shas:
+                    continue
+                seen_shas.add(resolved)
+            if _run_ratchet(raw_ref, head_obligations=vr.obligations) != 0:
+                rc_r = 1
+    return 0 if rc_p == 0 and rc_v == 0 and rc_w == 0 and rc_r == 0 else 1

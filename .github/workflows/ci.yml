@@ -14,35 +14,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  pr_scope:
-    name: pr_scope
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      run_proof: ${{ steps.scope.outputs.run_proof }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Decide whether pull request runs proof shards
-        id: scope
-        run: |
-          set -euo pipefail
-          # A pull request proves the tree in `fast` and runs fast tests. The `proof` shards wait
-          # for main, except for a promotion, CI/sharding changes, or a head already on origin/main
-          # (its run would replace main's in the production apply's wait). Any git error runs all.
-          run_proof="true"
-          if git diff --quiet HEAD^1 HEAD -- \
-            production.json pyproject.toml tests/proof_durations.json \
-            .github/workflows/ci.yml .github/actions/setup-ci/ \
-            && [ -n "$(git log --max-count=1 --format=%H origin/main..HEAD^2 2>/dev/null || true)" ]; then
-            run_proof="false"
-          fi
-          echo "run_proof=${run_proof}" >> "$GITHUB_OUTPUT"
-
   fast:
     name: fast
     runs-on: ubuntu-latest
@@ -63,26 +34,22 @@ jobs:
           .venv/bin/ruff check .
           .venv/bin/python -m formal.engine.hygiene
           .venv/bin/python -m lib.names --check
-          # `check` goes first: it runs a repository script, and nothing has run that script yet.
-          # The diff finds accidental edits to tracked files only. It is not a security control.
-          .venv/bin/python -m formal.engine check
-          git diff --exit-code
-          .venv/bin/python -m formal.engine --check-wiki
-          git diff --exit-code
           # HEAD^1 is the base branch of a pull request's merge commit. One push may carry
           # several commits, so a push names its own previous tip.
           base=HEAD^1
           if [ "${GITHUB_EVENT_NAME}" = "push" ]; then base="$BEFORE"; fi
-          .venv/bin/python -m formal.engine ratchet --base "$base"
-          # What the base pins for production is a floor too, so a fall that reached main stays red.
+          # Single-pass formal gate: prove + verify + wiki parity + ratchet floors (+ deploy check).
+          # `check` runs a repository script; `git diff --exit-code` flags accidental edits only.
           pinned="$(git show "$base:production.json" | jq -r .iac)"
+          extra_args=(--check-wiki --ratchet-base "$base")
           if [ "$(git rev-parse "$base")" != "$pinned" ]; then
-            .venv/bin/python -m formal.engine ratchet --base "$pinned"
+            extra_args+=(--ratchet-base "$pinned")
           fi
-          # A promotion may not rest on an expired assumption under a P0 requirement.
           if ! git diff --quiet "$base" HEAD -- production.json; then
-            .venv/bin/python -m formal.engine check --deploy
+            extra_args+=(--deploy)
           fi
+          .venv/bin/python -m formal.engine check "${extra_args[@]}"
+          git diff --exit-code
           bash -n scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
           shellcheck scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
           for pb in hosts/*/playbook.yml; do
@@ -91,20 +58,9 @@ jobs:
           .venv/bin/pytest -q -n auto --dist worksteal --durations=15 -m "not proof"
 
   proof:
-    name: proof (${{ matrix.group }}/4)
-    needs: [pr_scope]
-    if: >-
-      !cancelled() && (
-        github.event_name != 'pull_request' ||
-        needs.pr_scope.outputs.run_proof == 'true' ||
-        needs.pr_scope.result != 'success'
-      )
+    name: proof
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        group: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,27 +69,21 @@ jobs:
 
       - uses: ./.github/actions/setup-ci
 
-      - name: Run balanced proof split
-        env:
-          GROUP: ${{ matrix.group }}
+      - name: Run formal mutation and trust-root proofs
         run: |
           set -euo pipefail
-          .venv/bin/pytest -q -n auto --dist worksteal --durations=15 -m "proof" \
-            --splits 4 --group "$GROUP" --splitting-algorithm least_duration \
-            --durations-path tests/proof_durations.json
+          .venv/bin/pytest -q -n auto --dist worksteal --durations=15 -m "proof"
 
   ci:
     name: ci
-    needs: [pr_scope, fast, proof]
+    needs: [fast, proof]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Enforce fast checks and conditional proof splits
+      - name: Enforce both fast and proof shards
         env:
           EVENT_NAME: ${{ github.event_name }}
-          SCOPE_RESULT: ${{ needs.pr_scope.result }}
-          RUN_PROOF: ${{ needs.pr_scope.outputs.run_proof }}
           FAST_RESULT: ${{ needs.fast.result }}
           PROOF_RESULT: ${{ needs.proof.result }}
         run: |
@@ -142,17 +92,8 @@ jobs:
             echo "FAIL: fast job did not succeed (result=${FAST_RESULT})" >&2
             exit 1
           fi
-          if [ "$EVENT_NAME" = "pull_request" ] && [ "$SCOPE_RESULT" != "success" ]; then
-            echo "FAIL: pr_scope job did not succeed (result=${SCOPE_RESULT})" >&2
+          if [ "$PROOF_RESULT" != "success" ]; then
+            echo "FAIL: proof job did not succeed (result=${PROOF_RESULT})" >&2
             exit 1
           fi
-          if [ "$EVENT_NAME" != "pull_request" ] || [ "$RUN_PROOF" != "false" ]; then
-            if [ "$PROOF_RESULT" != "success" ]; then
-              echo "FAIL: proof matrix did not succeed (result=${PROOF_RESULT})" >&2
-              exit 1
-            fi
-          elif [ "$PROOF_RESULT" != "skipped" ] && [ "$PROOF_RESULT" != "success" ]; then
-            echo "FAIL: unexpected proof result on fast PR (result=${PROOF_RESULT})" >&2
-            exit 1
-          fi
-          echo "PASS: ci verified (event=${EVENT_NAME}, fast=${FAST_RESULT}, scope=${SCOPE_RESULT}, run_proof=${RUN_PROOF}, proof=${PROOF_RESULT})"
+          echo "PASS: ci verified (event=${EVENT_NAME}, fast=${FAST_RESULT}, proof=${PROOF_RESULT})"

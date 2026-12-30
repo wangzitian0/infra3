@@ -27,7 +27,6 @@ dev = [
   "packaging>=24.0",
   "pydantic>=2.8",
   "pytest>=8.0",
-  "pytest-split>=0.10",
   "pytest-xdist>=3.6",
   "python-dotenv>=1.0",
   "python-hcl2>=8.0",
@@ -51,6 +50,6 @@ select = ["E", "F", "I", "W"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "proof: runs the whole formal verifier; deferred on pull requests, runs in `ci` on main",
+    "proof: runs full-verifier mutation and trust-root proofs in the parallel proof CI shard",
 ]
 pythonpath = ["."]

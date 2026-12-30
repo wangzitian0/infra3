@@ -20,7 +20,7 @@ from formal.engine import (
     verify_repo,
     verify_stack_plan,
 )
-from formal.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
+from formal.engine.paths import FACTS_PATH, REPO_ROOT, WIKI_PATH, load_facts
 from formal.model.ir import build_repo_ir
 from formal.model.ir_inventory import RepoIR, compute_ram_summary, extract_flows
 
@@ -83,9 +83,11 @@ def test_all_survival_theorems_emit_deterministic_drop_witnesses() -> None:
         assert info["vacuous"] is False, tid
         assert info["dead_weight_laws"] == [], tid
         assert info["drop_witnesses"], f"{tid} missing drop-law counterexample witnesses"
-    w1 = render_wiki(load_confirmed_laws(), load_proposals(), load_ratchet(), priors=priors)
-    w2 = render_wiki(load_confirmed_laws(), load_proposals(), load_ratchet(), priors=priors)
-    assert w1 == w2
+    w1 = render_wiki(
+        load_confirmed_laws(), load_proposals(), load_ratchet(), priors=priors, proof=pr
+    )
+    assert WIKI_PATH.is_file()
+    assert w1 == WIKI_PATH.read_text(encoding="utf-8")
     assert "Drop-Law Counterexample Witness" in w1
     assert "L0 -> L1 Derived Operational & Breaker Thresholds" in w1
     assert derive_l1_thresholds(priors).cold_restore_hours == 24

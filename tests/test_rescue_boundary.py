@@ -20,6 +20,7 @@ REACH, REBUILD, TODO = (f"{law} [{gate}]:" for law, gate in NOT_BUILT)
 
 
 def _tree(dst: Path) -> Path:
+    dst.mkdir(parents=True, exist_ok=True)
     for rel in ("facts.yaml", "names.json", "production.json"):
         shutil.copy2(REPO_ROOT / rel, dst / rel)
     for d in ("stacks", "modules", "services", "hosts", "scripts", ".github", "formal", "lib"):
@@ -64,21 +65,34 @@ def _drop_converge_code(root: Path) -> None:
 
 
 @pytest.mark.proof
-@pytest.mark.parametrize(
-    ("gate", "break_it"),
-    [
-        (REACH, _add_tailnet_resource),
-        (REACH, _add_host_bridge),
-        (REACH, _add_host_firewall_rules),
-        (REACH, _give_rescue_an_iac_path),
-        (REBUILD, _drop_converge_code),
-    ],
-)
-def test_a_broken_boundary_turns_its_gate_red(tmp_path: Path, gate: str, break_it) -> None:
-    root, facts = _tree(tmp_path), copy.deepcopy(load_facts())
-    break_it(root)
-    vr = verify_repo(facts, load_laws(), load_ratchet(), root=root)
-    assert any(e.startswith(gate) for e in vr.hard_errors), vr.hard_errors
+def test_a_broken_boundary_turns_its_gate_red(tmp_path: Path) -> None:
+    from formal.engine.priors import load_priors
+    from formal.engine.registry import RepoIR
+    from formal.model.extractors.rescue_boundary import extract_rescue_boundary
+
+    facts = copy.deepcopy(load_facts())
+    priors = load_priors()
+    cases = (
+        ("tailnet", _add_tailnet_resource, "iac_declares_rescue_reach"),
+        ("bridge", _add_host_bridge, "iac_declares_rescue_reach"),
+        ("firewall", _add_host_firewall_rules, "iac_declares_rescue_reach"),
+        ("iac_path", _give_rescue_an_iac_path, "iac_declares_rescue_reach"),
+        ("converge", _drop_converge_code, "machine_without_converge_code"),
+    )
+    for name, break_it, sym in cases:
+        root = _tree(tmp_path / name)
+        break_it(root)
+        ir = RepoIR(facts=facts, priors=priors)
+        extract_rescue_boundary(ir, facts, root)
+        assert ir.scalar_bindings[sym] is True, (name, sym, ir.scalar_bindings)
+
+    # One end-to-end verify_repo proving both REACH (R-005) and REBUILD (R-016) fail closed.
+    combined = _tree(tmp_path / "combined")
+    _add_tailnet_resource(combined)
+    _drop_converge_code(combined)
+    vr = verify_repo(facts, load_laws(), load_ratchet(), root=combined)
+    assert any(e.startswith(REACH) for e in vr.hard_errors), vr.hard_errors
+    assert any(e.startswith(REBUILD) for e in vr.hard_errors), vr.hard_errors
 
 
 @pytest.mark.proof

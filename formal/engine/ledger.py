@@ -19,10 +19,9 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-from formal.engine.paths import REPO_ROOT, WAIVERS_PATH
+from formal.engine.paths import REPO_ROOT, WAIVERS_PATH, load_yaml_file
 
 State = Literal["proved", "assumed", "not_built", "cannot_tell", "violated"]
 
@@ -103,7 +102,7 @@ def load_waivers(path: Path = WAIVERS_PATH) -> dict[str, str]:
     """{obligation id: the one lower state that the owner accepts for it}."""
     if not path.is_file():
         return {}
-    doc = _Waivers.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    doc = _Waivers.model_validate(load_yaml_file(path))
     return {w.id: w.to for w in doc.waivers}
 
 

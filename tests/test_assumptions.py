@@ -128,14 +128,18 @@ def test_the_repository_declares_everything_it_assumes() -> None:
     vr = _verify(date(2026, 12, 29))
     assert not [e for e in vr.hard_errors if e.startswith("ASSUMPTIONS:")]
     registry = load_assumptions()
+    confirmations = load_confirmations()
     assert set(vr.assumed_facts) == set(registry)
-    assert set(load_confirmations()) <= set(registry)
-    late = _verify(date(2026, 12, 29) + CONFIRMED_FOR + timedelta(days=1))
+    assert set(confirmations) <= set(registry)
+    late_day = date(2026, 12, 29) + CONFIRMED_FOR + timedelta(days=1)
     # Time alone fails no unrelated change.
-    assert not [e for e in late.hard_errors if e.startswith("ASSUMPTIONS:")]
-    assert "worm_lock_enabled" in late.expired
+    assume_errs, expired, _obligs = judge_assumptions(
+        set(vr.assumed_facts), registry, confirmations, late_day
+    )
+    assert assume_errs == []
+    assert "worm_lock_enabled" in expired
     priority = {law["id"]: law["priority"] for law in load_laws()}
-    assert any("worm_lock_enabled" in m for m in blocking(late.expired, late.obligations, priority))
+    assert any("worm_lock_enabled" in m for m in blocking(expired, vr.obligations, priority))
 
 
 def test_the_owner_confirms_in_the_locked_registry() -> None:
