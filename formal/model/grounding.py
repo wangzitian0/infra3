@@ -61,13 +61,18 @@ def render(proof: dict[str, Any], root: Path) -> str:
 
     by_id = {row["id"]: row for row in rows}
 
+    def verdict(row: dict[str, Any]) -> dict[str, Any]:
+        """What stands today; for a proposed line, what approving it would give."""
+        return (row.get("if_approved") or row) if row["state"] == "proposed" else row
+
     def unread(row: dict[str, Any]) -> list[str]:
-        """The sources under a line that nothing checks, through every line it stands on."""
+        """The sources under a line that nothing checks, through every line it stands on.
+        A rule is not one: the owner's approval is what grounds it."""
         found: set[str] = set()
-        for j in (row.get("if_approved") or row).get("uses") or []:
+        for j in verdict(row).get("uses") or []:
             if kinds[by_id[j]["kind"]]["from"]:
                 found |= set(unread(by_id[j]))
-            elif grounding(by_id[j]) == NOTHING:
+            elif by_id[j]["kind"] != "rule" and grounding(by_id[j]) == NOTHING:
                 found.add(j)
         return sorted(found)
 
@@ -80,7 +85,7 @@ def render(proof: dict[str, Any], root: Path) -> str:
     holding = [
         row
         for row in rows
-        if row["kind"] == "claim" and (row.get("if_approved") or row)["state"] == "derived"
+        if row["kind"] == "claim" and verdict(row)["state"] == "derived"
     ]
     on_word = [(row["id"], unread(row)) for row in holding if unread(row)]
     lines = [

@@ -19,9 +19,9 @@ The first writes the board (`docs/wiki/Proof.md`) and the verdicts; the second w
 
 ### 1.1 Pick
 
-Take the requirement you were given. With none given: a requirement that already has approved or proposed lines and is still open comes first; then the earliest delivery step (`formal/intent/milestones.yaml` order, the "Due at" column of the board) with a requirement that has no line. Read every sentence of it, and the code and configuration that carry it out, before you write a line.
+Take the requirement you were given. With none given, GOAL's step "Pick" decides: the earliest delivery step (`formal/intent/milestones.yaml` order, the "Due at" column of the board) with a requirement that is not derived. Within that step, a requirement that already has lines comes before one that has none. Read every sentence of it, and the code and configuration that carry it out, before you write a line.
 
-One turn is one issue, one worktree and one pull request. Search for the turn's issue first; open it with the task form when there is none (`feat(formal): state R-0xx as lines`, parent wangzitian0/infra3#254). The form asks whether production changes: nothing a host runs or stores does, and the pull request still waits for the owner, because `formal/intent/` is theirs to approve.
+One turn is one issue, one worktree and one pull request. Search for the turn's issue first; open it with the task form when there is none (`feat(formal): state R-0xx as lines`, parent wangzitian0/infra3#254). The form asks whether production changes: `formal/intent/` is a production path of this repository (`AGENTS.md`), so the answer is yes, the pull request is the owner's to approve; add that nothing a host runs or stores changes.
 
 ### 1.2 Write the lines
 
@@ -32,7 +32,7 @@ Draft in `formal/model/blueprint.proposed.yaml`; the format is at the top of `fo
 - **Assumption:** what the rule needs from a person or from the world, named as the weakest statement that makes the rule true and that someone could check. "Every run succeeds" is not one; "a stale-backup alert is repaired before the next scheduled run" is. An assumption has no formula. Where the design holds the number, the sentence names it ("the planned reaction time") and the rule uses the design value; a number that only a person or the world holds (hours until a replacement machine is ready) stands in the sentence and, the same, in the rule's formula.
 - **A sentence about something set up by hand outside the repository** (a router, a vendor console, the hypervisor host) becomes an assumption and the rule that leads from it to the claim. The board then calls the claim derived although nothing checks the assumption; `docs/wiki/Grounding.md` lists such claims, and 1.4 says how to show them.
 - **Promise:** what one module guarantees about its own design values, with the numbers in the sentence.
-- **Design value:** what the code or configuration has today, not what it should have. A new value goes in `formal/model/values.yaml`, together with a test in `tests/test_design_values.py` that reads the code and compares it with `design_value("name")`. `formal/model/design.yaml` gets no new entry: the older model reads it. Where no code exists yet, add no value: the promise then shows a gap ("nothing it stands on speaks of ..."), which is the truth. That holds for a number that the design should own and that is set by hand today (a lock period, a quota). A declared number that no code acts on (a planning figure) is a value; say under your readings that nothing measures it.
+- **Design value:** a setting that the design chooses; the code follows it, and a test in `tests/test_design_values.py` shows that it does by reading the code and comparing it with `design_value("name")`. A new value goes in `formal/model/values.yaml`; `formal/model/design.yaml` gets no new entry: the older model reads it. Stating a requirement records the design as it is built: the value is what the code has today, and its test comes with it. A number that nothing has built yet (a lock period set by hand, an alert that does not exist) is a change of design, not part of stating: leave it out, and the promise shows a gap ("nothing it stands on speaks of ..."), or propose it in a turn of its own (GOAL, step "Close"), where the value comes first and the code and its test follow. Until they do, `docs/wiki/Grounding.md` lists the value as checked by nothing, with the claims above it. A declared number that no code acts on (a planning figure) is a value; say under your readings that nothing measures it.
   - A behaviour that is no constant in the code (a script reports something or does not) is a yes/no value named for the behaviour. Its test runs the code and watches the behaviour; it does not match the code's text. It runs the code with nothing on `PATH` but fakes of the commands it calls (`docker`, `systemctl`, `sudo`): the real ones delete images and stop services. A behaviour that differs by kind of host gets one value per kind.
   - A test reads configuration through its own format (YAML, JSON, a tool's own output) where it has one.
 - A sentence and its formula say the same thing with the same numbers. Note the sentences of the requirement that no claim states yet under `unstated` in the proposed file; they stay there until a later batch states them.
@@ -41,7 +41,7 @@ Then run the two commands above and read the board. For each line it says what a
 
 ### 1.3 Never, to make a line hold
 
-Change a requirement's number or wording, a design value, code, a test, the engine, or `formal/intent/kinds.yaml`. A design value changes only together with the code it records. A gap is a result. Show it with its numbers. Only the owner closes a gap in a claim; a gap in a promise is closed later by a design and code change of its own (GOAL, step "Close").
+Change a requirement's number or wording, an existing design value, code, a test, the engine, or `formal/intent/kinds.yaml`. Changing a design value is a change of design with a turn of its own (GOAL, step "Close"): the code follows it, and its test fails until the code does. A gap is a result. Show it with its numbers. Only the owner closes a gap in a claim; a gap in a promise is closed later by a design and code change of its own (GOAL, step "Close").
 
 ### 1.4 Ask the owner
 
@@ -50,12 +50,14 @@ The owner judges sentences, not formulas, and reads the batch in their language 
 1. One line: which requirement, and what the batch covers.
 2. A table, one row per line: number, kind, the sentence, the formula in plain words, and what approving it gives, in the board's words (a premise, derived from which rows, not met yet). A claim with the same formula as the one line it stands on shares that line's row: one decision, one row.
 3. For each line that is not met yet: the worst-case number, the situation that produces it in one or two sentences, the ways to close it (the requirement's number, or the design), and which one you would take and why.
-4. For each claim that `docs/wiki/Grounding.md` lists as following from a source that nothing checks: the rows it rests on, how the owner can look today (one command or one screen), and what would read it regularly. Say plainly that such a claim holds on the owner's word until that check exists.
+4. For each claim that `docs/wiki/Grounding.md` lists as following from a source that nothing checks: the rows it rests on, how the owner can look today (one command or one screen), and what would read it regularly. Say plainly that such a claim holds on the owner's word, or on a design that no code follows yet, until that check exists.
 5. Your readings: each place where the requirement's words left a choice and you made one.
 6. What the batch leaves out.
 7. How to answer: approving the pull request approves all lines; a change is a row number and the new wording or number.
 
-The pull request moves the batch's lines from the proposed file into `formal/intent/blueprint.yaml`, unchanged, and names the turn's issue. The owner's approval of that pull request is the approval; nobody else can merge it, and it needs no separate audit (it changes no gate). Never list a requirement under `complete`: only the owner says that its claims state all of it.
+Before you send it, an independent read-only reviewer checks the head commit: every claim against the requirement's wording and number, every value against the code, the message against the board, and whether a line or a test that held before is weakened. Its verdict goes in the pull request.
+
+The pull request moves the batch's lines from the proposed file into `formal/intent/blueprint.yaml`, unchanged, and names the turn's issue. The owner's approval of that pull request is the approval: the file needs their review, and an agent does not merge it. Never list a requirement under `complete`: only the owner says that its claims state all of it.
 
 A line with a gap carries the `not_yet` you propose; without it the check fails. Its text is the reason and the issue that would close it: search first, and open one with the repository's issue form when there is none. Where only the owner's rewording of the requirement can close it, the text says that. A defect that you found in the code gets its own issue, with the evidence. A blocked line carries no `not_yet`: the board names what blocks it.
 
