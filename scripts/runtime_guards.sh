@@ -102,12 +102,40 @@ if [ -n "$snapshot_out" ]; then
     unhealthy_raw="$(docker ps -a --format '{{.Names}}\t{{.State}}\t{{.Status}}' | awk -F'\t' '$2 == "restarting" || $3 ~ /\(unhealthy\)/ {print $1}' | sort -u || true)"
     running_raw="$(docker ps --format '{{.Names}}' | sort -u || true)"
   elif command -v podman >/dev/null 2>&1; then
-    podman_oom="$(podman ps -a --format '{{.ID}}' 2>/dev/null | xargs -r podman inspect --format '{{.State.OOMKilled}}' 2>/dev/null | grep -c '^true$' || true)"
-    kernel_oom=0
-    if command -v journalctl >/dev/null 2>&1; then
-      kernel_oom="$(journalctl -k --since "-1 hour" --no-pager 2>/dev/null | grep -cE 'Out of memory:|oom-kill:' || true)"
+    podman_oom=0
+    podman_ok=1
+    podman_cmd=(podman)
+    if [ "$(id -u)" -eq 0 ] && id -u zitian >/dev/null 2>&1 && command -v runuser >/dev/null 2>&1; then
+      z_uid="$(id -u zitian)"
+      if [ -d "/run/user/${z_uid}" ]; then
+        podman_cmd=(runuser -u zitian -- env "XDG_RUNTIME_DIR=/run/user/${z_uid}" podman)
+      fi
     fi
-    oom_count=$(( ${podman_oom:-0} + ${kernel_oom:-0} ))
+    if ids="$("${podman_cmd[@]}" ps -a --format '{{.ID}}' 2>/dev/null)"; then
+      if [ -n "$ids" ]; then
+        mapfile -t id_arr <<< "$ids"
+        if insp="$("${podman_cmd[@]}" inspect --format '{{.State.OOMKilled}}' -- "${id_arr[@]}" 2>/dev/null)"; then
+          podman_oom="$(printf '%s\n' "$insp" | grep -c '^true$' || true)"
+        else
+          podman_ok=0
+        fi
+      fi
+    else
+      podman_ok=0
+    fi
+    kernel_oom=0
+    kernel_ok=0
+    if command -v journalctl >/dev/null 2>&1; then
+      if klogs="$(journalctl -k --since "-1 hour" --no-pager 2>/dev/null)"; then
+        kernel_oom="$(printf '%s\n' "$klogs" | grep -cE 'Out of memory:|oom-kill:' || true)"
+        kernel_ok=1
+      fi
+    fi
+    if [ "$podman_ok" = "1" ] && [ "$kernel_ok" = "1" ]; then
+      oom_count=$(( podman_oom + kernel_oom ))
+    elif [ "$podman_ok" = "1" ] && ! command -v journalctl >/dev/null 2>&1; then
+      oom_count="$podman_oom"
+    fi
   fi
   if [ "$require_mountpoint" = "1" ]; then
     if [ "$mock_unmounted" = "1" ] || ! mountpoint -q "$check_path" 2>/dev/null; then

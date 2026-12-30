@@ -56,20 +56,23 @@ echo "==> Tearing down staging app and object-store Compose projects"
 for code_dir in "${app_dirs[@]}" "${rustfs_dirs[@]}"; do
   [ -n "$code_dir" ] || continue
   check_deadline 15 "tearing down ${code_dir}"
-  (cd "$code_dir" && sudo docker compose down -v --remove-orphans >/dev/null)
+  rem_down=$((deadline - $(date +%s) - 10))
+  (cd "$code_dir" && timeout "$rem_down" sudo docker compose down -v --remove-orphans >/dev/null)
 done
 
-check_deadline 10 "clearing staging bind-mounted state"
+check_deadline 30 "clearing staging bind-mounted state"
 echo "==> Clearing /srv/infra3-staging and /srv/rustfs-staging bind-mounted state"
 if [ -d /srv/infra3-staging ]; then
+  shopt -s nullglob dotglob
   for app_root in /srv/infra3-staging/*; do
     [ -d "$app_root" ] || continue
-    sudo find "$app_root" -mindepth 1 -maxdepth 1 ! -type d -exec rm -f {} +
+    sudo find -H "$app_root" -mindepth 1 -maxdepth 1 ! -type d -exec rm -f {} +
     for sub in "$app_root"/*; do
       [ -d "$sub" ] || continue
-      sudo find "$sub" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+      sudo find -H "$sub" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
     done
   done
+  shopt -u nullglob dotglob
 fi
 if [ -d /srv/rustfs-staging ]; then
   sudo find /srv/rustfs-staging -mindepth 1 -maxdepth 1 -exec rm -rf {} +

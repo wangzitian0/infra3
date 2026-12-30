@@ -2277,22 +2277,44 @@ def test_issue160_single_and_ubuntu102_oom_alerts_and_podman_guard(tmp_path: Pat
     assert "SNAPSHOT_OK" in proc.stdout
     assert json.loads(snap.read_text(encoding="utf-8"))["oom_count"] == 3
 
+    # Failing journalctl must emit null (UNKNOWN), never fake-green 0.
+    (fake_bin / "journalctl").write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+    snap_fail = tmp_path / "snap_fail.json"
+    subprocess.run(
+        [
+            "bash",
+            str(ROOT / "scripts" / "runtime_guards.sh"),
+            "--no-backup",
+            "--mock-pct",
+            "20",
+            "--host-name",
+            "ubuntu102",
+            "--snapshot-out",
+            str(snap_fail),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(snap_fail.read_text(encoding="utf-8"))["oom_count"] is None
+
 
 def test_issue160_staging_reset_cleans_top_level_and_guards_teardown_deadline(
     tmp_path: Path,
 ) -> None:
     src = (ROOT / "scripts" / "staging_reset.sh").read_text(encoding="utf-8")
-    assert "check_deadline 15" in src
-    assert "check_deadline 10" in src
-    assert '! -type d -exec rm -f {} +' in src
-
     srv_dir = tmp_path / "srv" / "infra3-staging" / "canary"
     sub_dir = srv_dir / "pg"
+    hidden_dir = srv_dir / ".cache"
     sub_dir.mkdir(parents=True)
+    hidden_dir.mkdir(parents=True)
     top_file = srv_dir / "app.db"
     nested_file = sub_dir / "PG_VERSION"
+    hidden_file = hidden_dir / "stale"
     top_file.write_text("stale", encoding="utf-8")
     nested_file.write_text("16", encoding="utf-8")
+    hidden_file.write_text("stale", encoding="utf-8")
 
     code_dir = tmp_path / "etc" / "dokploy" / "compose" / "canary" / "code"
     code_dir.mkdir(parents=True)
@@ -2313,11 +2335,8 @@ def test_issue160_staging_reset_cleans_top_level_and_guards_teardown_deadline(
     for name, body in (
         ("hostname", "#!/usr/bin/env bash\necho ubuntu100\n"),
         ("sudo", '#!/usr/bin/env bash\nexec "$@"\n'),
-        (
-            "docker",
-            f'#!/usr/bin/env bash\necho "$*" >> "{marker}"\n'
-            'if [ "${FAKE_SLOW_DOWN:-0}" = "1" ] && [ "$2" = "down" ]; then exit 0; fi\n',
-        ),
+        ("timeout", '#!/usr/bin/env bash\nshift\nexec "$@"\n'),
+        ("docker", f'#!/usr/bin/env bash\necho "$*" >> "{marker}"\n'),
         (
             "date",
             '#!/usr/bin/env bash\n'
@@ -2325,6 +2344,7 @@ def test_issue160_staging_reset_cleans_top_level_and_guards_teardown_deadline(
             'n=$(cat "$cfile" 2>/dev/null || echo 0)\n'
             'echo $((n + 1)) > "$cfile"\n'
             'if [ "$n" -eq 0 ]; then echo 1000; '
+            'elif [ "$n" -le 2 ] && [ -n "${FAKE_NOW_BEFORE_WIPE:-}" ]; then echo 1010; '
             'else echo "${FAKE_NOW_AFTER_START:-1010}"; fi\n',
         ),
     ):
@@ -2342,10 +2362,12 @@ def test_issue160_staging_reset_cleans_top_level_and_guards_teardown_deadline(
     subprocess.run(["bash", str(script)], env=env_ok, capture_output=True, text=True, check=True)
     assert not top_file.exists()
     assert not nested_file.exists()
+    assert not hidden_file.exists()
 
-    # Restore files and verify exhausted budget aborts BEFORE tearing down or wiping state.
+    # Exhausted budget before teardown aborts BEFORE compose down or wiping state.
     top_file.write_text("keep-me", encoding="utf-8")
     nested_file.write_text("16", encoding="utf-8")
+    hidden_file.write_text("keep-me", encoding="utf-8")
     marker.write_text("", encoding="utf-8")
     date_file.write_text("0", encoding="utf-8")
     env_late = {
@@ -2358,4 +2380,18 @@ def test_issue160_staging_reset_cleans_top_level_and_guards_teardown_deadline(
     assert res_late.returncode == 1
     assert "tearing down" in res_late.stderr
     assert marker.read_text(encoding="utf-8") == ""
-    assert top_file.exists() and nested_file.exists()
+    assert top_file.exists() and nested_file.exists() and hidden_file.exists()
+
+    # Exhausted budget after teardown aborts BEFORE wiping bind-mounted state.
+    date_file.write_text("0", encoding="utf-8")
+    env_wipe_late = {
+        **env_ok,
+        "FAKE_NOW_BEFORE_WIPE": "1",
+        "FAKE_NOW_AFTER_START": "1160",  # 20s left <= 30s wipe reserve
+    }
+    res_wipe = subprocess.run(
+        ["bash", str(script)], env=env_wipe_late, capture_output=True, text=True, check=False
+    )
+    assert res_wipe.returncode == 1
+    assert "clearing staging" in res_wipe.stderr
+    assert top_file.exists() and nested_file.exists() and hidden_file.exists()
