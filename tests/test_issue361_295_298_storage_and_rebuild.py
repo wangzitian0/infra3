@@ -657,3 +657,106 @@ def test_restore_detects_checksum_mismatch(tmp_path: Path) -> None:
     )
     assert r.returncode == 1
     assert "checksum mismatch" in r.stderr
+
+
+def test_security_guards_date_traversal_and_recreate_vm(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _make_fake_age(bin_dir)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+    # 1. --date injection and leading-dash --ssh-src rejected.
+    r_date = _run_py(
+        [
+            "restore",
+            "--ssh-src",
+            "backup@host",
+            "--date",
+            "latest;id",
+            "--identity",
+            str(tmp_path / "id.key"),
+            "--target-dir",
+            str(tmp_path / "d1"),
+            "--report",
+            str(tmp_path / "r1.json"),
+        ],
+        env,
+    )
+    assert r_date.returncode == 2
+    assert "invalid --date" in r_date.stderr
+
+    r_ssh = _run_py(
+        [
+            "restore",
+            "--ssh-src=-oProxyCommand=id",
+            "--identity",
+            str(tmp_path / "id.key"),
+            "--target-dir",
+            str(tmp_path / "d2"),
+            "--report",
+            str(tmp_path / "r2.json"),
+        ],
+        env,
+    )
+    assert r_ssh.returncode == 2
+    assert "invalid --ssh-src" in r_ssh.stderr
+
+    # 2. Manifest path traversal rejected.
+    outside = tmp_path / "outside.secret"
+    outside.write_bytes(b"outside")
+    tar_p = tmp_path / "trav.tar"
+    with tarfile.open(tar_p, "w") as tf:
+        man = json.dumps(
+            {
+                "created_utc": "2026-12-30T10:00:00Z",
+                "sources": [
+                    {
+                        "source": "prod00",
+                        "path": "../outside.secret",
+                        "size": 7,
+                        "sha256": hashlib.sha256(b"outside").hexdigest(),
+                    }
+                ],
+            }
+        ).encode("utf-8")
+        (tmp_path / "package-manifest.json").write_bytes(man)
+        tf.add(tmp_path / "package-manifest.json", arcname="package-manifest.json")
+    pkg = tmp_path / "trav.tar.age"
+    pkg.write_bytes(b"FAKE-AGE-V1\n" + tar_p.read_bytes())
+    kf = tmp_path / "id.key"
+    kf.write_text("dummy", "utf-8")
+    r_trav = _run_py(
+        [
+            "restore",
+            "--package",
+            str(pkg),
+            "--identity",
+            str(kf),
+            "--target-dir",
+            str(tmp_path / "out_trav"),
+            "--report",
+            str(tmp_path / "rep_trav.json"),
+        ],
+        env,
+    )
+    assert r_trav.returncode == 1
+    assert "checksum mismatch" in r_trav.stderr
+
+    # 3. rebuild_dokploy00.sh --recreate-vm validation and CONFIRM_DESTROY=1 guard.
+    r_bad_vm = subprocess.run(
+        ["bash", str(REBUILD_SH), "--dry-run", "--recreate-vm", "201;id"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_bad_vm.returncode == 2
+    assert "numeric VMID" in r_bad_vm.stderr
+
+    r_no_confirm = subprocess.run(
+        ["bash", str(REBUILD_SH), "--recreate-vm", "201"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert r_no_confirm.returncode == 2
+    assert "CONFIRM_DESTROY=1" in r_no_confirm.stderr
