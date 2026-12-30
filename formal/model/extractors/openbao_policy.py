@@ -9,6 +9,19 @@ from typing import Any
 import hcl2
 
 from formal.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
+from formal.model.extractors.openbao_kv import (
+    ALLOWED_BACKUP_HOSTS as _OPENBAO_ALLOWED_BACKUP_HOSTS,
+)
+from formal.model.extractors.openbao_kv import (
+    ALLOWED_CI_MONITORING_ENVS as _OPENBAO_ALLOWED_CI_MONITORING_ENVS,
+)
+from formal.model.extractors.openbao_kv import (
+    VAULT_KV_SECRET_V2_TYPE,
+    validate_static_batch_for_each,
+)
+from formal.model.extractors.openbao_kv import (
+    openbao_glob_overlaps as _openbao_glob_overlaps,
+)
 from formal.model.parsers import (
     extract_hcl_resources,
     hcl_unquote,
@@ -22,9 +35,13 @@ _NONPROD_FORBIDDEN_NONPROD_STACK_TYPES = frozenset(
         "vault_approle_auth_backend_role",
         "vault_mount",
         "vault_auth_backend",
-        "vault_kv_secret_v2",
+        VAULT_KV_SECRET_V2_TYPE,
     }
 )
+_OPENBAO_VALID_CAPS = frozenset(
+    {"create", "read", "update", "delete", "list", "patch", "sudo", "deny"}
+)
+_OPENBAO_ALLOWED_PATH_KEYS = frozenset({"capabilities", "__comments__", "__is_block__"})
 _OPENBAO_MUTATING_CAPS = frozenset({"create", "update", "delete", "patch", "sudo"})
 _OPENBAO_READONLY_CAPS = frozenset({"read", "list"})
 _OPENBAO_STAGING_KV_RW_CAPS = frozenset({"create", "read", "update", "delete", "list"})
@@ -66,8 +83,6 @@ _OPENBAO_ALLOWED_APP_STAGING_KV_RE = re.compile(
 _OPENBAO_ALLOWED_APP_PROD_KV_RE = re.compile(
     r"^kv/(?:data|metadata)/[A-Za-z0-9_.-]+/production/.+$"
 )
-_OPENBAO_ALLOWED_BACKUP_HOSTS = frozenset({"dokploy00", "data00", "prod00"})
-_OPENBAO_ALLOWED_CI_MONITORING_ENVS = frozenset({"staging", "production"})
 _OPENBAO_SNAPSHOT_ALLOWED_PATH = "sys/storage/raft/snapshot"
 _SNAPSHOT_TRIGGER_ALLOWED_ACL_PATHS = frozenset({"sys/policies/acl", "sys/policies/acl/*"})
 _SNAPSHOT_TRIGGER_ALLOWED_KV_METADATA_RE = re.compile(r"^kv/metadata/.+$")
@@ -75,63 +90,6 @@ _BATCH_ROLE_KINDS = frozenset(
     {"raft_snapshot", "snapshot_trigger", "prod_backup", "ci_monitoring"}
 )
 _HEREDOC_CHUNK_RE = re.compile(r"<<-?([A-Za-z_][A-Za-z0-9_]*)\n(.*?)\n\s*\1", re.DOTALL)
-
-
-def _tokenize_openbao_glob(pattern: str) -> list[tuple[str, str]]:
-    tokens: list[tuple[str, str]] = []
-    for ch in pattern:
-        if ch == "*":
-            tokens.append(("STAR", ""))
-        elif ch == "+":
-            tokens.append(("NON_SLASH", ""))
-            tokens.append(("NON_SLASH_STAR", ""))
-        else:
-            tokens.append(("LIT", ch))
-    return tokens
-
-
-def _glob_step(tok: tuple[str, str], ch: str, idx: int) -> int | None:
-    kind, val = tok
-    if kind == "STAR":
-        return idx
-    if kind == "NON_SLASH_STAR":
-        return idx if ch != "/" else None
-    if kind == "NON_SLASH":
-        return idx + 1 if ch != "/" else None
-    if kind == "LIT" and ch == val:
-        return idx + 1
-    return None
-
-
-def _openbao_glob_overlaps(pat_a: str, pat_b: str) -> bool:
-    """Exact regular-language intersection for OpenBao path globs ('*'=any, '+'=[^/]+)."""
-    ta = _tokenize_openbao_glob(pat_a)
-    tb = _tokenize_openbao_glob(pat_b)
-    alphabet = {"/", "\x00"}
-    for kind, val in (*ta, *tb):
-        if kind == "LIT":
-            alphabet.add(val)
-    start = (0, 0)
-    queue = [start]
-    seen = {start}
-    while queue:
-        i, j = queue.pop()
-        if i == len(ta) and j == len(tb):
-            return True
-        if i < len(ta) and ta[i][0] in {"STAR", "NON_SLASH_STAR"} and (i + 1, j) not in seen:
-            seen.add((i + 1, j))
-            queue.append((i + 1, j))
-        if j < len(tb) and tb[j][0] in {"STAR", "NON_SLASH_STAR"} and (i, j + 1) not in seen:
-            seen.add((i, j + 1))
-            queue.append((i, j + 1))
-        if i < len(ta) and j < len(tb):
-            for ch in alphabet:
-                ni = _glob_step(ta[i], ch, i)
-                nj = _glob_step(tb[j], ch, j)
-                if ni is not None and nj is not None and (ni, nj) not in seen:
-                    seen.add((ni, nj))
-                    queue.append((ni, nj))
-    return False
 
 
 def _strip_hcl_heredoc(raw: str) -> str:
@@ -152,23 +110,14 @@ def _normalize_openbao_policy_hcl(
         .replace("${sp}", sample_sp)
     )
     if role_kind == "prod_backup":
-        out = out.replace("${each.key}", "__template_host__").replace(
-            "${each.value}", "__template_host__"
-        )
+        out = out.replace("${each.key}", "__template_host__")
     elif role_kind == "ci_monitoring":
-        out = out.replace("${each.key}", "__template_env__").replace(
-            "${each.value}", "__template_env__"
-        )
+        out = out.replace("${each.key}", "__template_env__")
     return out
 
 
 def _extract_hcl_policy_source(
-    raw_policy: str,
-    label: str,
-    *,
-    is_prod_app: bool,
-    allow_hcl_expr: bool,
-    role_kind: str | None = None,
+    raw_policy: str, label: str, *, is_prod_app: bool, allow_hcl_expr: bool, role_kind: str | None
 ) -> tuple[str | None, list[str]]:
     raw_str = str(hcl_unquote(raw_policy)).strip()
     if not allow_hcl_expr:
@@ -185,14 +134,10 @@ def _extract_hcl_policy_source(
     chunks = [m.group(2) for m in _HEREDOC_CHUNK_RE.finditer(inner_expr)]
     if not chunks:
         return None, [f"{label}:unparseable_policy_expression"]
-    residue = _HEREDOC_CHUNK_RE.sub("", inner_expr)
-    if re.search(r"\bpath\b|[{}]", residue):
+    if re.search(r"\bpath\b|[{}]", _HEREDOC_CHUNK_RE.sub("", inner_expr)):
         return None, [f"{label}:unexpected_policy_tokens_outside_heredoc"]
     joined = "\n\n".join(chunks)
-    return (
-        _normalize_openbao_policy_hcl(joined, is_prod_app=is_prod_app, role_kind=role_kind),
-        [],
-    )
+    return _normalize_openbao_policy_hcl(joined, is_prod_app=is_prod_app, role_kind=role_kind), []
 
 
 def _parse_openbao_policy_rules(
@@ -226,6 +171,7 @@ def _parse_openbao_policy_rules(
         return {}, set(), [f"{label}:empty_policy_paths"]
     merged: dict[str, set[str]] = {}
     tainted_non_deny: set[str] = set()
+    parse_errs: list[str] = []
     for block in path_blocks:
         if not isinstance(block, dict):
             continue
@@ -233,12 +179,28 @@ def _parse_openbao_policy_rules(
             if raw_path.startswith("__") or not isinstance(body, dict):
                 continue
             pkey = str(hcl_unquote(raw_path))
-            caps = {str(hcl_unquote(c)).lower() for c in (body.get("capabilities") or ())}
+            if "\\" in pkey or any(ord(ch) < 32 for ch in pkey):
+                parse_errs.append(f"{label}:forbidden_escape_or_control_char({pkey!r})")
+                continue
+            extra_keys = sorted(set(body.keys()) - _OPENBAO_ALLOWED_PATH_KEYS)
+            if extra_keys:
+                parse_errs.append(f"{label}:unexpected_path_directives({pkey}:{extra_keys})")
+                continue
+            raw_caps = body.get("capabilities")
+            if not isinstance(raw_caps, list) or not raw_caps or not all(
+                isinstance(c, str) for c in raw_caps
+            ):
+                parse_errs.append(f"{label}:invalid_capabilities({pkey}:{raw_caps!r})")
+                continue
+            caps = {str(hcl_unquote(c)).strip().lower() for c in raw_caps}
+            if not (caps <= _OPENBAO_VALID_CAPS):
+                parse_errs.append(f"{label}:invalid_capabilities({pkey}:{raw_caps!r})")
+                continue
             merged.setdefault(pkey, set()).update(caps)
             if caps != {"deny"}:
                 tainted_non_deny.add(pkey)
     pure_denies = {p for p in merged if p not in tainted_non_deny and merged[p] == {"deny"}}
-    return merged, pure_denies, []
+    return merged, pure_denies, parse_errs
 
 
 def _known_secret_apps_by_env(facts: dict[str, Any] | None) -> tuple[set[str], set[str]]:
@@ -315,7 +277,7 @@ def _classify_openbao_role(
     for prefix, suffix, kind, tmpl_target, allowed, map_lbls, lbl_prefix in _BATCH_SCOPED_SPECS:
         if name_low.startswith(prefix) and name_low.endswith(suffix):
             part = name_low.removeprefix(prefix).removesuffix(suffix)
-            if not is_plan and part in {"${each.key}", "${each.value}"} and lbl_low in map_lbls:
+            if not is_plan and part == "${each.key}" and lbl_low in map_lbls:
                 return kind, tmpl_target, {f"${{vault_policy.{lbl_low}[each.key].name}}"}
             single_lbl = f"{lbl_prefix}{part}{suffix.replace('-', '_')}"
             if part in allowed and lbl_low in {"", *map_lbls, single_lbl}:
@@ -326,6 +288,28 @@ def _classify_openbao_role(
     return None, None, None
 
 
+def _validate_batch_for_each(
+    role_kind: str | None,
+    expected_target: str | None,
+    for_each: Any,
+    label: str,
+    *,
+    is_plan: bool,
+) -> list[str]:
+    if is_plan or role_kind not in {"prod_backup", "ci_monitoring"}:
+        return []
+    if expected_target in {"__template_host__", "__template_env__"}:
+        allowed = (
+            _OPENBAO_ALLOWED_BACKUP_HOSTS
+            if role_kind == "prod_backup"
+            else _OPENBAO_ALLOWED_CI_MONITORING_ENVS
+        )
+        return validate_static_batch_for_each(for_each, allowed, label)
+    if for_each is not None:
+        return [f"{label}:unexpected_for_each_on_literal_role"]
+    return []
+
+
 def validate_openbao_policy_least_privilege(
     policy_name: str,
     raw_policy: Any,
@@ -334,6 +318,7 @@ def validate_openbao_policy_least_privilege(
     *,
     facts: dict[str, Any] | None = None,
     is_plan: bool = False,
+    for_each: Any = None,
 ) -> list[str]:
     """Validate an OpenBao policy (HCL template or planned JSON) against least-privilege bounds."""
     prod_apps, staging_apps = _known_secret_apps_by_env(facts)
@@ -353,6 +338,9 @@ def validate_openbao_policy_least_privilege(
     )
     if role_kind is None:
         errs.append(f"{label}:unauthorized_vault_policy({lbl_low}:{name_low})")
+    errs.extend(
+        _validate_batch_for_each(role_kind, expected_target, for_each, label, is_plan=is_plan)
+    )
 
     if role_kind == "ci_nonprod":
         for req_deny in _OPENBAO_REQUIRED_CI_NONPROD_DENIES:
@@ -450,6 +438,7 @@ def validate_openbao_approle_least_privilege(
     facts: dict[str, Any] | None = None,
     is_plan: bool = False,
     token_type: Any = None,
+    for_each: Any = None,
 ) -> list[str]:
     """Verify AppRole role_name, token_policies, and token_type enforce strict 1:1 scoping."""
     prod_apps, staging_apps = _known_secret_apps_by_env(facts)
@@ -458,13 +447,13 @@ def validate_openbao_approle_least_privilege(
     if not rname or (is_plan and "${" in rname):
         return [f"{label}:invalid_approle_name"]
 
-    role_kind, _, expected_policies = _classify_openbao_role(
+    role_kind, expected_target, expected_policies = _classify_openbao_role(
         rname, lbl_low, prod_apps, staging_apps, is_plan=is_plan
     )
     if expected_policies is None:
         return [f"{label}:unauthorized_approle({lbl_low}:{rname})"]
 
-    errs: list[str] = []
+    errs = _validate_batch_for_each(role_kind, expected_target, for_each, label, is_plan=is_plan)
     if role_kind in _BATCH_ROLE_KINDS:
         norm_tt = (
             str(hcl_unquote(token_type)).strip().lower() if isinstance(token_type, str) else ""
@@ -551,6 +540,7 @@ def extract_staging_secret_escalation_errors(
                             lbl,
                             facts=facts,
                             is_plan=False,
+                            for_each=body.get("for_each"),
                         )
                     )
                 else:
@@ -564,6 +554,7 @@ def extract_staging_secret_escalation_errors(
                             facts=facts,
                             is_plan=False,
                             token_type=body.get("token_type"),
+                            for_each=body.get("for_each"),
                         )
                     )
         if not found_ci_nonprod:

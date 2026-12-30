@@ -6,7 +6,7 @@ This page is deterministically generated from `formal/intent/confirmed.yaml`, `f
 
 ## Requirements
 
-Sentences: 98. Confirmed by a judged story: 0. Formulas miss a part: 27. Without a formula: 1. Linked by an agent only: 70.
+Sentences: 98. Confirmed by a judged story: 0. Formulas miss a part: 31. Without a formula: 1. Linked by an agent only: 66.
 Stories: 0 judged, 20 waiting.
 
 ### Stories waiting for the owner
@@ -45,6 +45,7 @@ What the formulas of a sentence leave out, or ask beyond it.
 | --- | --- | --- | --- |
 | `R-001` | `$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of … | custody of Cloudflare, R2, Tailscale, Drive and ops00: the sensor reads code-owner paths only |  |
 | `R-001` | `$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$… | no access to the host node, the staging vault or ops00 beyond its shared browser |  |
+| `R-002` | Externalized agent memory (an independent Git repository with force pu… | force-push refusal on the Git repository, unique immutable R2 object keys, and the 65-day bucket lock duration (only the two unverified boolean assumptions are checked) |  |
 | `R-003` | Annual allowed downtime is capped at `43.80` hours (`99.50%` availabil… | the monthly availability ledger that records overrides |  |
 | `R-003` | Any availability measure with recurring cost or maintenance overhead t… | a costly measure with another benefit than less downtime is not rejected |  |
 | `R-004` | `$HOST_NODE_NAME` runs two host-direct outbound rescue channels bypass… | both channels exist while the gateway is up, the five Access apps and who reaches what |  |
@@ -58,12 +59,15 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-012` | Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DO… | only the gateway DNS and Tailscale Split DNS resolve the private names |  |
 | `R-013` | Secrets have one source of truth by origin: externally issued secrets … | the four vaults, their one-to-one service accounts, and OpenBao-only generated secrets never entering .tfstate or 1Password |  |
 | `R-013` | OpenBao uses an encrypted persistent volume on `dokploy00` and bounds … | the encrypted persistent volume |  |
+| `R-013` | Application containers receive runtime secrets exclusively via `vault-… | continuous retry until OpenBao unseals, absence of plaintext secrets on persistent server disks or in Git, and that on-disk bootstrap files are limited to 0600 root:root AppRole files and dokploy00's unseal token |  |
+| `R-016` | The entire infrastructure must be rebuildable from bare metal using at… | which three authorities are used, that they survive loss of $AI_EMAIL, offline owner key custody, and owner-only locked R2 backups (only the assumed source count is bounded) |  |
 | `R-016` | Owner intent: PVE is installed on site, the Cloudflare and Tailscale d… | PVE is installed by hand and ops00 by script: only converge code per machine is read |  |
 | `R-017` | `$INFRA_REPO` stays public with mandatory workflow approval for outsid… | the repository stays public and the limits are renewed every six months |  |
 | `R-019` | OpenBao and dependent services retry unsealing autonomously until netw… | no 1Password call while the WAN is down |  |
 | `R-020` | Every service deploys through one declarative `modules/stack` invocati… | every service deploys through the module: only stray Dokploy declarations are refused |  |
 | `R-021` | Persistent VMs (`keep: true`) enforce dual deletion protection in both… | a disposable VM can be rebuilt from code |  |
 | `R-021` | Encrypted backups are written to an R2 account that only the owner con… | the backups are encrypted, reside in an owner-only R2 account under a lock neither machine tokens nor $AI_EMAIL can remove or shorten, and retain >= 65 days |  |
+| `R-021` | Backup volumes verify the mount point before writing keeping `200 GiB`… | that 200 GiB remains free empty headroom rather than total disk size (the formula compares configured host_backup_disk_gib against the derived minimum) |  |
 | `R-022` | Active dependency-DAG boundary nodes — foundational roots with no lowe… | something monitors the two rescue daemons: the formula only says that both run |  |
 | `R-022` | Every monitored signal evaluates strictly to `OK`, `FAULT`, or `UNKNOW… | the status view asks for sign-in |  |
 | `R-023` | Alert storage warning precedes the host auto-prune ceiling with growth… | that the deployed guard unit verifies mountpoints (the probe passes its own flags) |  |
@@ -72,7 +76,7 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-025` | Platform orchestration reuses open-source tools, managed cloud primiti… | open-source tools and managed services are reused |  |
 | `R-026` | No VM may enable dynamic memory overcommit simultaneously at both the … |  | Asks more: container overcommit is refused even without a balloon. |
 | `R-026` | Elastic burst roles (`nonprod_app`, `bot_sandbox`) require VM swap (`>… |  | Asks more: ballooning is required, and the sentence only permits it. |
-| `R-026` | User-upload buckets keep an encrypted append-only copy, with a daily o… | encrypted append-only upload copies under keep/ with a daily object list, crawl buckets on RustFS with T-1 backups, one app at a time |  |
+| `R-026` | User-upload buckets keep an encrypted append-only copy, lagging the so… | encrypted append-only upload copies lagging the source by at most 24 hours with a daily object list under keep/, crawl buckets on RustFS with T-1 backups, one app at a time |  |
 
 ### Formulas that no sentence states
 
@@ -604,7 +608,7 @@ Sources: https://pve.proxmox.com/wiki/Dynamic_Memory_Management, https://pve.pro
 7. Net pool guaranteed RAM floor: define `POOL_RAM_BUDGET_GB = HOST_USABLE_RAM_GB - HOST_RESERVED_RAM_GB - OPS00_RAM_GB` (every size comes from `facts.yaml`); the sum of all pool VM `min_ram` values must satisfy `<= floor(POOL_RAM_BUDGET_GB * 2 / 3)`.
 8. Net pool overcommit RAM ceiling: the sum of all pool VM `max_ram` values must satisfy `<= floor(POOL_RAM_BUDGET_GB * 4 / 3)`.
 9. Thin-pool disk limit: total virtual disks plus `ops00` and the host backup volume must not exceed `85%` of thin-pool capacity (sizes in `facts.yaml`), and every virtual disk enables `discard`.
-10. User-upload buckets keep an encrypted append-only copy, with a daily object list, under the `keep/` prefix of the locked backup bucket while crawl buckets use home RustFS plus encrypted `T-1` offsite backups, and VPS cutover migrates apps sequentially while retaining old VPS copies until `>= 2` restore drills pass.
+10. User-upload buckets keep an encrypted append-only copy, lagging the source by at most 24 hours, with a daily object list, under the `keep/` prefix of the locked backup bucket while crawl buckets use home RustFS plus encrypted `T-1` offsite backups, and VPS cutover migrates apps sequentially while retaining old VPS copies until `>= 2` restore drills pass.
 
 ## Proposal Inbox (`formal/model/proposals.yaml`, non-blocking)
 

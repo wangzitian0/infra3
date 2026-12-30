@@ -41,6 +41,7 @@ links:
       clauses:
         - bot_memory_external
         - bot_memory_versioned
+      missing: "force-push refusal on the Git repository, unique immutable R2 object keys, and the 65-day bucket lock duration (only the two unverified boolean assumptions are checked)"
     # 3. staging-reset restores ubuntu100 within measured_p50_sec * jitter_multiplier ...
     - sentence: "daf390953a182a5e"
       clauses:
@@ -228,6 +229,7 @@ links:
       clauses:
         - secrets_tmpfs_only
         - env_sensitive_not_plain
+      missing: "continuous retry until OpenBao unseals, absence of plaintext secrets on persistent server disks or in Git, and that on-disk bootstrap files are limited to 0600 root:root AppRole files and dokploy00's unseal token"
     # 5. GitHub Actions workflows reference only the fixed O(1) bootstrap secret ...
     - sentence: "b99e5234dae35d4c"
       clauses:
@@ -275,6 +277,7 @@ links:
     - sentence: "ea5c1023f3bc7f4a"
       clauses:
         - external_rebuild_sources_bounded
+      missing: "which three authorities are used, that they survive loss of $AI_EMAIL, offline owner key custody, and owner-only locked R2 backups (only the assumed source count is bounded)"
     # 5. No persistent server stores irreplaceable state solely on local VM disks outside ...
     - sentence: "6cfd32cc0962bfdd"
       clauses:
@@ -413,6 +416,7 @@ links:
         - rustfs_disk_full_safety
         - docker_driver_safety
         - deploy_zero_trust_auth
+      missing: "that 200 GiB remains free empty headroom rather than total disk size (the formula compares configured host_backup_disk_gib against the derived minimum)"
   R-022:
     # 1. Active dependency-DAG boundary nodes — foundational roots with no lower runtime ...
     - sentence: "0f3899e908bd650f"
@@ -557,12 +561,12 @@ links:
       clauses:
         - disk_within_thin_pool_limit
         - all_disks_discard_enabled
-    # 10. User-upload buckets keep an encrypted append-only copy, with a daily object ...
-    - sentence: "b8d88a558345a2df"
+    # 10. User-upload buckets keep an encrypted append-only copy, lagging the source ...
+    - sentence: "442bbb146f24a42c"
       clauses:
         - vps_min_restore_drills_ge_2
         - vps_restore_drills_ge_min
-      missing: "encrypted append-only upload copies under keep/ with a daily object list, crawl buckets on RustFS with T-1 backups, one app at a time"
+      missing: "encrypted append-only upload copies lagging the source by at most 24 hours with a daily object list under keep/, crawl buckets on RustFS with T-1 backups, one app at a time"
 unstated:
   - clause: R-001/no_fourth_entry_account
     note: "Only the deprecated R-006 states that there is no fourth entry account."
