@@ -115,7 +115,7 @@ units:
       - dual_out_of_band_rescue
     consumes: []
     facets:
-      network: "Direct host Rescue Tunnel + Tailscale (<=3 nodes) bypassing gateway00"
+      network: "Direct host Rescue Tunnel + Tailscale (<=3 persistent nodes; ephemeral --state=mem: cloud sessions excluded) bypassing gateway00"
       storage: "Host root + 200 GiB /srv/backup + the ops00 disk (size in facts.yaml) outside IaC pool"
       compute: "Host reserve + out-of-pool ops00 reserve (sizes in facts.yaml)"
       secrets: "AI vault held solely on ops00; zero owner credentials on machines"
@@ -205,10 +205,10 @@ units:
       - cloudflare_edge_routing
       - access_service_auth_apps
     facets:
-      network: "dokploy00:3000/8200 behind Access TCP; internal Swarm worker deploy SSH"
-      storage: "Encrypted persistent OpenBao volume; mount prevent_destroy"
-      compute: "dokploy00 pinned 3 GB RAM + 2 GB swap, balloon=false"
-      secrets: "op read backoff unseal retries; KV v2 prod/staging deny isolation"
+      network: "Single dokploy00:3000/8200 multi-env control plane (production, staging, ephemeral preview) behind Access TCP; remote worker deploy SSH"
+      storage: "Single-node OpenBao storage \"raft\" (mount prevent_destroy) with < 1 MB online atomic snapshot archival"
+      compute: "dokploy00 pinned RAM + swap, balloon=false (sizes in facts.yaml)"
+      secrets: "Two-class secret SSOT (external in 4 1Password vaults; generated/rotated in OpenBao); op read backoff unseal retries; token_type = \"batch\" least-privilege AppRoles; KV v2 prod/staging deny isolation"
       telemetry: "Formal IR/plan extractors and post-apply zero-drift verification"
       ci: "IaC: single-approval production.json Merge-to-Apply + staging auto-apply; the first bootstrap is to be scripted"
 
@@ -232,9 +232,9 @@ units:
     facets:
       network: "data00:9000 restricted to prod00 and data00 local access"
       storage: "Dedicated 300 GiB XFS mount with mount guard and create_host_path=false"
-      compute: "data00 pinned 14 GB RAM, balloon=false, strict container mem_limit"
+      compute: "data00 pinned RAM, balloon=false, strict container mem_limit (size in facts.yaml)"
       secrets: "vault-agent tmpfs injection scoped to rustfs/production/*"
-      telemetry: "Disk watermark checks and storage halt guard"
+      telemetry: "Host storage watermark checks (75% warn, 85% image auto-prune) and mountpoint verification guard"
       ci: "Deployed via modules/stack from stacks/30-apps/production"
 
   - id: MOD-05.obs
@@ -285,7 +285,7 @@ units:
     facets:
       network: "Public routes via Cloudflare Tunnel + Access; private S3/OpenBao via *.in"
       storage: "Persistent /srv/infra3-prod volumes with nightly encrypted backup dumps"
-      compute: "prod00 pinned 11 GB RAM, balloon=false, CPU weight=400, DB swap locked"
+      compute: "prod00 pinned RAM, balloon=false, swap=0, DB swap locked (size and CPU weight in facts.yaml)"
       secrets: "vault-agent tmpfs mounts; read-only production AppRole policies"
       telemetry: "Non-blocking OTLP/OpenPanel emission; readonly_smoke hooks"
       ci: "Pinned by production.json train-X.Y.Z .iac + sha256 image digests"
@@ -309,10 +309,10 @@ units:
     facets:
       network: "Blocked from prod00 and data00:9000; staging S3 local on ubuntu100:9000"
       storage: "Disposable representative small seeds; staging-reset <= 180s"
-      compute: "Elastic balloon 2..9 GB + 4 GB swap, CPU weight=50, no container overcommit"
+      compute: "ubuntu100 elastic balloon RAM + swap, no container overcommit (sizes and CPU weight in facts.yaml)"
       secrets: "Staging AppRoles denied kv/*/production/* and policy writes"
       telemetry: "One-way OTLP/OpenPanel emission with staging environment tag"
-      ci: "Follows main; auto-converges stacks/30-apps/staging on main push"
+      ci: "Follows main; deploys staging and ephemeral preview (train-X.Y.Z) via dokploy00 modules/stack"
 
   - id: MOD-06.vps
     module: MOD-06
@@ -349,8 +349,8 @@ units:
       - zero_trust_firewall_flows
     facets:
       network: "No Tailscale; blocked from prod00, data00:9000, dokploy00:3000/8200, LAN"
-      storage: "LVM-thin clean-base snapshot rollback + external versioned bot memory"
-      compute: "Elastic balloon 1..6 GB + 4 GB swap, CPU weight=100, rootless Podman"
+      storage: "LVM-thin clean-base snapshot rollback + external bot memory with unique immutable keys and 65-day lock"
+      compute: "ubuntu102 elastic balloon RAM + swap, rootless Podman (sizes and CPU weight in facts.yaml)"
       secrets: "Single restricted infra3-bot 1Password vault token only"
       telemetry: "One-way OTLP telemetry (4318), host storage/systemd liveness guards, and vendor-console spend caps"
       ci: "Follows main via ansible-pull; disposable rebuildable sandbox"
@@ -369,9 +369,9 @@ units:
       - codeowners_trust_root
     facets:
       network: "Outbound encrypted restic backup upload and read-only GitHub API probe"
-      storage: "Verified /srv/backup mount, restic check/restore, R2 compliance lock target"
+      storage: "Streaming offsite 3-bucket 65-day R2 Bucket Lock (expire-97d/ monthly Restic epochs + keep/), remote pullback verification, and dokploy00 cold-rebuild raft bootstrap"
       compute: "Scheduled batch jobs bounded outside production steady-state latency"
-      secrets: "Runtime backup token lacks lock-override/delete; live probe is read-only"
+      secrets: "One-shot bao agent -exit-after-auth tmpfs backup token lacking lock-override/delete; live probe is read-only"
       telemetry: "Backup staleness alerts and dated formal/pinned/live_facts.json snapshots"
       ci: "Periodic systemd timers and manual audit invocation"
 
@@ -389,10 +389,10 @@ units:
       - cloudflare_edge_routing
     facets:
       network: "Executes on Cloudflare edge independently of home WAN and power"
-      storage: "Cloudflare D1 three-table state (heartbeats, sla_hourly, schedules) with prevent_destroy"
+      storage: "Cloudflare D1 three-table state (heartbeats, sla_hourly, schedules) with prevent_destroy plus encrypted .tfstate and gzipped /sla-export (< 50 KB) -meta archival"
       compute: "Cloudflare Worker scheduled Cron bounded by derived MTTD and platform write quota plus scheduled watchdog_report.py"
       secrets: "Access probe token and alert webhook bound outside git"
-      telemetry: "Dispatches IM webhook strictly on active fault transitions"
+      telemetry: "Dispatches IM webhook strictly on active fault transitions plus dual-account >= 65d Bucket Lock metadata probes"
       ci: "Deployed via stacks/10-base/watchdog.tf (plan-gated by R-022) and .github/workflows/watchdog.yml"
 
   - id: MOD-08.homer
