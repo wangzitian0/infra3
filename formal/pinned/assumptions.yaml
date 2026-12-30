@@ -121,6 +121,11 @@ assumptions:
     how: "Make a harmless host edit and let the rollback timer undo it."
     issue: 267
     since: 2026-12-29
+  iac_token_scoped_to_pool:
+    discharge: api_read
+    how: "Read the Proxmox API token ACL grants and confirm pool-only scope (#162)."
+    issue: 267
+    since: 2026-12-30
   inbound_wan_port_count:
     discharge: inspection
     how: "Open the port forwarding table of the home router."
@@ -181,6 +186,11 @@ assumptions:
     how: "List the names of the repository-level Actions secrets."
     issue: 267
     since: 2026-12-29
+  root_ssh_disabled:
+    discharge: host_probe
+    how: "Run sshd -T on the L1 host and gateway00 confirming PermitRootLogin no (#162)."
+    issue: 267
+    since: 2026-12-30
   reusable_ts_auth_key_in_op:
     discharge: api_read
     how: "List the item titles and types of the agent vault."
@@ -211,11 +221,26 @@ assumptions:
     how: "Read the Tailscale policy from its API and test the two paths in it."
     issue: 267
     since: 2026-12-29
+  ts_node_count:
+    discharge: api_read
+    how: "Count persistent Tailscale nodes from the Tailscale devices API (#162)."
+    issue: 267
+    since: 2026-12-30
+  vps_offline_days:
+    discharge: drill
+    how: "Run an isolated VPS disconnect drill confirming home autonomy >= 7 days (#162)."
+    issue: 267
+    since: 2026-12-30
   vps_restore_drills_before_wipe:
     discharge: drill
     how: "Run and record the V-M3-07 restore drills before the VPS is wiped."
     issue: 267
     since: 2026-12-29
+  web_desktop_and_tty_available:
+    discharge: host_probe
+    how: "Probe the L1 browser desktop and web TTY endpoints through Access (#162)."
+    issue: 267
+    since: 2026-12-30
   workstation_fw_restricted_to_host:
     discharge: host_probe
     how: "Read the firewall file of the workstation VM on the L1 host."

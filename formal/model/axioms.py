@@ -9,7 +9,7 @@ import z3
 from formal.engine.derivation import derive_l1_thresholds, derived_operation_bound_sec
 from formal.engine.registry import register_axioms
 from formal.model.ir_inventory import compute_disk_summary, compute_ram_summary
-from formal.model.world import World, reaches_via_ssh_pivots, z3_backoff_elapsed
+from formal.model.world import World, reaches_via_ssh_pivots, z3_backoff_elapsed_axioms
 from lib.ssot import FOLLOW_MAIN_TIERS, machines_by_tier
 
 
@@ -175,8 +175,8 @@ def rescue_and_graph_axioms(
         w.host_rollback_max_minutes == rollback_cap,
         w.cf_rescue_unauthed_exposed
         == z3.And(z3.Not(w.cf_edge_policy_present), z3.Not(w.cf_local_audtag_enforced)),
-        w.rescue_via_cf == z3.Or(w.inbound_wan_port_count > 0, z3.And(w.host_outbound_cf, w.cf_up)),
-        w.rescue_via_ts == z3.Or(w.inbound_wan_port_count > 0, z3.And(w.host_outbound_ts, w.ts_up)),
+        w.rescue_via_cf == z3.And(w.host_outbound_cf, w.cf_up),
+        w.rescue_via_ts == z3.And(w.host_outbound_ts, w.ts_up),
         w.rescue_survives == z3.Or(w.rescue_via_cf, w.rescue_via_ts),
         w.pool_reaches_home_lan_multihop
         == z3.Or(
@@ -267,11 +267,12 @@ def capacity_and_secrets_axioms(
         w.unseal_backoff_initial_sec >= 1,
         w.unseal_backoff_multiplier >= 1,
         w.unseal_backoff_cap_sec >= 1,
-        w.unseal_11th_call_elapsed_sec
-        == z3_backoff_elapsed(
+        *z3_backoff_elapsed_axioms(
+            w.prefix,
             w.unseal_backoff_initial_sec,
             w.unseal_backoff_multiplier,
             w.unseal_backoff_cap_sec,
+            w.unseal_11th_call_elapsed_sec,
             intervals=10,
         ),
         z3.Implies(

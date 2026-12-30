@@ -193,3 +193,34 @@ def test_names_json_matches_facts() -> None:
     facts = load_facts(FACTS_PATH)
     expected = json.dumps(build_names_table(facts), indent=2, sort_keys=False) + "\n"
     assert NAMES_PATH.read_text(encoding="utf-8") == expected
+
+
+def test_issue162_shared_preview_collision_and_slashes_rejected() -> None:
+    base = load_facts(FACTS_PATH)
+
+    # shared entry colliding with preview internal_host naming must fail codec bijectivity.
+    facts_prev = copy.deepcopy(base)
+    facts_prev["shared"]["s3_preview"] = {
+        "at": "data00",
+        "port": 9000,
+        "internal_label": "s3-preview-v0-0-0",
+    }
+    assert any("codec collision" in e for e in validate_codec_bijectivity(facts_prev))
+
+    # '/' inside keys, labels, stores, or parts must fail both build_names_table and bijectivity.
+    mutations = [
+        lambda f: f["apps"].__setitem__("bad/app", copy.deepcopy(f["apps"]["canary"])),
+        lambda f: f["shared"].__setitem__(
+            "bad/svc", {"at": "data00", "port": 9999, "internal_label": "badsvc"}
+        ),
+        lambda f: f["apps"]["canary"].__setitem__("label", "bad/label"),
+        lambda f: f["apps"]["rustfs"].__setitem__("internal_label", "bad/int"),
+        lambda f: f["apps"]["canary"]["stores"].append("bad/store"),
+        lambda f: f["apps"]["canary"].setdefault("parts", []).append("bad/part"),
+    ]
+    for mutate in mutations:
+        bad = copy.deepcopy(base)
+        mutate(bad)
+        with pytest.raises(ValueError, match="must not contain '/'"):
+            build_names_table(bad)
+        assert any("must not contain '/'" in e for e in validate_codec_bijectivity(bad))

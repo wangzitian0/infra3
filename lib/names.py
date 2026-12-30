@@ -387,8 +387,42 @@ def _register(
     reverse[value] = coord
 
 
+def _reject_slashes(label: str, value: str) -> None:
+    if "/" in value:
+        raise ValueError(f"{label} must not contain '/': {value!r}")
+
+
+def _validate_fact_slugs(facts: dict[str, Any]) -> list[str]:
+    errs: list[str] = []
+    for sec in ("apps", "shared"):
+        for name, spec in (facts.get(sec) or {}).items():
+            try:
+                _reject_slashes(f"{sec} key", str(name))
+            except ValueError as exc:
+                errs.append(str(exc))
+            if not isinstance(spec, dict):
+                continue
+            for field in ("label", "internal_label", "public_label"):
+                raw = spec.get(field)
+                if raw is not None:
+                    try:
+                        _reject_slashes(f"{sec}.{name}.{field}", str(raw))
+                    except ValueError as exc:
+                        errs.append(str(exc))
+            for list_field in ("stores", "parts"):
+                for item in spec.get(list_field) or ():
+                    try:
+                        _reject_slashes(f"{sec}.{name}.{list_field}", str(item))
+                    except ValueError as exc:
+                        errs.append(str(exc))
+    return errs
+
+
 def build_names_table(facts: dict[str, Any]) -> dict[str, Any]:
     """Generate the forward instance map and collision-free reverse lookup table."""
+    slug_errs = _validate_fact_slugs(facts)
+    if slug_errs:
+        raise ValueError(f"invalid name slug(s): {slug_errs}")
     instances: dict[str, dict[str, Any]] = {}
     reverse: dict[str, dict[str, str]] = {}
 
@@ -488,7 +522,25 @@ def _all_kinds_for_app(spec: dict[str, Any]) -> list[str]:
 def validate_codec_bijectivity(facts: dict[str, Any]) -> list[str]:
     """Verify collision-freedom and decode(encode(...)) invertibility across all 11 kinds/envs."""
     seen: dict[str, tuple[str, str, str | None, str]] = {}
-    errs: list[str] = []
+    errs: list[str] = _validate_fact_slugs(facts)
+    base_domain = facts["domain"]
+    for sname, sspec in (facts.get("shared") or {}).items():
+        if not isinstance(sspec, dict):
+            continue
+        ihost = get_shared_internal_host(sname, sspec, facts)
+        scoord = (f"shared:{sname}", "shared", None, "internal_host")
+        if ihost in seen:
+            errs.append(f"codec collision for {ihost!r}: {seen[ihost]} vs {scoord}")
+        else:
+            seen[ihost] = scoord
+        plabel = sspec.get("public_label")
+        if plabel:
+            phost = f"{plabel}.{sspec.get('domain') or base_domain}"
+            pcoord = (f"shared:{sname}", "shared", None, "domain")
+            if phost in seen:
+                errs.append(f"codec collision for {phost!r}: {seen[phost]} vs {pcoord}")
+            else:
+                seen[phost] = pcoord
     for app, spec in (facts.get("apps") or {}).items():
         if not isinstance(spec, dict):
             continue

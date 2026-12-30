@@ -21,7 +21,7 @@ __all__ = [
     "eval_true_graph_edges",
     "reaches_via_ssh_pivots",
     "scalar_world_field_names",
-    "z3_backoff_elapsed",
+    "z3_backoff_elapsed_axioms",
 ]
 _GRAPH_CACHE: dict[tuple[str, tuple[str, ...], tuple[str, ...]], tuple[Any, ...]] = {}
 _NON_SCALAR_FIELDS = frozenset(
@@ -570,17 +570,22 @@ def eval_true_graph_edges(w: World, model: z3.ModelRef) -> dict[str, str]:
     return out
 
 
-def z3_backoff_elapsed(
+def z3_backoff_elapsed_axioms(
+    prefix: str,
     initial_sec: z3.ArithRef,
     multiplier: z3.ArithRef,
     cap_sec: z3.ArithRef,
+    total_sec: z3.ArithRef,
     intervals: int = 10,
-) -> z3.ArithRef:
-    """Symbolic elapsed seconds between call #1 (t=0) and call #(intervals + 1)."""
-    delay: z3.ArithRef = z3.If(initial_sec < cap_sec, initial_sec, cap_sec)
-    total: z3.ArithRef = z3.IntVal(0, ctx=initial_sec.ctx)
-    for _ in range(intervals):
-        total = total + delay
-        next_d = delay * multiplier
-        delay = z3.If(next_d < cap_sec, next_d, cap_sec)
-    return total
+) -> list[z3.BoolRef]:
+    """Linear-size Tseitin encoding of elapsed seconds between call #1 and call #(intervals + 1)."""
+    ctx = initial_sec.ctx
+    steps = [z3.Int(f"{prefix}unseal_backoff_step_{i}", ctx=ctx) for i in range(intervals)]
+    axioms: list[z3.BoolRef] = [
+        steps[0] == z3.If(initial_sec < cap_sec, initial_sec, cap_sec),
+    ]
+    for i in range(intervals - 1):
+        next_d = steps[i] * multiplier
+        axioms.append(steps[i + 1] == z3.If(next_d < cap_sec, next_d, cap_sec))
+    axioms.append(total_sec == z3.Sum(steps))
+    return axioms

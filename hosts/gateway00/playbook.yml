@@ -131,7 +131,10 @@
         mode: "0644"
         content: |
           net.ipv4.ip_forward = 1
-          net.ipv6.conf.all.forwarding = 1
+          net.ipv6.conf.all.forwarding = 0
+          net.ipv6.conf.default.forwarding = 0
+          net.ipv6.conf.all.accept_ra = 0
+          net.ipv6.conf.default.accept_ra = 0
           net.ipv4.conf.all.rp_filter = 2
           net.ipv4.conf.default.rp_filter = 2
           net.ipv4.tcp_mtu_probing = 1
@@ -236,6 +239,7 @@
               ct state established,related accept
               ct state invalid drop
               tcp dport 25 drop
+              meta nfproto ipv6 drop
               iifname $INT_IF ip daddr $LAN_NET drop
               iifname $INT_IF oifname $LAN_IF accept
               iifname { $LAN_IF, "tailscale0" } oifname $INT_IF ip daddr $VM_NET accept
@@ -246,6 +250,7 @@
               tcp flags syn tcp option maxseg size set rt mtu
               ct state established,related accept
               tcp dport 25 drop
+              oifname $LAN_IF meta nfproto ipv6 drop
               oifname $LAN_IF ip daddr $LAN_NET drop
             }
           }
@@ -386,6 +391,15 @@
         name: tailscaled
         enabled: true
         state: started
+
+    - name: Disable Tailscale auto-update on gateway00 (R-004 cl.3)
+      ansible.builtin.command: tailscale set --auto-update=false
+      register: ts_autoupdate_res
+      changed_when: false
+      failed_when: >-
+        ts_autoupdate_res.rc != 0
+        and 'logged out' not in (ts_autoupdate_res.stderr | lower)
+        and 'needslogin' not in (ts_autoupdate_res.stderr | lower)
 
     - name: Run the runtime guards every minute
       ansible.builtin.import_tasks: ../common/runtime_guards.yml

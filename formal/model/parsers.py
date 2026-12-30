@@ -21,6 +21,26 @@ _RUSTFS_IMG_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 _TRUTHY_STRS = frozenset({"true", "yes", "1", "on"})
+_SHELL_MODULES = frozenset(
+    {
+        "shell",
+        "ansible.builtin.shell",
+        "command",
+        "ansible.builtin.command",
+        "raw",
+        "ansible.builtin.raw",
+    }
+)
+_TS_SHELL_INSTALL_RE = re.compile(
+    r"(?:tailscale\.com/install\.sh|apt(?:-get)?\s+install\b[^\n;&|]*\btailscale\b"
+    r"|dpkg\s+(?:-i|--install)\b[^\n;&|]*\btailscale\b"
+    r"|\btailscale\s+up\b|\btailscaled\b)",
+    re.IGNORECASE,
+)
+_TS_SHELL_REMOVE_RE = re.compile(
+    r"\b(?:purge|remove|uninstall|disable|stop|absent|rm\s+-rf?)\b",
+    re.IGNORECASE,
+)
 
 
 _META_KEYS = frozenset({"__comments__", "__is_block__"})
@@ -203,6 +223,20 @@ def strict_yaml_load(text: str, rel: str, errs: list[str]) -> Any:
     return pickle.loads(payload)
 
 
+def _iter_shell_tasks(obj: Any) -> list[dict[str, Any]]:
+    tasks: list[dict[str, Any]] = []
+    if isinstance(obj, list):
+        for item in obj:
+            tasks.extend(_iter_shell_tasks(item))
+    elif isinstance(obj, dict):
+        for key in ("pre_tasks", "tasks", "post_tasks", "handlers", "block", "rescue", "always"):
+            if key in obj:
+                tasks.extend(_iter_shell_tasks(obj[key]))
+        if _SHELL_MODULES & set(obj):
+            tasks.append(obj)
+    return tasks
+
+
 def yaml_installs_tailscale(path: Path) -> list[str]:
     errs: list[str] = []
     try:
@@ -232,6 +266,23 @@ def yaml_installs_tailscale(path: Path) -> list[str]:
                 or (isinstance(en, str) and en.strip().lower() in _TRUTHY_STRS)
             ):
                 hits.append(f"{path.name}:{mod}(enabled={en},state={state})")
+    for task in _iter_shell_tasks(data):
+        for mod in _SHELL_MODULES & set(task):
+            raw_cmd = task[mod]
+            cmd_txt = (
+                str(raw_cmd.get("cmd") or raw_cmd.get("_raw_params") or "")
+                if isinstance(raw_cmd, dict)
+                else str(raw_cmd or "")
+            )
+            if "tailscale" not in cmd_txt.lower():
+                continue
+            cmd_no_comments = "\n".join(
+                ln for ln in cmd_txt.splitlines() if not ln.lstrip().startswith("#")
+            )
+            for seg in re.split(r"&&|\|\||;|\n", cmd_no_comments):
+                if _TS_SHELL_INSTALL_RE.search(seg) and not _TS_SHELL_REMOVE_RE.search(seg):
+                    hits.append(f"{path.name}:{mod}(tailscale)")
+                    break
     return hits
 
 
