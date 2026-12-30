@@ -310,7 +310,6 @@ class World:
     unmonitored_dag_root_count: z3.ArithRef
     unmonitored_dag_terminal_count: z3.ArithRef
     unmonitored_module_count: z3.ArithRef
-    vps_offline_triggers_home_prod_alert: z3.BoolRef
     in_domain_monitor_unguarded_count: z3.ArithRef
     oob_deadman_chain_live_verified: z3.BoolRef
     p0_worst_case_detect_sec: z3.ArithRef

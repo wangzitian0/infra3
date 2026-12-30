@@ -71,6 +71,7 @@ Sources in use that something outside the graph checks: 63 of 76.
 | `worker_spend_stops_at_a_hard_limit` | assumption | The digital worker cannot spend past a hard limit that its vendors enforce. | **nothing yet** |
 | `evaluator_alerts_on_time` | assumption | While a pool VM is silent and the VM that runs the evaluator is up, the report store answers, the evaluator runs its checks on schedule, and its alert channel accepts the message at the first try. | **nothing yet** |
 | `watchdog_alerts_on_time` | assumption | While the VM that runs the evaluator is down, the watchdog outside the house runs its checks on schedule, and its alert channel accepts the message at the first try. | **nothing yet** |
+| `alert_chats_are_separate` | assumption | The evaluator delivers through the chat app, not one shared webhook, and the production, non-production and report chats are three different chats. | **nothing yet** |
 | `cold_loss` | rule | If the machine is destroyed, the data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | the owner's approval |
 | `locked_copy` | rule | With the lock on, no machine credential can remove a cold copy before its retention ends. | the owner's approval |
 | `cold_restore` | rule | Coming back from the cold copy takes at most 48 hours until the rebuild starts plus 24 hours to rebuild and load, if the landed copy restores. | the owner's approval |
@@ -81,7 +82,6 @@ Sources in use that something outside the graph checks: 63 of 76.
 | `every_hot_copy_lands` | assumption | Every scheduled hot copy completes. | **nothing yet** |
 | `hot_loss` | rule | Restoring from a hot copy loses at most one hot-copy interval. | **nothing yet** |
 | `nonprod_loss` | rule | Non-production data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | **nothing yet** |
-| `alert_chats_are_separate` | assumption | The evaluator delivers through the chat app, not one shared webhook, and the production, non-production and report chats are three different chats. | **nothing yet** |
 
 Sources that nothing stands on yet: 13.
 

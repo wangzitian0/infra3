@@ -1656,7 +1656,7 @@ def _mutate_text(path: Path, old: str, new: str) -> None:
 
 @pytest.mark.proof
 def test_r022_d1_three_table_baseline_and_plan_verifier(tmp_path: Path) -> None:
-    """Real D1 3-table Watchdog proves all 30 R-022 clauses and catches plan-level regressions."""
+    """Real D1 3-table Watchdog proves all 29 R-022 clauses and catches plan-level regressions."""
     from copy import deepcopy
 
     from formal.engine.verify import verify_stack_plan

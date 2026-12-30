@@ -50,3 +50,11 @@ waivers:
     to: not_built
     reason: "R-023 sentence 1 is stated by the approved claim R-023.warn-before-cleanup; the older model keeps no formula for it (#435)"
     decided_on: 2026-12-31
+  - id: clause:R-022/inactive_vps_no_false_prod_alert
+    to: gone
+    reason: "Replaced by the approved claim R-022.external-quiet: a count of zero watched external machines, unconditional, that test_no_home_monitor_watches_a_machine_outside_the_home ties to the code (#436)"
+    decided_on: 2026-12-30
+  - id: sentence:R-022/0f3899e908bd650f#clause:R-022/inactive_vps_no_false_prod_alert
+    to: gone
+    reason: "Replaced by the approved claim R-022.external-quiet: a count of zero watched external machines, unconditional, that test_no_home_monitor_watches_a_machine_outside_the_home ties to the code (#436)"
+    decided_on: 2026-12-30

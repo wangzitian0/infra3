@@ -33,7 +33,7 @@ __all__ = [
 
 R022_DIRECT_SCALAR_KEYS: tuple[str, ...] = (
     "unmonitored_dag_root_count", "unmonitored_dag_terminal_count", "unmonitored_module_count",
-    "vps_offline_triggers_home_prod_alert", "in_domain_monitor_unguarded_count",
+    "in_domain_monitor_unguarded_count",
     "p0_worst_case_detect_sec", "missing_or_stale_signal_evaluates_green",
     "single_status_surface_present", "sla_ledger_backdates_coalesce_window",
     "alert_channels_isolated_by_env_and_kind", "monitor_probe_debounce_count",
@@ -57,7 +57,7 @@ R022_D1_SCALAR_KEYS: tuple[str, ...] = (
 
 _SLIM_PLAN_ASSUMPTIONS: tuple[tuple[str, Any], ...] = (
     ("unmonitored_dag_root_count", 0), ("unmonitored_dag_terminal_count", 0),
-    ("unmonitored_module_count", 0), ("vps_offline_triggers_home_prod_alert", False),
+    ("unmonitored_module_count", 0),
     ("in_domain_monitor_unguarded_count", 0), ("missing_or_stale_signal_evaluates_green", False),
     ("single_status_surface_present", True), ("sla_ledger_backdates_coalesce_window", False),
     ("alert_channels_isolated_by_env_and_kind", True), ("monitor_probe_debounce_count", 3),
@@ -390,7 +390,7 @@ def _count_topology_gaps(
     tf: dict[str, Any],
     py: dict[str, Any],
     errs: list[str],
-) -> tuple[int, int, int, bool]:
+) -> tuple[int, int, int]:
     probe_names = set(py.get("probe_names") or ())
     expected_hosts = set(py.get("expected_hosts") or ())
     optional_hosts = set(py.get("optional_hosts") or ())
@@ -435,7 +435,6 @@ def _count_topology_gaps(
     missing_terminals += sum(
         1 for rk in (facts.get("public_routes") or ()) if str(rk) not in probe_names | watched
     )
-    vps_triggers_home = bool(external_hosts & (expected_hosts | optional_hosts))
     mod_signals = {
         "MOD-01": _mod01_governance_monitored(root, tf),
         "MOD-03": "gateway-dns" in probe_names and "gateway00" in expected_hosts,
@@ -448,7 +447,7 @@ def _count_topology_gaps(
                        and py.get("runner_emits_hb") and tf["cron_sec"] > 0),
     }
     unmonitored_modules = len(_IN_REPO_MODULES - {m for m, ok in mod_signals.items() if ok})
-    return missing_roots, missing_terminals, unmonitored_modules, vps_triggers_home
+    return missing_roots, missing_terminals, unmonitored_modules
 
 
 def _missing_or_stale_evaluates_green(py: dict[str, Any], js: dict[str, Any]) -> bool:
@@ -502,7 +501,7 @@ def extract_monitoring_and_watchdog_facts(
         errs.append("watchdog.tf must declare cloudflare_d1_database and bind WATCHDOG_DB with id")
     js = d1
 
-    missing_roots, missing_terminals, unmonitored_modules, vps_triggers_home = (
+    missing_roots, missing_terminals, unmonitored_modules = (
         _count_topology_gaps(root, facts, production_path, tf, py, errs)
     )
     unguarded_monitors = int(not py.get("runner_emits_hb") or tf["prod_hb_max_age_sec"] <= 0) + int(
@@ -550,7 +549,6 @@ def extract_monitoring_and_watchdog_facts(
         "unmonitored_dag_root_count": missing_roots,
         "unmonitored_dag_terminal_count": missing_terminals,
         "unmonitored_module_count": unmonitored_modules,
-        "vps_offline_triggers_home_prod_alert": vps_triggers_home,
         "in_domain_monitor_unguarded_count": unguarded_monitors,
         "static_chain_wired": static_chain_wired,
         "p0_worst_case_detect_sec": p0_detect_sec,

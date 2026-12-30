@@ -428,7 +428,6 @@ links:
         - l1_rescue_roots_monitored_out_of_band
         - dag_roots_monitored
         - dag_terminals_monitored
-        - inactive_vps_no_false_prod_alert
       missing: "something monitors the two rescue daemons: the formula only says that both run"
     # 2. Every architecture module (MOD-01..MOD-08) must expose at least one health or ...
     - sentence: "4d625025b341f075"

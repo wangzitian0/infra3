@@ -215,14 +215,6 @@ def r022_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ),
         ("V-M2-09", "dag_roots_monitored", w.unmonitored_dag_root_count == 0),
         ("V-M2-09", "dag_terminals_monitored", w.unmonitored_dag_terminal_count == 0),
-        (
-            "V-M2-09",
-            "inactive_vps_no_false_prod_alert",
-            z3.Implies(
-                z3.Not(w.vps_federation_enabled_in_facts),
-                z3.Not(w.vps_offline_triggers_home_prod_alert),
-            ),
-        ),
         ("V-M2-09", "all_eight_modules_monitored", w.unmonitored_module_count == 0),
         (
             "V-M2-09",
@@ -484,10 +476,7 @@ def operations_theorems(
     )
     w_mon = build_world("t_mon_", facts=facts, ctx=ctx)
     ax_mon = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w_mon, facts, priors, laws))]
-    mon_survival = z3.And(
-        z3.Not(w_mon.p0_fault_silently_missed),
-        z3.Not(w_mon.vps_offline_triggers_home_prod_alert),
-    )
+    mon_survival = z3.Not(w_mon.p0_fault_silently_missed)
     return {
         "F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED": prove_non_vacuous(
             [*ax, *law_assertions(w, confirmed, {"R-016"}), *fault_assertions],
@@ -498,11 +487,11 @@ def operations_theorems(
         "F-MONITOR-UPPER-CRASH-NO-SILENT-FAILURE": prove_non_vacuous(
             [
                 *ax_mon,
-                *law_assertions(w_mon, confirmed, {"R-009", "R-022"}),
+                *law_assertions(w_mon, confirmed, {"R-022"}),
                 ("home_inband_down", w_mon.home_inband_monitor_down),
             ],
-            ("neg_no_silent_or_vps_false_alarm", z3.Not(mon_survival)),
-            required_laws={"R-009", "R-022"},
+            ("neg_no_silent_failure", z3.Not(mon_survival)),
+            required_laws={"R-022"},
             world=w_mon,
         ),
     }
