@@ -407,7 +407,7 @@ case "$sub" in
     ;;
   lsjson)
     bucket="${{@: -1}}"
-    bucket="${{bucket#:s3:}}"
+    bucket="${{bucket#S3:}}"
     python3 -c '
 import json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
@@ -426,7 +426,7 @@ print(json.dumps(out))
   copy)
     dest="${{@: -1}}"
     src="${{@: -2:1}}"
-    bucket="${{src#:s3:}}"
+    bucket="${{src#S3:}}"
     mkdir -p "$dest"
     if [ -d "{mock_s3}/${{bucket}}" ]; then
       cp -a "{mock_s3}/${{bucket}}/." "$dest/" 2>/dev/null || true
