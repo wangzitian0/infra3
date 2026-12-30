@@ -53,6 +53,23 @@ PUBLIC_PROBLEM_CODES = (
     ("governance_cannot_tell", "governance_probe_unreachable_or_denied"),
     ("governance_drift", "governance_policy_drift"),
 )
+KNOWN_GOVERNANCE_CHECKS = frozenset(
+    {
+        "governance_config",
+        "gh_governance",
+        "gh_main_ruleset",
+        "gh_owner_bypass",
+        "gh_prod_env_lock",
+        "gh_admin_switches",
+        "gh_env_secrets_drift",
+        "cf_governance_config",
+        "cf_access_apps",
+        "cf_r2_backups_worm",
+        "cf_r2_bot_lock",
+        "cf_r2_token_isolation",
+    }
+)
+_GOV_CHECK_RE = re.compile(r"^governance_(?:drift|cannot_tell)\(([a-z0-9_]+):")
 MIN_WORM_LOCK_SEC = 2592000
 GOV_PROD_REPO = "wangzitian0/infra3"
 REPORT_MODES = ("daily", "weekly", "monthly")
@@ -80,6 +97,23 @@ def sanitize_public_problems(problems: list[str]) -> list[str]:
         if matched not in codes:
             codes.append(matched)
     return codes
+
+
+def extract_public_check_names(problems: list[str]) -> list[str]:
+    """Return deduplicated allowlisted governance check names safe for public output."""
+    names: list[str] = []
+    for item in problems:
+        raw = str(item)
+        name = ""
+        if raw == "governance_config_missing":
+            name = "governance_config"
+        elif m := _GOV_CHECK_RE.match(raw):
+            cand = m.group(1)
+            if cand in KNOWN_GOVERNANCE_CHECKS:
+                name = cand
+        if name and name not in names:
+            names.append(name)
+    return names
 
 
 def _http_json(
@@ -205,6 +239,7 @@ def _check_gh_governance(
     else:
         from scripts.probe_live_facts import (
             REQUIRED_MAIN_CHECKS,
+            _is_active_default_branch_ruleset,
             main_grants_admin_bypass,
             main_requires_checks,
             main_requires_codeowner,
@@ -229,11 +264,19 @@ def _check_gh_governance(
             checks.append(("gh_main_ruleset", True, "codeowners+ci+iac_gate"))
         else:
             checks.append(("gh_main_ruleset", False, f"codeowners={co_ok},checks_ok={chk_ok}"))
-        if rs_err and not byp_ok:
+        default_rulesets = [
+            rs for rs in active_rulesets if _is_active_default_branch_ruleset(rs)
+        ]
+        if byp_ok:
+            checks.append(("gh_owner_bypass", True, "admin_bypass"))
+        elif rs_err:
             checks.append(("gh_owner_bypass", False, rs_err))
+        elif default_rulesets and any(
+            not isinstance(rs.get("bypass_actors"), list) for rs in default_rulesets
+        ):
+            checks.append(("gh_owner_bypass", False, "cannot_tell:missing_bypass_actors"))
         else:
-            byp_msg = "admin_bypass" if byp_ok else "missing_bypass"
-            checks.append(("gh_owner_bypass", byp_ok, byp_msg))
+            checks.append(("gh_owner_bypass", False, "missing_bypass"))
 
     ep_code, ep_data = _http_json(
         f"{base}/environments/production/deployment-branch-policies", headers=hdrs
@@ -686,9 +729,13 @@ def sync_fallback_issue(problems: list[str], *, repo: str, token: str) -> None:
     now_str = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     if problems:
         safe_codes = sanitize_public_problems(problems)
+        check_names = extract_public_check_names(problems)
+        lines = [f"- `{code}`" for code in safe_codes]
+        if check_names:
+            lines.append("- Failing checks: " + ", ".join(f"`{name}`" for name in check_names))
         body = (
             f"Observed at `{now_str}`:\n\n"
-            + "\n".join(f"- `{code}`" for code in safe_codes)
+            + "\n".join(lines)
             + "\n\nThis issue closes automatically once the scheduled report succeeds."
         )
         if existing:
@@ -918,6 +965,18 @@ def main(argv: list[str] | None = None) -> int:
         ]
 
     sync_fallback_issue(problems, repo=repo, token=gh_token)
+    print(
+        json.dumps(
+            {
+                "request_type": "report",
+                "mode": mode,
+                "ok": not problems,
+                "codes": sanitize_public_problems(problems),
+                "failed_checks": extract_public_check_names(problems),
+            },
+            indent=2,
+        )
+    )
     if delivery_err:
         print(f"ERROR: {delivery_err}", file=sys.stderr)
         return 1
