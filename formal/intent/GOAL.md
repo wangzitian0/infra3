@@ -81,8 +81,9 @@ at the top of the board. Only the engine writes the board.
    promise: an agent changes the design value, then the code, and adds the test that compares
    them. An assumption that nothing reads: an agent builds its check. No line is softened to turn
    the board green.
-6. **Retire.** When a requirement is derived here, its formulas, readers and tests in the older
-   model are deleted.
+6. **Retire.** The pull request that approves a batch also deletes what the batch replaces in the
+   older model: each formula whose whole content approved lines state and keep holding, with the
+   readers and tests that only served it. What no approved line states stays.
 
 ## What fails the check
 
@@ -111,4 +112,4 @@ it before any repository code.
    check is a good one.
 
 The older model (`specs/`, `axioms.py`, `extractors/`) still runs in `formal.engine check`. It
-counts nothing here. Do not extend it; a requirement that is derived here takes its checks along.
+counts nothing here. Do not extend it; each approved batch takes its part out (step "Retire").
