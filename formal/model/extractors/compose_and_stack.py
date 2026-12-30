@@ -9,6 +9,8 @@ from typing import Any
 from formal.engine.paths import REPO_ROOT
 from formal.engine.priors import version_in_capability_interval
 from formal.model.extractors.common import iter_repo_text_files
+from formal.model.extractors.env_deploy import _env_keys, _parse
+from formal.model.extractors.env_sdk import load_sdk_contract
 from formal.model.parsers import (
     extract_hcl_providers,
     extract_rustfs_image_tags,
@@ -28,22 +30,6 @@ _DB_IMAGE_TOKENS = (
     "valkey",
     "mysql",
     "mariadb",
-)
-SDK_REQUIRED_ENV_TOKENS = (
-    "DATABASE_URL",
-    "REDIS_URL",
-    "S3_ENDPOINT",
-    "OTEL_EXPORTER_OTLP_ENDPOINT",
-    "OPENPANEL_API_URL",
-    "LLM_API_KEY",
-    "PORT",
-    "ENVIRONMENT",
-    "SERVICE_VERSION",
-    "GIT_COMMIT_SHA",
-    "IMAGE_DIGEST",
-    "CONFIGURATION_SHA256",
-    "RELEASE_ID",
-    "INFRA_SERVICE_ID",
 )
 
 
@@ -111,8 +97,40 @@ def extract_module_stack_facts(root: Path) -> dict[str, Any]:
         if "rendered_env" in merged_locals
         else tokens
     )
+    has_sdk_source = (
+        (root / "services" / "canary").is_dir()
+        or (root / "production.json").is_file()
+        or (root / "formal" / "pinned" / "env_sdk_pin.yaml").is_file()
+    )
+    sdk, sdk_load_errs = load_sdk_contract(root if has_sdk_source else REPO_ROOT)
+    parse_errs.extend(sdk_load_errs)
+    known = (set(sdk.fields) | set(sdk.shared_sensitive)) if sdk is not None else set()
+    must = (
+        {
+            n
+            for n, f in sdk.fields.items()
+            if f["required"] or f["group"] == "runtime_identity"
+        }
+        if sdk is not None
+        else set()
+    )
+    vars_tf = mod_dir / "variables.tf"
+    required_tokens = set(must)
+    if vars_tf.is_file() and not parse_errs:
+        try:
+            declared, _ = _env_keys(_parse(vars_tf), ("sdk_env",))
+        except Exception as exc:
+            parse_errs.append(f"{vars_tf.name}: HCL parse error: {exc}")
+        else:
+            if sdk is not None and (unknown := sorted(declared - known)):
+                parse_errs.append(
+                    f"variables.tf sdk_env declares unknown SDK keys: {unknown}"
+                )
+            required_tokens |= declared
     missing = [
-        t for t in SDK_REQUIRED_ENV_TOKENS if not re.search(rf"\b{re.escape(t)}\b", env_tok_text)
+        t
+        for t in sorted(required_tokens)
+        if not re.search(rf"\b{re.escape(t)}\b", env_tok_text)
     ]
     if "rendered_compose" in merged_locals:
         compose_tok_text = "\n".join(walk_hcl_tokens(merged_locals["rendered_compose"]))
