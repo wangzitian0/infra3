@@ -61,11 +61,10 @@ PUBLIC_PROBLEM_CODES = (
 KNOWN_GOVERNANCE_CHECKS = frozenset({
     "governance_config", "gh_governance", "gh_main_ruleset", "gh_owner_bypass",
     "gh_prod_env_lock", "gh_admin_switches", "gh_env_secrets_drift", "cf_governance_config",
-    "cf_access_apps", "cf_r2_dual_account_split", "cf_r2_backups_worm", "cf_r2_s3_worm",
-    "cf_r2_meta_worm", "cf_r2_bot_lock", "cf_r2_token_isolation", "cf_r2_prefix_freshness"})
+    "cf_access_apps", "cf_r2_token_isolation", "gdrive_cold_backup_freshness"})
 _GOV_CHECK_RE = re.compile(r"^governance_(?:drift|cannot_tell)\(([a-z0-9_]+):")
-MIN_WORM_LOCK_SEC, MAX_SLA_EXPORT_BYTES, DEFAULT_PREFIX_MAX_AGE_SEC = 65 * 86400, 51200, 172800
-DEFAULT_META_PREFIXES = ("expire-97d/openbao/", "keep/tfstate/", "keep/d1-ledger/")
+MAX_SLA_EXPORT_BYTES, DEFAULT_PREFIX_MAX_AGE_SEC = 51200, 172800
+DEFAULT_DRIVE_SUBFOLDER_AGES = (("host/", 172800), ("1password/", 691200), ("cloud/", 172800))
 _PLAINTEXT_TFSTATE_KEYS = frozenset({"resources", "version", "outputs", "lineage"})
 _SAFE_SEGMENT_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _DDL_SLA_HOURLY = (
@@ -306,7 +305,7 @@ def is_encrypted_opentofu_state(blob: bytes) -> bool:
 
 
 def build_tfstate_archive_key(stack: str, etag: str, ts_utc: datetime | None = None) -> str:
-    """Return immutable key keep/tfstate/<stack>/<YYYYMMDDTHHMMSSZ>-<etag>.tfstate."""
+    """Return immutable key cloud/keep/tfstate/<stack>/<YYYYMMDDTHHMMSSZ>-<etag>.tfstate."""
     val = str(stack or "").strip().strip("/")
     parts = [_SAFE_SEGMENT_RE.sub("-", p).strip("-") for p in val.split("/") if p and p != "."]
     if not val or ".." in val.split("/") or not parts or not all(parts):
@@ -315,13 +314,13 @@ def build_tfstate_archive_key(stack: str, etag: str, ts_utc: datetime | None = N
     if not clean_etag:
         raise ValueError("etag must be non-empty")
     ts = (ts_utc or datetime.now(UTC)).astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
-    return f"keep/tfstate/{'/'.join(parts)}/{ts}-{clean_etag}.tfstate"
+    return f"cloud/keep/tfstate/{'/'.join(parts)}/{ts}-{clean_etag}.tfstate"
 
 
 def build_d1_archive_key(ts_utc: datetime | None = None, *, ext: str = "sql.gz") -> str:
-    """Return immutable key keep/d1-ledger/<YYYYMMDDTHHMMSSZ>-sla.<ext>."""
+    """Return immutable key cloud/keep/d1-ledger/<YYYYMMDDTHHMMSSZ>-sla.<ext>."""
     ts = (ts_utc or datetime.now(UTC)).astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
-    return f"keep/d1-ledger/{ts}-sla.{str(ext or 'sql.gz').lstrip('.')}"
+    return f"cloud/keep/d1-ledger/{ts}-sla.{str(ext or 'sql.gz').lstrip('.')}"
 
 
 def _sql_literal(val: Any) -> str:
@@ -367,6 +366,26 @@ def _rclone_env(prefix: str, ep: str, ak: str, sk: str) -> dict[str, str]:
             f"{p}ACCESS_KEY_ID": ak, f"{p}SECRET_ACCESS_KEY": sk, f"{p}NO_CHECK_BUCKET": "true"}
 
 
+def _write_rclone_drive_conf(
+    td: Path, *, root_folder_id: str, scope: str, token_json: str = "", sa_json: str = "",
+) -> Path:
+    """Write a 0600 ephemeral rclone.conf for Google Drive OAuth or Service Account."""
+    lines = ["[gdrive]", "type = drive", f"scope = {scope}", f"root_folder_id = {root_folder_id}"]
+    if sa_json:
+        sa_path = td / "sa.json"
+        sa_path.write_text(sa_json, encoding="utf-8")
+        os.chmod(sa_path, 0o600)
+        lines.append(f"service_account_file = {sa_path}")
+    elif token_json:
+        lines.append(f"token = {token_json}")
+    else:
+        raise ValueError("missing_drive_credentials")
+    conf = td / "rclone.conf"
+    conf.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.chmod(conf, 0o600)
+    return conf
+
+
 def _arch_err(msg: str) -> dict[str, Any]:
     return {"ok": False, "problems": [f"archive_failed({msg})"], "tfstate_archived": [],
             "tfstate_skipped": [], "d1_key": "", "d1_bytes": 0, "warnings": []}
@@ -374,34 +393,41 @@ def _arch_err(msg: str) -> dict[str, Any]:
 
 def archive_tfstate_and_d1(
     cfg: dict[str, Any], *, now_utc: datetime | None = None,
-    http_bytes_fn: Any = None, state_get_fn: Any = None, r2_put_fn: Any = None,
+    http_bytes_fn: Any = None, state_get_fn: Any = None, drive_put_fn: Any = None,
 ) -> dict[str, Any]:
-    """Archive ETag-changed encrypted .tfstate blobs and gzipped D1 /sla-export to -meta."""
+    """Archive ETag-changed encrypted .tfstate blobs and gzipped D1 /sla-export to Google Drive."""
     now = (now_utc or datetime.now(UTC)).astimezone(UTC)
     arch = cfg.get("archive") if isinstance(cfg.get("archive"), dict) else {}
     gov = cfg.get("governance") if isinstance(cfg.get("governance"), dict) else {}
-    b_bkp = str(gov.get("r2_backups_bucket") or "").strip()
-    meta_bkt = str(arch.get("meta_bucket") or gov.get("r2_backups_meta_bucket")
-                   or (f"{b_bkp}-meta" if b_bkp else "")).strip()
-    if not meta_bkt:
-        return _arch_err("missing_meta_bucket")
+    root_id = str(arch.get("drive_root_folder_id") or gov.get("drive_root_folder_id") or "").strip()
+    tok_raw = arch.get("drive_token_json") or gov.get("drive_token_json") or ""
+    tok_json = json.dumps(tok_raw) if isinstance(tok_raw, dict) else str(tok_raw).strip()
+    if drive_put_fn is None and not (root_id and tok_json):
+        return _arch_err("missing_drive_archive_config")
     rclone_bin = shutil.which("rclone")
-    def _cfg(p: str) -> tuple[str, str, str]:
-        return tuple(str(arch.get(f"{p}_s3_{k}") or "").rstrip("/") if k == "endpoint"
-                     else str(arch.get(f"{p}_s3_{k}") or "")
-                     for k in ("endpoint", "access_key", "secret_key"))  # type: ignore[return-value]
-    m_ep, m_ak, m_sk = _cfg("meta")
-    s_ep, s_ak, s_sk = _cfg("state")
-    def _put(bkt: str, key: str, body: bytes, _ctype: str) -> tuple[int, str]:
-        if not (rclone_bin and m_ep and m_ak and m_sk and bkt):
-            return 0, "missing_rclone" if not rclone_bin else "missing_meta_s3_credentials"
-        try:
-            r = subprocess.run([rclone_bin, "rcat", f":s3:{bkt}/{key.lstrip('/')}"], input=body,
-                               env=_rclone_env("DST", m_ep, m_ak, m_sk),
-                               capture_output=True, timeout=60)
-        except subprocess.TimeoutExpired:
-            return 0, "rclone_timeout"
+    s_ep, s_ak, s_sk = (str(arch.get(f"state_s3_{k}") or "").rstrip("/") if k == "endpoint"
+                        else str(arch.get(f"state_s3_{k}") or "")
+                        for k in ("endpoint", "access_key", "secret_key"))
+
+    def _put(key: str, body: bytes, _ctype: str) -> tuple[int, str]:
+        if not (rclone_bin and root_id and tok_json):
+            return 0, "missing_rclone" if not rclone_bin else "missing_drive_archive_config"
+        with tempfile.TemporaryDirectory() as td_raw:
+            td = Path(td_raw)
+            conf = _write_rclone_drive_conf(
+                td, root_folder_id=root_id, scope="drive.file", token_json=tok_json)
+            src = td / "payload.bin"
+            src.write_bytes(body)
+            os.chmod(src, 0o600)
+            try:
+                r = subprocess.run(
+                    [rclone_bin, "--config", str(conf), "copyto", "--immutable",
+                     str(src), f"gdrive:{key.lstrip('/')}"],
+                    capture_output=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                return 0, "rclone_timeout"
         return (200, "") if r.returncode == 0 else (502, f"rclone_rc_{r.returncode}")
+
     def _get_state(it: dict[str, Any]) -> tuple[int, bytes, str]:
         if url := str(it.get("source_url") or "").strip():
             c, body, rh = _http_bytes(url)
@@ -429,7 +455,8 @@ def archive_tfstate_and_d1(
             except ValueError:
                 et = ""  # malformed lsjson output falls back to content SHA-256
         return 200, cat.stdout, et or hashlib.sha256(cat.stdout).hexdigest()[:16]
-    do_http, do_put = http_bytes_fn or _http_bytes, r2_put_fn or _put
+
+    do_http, do_put = http_bytes_fn or _http_bytes, drive_put_fn or _put
     do_get = state_get_fn or _get_state
     problems, warnings, archived, skipped = [], [], [], []
     for it in (arch.get("state_objects") or ()):
@@ -448,7 +475,7 @@ def archive_tfstate_and_d1(
         else:
             key = build_tfstate_archive_key(
                 stack, etag or hashlib.sha256(blob).hexdigest()[:16], now)
-            pc, pe = do_put(meta_bkt, key, blob, "application/json")
+            pc, pe = do_put(key, blob, "application/json")
             (archived.append(key) if 200 <= pc < 300
              else problems.append(f"archive_failed(state_put:{stack}:{pe or f'http_{pc}'})"))
     d1_key, d1_bytes = "", 0
@@ -474,28 +501,14 @@ def archive_tfstate_and_d1(
                 if d1_bytes >= MAX_SLA_EXPORT_BYTES:
                     warnings.append(f"sla_export_size_warning({d1_bytes}_bytes)")
                 ck = build_d1_archive_key(now, ext="sql.gz")
-                pc, pe = do_put(meta_bkt, ck, sql_gz, "application/gzip")
+                pc, pe = do_put(ck, sql_gz, "application/gzip")
                 if 200 <= pc < 300:
                     d1_key = ck
                 else:
                     problems.append(f"archive_failed(d1_put:{pe or f'http_{pc}'})")
-    return {"ok": not problems, "meta_bucket": meta_bkt, "tfstate_archived": archived,
+    return {"ok": not problems, "destination": "gdrive", "tfstate_archived": archived,
             "tfstate_skipped": skipped, "d1_key": d1_key, "d1_bytes": d1_bytes,
             "warnings": warnings, "problems": problems}
-
-
-def _check_r2_lock(acct: str, bkt: str, label: str, hdrs: dict[str, str]) -> tuple[str, bool, str]:
-    code, body = _http_json(
-        f"https://api.cloudflare.com/client/v4/accounts/{acct}/r2/buckets/{bkt}/lock", headers=hdrs)
-    if code != 200 or not isinstance(body, dict) or not body.get("success"):
-        return (label, False, f"cannot_tell:http_{code}")
-    rules = (body.get("result") or {}).get("rules") or ()
-    ok = any(
-        isinstance(r, dict) and r.get("enabled") is True and not str(r.get("prefix") or "").strip()
-        and int(((r.get("condition") or {}).get("maxAgeSeconds")) or 0) >= MIN_WORM_LOCK_SEC
-        for r in rules
-    )
-    return (label, ok, f"rules={len(rules)}" if ok else "missing_enabled_65d_lock")
 
 
 def _is_bucket_resource_key(rk: str, bucket: str) -> bool:
@@ -553,32 +566,18 @@ def _audit_token_specs(
 
 
 def _check_cf_token_isolation(
-    b_prod: str, b_nonprod: str, b_bkp: str, b_bot: str, hdrs: dict[str, str],
-    *, b_s3: str = "", b_meta: str = "", owner_hdrs: dict[str, str] | None = None,
-    owner_token_specs: tuple[tuple[str, str], ...] | None = None,
+    b_prod: str, b_nonprod: str, b_bot: str, hdrs: dict[str, str],
 ) -> tuple[str, bool, str]:
-    eff_s3 = b_s3 or (f"{b_bkp}-s3" if b_bkp else "")
-    eff_meta = b_meta or (f"{b_bkp}-meta" if b_bkp else "")
-    bkp_forb = tuple(x for x in (b_prod, b_bkp, eff_s3, eff_meta) if x)
-    ai_specs = (("infra3-r2-state-nonprod", b_nonprod, bkp_forb),
-                ("infra3-bot-memory-rw", b_bot, bkp_forb))
-    _ai_ok, bad, ai_err = _audit_token_specs(hdrs, ai_specs)
+    ai_specs: list[tuple[str, str, tuple[str, ...]]] = [
+        ("infra3-r2-state-nonprod", b_nonprod, (b_prod,)),
+    ]
+    if b_bot:
+        ai_specs.append(("infra3-bot-memory-rw", b_bot, (b_prod,)))
+    _ai_ok, bad, ai_err = _audit_token_specs(hdrs, tuple(ai_specs))
     if ai_err:
         return ("cf_r2_token_isolation", False, ai_err)
-    total = len(ai_specs)
-    if owner_hdrs is not None:
-        pairs = owner_token_specs or (("infra3-owner-prod00-w", b_bkp),
-                                      ("infra3-owner-data00-w", eff_s3),
-                                      ("infra3-owner-dokploy00-w", eff_meta),
-                                      ("infra3-owner-watchdog-w", eff_meta))
-        pool = {x for _, x in pairs if x} | {x for x in (b_prod, b_nonprod, b_bot) if x}
-        o_specs = tuple((n, b, tuple(sorted(pool - {b}))) for n, b in pairs if b)
-        _o_ok, o_bad, o_err = _audit_token_specs(owner_hdrs, o_specs)
-        if o_err:
-            return ("cf_r2_token_isolation", False, o_err)
-        bad.extend(o_bad)
-        total += len(o_specs)
-    return ("cf_r2_token_isolation", not bad, ",".join(bad) if bad else f"{total}/{total} scoped")
+    return ("cf_r2_token_isolation", not bad,
+            ",".join(bad) if bad else f"{len(ai_specs)}/{len(ai_specs)} scoped")
 
 
 def _parse_iso_utc(raw: Any) -> datetime | None:
@@ -591,61 +590,63 @@ def _parse_iso_utc(raw: Any) -> datetime | None:
     return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
 
-def _list_cf_r2_prefix(
-    acct: str, bkt: str, pfx: str, hdrs: dict[str, str]
-) -> tuple[int, list[dict[str, Any]]]:
-    items, cursor = [], ""
-    for _ in range(10):
-        qs = f"prefix={urllib.parse.quote(pfx, safe='')}&per_page=1000" + (
-            f"&cursor={urllib.parse.quote(cursor, safe='')}" if cursor else "")
-        code, body = _http_json(
-            f"https://api.cloudflare.com/client/v4/accounts/{acct}/r2/buckets/{bkt}/objects?{qs}",
-            headers=hdrs)
-        if code != 200 or not isinstance(body, dict) or not body.get("success"):
-            return code, []
-        res = body.get("result")
-        batch = (res.get("objects") or []) if isinstance(res, dict) else (
-            res if isinstance(res, list) else [])
-        items.extend(o for o in batch if isinstance(o, dict))
-        info = body.get("result_info") or {}
-        if not (isinstance(info, dict) and info.get("is_truncated") and info.get("cursor")):
-            break
-        cursor = str(info["cursor"])
-    return 200, items
-
-
-def _check_r2_prefix_freshness(
-    bkt: str, prefixes: tuple[str, ...] | list[str], *, acct: str, hdrs: dict[str, str],
-    max_age_sec: int = DEFAULT_PREFIX_MAX_AGE_SEC, now_utc: datetime | None = None,
-    list_fn: Any = None,
-) -> list[str]:
-    """Verify every expected prefix independently has a fresh, non-empty latest object."""
+def _check_gdrive_cold_freshness(
+    gov: dict[str, Any], *, now_utc: datetime | None = None, list_fn: Any = None,
+) -> tuple[str, bool, str]:
+    """Verify host/, 1password/, and cloud/ Google Drive subfolders are non-empty and fresh."""
     now = (now_utc or datetime.now(UTC)).astimezone(UTC)
-    if not prefixes:
-        return [f"empty_prefix_spec:{bkt}"]
+    root_id = str(gov.get("drive_root_folder_id") or "").strip()
+    sa_raw = gov.get("drive_viewer_sa_json") or ""
+    sa_json = json.dumps(sa_raw) if isinstance(sa_raw, dict) else str(sa_raw).strip()
+    rclone_bin = shutil.which("rclone")
+    if list_fn is None and not (rclone_bin and root_id and sa_json):
+        miss = "missing_rclone" if not rclone_bin else "missing_drive_viewer_config"
+        return ("gdrive_cold_backup_freshness", False, f"cannot_tell:{miss}")
+    specs = gov.get("drive_subfolder_max_ages")
+    if isinstance(specs, dict) and specs:
+        targets = tuple((str(k).strip(), int(v)) for k, v in sorted(specs.items()))
+    else:
+        targets = DEFAULT_DRIVE_SUBFOLDER_AGES
     bad: list[str] = []
-    for raw_pfx in prefixes:
-        if not (pfx := str(raw_pfx or "").strip()):
-            bad.append(f"empty_prefix_spec:{bkt}")
+    for subf, max_age in targets:
+        clean = subf.strip().lstrip("/")
+        if list_fn is not None:
+            rc, objs = list_fn(clean)
+        else:
+            with tempfile.TemporaryDirectory() as td_raw:
+                conf = _write_rclone_drive_conf(
+                    Path(td_raw), root_folder_id=root_id, scope="drive.readonly", sa_json=sa_json)
+                try:
+                    proc = subprocess.run(
+                        [rclone_bin or "rclone", "--config", str(conf), "lsjson",
+                         "-R", "--files-only", f"gdrive:{clean}"],
+                        capture_output=True, text=True, timeout=60)
+                    rc = proc.returncode
+                    objs = json.loads(proc.stdout or "[]") if rc == 0 else []
+                except (subprocess.TimeoutExpired, ValueError):
+                    rc, objs = 1, []
+        if rc != 0 or not isinstance(objs, list):
+            bad.append(f"cannot_tell:{clean}:rc_{rc}")
             continue
-        code, objs = list_fn(bkt, pfx) if list_fn else _list_cf_r2_prefix(acct, bkt, pfx, hdrs)
-        if code != 200:
-            bad.append(f"cannot_tell:{bkt}/{pfx}:http_{code}")
+        if not objs:
+            bad.append(f"empty:{clean}")
             continue
-        matching = [o for o in objs if str(o.get("key") or "").startswith(pfx)]
-        if not matching:
-            bad.append(f"empty:{bkt}/{pfx}")
-            continue
-        dated = [(dt, int(o["size"]) if isinstance(o.get("size"), (int, float)) else 0)
-                 for o in matching
-                 if (dt := _parse_iso_utc(o.get("last_modified") or o.get("uploaded"))) is not None]
+        dated = [
+            (dt, int(o["Size"]) if isinstance(o.get("Size"), (int, float)) else 0)
+            for o in objs
+            if isinstance(o, dict)
+            and (dt := _parse_iso_utc(o.get("ModTime") or o.get("mod_time"))) is not None
+        ]
         if not dated:
-            bad.append(f"cannot_tell:{bkt}/{pfx}:bad_timestamp")
+            bad.append(f"cannot_tell:{clean}:bad_timestamp")
         elif (latest := max(dated, key=lambda pair: pair[0]))[1] <= 0:
-            bad.append(f"zero_bytes:{bkt}/{pfx}")
-        elif (now - latest[0]).total_seconds() > max_age_sec:
-            bad.append(f"stale:{bkt}/{pfx}:{round((now - latest[0]).total_seconds() / 3600, 1)}h")
-    return bad
+            bad.append(f"zero_bytes:{clean}")
+        elif (now - latest[0]).total_seconds() > max_age:
+            bad.append(f"stale:{clean}:{round((now - latest[0]).total_seconds() / 3600, 1)}h")
+    if bad:
+        pfx = "cannot_tell:" if any(x.startswith("cannot_tell:") for x in bad) else ""
+        return ("gdrive_cold_backup_freshness", False, pfx + ",".join(bad))
+    return ("gdrive_cold_backup_freshness", True, f"{len(targets)}/{len(targets)} fresh")
 
 
 def _check_cf_governance(
@@ -654,17 +655,11 @@ def _check_cf_governance(
     def g(k: str, d: str = "") -> str:
         return str(gov.get(k) or d).strip()
     cf_tok, acct = g("cf_watchdog_ro_token"), g("cf_account_id")
-    b_prod, b_nonprod = g("r2_state_prod_bucket"), g("r2_state_nonprod_bucket")
-    b_bkp, b_bot = g("r2_backups_bucket"), g("r2_bot_bucket")
-    b_s3 = g("r2_backups_s3_bucket", f"{b_bkp}-s3" if b_bkp else "")
-    b_meta = g("r2_backups_meta_bucket", f"{b_bkp}-meta" if b_bkp else "")
-    o_acct, o_tok = g("owner_cf_account_id"), g("owner_cf_watchdog_ro_token")
-    if not all((cf_tok, acct, b_prod, b_nonprod, b_bkp, b_bot)):
+    b_prod, b_nonprod, b_bot = (
+        g("r2_state_prod_bucket"), g("r2_state_nonprod_bucket"), g("r2_bot_bucket"))
+    if not all((cf_tok, acct, b_prod, b_nonprod)):
         return [("cf_governance_config", False, "cannot_tell:missing_cf_governance_fields")]
-    if not o_acct or not o_tok:
-        return [("cf_r2_dual_account_split", False, "cannot_tell:missing_owner_cf_account")]
-    hdrs, o_hdrs = {"Authorization": f"Bearer {cf_tok}"}, {"Authorization": f"Bearer {o_tok}"}
-    split_ok = o_acct != acct
+    hdrs = {"Authorization": f"Bearer {cf_tok}"}
     a_code, a_body = _http_json(
         f"https://api.cloudflare.com/client/v4/accounts/{acct}/access/apps", headers=hdrs)
     if a_code != 200 or not isinstance(a_body, dict) or not a_body.get("success"):
@@ -672,40 +667,9 @@ def _check_cf_governance(
     else:
         cnt = len(a_body.get("result") or ())
         access_res = ("cf_access_apps", cnt >= int(gov.get("min_access_apps", 5)), f"count={cnt}")
-    raw_ot = gov.get("owner_r2_token_specs")
-    o_specs: tuple[tuple[str, str], ...] | None = None
-    if isinstance(raw_ot, list):
-        o_specs = tuple((str(it["name"]), str(it["bucket"])) for it in raw_ot
-                        if isinstance(it, dict) and it.get("name") and it.get("bucket"))
-    if isinstance(raw_ot, list) and len({n for n, _ in (o_specs or ())}) < 4:
-        tok_res = ("cf_r2_token_isolation", False, "cannot_tell:insufficient_owner_token_specs")
-    else:
-        tok_res = _check_cf_token_isolation(b_prod, b_nonprod, b_bkp, b_bot, hdrs,
-                                            b_s3=b_s3, b_meta=b_meta, owner_hdrs=o_hdrs,
-                                            owner_token_specs=o_specs)
-    max_age = int(gov.get("r2_prefix_max_age_sec", DEFAULT_PREFIX_MAX_AGE_SEC))
-    meta_pfx = gov["meta_prefixes"] if "meta_prefixes" in gov else list(DEFAULT_META_PREFIXES)
-    bkp_pfx = gov.get("backups_prefixes") if isinstance(gov.get("backups_prefixes"), list) else []
-    s3_pfx = gov.get("s3_prefixes") if isinstance(gov.get("s3_prefixes"), list) else []
-    fresh_bad = [
-        err for bkt, pfxs in ((b_meta, meta_pfx), (b_bkp, bkp_pfx), (b_s3, s3_pfx))
-        if pfxs or bkt == b_meta
-        for err in _check_r2_prefix_freshness(
-            bkt, pfxs, acct=o_acct, hdrs=o_hdrs, max_age_sec=max_age, now_utc=now_utc)
-    ]
-    if fresh_bad:
-        p = "cannot_tell:" if any(x.startswith("cannot_tell:") for x in fresh_bad) else ""
-        fresh_res = ("cf_r2_prefix_freshness", False, p + ",".join(fresh_bad))
-    else:
-        n = len(meta_pfx) + len(bkp_pfx) + len(s3_pfx)
-        fresh_res = ("cf_r2_prefix_freshness", True, f"{n}/{n} fresh")
-    return [
-        ("cf_r2_dual_account_split", split_ok,
-         "distinct_accounts" if split_ok else "same_account_forbidden"), access_res,
-        _check_r2_lock(o_acct, b_bkp, "cf_r2_backups_worm", o_hdrs),
-        _check_r2_lock(o_acct, b_s3, "cf_r2_s3_worm", o_hdrs),
-        _check_r2_lock(o_acct, b_meta, "cf_r2_meta_worm", o_hdrs),
-        _check_r2_lock(acct, b_bot, "cf_r2_bot_lock", hdrs), tok_res, fresh_res]
+    tok_res = _check_cf_token_isolation(b_prod, b_nonprod, b_bot, hdrs)
+    drive_res = _check_gdrive_cold_freshness(gov, now_utc=now_utc)
+    return [access_res, tok_res, drive_res]
 
 
 def assess_governance(
@@ -761,7 +725,8 @@ def build_report_card(
     hosts = summary.get("hosts") or {}
     if hosts:
         lines.append("**Hosts:**\n" + "\n".join(
-            f"  - `{h}`: disk={v.get('disk')}% bkp_h={v.get('bkp_h')} age={v.get('age_s')}s"
+            f"  - `{h}`: UNKNOWN" if v.get("status") == "UNKNOWN" and v.get("age_s") is None
+            else f"  - `{h}`: disk={v.get('disk')}% bkp_h={v.get('bkp_h')} age={v.get('age_s')}s"
             for h, v in sorted(hosts.items())))
     if governance_lines:
         lines.append("**Governance & Permissions:**\n" + "\n".join(governance_lines))
