@@ -33,6 +33,7 @@ from formal.model.extractors.compose_and_stack import (
     extract_non_tmpfs_secret_mount_errors,
     extract_rustfs_and_driver_errors,
 )
+from formal.model.extractors.deploy_name_codec import extract_handbuilt_env_name_errors
 from formal.model.extractors.m3_cutover import extract_m3_gate_facts
 from formal.model.extractors.monitoring import (
     bind_r022_monitoring_ir,
@@ -520,5 +521,7 @@ def bind_runtime_and_monitoring_ir(
             f"R-025 violations: glue/compose={ratio_str} (max {max_ratio}:1), "
             + f"dup_app_glue={gr['dup_files']}"
         )
+    for err in extract_handbuilt_env_name_errors(root):
+        record_ir_error(ir, "R-012", "V-M1-01", f"hand-built env name outside lib/names.py: {err}")
     extract_module_contracts(ir, root=root, laws=laws)
     extract_m3_gate_facts(ir, root=root, production_path=production_path)
