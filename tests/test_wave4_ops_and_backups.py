@@ -12,7 +12,9 @@ import time
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import Any
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1299,6 +1301,7 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
         *,
         checks: tuple[str, ...] = ("ci", "iac_gate"),
         bypass_on: bool = True,
+        include_bypass_actors: bool = True,
         cf_status: int = 200,
         lock_on: bool = True,
         env_secrets: dict[str, list[str]] | None = None,
@@ -1308,13 +1311,8 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
             if url.endswith("/rulesets"):
                 return 200, [{"id": 1, "enforcement": "active"}]
             if url.endswith("/rulesets/1"):
-                return 200, {
+                rs_body: dict[str, Any] = {
                     "enforcement": "active",
-                    "bypass_actors": (
-                        [{"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"}]
-                        if bypass_on
-                        else None
-                    ),
                     "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
                     "rules": [
                         {
@@ -1329,6 +1327,13 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
                         },
                     ],
                 }
+                if include_bypass_actors:
+                    rs_body["bypass_actors"] = (
+                        [{"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"}]
+                        if bypass_on
+                        else []
+                    )
+                return 200, rs_body
             if url.endswith("/interaction-limits"):
                 return 200, {"limit": "collaborators_only"}
             if url.endswith("/actions/permissions/fork-pr-contributor-approval"):
@@ -1514,6 +1519,140 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
     # 4. Production repo missing governance block -> fail closed.
     _, gprobs_missing = wr.assess_governance({}, repo="wangzitian0/infra3", gh_token="t")
     assert gprobs_missing == ["governance_config_missing"]
+
+
+def test_issue308_governance_missing_bypass_actors_and_report_check_names(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import scripts.watchdog_report as wr
+
+    gov_cfg = {
+        "worker_base_url": "https://wd.invalid",
+        "status_token": "tok_st",
+        "heartbeat_token": "tok_hb",
+        "governance": {
+            "cf_watchdog_ro_token": "tok_secret_ro",
+            "cf_account_id": "acct_private",
+            "r2_state_prod_bucket": "b-state-prod",
+            "r2_state_nonprod_bucket": "b-state-nonprod",
+            "r2_backups_bucket": "b-backups-secret",
+            "r2_bot_bucket": "b-bot",
+            "min_access_apps": 5,
+        },
+    }
+    fresh_status = {
+        "ok": True,
+        "age_sec": 10,
+        "tri_state": "OK",
+        "active_alerts": {},
+        "heartbeats": {
+            "production:platform-alerting-probes": {"ok": True, "tri_state": "OK", "age_sec": 10},
+            "production:ops-checks-scheduler": {"ok": True, "tri_state": "OK", "age_sec": 0},
+        },
+    }
+
+    # Ruleset without `bypass_actors` key must report cannot_tell, never missing_bypass.
+    def fake_no_bypass_field(url, method="GET", headers=None, body=None, timeout=15.0):
+        del method, headers, body, timeout
+        if url.endswith("/rulesets"):
+            return 200, [{"id": 1, "enforcement": "active"}]
+        if url.endswith("/rulesets/1"):
+            return 200, {
+                "enforcement": "active",
+                "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+                "rules": [
+                    {"type": "pull_request", "parameters": {"require_code_owner_review": True}},
+                    {
+                        "type": "required_status_checks",
+                        "parameters": {
+                            "required_status_checks": [{"context": "ci"}, {"context": "iac_gate"}]
+                        },
+                    },
+                ],
+            }
+        if url.endswith("/deployment-branch-policies"):
+            return 200, {"branch_policies": [{"type": "branch", "name": "main"}]}
+        if url.endswith("/access/apps"):
+            return 200, {"success": True, "result": [{}] * 5}
+        if "/lock" in url:
+            return 200, {
+                "success": True,
+                "result": {"rules": [{"enabled": True, "condition": {"maxAgeSeconds": 2592000}}]},
+            }
+        if "/user/tokens?" in url:
+            return 200, {
+                "success": True,
+                "result": [
+                    {
+                        "name": name,
+                        "status": "active",
+                        "policies": [
+                            {
+                                "resources": {f"com.cloudflare.edge.r2.bucket.{bucket}": "*"},
+                                "permission_groups": [
+                                    {"name": "Workers R2 Storage Bucket Item Write"}
+                                ],
+                            }
+                        ],
+                    }
+                    for name, bucket in (
+                        ("infra3-r2-state-nonprod", "b-state-nonprod"),
+                        ("infra3-bot-memory-rw", "b-bot"),
+                        ("infra3-backups-runtime-rw", "b-backups-secret"),
+                    )
+                ],
+            }
+        return 404, {}
+
+    monkeypatch.setattr(wr, "_http_json", fake_no_bypass_field)
+    _, gprobs = wr.assess_governance(gov_cfg, repo="wangzitian0/infra3", gh_token="t")
+    assert any(
+        p == "governance_cannot_tell(gh_owner_bypass:cannot_tell:missing_bypass_actors)"
+        for p in gprobs
+    ), gprobs
+    assert not any("missing_bypass)" in p for p in gprobs), gprobs
+
+    # Report run prints failing check name; public issue keeps only closed codes and check names.
+    posted_bodies: list[str] = []
+
+    def fake_report_http(url, method="GET", headers=None, body=None, timeout=15.0):
+        del headers, timeout
+        if url.endswith("/status"):
+            return 200, fresh_status
+        if url.endswith("/outages"):
+            return 200, {"outages": []}
+        if url.endswith("/heartbeat") and method == "POST":
+            return 200, {"ok": True}
+        if "/issues" in url and method == "GET":
+            return 200, []
+        if "/issues" in url and method == "POST":
+            posted_bodies.append(str((body or {}).get("body", "")))
+            return 201, {"number": 99}
+        if "/b-backups-secret/lock" in url:
+            return 200, {"success": True, "result": {"rules": []}}
+        return fake_no_bypass_field(url, method=method, body=body)
+
+    monkeypatch.setattr(wr, "_http_json", fake_report_http)
+    monkeypatch.setattr(wr, "send_feishu_report", lambda _c, _card: None)
+    monkeypatch.setenv("WATCHDOG_REPORT_CONFIG_JSON", json.dumps(gov_cfg))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "wangzitian0/infra3")
+    monkeypatch.setenv("GITHUB_TOKEN", "tok_gh_secret")
+    assert wr.main(["--request-type", "report", "--mode", "daily"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "cf_r2_backups_worm" in out["failed_checks"]
+    assert "gh_owner_bypass" in out["failed_checks"]
+    assert set(out["codes"]) == {
+        "governance_probe_unreachable_or_denied",
+        "governance_policy_drift",
+    }
+    assert len(posted_bodies) == 1
+    issue_body = posted_bodies[0]
+    assert "`governance_probe_unreachable_or_denied`" in issue_body
+    assert "`governance_policy_drift`" in issue_body
+    assert "`gh_owner_bypass`" in issue_body
+    assert "`cf_r2_backups_worm`" in issue_body
+    for forbidden in ("b-backups-secret", "tok_secret_ro", "tok_gh_secret", "acct_private"):
+        assert forbidden not in issue_body
 
 
 def test_cloudflare_watchdog_worker_multi_type_triggers() -> None:
