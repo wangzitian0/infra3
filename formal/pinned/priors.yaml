@@ -214,9 +214,9 @@ measured_baselines:
     staging_clean_seed_reset:
       measured_p50_sec: 60
       observed_override_sec: null
-      jitter_multiplier: 3
-      sync_wait_ceiling_sec: 180
-      basis: "Compose volume recreate + migration + seed baseline ~60s."
+      jitter_multiplier: 5
+      sync_wait_ceiling_sec: 300
+      basis: "Compose volume recreate + migration + seed baseline ~60s; the owner set the limit at 300s (wangzitian0/infra3#429)."
     ont_optical_cold_sync:
       measured_p50_sec: 60
       observed_override_sec: null

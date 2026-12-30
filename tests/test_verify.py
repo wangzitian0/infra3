@@ -851,9 +851,9 @@ def test_r020_workflow_hooks_and_digest_breakages_fail_closed(tmp_path: Path) ->
     # 3. R-002 + R-020: raising or dynamically overriding RESET_SLA_SECONDS fails both laws.
     reset_sh = mutated / "scripts" / "staging_reset.sh"
     orig_reset = reset_sh.read_text(encoding="utf-8")
-    bad_reset = orig_reset.replace("RESET_SLA_SECONDS=180", "RESET_SLA_SECONDS=300", 1)
+    bad_reset = orig_reset.replace("RESET_SLA_SECONDS=300", "RESET_SLA_SECONDS=600", 1)
     reset_sh.write_text(bad_reset, encoding="utf-8")
-    assert extract_staging_reset_sla_sec(mutated) == (300, None)
+    assert extract_staging_reset_sla_sec(mutated) == (600, None)
 
     # Batch all 3 non-overlapping file mutations into one end-to-end verify_repo() solve.
     iac_wf.write_text(bad_iac, encoding="utf-8")

@@ -53,7 +53,7 @@
 {"formula": "compose_hardcoded_internal_ip_count == 0", "id": "compose_hardcoded_internal_ip_count", "kind": "value", "says": "compose_hardcoded_internal_ip_count is 0", "state": "given", "unused": true},
 {"formula": "staging_benchmark_hook_wired", "id": "staging_benchmark_hook_wired", "kind": "value", "says": "staging_benchmark_hook_wired is True", "state": "given", "unused": true},
 {"formula": "not staging_holds_full_prod_dump", "id": "staging_holds_full_prod_dump", "kind": "value", "says": "staging_holds_full_prod_dump is False", "state": "given", "unused": true},
-{"formula": "staging_reset_sec == 180", "id": "staging_reset_sec", "kind": "value", "says": "staging_reset_sec is 180", "state": "given", "unused": true},
+{"formula": "staging_reset_sec == 300", "id": "staging_reset_sec", "kind": "value", "says": "staging_reset_sec is 300", "state": "given", "unused": true},
 {"formula": "prod_s3_dedicated_disk_gib == 300", "id": "prod_s3_dedicated_disk_gib", "kind": "value", "says": "prod_s3_dedicated_disk_gib is 300", "state": "given", "unused": true},
 {"formula": "portal_uses_cloudflare_access", "id": "portal_uses_cloudflare_access", "kind": "value", "says": "portal_uses_cloudflare_access is True", "state": "given", "unused": true},
 {"formula": "not authentik_deployed", "id": "authentik_deployed", "kind": "value", "says": "authentik_deployed is False", "state": "given", "unused": true},

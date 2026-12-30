@@ -8,13 +8,13 @@ schema_version: 1
 stories:
   - id: S-010-1
     law: R-010
-    sentence: "3778465a04237f74"
+    sentence: "3518a4618f38c289"
     story: The home router forwards one port from the internet to a service.
     given: {inbound_wan_port_count: 1}
     verdict: reject
   - id: S-010-2
     law: R-010
-    sentence: "3778465a04237f74"
+    sentence: "3518a4618f38c289"
     story: The home router forwards no port at all.
     given: {inbound_wan_port_count: 0}
     verdict: pass
@@ -68,21 +68,21 @@ stories:
     verdict: reject
   - id: S-020-1
     law: R-020
-    sentence: "68a0ceedc7a7ba45"
+    sentence: "d6d991d07d95e5ae"
     story: Staging is seeded with a full copy of the production database.
     given: {staging_holds_full_prod_dump: true}
     verdict: reject
   - id: S-020-2
     law: R-020
-    sentence: "68a0ceedc7a7ba45"
+    sentence: "d6d991d07d95e5ae"
     story: A production release hook writes data on its own, besides applying the approved manifest.
     given: {prod_hook_mutating_task_count: 1}
     verdict: reject
   - id: S-020-3
     law: R-020
-    sentence: "68a0ceedc7a7ba45"
-    story: Resetting staging takes 200 seconds.
-    given: {staging_reset_sec: 200}
+    sentence: "d6d991d07d95e5ae"
+    story: Resetting staging takes 400 seconds.
+    given: {staging_reset_sec: 400}
     verdict: reject
   - id: S-021-1
     law: R-021

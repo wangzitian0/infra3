@@ -308,7 +308,7 @@ units:
       - pinned_ansible_pull
     facets:
       network: "Blocked from prod00 and data00:9000; staging S3 local on ubuntu100:9000"
-      storage: "Disposable representative small seeds; staging-reset <= 180s"
+      storage: "Disposable representative small seeds; staging-reset <= 300s"
       compute: "ubuntu100 elastic balloon RAM + swap, no container overcommit (sizes and CPU weight in facts.yaml)"
       secrets: "Staging AppRoles denied kv/*/production/* and policy writes"
       telemetry: "One-way OTLP/OpenPanel emission with staging environment tag"
