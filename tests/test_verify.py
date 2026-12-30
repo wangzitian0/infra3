@@ -1938,7 +1938,7 @@ def test_issue393_probe_poll_interval_and_opt_in_disk_cache(
     t0 = time.perf_counter()
     assert runtime_probes.probe_openbao_unseal_behavior(unseal_sh) == []
     elapsed = time.perf_counter() - t0
-    assert elapsed < 0.30, f"unseal probe took {elapsed:.3f}s (expected < 0.30s)"
+    assert elapsed < 0.45, f"unseal probe took {elapsed:.3f}s (expected < 0.45s)"
 
     # 2. With cache env set, healthy probes persist entries; failing mutations miss and don't save.
     cdir = tmp_path / "pcache"

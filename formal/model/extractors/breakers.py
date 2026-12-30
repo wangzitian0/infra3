@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from formal.model.parsers import strict_yaml_load
+from formal.model.probes import runtime_probes
 from formal.model.probes.monitoring_probes import probe_python_monitoring_modules
-from formal.model.probes.runtime_probes import _probe_path, probe_circuit_breaker_scripts
 
 __all__ = ["extract_circuit_breaker_facts"]
 
@@ -247,9 +247,9 @@ def extract_circuit_breaker_facts(
     exec_start, timer_content = _parse_runtime_guards_unit(guard_yml, errs)
     exec_tokens = set(exec_start.split())
 
-    probe_key = (hashlib.sha256(guard_sh.read_bytes()).hexdigest(), _probe_path())
+    probe_key = (hashlib.sha256(guard_sh.read_bytes()).hexdigest(), runtime_probes._probe_path())
     if probe_key not in _GUARD_PROBE_CACHE:
-        _GUARD_PROBE_CACHE[probe_key] = dict(probe_circuit_breaker_scripts(guard_sh))
+        _GUARD_PROBE_CACHE[probe_key] = dict(runtime_probes.probe_circuit_breaker_scripts(guard_sh))
     probe = dict(_GUARD_PROBE_CACHE[probe_key])
     bad_prunes = _find_unauthorized_prune_commands(root)
     if bad_prunes:
