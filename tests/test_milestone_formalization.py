@@ -167,3 +167,51 @@ def test_m3_gates_fail_on_break_it_mutations(tmp_path: Path) -> None:
     )
     vr_ip = verify_repo(facts_base, laws, ratchet, root=tmp_path)
     assert any(e.startswith("R-012 [V-M3-01]:") for e in vr_ip.hard_errors)
+
+
+def test_issue294_step_never_reads_delivered_without_approval_ancestors_and_live_reading() -> None:
+    from formal.engine.ledger import Obligation
+    from formal.engine.wiki import _reads
+
+    proved = [
+        Obligation(
+            id="clause:R-099/c1",
+            kind="clause",
+            state="proved",
+            law="R-099",
+            gate="V-M3-01",
+            rests_on=("f1",),
+        )
+    ]
+    assert (
+        _reads(proved, approved=True, ancestor_reads=("delivered",), live_facts={"f1"})
+        == "delivered"
+    )
+    assert (
+        _reads(proved, approved=False, ancestor_reads=("delivered",), live_facts={"f1"})
+        == "assumed"
+    )
+    assert (
+        _reads(proved, approved=True, ancestor_reads=("delivered",), live_facts=frozenset())
+        == "assumed"
+    )
+    assert (
+        _reads(proved, approved=True, ancestor_reads=("open",), live_facts={"f1"}) == "waiting"
+    )
+    assert (
+        _reads(proved, approved=True, ancestor_reads=("assumed",), live_facts={"f1"}) == "assumed"
+    )
+    assert (
+        _reads([], approved=True, ancestor_reads=("delivered",), live_facts={"f1"}) == "open"
+    )
+
+    wiki_text = (REPO_ROOT / "docs" / "wiki" / "Requirements.md").read_text(encoding="utf-8")
+    m3_rows = [
+        ln
+        for ln in wiki_text.splitlines()
+        if ln.startswith("| `V-M3-") and ln.count("|") >= 8
+    ]
+    assert len(m3_rows) >= 8, m3_rows
+    for row in m3_rows:
+        assert "| delivered |" not in row, row
+        assert "| delivered on assumptions |" not in row, row

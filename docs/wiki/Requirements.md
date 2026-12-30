@@ -194,25 +194,25 @@ proved: 156 · assumed: 45 · not built: 5 · cannot tell: 4 · broken: 0
 
 | Step | Title | proved | assumed | not built | cannot tell | broken | Reads | Waits for |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `V-M1-01` | Bare-metal host, dual rescue doors, and out-of-pool ops00 baseline | 24 | 11 | 0 | 0 | 0 | delivered on assumptions | - |
-| `V-M2-01` | Pool bridge, template, state buckets, and inventory governance | 43 | 26 | 0 | 0 | 0 | delivered on assumptions | - |
-| `V-M2-02` | Foundation pool VMs, gateway00 firewall, and bot_os golden snapshot | 8 | 0 | 0 | 0 | 0 | delivered | - |
-| `V-M2-03` | dokploy00 OpenBao auto-unseal retries and Swarm address | 3 | 0 | 0 | 0 | 0 | delivered | - |
-| `V-M2-04` | Hosted runner Access TCP, provider encapsulation, and rebuild sources | 1 | 4 | 0 | 0 | 0 | delivered on assumptions | - |
+| `V-M1-01` | Bare-metal host, dual rescue doors, and out-of-pool ops00 baseline | 24 | 11 | 0 | 0 | 0 | assumed | - |
+| `V-M2-01` | Pool bridge, template, state buckets, and inventory governance | 43 | 26 | 0 | 0 | 0 | assumed | - |
+| `V-M2-02` | Foundation pool VMs, gateway00 firewall, and bot_os golden snapshot | 8 | 0 | 0 | 0 | 0 | assumed | - |
+| `V-M2-03` | dokploy00 OpenBao auto-unseal retries and Swarm address | 3 | 0 | 0 | 0 | 0 | assumed | - |
+| `V-M2-04` | Hosted runner Access TCP, provider encapsulation, and rebuild sources | 1 | 4 | 0 | 0 | 0 | assumed | - |
 | `V-M2-05` | 10-base edge routing, 15-secrets isolation, and CI secret convergence | 4 | 0 | 2 | 2 | 0 | open | - |
-| `V-M2-06` | Shared telemetry, per-env RustFS, and memory swap bounds | 1 | 0 | 0 | 0 | 0 | delivered | `V-M2-05` |
-| `V-M2-07` | Three-environment serial release train and module contract closure | 17 | 0 | 0 | 0 | 0 | delivered | `V-M2-05` |
+| `V-M2-06` | Shared telemetry, per-env RustFS, and memory swap bounds | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05` |
+| `V-M2-07` | Three-environment serial release train and module contract closure | 17 | 0 | 0 | 0 | 0 | waiting | `V-M2-05` |
 | `V-M2-08` | Immutable backup lock target and bot externalized reversion drill | 0 | 2 | 0 | 1 | 0 | open | `V-M2-05` |
 | `V-M2-09` | Single-page status summary, out-of-band watchdog, and runtime breakers | 38 | 1 | 0 | 1 | 0 | open | `V-M2-05`, `V-M2-08` |
 | `V-M2-10` | Cold-boot drills, three-plane rebuild, and agent-run To Do routine: barrier for M3 | 1 | 0 | 3 | 0 | 0 | open | `V-M2-05`, `V-M2-08`, `V-M2-09` |
-| `V-M3-00` | One-way home-to-VPS SSH migration transport | 1 | 0 | 0 | 0 | 0 | delivered | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-01` | Service compose migration free of hardcoded internal IPs | 1 | 0 | 0 | 0 | 0 | delivered | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-02` | Portal migrated to Cloudflare Access with zero authentik | 1 | 0 | 0 | 0 | 0 | delivered | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-03` | Dedicated production RustFS storage and T-1 offsite backups | 8 | 1 | 0 | 0 | 0 | delivered on assumptions | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-04` | Staging small-seed benchmark and reset SLA readiness | 1 | 0 | 0 | 0 | 0 | delivered | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-05` | Production cutover routes pinned with immutable digests | 1 | 0 | 0 | 0 | 0 | delivered | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-06` | Old VPS stopped and 7-day home autonomy soak | 1 | 0 | 0 | 0 | 0 | delivered | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-07` | Dual restore drills and glue-to-compose ceiling before VPS wipe | 2 | 0 | 0 | 0 | 0 | delivered | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
+| `V-M3-00` | One-way home-to-VPS SSH migration transport | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
+| `V-M3-01` | Service compose migration free of hardcoded internal IPs | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
+| `V-M3-02` | Portal migrated to Cloudflare Access with zero authentik | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
+| `V-M3-03` | Dedicated production RustFS storage and T-1 offsite backups | 8 | 1 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
+| `V-M3-04` | Staging small-seed benchmark and reset SLA readiness | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
+| `V-M3-05` | Production cutover routes pinned with immutable digests | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
+| `V-M3-06` | Old VPS stopped and 7-day home autonomy soak | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
+| `V-M3-07` | Dual restore drills and glue-to-compose ceiling before VPS wipe | 2 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
 | `V-M4-01` | Untrusted VPS federation via one-way WireGuard | 0 | 0 | 0 | 0 | 0 | - | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
 | `V-M4-02` | Physical Mac mini replacing ops00 VM | 0 | 0 | 0 | 0 | 0 | - | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
 | `V-M4-03` | Large online objects direct to Cloudflare R2 | 0 | 0 | 0 | 0 | 0 | - | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
@@ -288,7 +288,7 @@ Assumed literals: 45, of which 4 have a live reading. Judged as of 2026-12-26; `
 
 ## Confirmed & Deprecated Laws (`formal/intent/confirmed.yaml`)
 
-### `R-001` Separation of Powers and Anti-Self-Lockout Sovereignty (`Confirmed`, P0, `V-M1-01`: delivered on assumptions)
+### `R-001` Separation of Powers and Anti-Self-Lockout Sovereignty (`Confirmed`, P0, `V-M1-01`: assumed)
 
 Depends on: - · Enforced by: MOD-01, MOD-07
 Verification: predicate `r001_sovereignty` · Repo check: unified Z3 spec
@@ -325,7 +325,7 @@ Sources: https://controlplane.com/blog/post/cloud-outage-tracker, https://www.to
 2. The sum of the 8 empirical outage priors in `formal/pinned/priors.yaml` (`16.55` h/yr baseline) must remain `<= 43.80` h/yr both under a `2x` baseline drift (`33.10` h/yr) and under a single `20.00`-hour fiber-cut shock (`36.55` h/yr).
 3. Any availability measure with recurring cost or maintenance overhead that saves less than `4.40` h/yr (`10%` of budget) must be rejected (pruning UPS `0.01h`, NVMe RAID1 `0.24h`, NIC auto-reset `1.00h`, smart power plug `2.00h`, and auto-prod-rollback `2.00h`).
 
-### `R-004` Dual Outbound Rescue Channels and Local Fail-Closed Auth (`Confirmed`, P0, `V-M1-01`: delivered on assumptions)
+### `R-004` Dual Outbound Rescue Channels and Local Fail-Closed Auth (`Confirmed`, P0, `V-M1-01`: assumed)
 
 Depends on: R-001 · Enforced by: MOD-02, MOD-03
 Verification: predicate `r004_dual_rescue` · Repo check: unified Z3 spec
@@ -337,7 +337,7 @@ Sources: https://tailscale.com/pricing, https://developers.cloudflare.com/cloudf
 2. When `gateway00` is down and either single rescue channel fails, `$AI_EMAIL` (via the surviving channel) and `$OWNER_EMAIL` (when Tailscale survives) must retain access to `$HOST_NODE_NAME`, `ops00`, and `$ONT_LAN_IP`/AP admin surfaces.
 3. Rescue connectors enforce local `access.required: true` with `audTag` verification (returning `403` even if edge Access policy is deleted), `$HOST_NODE_NAME` disables `root` SSH in favor of `$HOST_SSH_USER` and `PermitOpen`-restricted `$ROUTERFWD_SSH_USER`, and Tailscale runs on `<= 3` nodes (`$HOST_NODE_NAME`, `ops00`, `gateway00`) with host flags `--accept-dns=false --accept-routes=false --auto-update=false`.
 
-### `R-005` Rescue Base Excluded from IaC and Manual Auto-Rollback Lock (`Confirmed`, P0, `V-M2-01`: delivered on assumptions)
+### `R-005` Rescue Base Excluded from IaC and Manual Auto-Rollback Lock (`Confirmed`, P0, `V-M2-01`: assumed)
 
 Depends on: R-004 · Enforced by: MOD-02, MOD-03
 Verification: predicate `r005_rescue_outside_iac` · Repo check: unified Z3 spec
@@ -349,7 +349,7 @@ Sources: https://pve.proxmox.com/wiki/User_Management, https://pve.proxmox.com/w
 3. Owner intent: the rest of the network and firewall, and each new container or machine, is taken over by IaC (board `R-016` `V-M2-10`). All other network and firewall configuration, including that of every new container and machine, is IaC-managed. One exception today: the internal bridge is not part of the rescue layer, but it is managed by hand for now; managing it with IaC through an SDN simple zone is untested.
 4. Before any manual network, firewall, or rescue edit on `$HOST_NODE_NAME`, an unconfirmed `10`-minute `systemd-run --on-active=10m` rollback timer must be armed first and the operation logged (timestamp, summary, verification) in `$GDRIVE_OPS_LOG_DOC`.
 
-### `R-006` Retire Dedicated Fourth Entry Google Account (`Deprecated`, P0, `V-M1-01`: delivered on assumptions)
+### `R-006` Retire Dedicated Fourth Entry Google Account (`Deprecated`, P0, `V-M1-01`: assumed)
 
 Depends on: R-001 · Enforced by: MOD-01
 Tombstone: superseded by `R-001`
@@ -357,7 +357,7 @@ Sources: https://developers.cloudflare.com/cloudflare-one/applications/configure
 
 1. Creating or referencing a dedicated browser-entry-only Google account is prohibited (`entry_only_identity_count == 0`); browser Access rescue and admin surfaces authenticate through `$AI_EMAIL`, while distinct operational worker accounts may scale independently.
 
-### `R-007` Prohibit Persistent In-Pool CI Deployment Runners (`Deprecated`, P0, `V-M2-01`: delivered on assumptions)
+### `R-007` Prohibit Persistent In-Pool CI Deployment Runners (`Deprecated`, P0, `V-M2-01`: assumed)
 
 Depends on: R-017 · Enforced by: MOD-01, MOD-03, MOD-04
 Tombstone: superseded by `R-017`
@@ -365,7 +365,7 @@ Sources: https://developers.cloudflare.com/cloudflare-one/connections/connect-ne
 
 1. Persistent CI or deployment runner VMs (`runner00`) inside `$INTERNAL_LAN_CIDR` are prohibited; CI and remote deployments execute exclusively from GitHub-hosted runners via `$CF_ACCESS_TEAM` service tokens.
 
-### `R-008` Zero-Client Browser Rescue, Mobile Terminal, and VPN-Free Corporate Access (`Confirmed`, P0, `V-M1-01`: delivered on assumptions)
+### `R-008` Zero-Client Browser Rescue, Mobile Terminal, and VPN-Free Corporate Access (`Confirmed`, P0, `V-M1-01`: assumed)
 
 Depends on: R-004 · Enforced by: MOD-02
 Verification: predicate `r008_zero_client_browser_ops` · Repo check: unified Z3 spec
@@ -376,7 +376,7 @@ Sources: https://developers.cloudflare.com/cloudflare-one/applications/configure
 2. Corporate workstations without VPN access reach designated internal control surfaces (Dokploy, SigNoz, OpenPanel, Homer, Prefect) and `ubuntu102` SSH strictly behind authenticated Cloudflare Access applications, never unauthenticated bypass policies.
 3. If a PVE browser console WebSocket path requires an Access bypass, the bypass pattern is restricted solely to `^/api2/json/nodes/[^/]+/(qemu|lxc)/[0-9]+/vncwebsocket$`.
 
-### `R-009` Single-Center Home Autonomy and Decoupled External VPS (`Confirmed`, P0, `V-M3-06`: delivered)
+### `R-009` Single-Center Home Autonomy and Decoupled External VPS (`Confirmed`, P0, `V-M3-06`: waiting)
 
 Depends on: R-003 · Enforced by: MOD-02
 Verification: predicate `r009_single_center_vps_decoupled` · Repo check: unified Z3 spec
@@ -389,7 +389,7 @@ Sources: https://controlplane.com/blog/post/cloud-outage-tracker
 3. No enabled firewall flow connects home workload, data, gateway, or sandbox VMs to `external_vps` machines for steady-state runtime traffic (deployment control and gated M3 migration flows remain explicit).
 4. Cross-site VPS federation and canary interfaces stay modular and disabled by default in `facts.yaml` until `R-028` is ratified.
 
-### `R-010` Zero Inbound WAN Exposure, No Public IPv6 RA, and Outbound SMTP Block (`Confirmed`, P0, `V-M1-01`: delivered on assumptions)
+### `R-010` Zero Inbound WAN Exposure, No Public IPv6 RA, and Outbound SMTP Block (`Confirmed`, P0, `V-M1-01`: assumed)
 
 Depends on: R-004 · Enforced by: MOD-03
 Verification: predicate `r010_wan_boundary` · Repo check: unified Z3 spec
@@ -400,7 +400,7 @@ Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 2. `$HOST_NODE_NAME` must disable accepting public IPv6 Router Advertisements (`accept_ra = 0`).
 3. All pool VMs inside `$INTERNAL_LAN_CIDR` must block outbound `TCP 25` connections to the public internet.
 
-### `R-011` Cross-Subnet, Cross-Role, and Credential Isolation (`Confirmed`, P0, `V-M2-01`: delivered on assumptions)
+### `R-011` Cross-Subnet, Cross-Role, and Credential Isolation (`Confirmed`, P0, `V-M2-01`: assumed)
 
 Depends on: R-001 · Enforced by: MOD-03, MOD-04, MOD-05
 Verification: predicate `r011_isolation` · Repo check: unified Z3 spec
@@ -413,7 +413,7 @@ Sources: https://pve.proxmox.com/wiki/Firewall, https://tailscale.com/kb/1337/po
 4. `bot_sandbox` (`ubuntu102`) has zero single-hop or multi-hop pivot path (via `TCP 22` SSH or Dokploy control ports) to OpenBao (`dokploy00:8200`) or Dokploy (`dokploy00:3000`).
 5. `staging` and `.bot` vault, R2, and Access tokens hold zero read, write, or deploy access to `$OP_VAULT_PROD_NAME`, OpenBao `production/*` paths, `dokploy00:3000`, `$R2_STATE_PROD_BUCKET`, `$R2_BACKUPS_BUCKET`, or `$LEGACY_R2_BUCKETS`.
 
-### `R-012` Single Source of Truth, Private Internal DNS, and Bijective Naming (`Confirmed`, P0, `V-M1-01`: delivered on assumptions)
+### `R-012` Single Source of Truth, Private Internal DNS, and Bijective Naming (`Confirmed`, P0, `V-M1-01`: assumed)
 
 Depends on: - · Enforced by: MOD-03, MOD-04, MOD-05, MOD-06, MOD-07
 Verification: predicate `r012_ssot_and_private_dns` · Repo check: unified Z3 spec
@@ -424,7 +424,7 @@ Omission witness (without `R-012`): `compose_hardcoded_internal_ip_count=46`, `d
 3. `lib/names.py` provides the global bijective name codec `encode(app, env, version, kind)` and `decode(name, kind)` across `preview`, `staging`, and `production` with zero collisions and `100%` invertibility per resource kind separator grammar, so adding a standard app edits only `facts.yaml`, `services/<app>/`, and 1Password.
 4. Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with `0` public DNS records, resolved privately only by `gateway00` local DNS and Tailscale Split DNS.
 
-### `R-013` Four-Vault Secret SSOT, tmpfs Injection, and 1Password Backoff Quota Guard (`Confirmed`, P0, `V-M2-03`: delivered)
+### `R-013` Four-Vault Secret SSOT, tmpfs Injection, and 1Password Backoff Quota Guard (`Confirmed`, P0, `V-M2-03`: assumed)
 
 Depends on: R-001 · Enforced by: MOD-01, MOD-04
 Verification: predicate `r013_secrets_and_op_quota` · Repo check: unified Z3 spec
@@ -438,7 +438,7 @@ Sources: https://developer.1password.com/docs/service-accounts/rate-limits/, htt
 4. Application containers receive runtime secrets exclusively via `vault-agent` `tmpfs` mounts (retrying continuously until OpenBao unseals), with zero plaintext secrets on persistent server disks or in Git.
 5. GitHub Actions workflows reference only the fixed `O(1)` bootstrap secret allowlist declared in `formal/pinned/modules.yaml`, never per-app credentials, cross-stack IDs, or notification webhooks (ratcheted down from baseline debt during #135).
 
-### `R-014` Prohibit Connect Server and Fifth Bootstrap Vault on Deploy Controller (`Deprecated`, P1, `V-M2-03`: delivered)
+### `R-014` Prohibit Connect Server and Fifth Bootstrap Vault on Deploy Controller (`Deprecated`, P1, `V-M2-03`: assumed)
 
 Depends on: R-013 · Enforced by: MOD-01, MOD-04
 Tombstone: superseded by `R-013`
@@ -446,7 +446,7 @@ Sources: https://developer.1password.com/docs/service-accounts/rate-limits/
 
 1. Deploying a `1password/connect` container or fifth bootstrap vault on `dokploy00` is prohibited.
 
-### `R-015` App SDK Environment Contract Compatibility and Legacy Auth Retirement (`Confirmed`, P0, `V-M2-07`: delivered)
+### `R-015` App SDK Environment Contract Compatibility and Legacy Auth Retirement (`Confirmed`, P0, `V-M2-07`: waiting)
 
 Depends on: R-012 · Enforced by: MOD-06
 Verification: predicate `r015_sdk_contract_compat` · Repo check: unified Z3 spec
@@ -474,7 +474,7 @@ Sources: https://docs.docker.com/reference/compose-file/configs/, https://opento
 7. Owner intent: rescue by hand from a clear document, management `100%` by script, business `100%` by IaC (board `V-M2-10`). Rebuild follows three planes: the rescue plane is restored by hand plus scripts with no IaC, following one clear document that names the link to open at each step (held privately, `R-017`); the management plane is restored `100%` by scripts, keeping IaC where it already is IaC; the business plane is `100%` IaC with no manual operation.
 8. Every operational repository file belongs to exactly one single-stratum unit in `formal/pinned/modules.yaml`, respects declared module encapsulation boundaries, and satisfies stratified downward fault immunity (`upper/parallel crash + fault => lower Healthy and Convergeable`) across `unit_run_dep`, `unit_converge_dep`, and `unit_can_damage`.
 
-### `R-017` Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root (`Confirmed`, P0, `V-M1-01`: delivered on assumptions)
+### `R-017` Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root (`Confirmed`, P0, `V-M1-01`: assumed)
 
 Depends on: R-001 · Enforced by: MOD-01
 Verification: predicate `r017_public_repo_trust_root` · Repo check: unified Z3 spec
@@ -489,7 +489,7 @@ Sources: https://docs.github.com/en/actions/managing-workflow-runs-and-deploymen
 5. `.github/CODEOWNERS` locks the exact 12-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/formal/__init__.py`, `/formal/engine/`, `/formal/intent/`, `/formal/pinned/`, `/lib/__init__.py`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`.
 6. The formal plan verifier executes under `env -i` with zero inherited CI/cloud secret environment variables, and pre-merge workflow jobs hold zero write-capable credentials (ratcheted down from baseline debt during #135).
 
-### `R-018` Single Production Pointer, Tagging, and Zero Production Touch on Merge to main (`Confirmed`, P0, `V-M1-01`: delivered on assumptions)
+### `R-018` Single Production Pointer, Tagging, and Zero Production Touch on Merge to main (`Confirmed`, P0, `V-M1-01`: assumed)
 
 Depends on: R-001, R-017 · Enforced by: MOD-01, MOD-04, MOD-06
 Verification: predicate `r018_single_iac_promotion` · Repo check: unified Z3 spec
@@ -512,7 +512,7 @@ Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 2. OpenBao and dependent services retry unsealing autonomously until network connectivity returns after power loss, bounding post-WAN-restoration discovery lag within `post_wan_recovery_ceiling_sec` (`<= 15s`) without burning 1Password API calls while WAN is down.
 3. Unseal retry horizon strictly exceeds `ont_optical_cold_sync` (`60s * 2 = 120s`); multi-cycle cold-boot drill counts live in `V-M2-10` verification fixtures rather than physical axioms.
 
-### `R-020` Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks (`Confirmed`, P1, `V-M2-07`: delivered)
+### `R-020` Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks (`Confirmed`, P1, `V-M2-07`: waiting)
 
 Depends on: R-012, R-018 · Enforced by: MOD-04, MOD-06
 Verification: predicate `r020_declarative_release_train` · Repo check: unified Z3 spec
@@ -525,7 +525,7 @@ Sources: https://docs.github.com/en/actions/using-jobs/using-concurrency, https:
 3. Owner intent: the real `M2` goal is that the agent uses the To Do app itself and checks monitoring (board `V-M2-10`). The `M2` goal is that the agent itself, as a standard routine, creates, reads, updates and deletes items in the deployed To Do app (`canary`), uploads a file to it, and checks that monitoring recorded the run. In `production` it writes only through its own test account and only what that account made (`AGENTS.md`, Production reservation); release hooks against `production` stay read-only.
 4. All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `staging` holds representative small-sample seeds (`staging-reset <= 180s`, never full production dumps) and runs `app_benchmark`, while on `production` only the named `stack_converge` task on `Hook(production, deploy, op)` may mutate state to apply the approved manifest and every `pre`, `post`, and `audit` hook task satisfies `writes == false`.
 
-### `R-021` Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups (`Confirmed`, P0, `V-M3-03`: delivered on assumptions)
+### `R-021` Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups (`Confirmed`, P0, `V-M3-03`: waiting)
 
 Depends on: R-003, R-013 · Enforced by: MOD-05, MOD-08
 Verification: predicate `r021_worm_backup_protection` · Repo check: unified Z3 spec
@@ -565,7 +565,7 @@ Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html, https://www.kern
 2. Long-running services declare Docker restart policies, per-host runtime guards export failed systemd units, unhealthy containers, and OOM-kill counts continuously, and managed hosts enforce multi-interface kernel ARP isolation (`net.ipv4.conf.all.arp_ignore = 1`, `net.ipv4.conf.all.arp_announce = 2`) alongside PVE `ipfilter`/`macfilter` (`R-011`).
 3. Digital-worker (`ubuntu102`) tasks enforce hard upstream API/LLM spend quotas configured in vendor consoles.
 
-### `R-024` Zero-Intrusion Internal VM Expansion and Single-Layer Control (`Confirmed`, P1, `V-M2-02`: delivered)
+### `R-024` Zero-Intrusion Internal VM Expansion and Single-Layer Control (`Confirmed`, P1, `V-M2-02`: assumed)
 
 Depends on: R-012 · Enforced by: MOD-03, MOD-07, MOD-08
 Verification: predicate `r024_zero_intrusion_vm_expansion` · Repo check: unified Z3 spec
@@ -577,7 +577,7 @@ Sources: https://tailscale.com/pricing
 2. The `bot_sandbox` host (`ubuntu102`) never installs or runs `tailscale`/`tailscaled`, keeping its network path inside the pool firewall envelope.
 3. Tailscale remains strictly restricted to the declared rescue/management node set (`<= 3` nodes) without expanding onto workload or sandbox VMs.
 
-### `R-025` Control-Plane Custom Glue Ceiling and Open-Source Reuse (`Confirmed`, P1, `V-M3-07`: delivered)
+### `R-025` Control-Plane Custom Glue Ceiling and Open-Source Reuse (`Confirmed`, P1, `V-M3-07`: waiting)
 
 Depends on: R-003 · Enforced by: MOD-06
 Verification: predicate `r025_control_plane_glue_ratio` · Repo check: unified Z3 spec
@@ -587,7 +587,7 @@ Sources: https://docs.docker.com/reference/compose-file/, https://opentofu.org/d
 1. Unique imperative control-plane glue across `scripts/`, `.github/actions/`, and `stacks/` (`*.{sh,py}`, deduplicating byte-identical `CODEOWNERS` wrapper mirrors) must remain at most `3:1` in line count relative to declarative service manifests and inlined sidecar configs (`services/**/*.{yaml,yml,xml}`).
 2. Platform orchestration reuses open-source tools, managed cloud primitives, and upstream application verification tasks (`Hook(env, event, phase) -> Task[]`) without duplicating application-specific test glue inside `$INFRA_REPO`.
 
-### `R-026` Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover (`Confirmed`, P1, `V-M2-01`: delivered on assumptions)
+### `R-026` Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover (`Confirmed`, P1, `V-M2-01`: assumed)
 
 Depends on: R-009, R-021 · Enforced by: MOD-05, MOD-06
 Verification: predicate `r026_single_layer_overcommit` · Repo check: unified Z3 spec
@@ -764,25 +764,25 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 
 | Gate | Phase | Exec After | Delivers Modules | Verifies Laws | Status |
 | --- | --- | --- | --- | --- | --- |
-| `V-M1-01` | `M1` | - | `MOD-01`, `MOD-02`, `MOD-03` | `R-001`, `R-004`, `R-008`, `R-010`, `R-012`, `R-017`, `R-018`, `R-022` | delivered on assumptions |
-| `V-M2-01` | `M2` | `V-M1-01` | `MOD-01`, `MOD-02`, `MOD-04` | `R-001`, `R-005`, `R-009`, `R-011`, `R-013`, `R-015`, `R-019`, `R-021`, `R-026` | delivered on assumptions |
-| `V-M2-02` | `M2` | `V-M2-01` | `MOD-03`, `MOD-07` | `R-005`, `R-021`, `R-024`, `R-026` | delivered |
-| `V-M2-03` | `M2` | `V-M2-02` | `MOD-04` | `R-013`, `R-019` | delivered |
-| `V-M2-04` | `M2` | `V-M2-02`, `V-M2-03` | `MOD-01`, `MOD-04` | `R-016` | delivered on assumptions |
+| `V-M1-01` | `M1` | - | `MOD-01`, `MOD-02`, `MOD-03` | `R-001`, `R-004`, `R-008`, `R-010`, `R-012`, `R-017`, `R-018`, `R-022` | assumed |
+| `V-M2-01` | `M2` | `V-M1-01` | `MOD-01`, `MOD-02`, `MOD-04` | `R-001`, `R-005`, `R-009`, `R-011`, `R-013`, `R-015`, `R-019`, `R-021`, `R-026` | assumed |
+| `V-M2-02` | `M2` | `V-M2-01` | `MOD-03`, `MOD-07` | `R-005`, `R-021`, `R-024`, `R-026` | assumed |
+| `V-M2-03` | `M2` | `V-M2-02` | `MOD-04` | `R-013`, `R-019` | assumed |
+| `V-M2-04` | `M2` | `V-M2-02`, `V-M2-03` | `MOD-01`, `MOD-04` | `R-016` | assumed |
 | `V-M2-05` | `M2` | `V-M2-01`, `V-M2-02`, `V-M2-03`, `V-M2-04` | `MOD-01`, `MOD-03`, `MOD-04` | `R-005`, `R-008`, `R-013`, `R-017` | open |
-| `V-M2-06` | `M2` | `V-M2-05` | `MOD-05`, `MOD-06`, `MOD-07` | `R-026` | delivered |
-| `V-M2-07` | `M2` | `V-M2-04`, `V-M2-05`, `V-M2-06` | `MOD-04`, `MOD-06` | `R-002`, `R-015`, `R-016`, `R-020` | delivered |
+| `V-M2-06` | `M2` | `V-M2-05` | `MOD-05`, `MOD-06`, `MOD-07` | `R-026` | waiting |
+| `V-M2-07` | `M2` | `V-M2-04`, `V-M2-05`, `V-M2-06` | `MOD-04`, `MOD-06` | `R-002`, `R-015`, `R-016`, `R-020` | waiting |
 | `V-M2-08` | `M2` | `V-M2-07` | `MOD-07`, `MOD-08` | `R-002` | open |
 | `V-M2-09` | `M2` | `V-M2-06`, `V-M2-07`, `V-M2-08` | `MOD-07`, `MOD-08` | `R-003`, `R-022`, `R-023` | open |
 | `V-M2-10` | `M2` | `V-M2-01`, `V-M2-02`, `V-M2-03`, `V-M2-04`, `V-M2-05`, `V-M2-06`, `V-M2-07`, `V-M2-08`, `V-M2-09` | `MOD-02`, `MOD-03`, `MOD-06`, `MOD-07`, `MOD-08` | `R-016`, `R-019`, `R-020` | open |
-| `V-M3-00` | `M3` | `V-M2-10` | `MOD-03` | `R-011` | delivered |
-| `V-M3-01` | `M3` | `V-M3-00` | `MOD-06` | `R-012` | delivered |
-| `V-M3-02` | `M3` | `V-M3-01` | `MOD-06` | `R-015` | delivered |
-| `V-M3-03` | `M3` | `V-M3-01` | `MOD-05` | `R-021`, `R-026` | delivered on assumptions |
-| `V-M3-04` | `M3` | `V-M3-02`, `V-M3-03` | `MOD-06` | `R-020` | delivered |
-| `V-M3-05` | `M3` | `V-M3-04` | `MOD-06` | `R-018` | delivered |
-| `V-M3-06` | `M3` | `V-M3-05` | `MOD-06`, `MOD-08` | `R-009` | delivered |
-| `V-M3-07` | `M3` | `V-M3-06` | `MOD-08` | `R-025` | delivered |
+| `V-M3-00` | `M3` | `V-M2-10` | `MOD-03` | `R-011` | waiting |
+| `V-M3-01` | `M3` | `V-M3-00` | `MOD-06` | `R-012` | waiting |
+| `V-M3-02` | `M3` | `V-M3-01` | `MOD-06` | `R-015` | waiting |
+| `V-M3-03` | `M3` | `V-M3-01` | `MOD-05` | `R-021`, `R-026` | waiting |
+| `V-M3-04` | `M3` | `V-M3-02`, `V-M3-03` | `MOD-06` | `R-020` | waiting |
+| `V-M3-05` | `M3` | `V-M3-04` | `MOD-06` | `R-018` | waiting |
+| `V-M3-06` | `M3` | `V-M3-05` | `MOD-06`, `MOD-08` | `R-009` | waiting |
+| `V-M3-07` | `M3` | `V-M3-06` | `MOD-08` | `R-025` | waiting |
 | `V-M4-01` | `M4` | `V-M2-10` | `MOD-03`, `MOD-04`, `MOD-06` | `R-028` | proposal |
 | `V-M4-02` | `M4` | `V-M2-10` | `MOD-02` | `R-027` | proposal |
 | `V-M4-03` | `M4` | `V-M2-10` | `MOD-05`, `MOD-06` | `R-029` | proposal |

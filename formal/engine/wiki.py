@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
+from collections.abc import Set as AbstractSet
 from typing import Any
 
 from formal.engine.assumptions import (
@@ -50,14 +52,70 @@ def _judge(
     return vr, str(as_of or "today")
 
 
-def _reads(obligations: list[Obligation]) -> str:
-    """What a milestone step may claim from the states of its own clauses."""
+def _reads(
+    obligations: list[Obligation],
+    *,
+    approved: bool = False,
+    ancestor_reads: Iterable[str] = (),
+    live_facts: AbstractSet[str] = frozenset(),
+) -> str:
+    """What a milestone step may claim from clauses, prerequisites, approval, and live readings."""
     states = {o.state for o in obligations}
     if "violated" in states:
         return "broken"
-    if states & {"not_built", "cannot_tell"}:
+    if not obligations or states & {"not_built", "cannot_tell"}:
         return "open"
-    return "delivered on assumptions" if "assumed" in states else "delivered"
+    anc = set(ancestor_reads)
+    if anc & {"broken", "open", "waiting"}:
+        return "waiting"
+    has_live = any(
+        o.state == "proved" and bool(set(o.rests_on) & live_facts) for o in obligations
+    )
+    if "assumed" in states or not approved or not has_live or any(r != "delivered" for r in anc):
+        return "assumed"
+    return "delivered"
+
+
+def _step_reads(vr: VerifyResult, milestones: dict[str, Any]) -> dict[str, str]:
+    """Compute one status label per milestone step across the whole verification board."""
+    by_gate: dict[str, list[Obligation]] = {}
+    step_states: dict[str, str] = {}
+    for o in vr.obligations:
+        if o.kind == "clause":
+            by_gate.setdefault(o.gate, []).append(o)
+        elif o.kind == "step":
+            step_states[o.gate] = o.state
+    approved_steps = {
+        e.step
+        for e in (vr.acceptance.steps if vr.acceptance else ())
+        if e.approved_on is not None
+    }
+    ancestors = compute_gate_ancestors(milestones)
+    live = frozenset(vr.live_facts)
+    cache: dict[str, str] = {}
+
+    def _eval(gid: str) -> str:
+        if gid in cache:
+            return cache[gid]
+        st = step_states.get(gid)
+        if st == "violated":
+            cache[gid] = "broken"
+            return cache[gid]
+        if st in {"not_built", "cannot_tell"}:
+            cache[gid] = "open"
+            return cache[gid]
+        cache[gid] = _reads(
+            by_gate.get(gid, []),
+            approved=gid in approved_steps,
+            ancestor_reads=[_eval(a) for a in sorted(ancestors.get(gid, ()))],
+            live_facts=live,
+        )
+        return cache[gid]
+
+    all_ids = {
+        str(g["id"]) for g in (milestones.get("gates") or ()) if not g.get("proposal_law")
+    } | set(by_gate)
+    return {gid: _eval(gid) for gid in sorted(all_ids)}
 
 
 def _cell(obligation: Obligation) -> str:
@@ -230,7 +288,9 @@ def _acceptance_board(vr: VerifyResult, laws: list[dict[str, Any]]) -> list[str]
     return [*lines, ""]
 
 
-def _status_board(vr: VerifyResult, as_of: str, milestones: dict[str, Any]) -> list[str]:
+def _status_board(
+    vr: VerifyResult, as_of: str, milestones: dict[str, Any], reads: dict[str, str]
+) -> list[str]:
     """Render one state for each clause, grouped by milestone step."""
     clauses = [o for o in vr.obligations if o.kind == "clause"]
     count = Counter(o.state for o in clauses)
@@ -238,7 +298,6 @@ def _status_board(vr: VerifyResult, as_of: str, milestones: dict[str, Any]) -> l
     for o in clauses:
         by_gate.setdefault(o.gate, []).append(o)
     ancestors = compute_gate_ancestors(milestones)
-    reads = {gate: _reads(rows) for gate, rows in by_gate.items()}
     lines = [
         "## Status Board",
         "",
@@ -297,10 +356,7 @@ def render_wiki(
     all_laws = [*confirmed_laws, *proposals]
     vr, as_of = _judge(all_laws, ratchet, ref_priors, ref_facts)
     ms_doc = load_milestones()
-    gate_reads = {
-        gate: _reads([o for o in vr.obligations if o.gate == gate and o.kind == "clause"])
-        for gate in {o.gate for o in vr.obligations if o.kind == "clause"}
-    }
+    gate_reads = _step_reads(vr, ms_doc)
     proof = prove_laws(all_laws, facts=ref_facts, priors=ref_priors)
     d = derive_l1_thresholds(ref_priors)
 
@@ -318,7 +374,7 @@ def render_wiki(
         *_design_board(vr),
         *_acceptance_board(vr, all_laws),
         *_assumption_board(vr),
-        *_status_board(vr, as_of, ms_doc),
+        *_status_board(vr, as_of, ms_doc, gate_reads),
         "## Confirmed & Deprecated Laws (`formal/intent/confirmed.yaml`)",
         "",
     ]
