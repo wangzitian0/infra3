@@ -165,14 +165,15 @@ def test_every_pool_vm_runs_the_health_reporter_every_minute() -> None:
 def test_the_health_report_leaves_when_a_read_hangs(tmp_path: Path) -> None:
     hang = "exec sleep 120"
     reads = ("df", "docker", "journalctl", "mountpoint", "podman", "systemctl")
+    units = ("unhealthy_containers", "failed_backup_units")
     lists = ("unhealthy_containers", "running_containers")
     # One command hangs in each case: (fakes, the fields the report then has not measured).
     cases = {
-        "every read": (dict.fromkeys(reads, hang), ("disk_pct", "oom_count", *lists)),
+        "every read": (dict.fromkeys(reads, hang), ("disk_pct", "oom_count", *lists, units[1])),
         "states": ({"docker": f'case "$*" in info|*.ID*) exit 0;; esac\n{hang}'}, lists),
         "names": ({"docker": f'case "$1 $2" in "ps --format") {hang};; esac'}, lists),
         "kernel log": ({"journalctl": hang}, ("oom_count",)),
-        "unit list": ({"systemctl": hang}, ("unhealthy_containers",)),
+        "unit list": ({"systemctl": hang}, units),
     }
     quiet = dict.fromkeys(("docker", "journalctl", "mountpoint", "systemctl"), "exit 0")
     runs = {}

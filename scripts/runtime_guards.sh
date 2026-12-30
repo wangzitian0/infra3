@@ -264,7 +264,7 @@ payload = {
     "daily_backup_age_hours": None if (skip_backup or is_weekly) else backup_age_h,
     "weekly_backup_age_hours": backup_age_h if (is_weekly and not skip_backup) else None,
     "unhealthy_containers": None if (containers_unread or units_unread) else unhealthy,
-    "failed_backup_units": failed_backup_units,
+    "failed_backup_units": None if units_unread else failed_backup_units,
     "running_containers": None if containers_unread else running,
     "cf_rescue_ok": None,
     "ts_rescue_ok": None,

@@ -80,7 +80,8 @@
 
       [Service]
       Type=oneshot
-      # A cleanup that hangs would never run again and show nowhere; cut off, it shows as failed.
+      # A hung cleanup is cut off and the timer starts it again. It raises no alert of its own:
+      # the disk warning line alerts before the cleanup line is reached.
       TimeoutStartSec=30min
       ExecStart=/usr/local/sbin/infra3-runtime-guards --check-storage --path {{ guard_path }}
   notify: Reload systemd daemon

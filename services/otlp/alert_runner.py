@@ -37,6 +37,14 @@ NO_BACKUP_HOSTS = frozenset({"gateway00"})
 NO_DOCKER_HOSTS = frozenset({"gateway00"})
 STAGING_HOSTS = frozenset({"ubuntu100", "ubuntu102"})
 BACKUP_VERIFY_UNITS = frozenset({"systemd:infra3-backup-verify.service"})
+# The report fields each host fault is read from. With one of them null, the fault is not over.
+FAULT_SOURCES = {
+    "disk": ("disk_pct",),
+    "oom": ("oom_count",),
+    "containers": ("unhealthy_containers",),
+    "backup": ("unhealthy_containers", "failed_backup_units"),
+    "rescue_door": ("cf_rescue_ok", "ts_rescue_ok"),
+}
 
 
 def _is_strict_int(val: Any) -> bool:
@@ -704,7 +712,7 @@ def build_heartbeat_payload(
         age_s = max(0, now_unix - int(s.get("generated_at_unix") or 0))
         host_sum[h] = {
             "status": "UNKNOWN" if age_s > HOST_STALE_SEC else "OK",
-            "disk": int(s.get("disk_pct") or 0),
+            "disk": s["disk_pct"] if _is_strict_int(s.get("disk_pct")) else None,
             "bkp_h": s.get("daily_backup_age_hours")
             if s.get("daily_backup_age_hours") is not None
             else s.get("weekly_backup_age_hours"),
@@ -814,6 +822,10 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
                 continue
             parts = prev_id.split(":")
             host = parts[1] if len(parts) > 1 else "unknown"
+            # Do not fabricate RESOLVED from a field that the last report did not measure.
+            last = snapshots.get(host) or {}
+            if any(k in last and last[k] is None for k in FAULT_SOURCES.get(parts[-1], ())):
+                continue
             # Do not fabricate RESOLVED for an optional host that stopped reporting.
             if host in optional_set and host not in expected_hosts:
                 snap = snapshots.get(host)
