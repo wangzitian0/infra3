@@ -145,7 +145,7 @@ The owner approves what a step has to show by dating its list in
 | `V-M3-04` | not yet | `R-020` All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `sta | assumed |
 | `V-M3-05` | not yet | `R-018` `production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/produ<br>`R-020` All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `sta<br>`R-021` Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_ba<br>`R-021` Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock tha | assumed |
 | `V-M3-06` | not yet | `R-009` Disconnecting external VPS links for `>= 7` consecutive days must leave home apps, deployments, L4 w<br>`R-018` `production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/produ | assumed |
-| `V-M3-07` | not yet | `R-025` Unique imperative control-plane glue across `scripts/`, `.github/actions/`, and `stacks/` (`*.{sh,py<br>`R-025` Platform orchestration reuses open-source tools, managed cloud primitives, and upstream application <br>`R-009` Disconnecting external VPS links for `>= 7` consecutive days must leave home apps, deployments, L4 w<br>`R-021` Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock tha | broken |
+| `V-M3-07` | not yet | `R-025` Unique imperative control-plane glue across `scripts/`, `.github/actions/`, and `stacks/` (`*.{sh,py<br>`R-025` Platform orchestration reuses open-source tools, managed cloud primitives, and upstream application <br>`R-009` Disconnecting external VPS links for `>= 7` consecutive days must leave home apps, deployments, L4 w<br>`R-021` Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock tha | assumed |
 
 ## Assumptions
 
@@ -206,7 +206,7 @@ requirement rests on it.
 
 One state for each clause. `python3 -m formal.engine ledger` prints the same as JSON.
 
-proved: 148 · assumed: 52 · not built: 5 · cannot tell: 4 · broken: 1
+proved: 149 · assumed: 52 · not built: 5 · cannot tell: 4 · broken: 0
 
 ### By milestone step
 
@@ -230,7 +230,7 @@ proved: 148 · assumed: 52 · not built: 5 · cannot tell: 4 · broken: 1
 | `V-M3-04` | Staging small-seed benchmark and reset SLA readiness | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
 | `V-M3-05` | Production cutover routes pinned with immutable digests | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
 | `V-M3-06` | Old VPS stopped and 7-day home autonomy soak | 0 | 1 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-07` | Dual restore drills and glue-to-compose ceiling before VPS wipe | 1 | 0 | 0 | 0 | 1 | broken | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
+| `V-M3-07` | Dual restore drills and glue-to-compose ceiling before VPS wipe | 2 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
 | `V-M4-01` | Untrusted VPS federation via one-way WireGuard | 0 | 0 | 0 | 0 | 0 | - | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
 | `V-M4-02` | Physical Mac mini replacing ops00 VM | 0 | 0 | 0 | 0 | 0 | - | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
 | `V-M4-03` | Large online objects direct to Cloudflare R2 | 0 | 0 | 0 | 0 | 0 | - | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
@@ -301,7 +301,6 @@ proved: 148 · assumed: 52 · not built: 5 · cannot tell: 4 · broken: 1
 | `V-M2-10` | `clause:R-020/agent_runs_todo_routine` | not built | not built: no recorded routine of the agent using the To Do app |
 | `V-M3-03` | `clause:R-021/prod_rpo_within_diurnal` | assumed | `prod_data_reproducible_in_diurnal_cycle`, `reject_wan_write_coupling` |
 | `V-M3-06` | `clause:R-009/vps_cutover_offline_autonomy` | assumed | `vps_offline_days` |
-| `V-M3-07` | `clause:R-025/glue_to_compose_ratio_le_bound` | broken | the facts contradict it |
 
 Assumed literals: 50, of which 4 have a live reading. Judged as of 2026-12-26; `python3 -m formal.engine check` uses today's date.
 
@@ -603,7 +602,7 @@ Sources: https://tailscale.com/pricing
 2. The `bot_sandbox` host (`ubuntu102`) never installs or runs `tailscale`/`tailscaled`, keeping its network path inside the pool firewall envelope.
 3. Tailscale remains strictly restricted to the declared rescue/management node set (`<= 3` nodes) without expanding onto workload or sandbox VMs.
 
-### `R-025` Control-Plane Custom Glue Ceiling and Open-Source Reuse (`Confirmed`, P1, `V-M3-07`: broken)
+### `R-025` Control-Plane Custom Glue Ceiling and Open-Source Reuse (`Confirmed`, P1, `V-M3-07`: waiting)
 
 Depends on: R-003 · Enforced by: MOD-06
 Verification: predicate `r025_control_plane_glue_ratio` · Repo check: unified Z3 spec
@@ -775,7 +774,7 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `MOD-06.nonprod` | `MOD-06` | `L5_NonProd` | `home` | `staging_and_preview_runtime` | `cloudflare_edge_routing`, `internal_dns_in_domain`, `zero_trust_firewall_flows`, `modules_stack_interface`, `openbao_kv_and_approles`, `bijective_name_codec`, `pinned_ansible_pull` | `R-012`, `R-015`, `R-018`, `R-020`, `R-025`, `R-026`, `R-028`, `R-029` | `hosts/ubuntu100/` |
 | `MOD-06.vps` | `MOD-06` | `Ext_VPS` | `external_vps` | `external_vps_edge_runtime` | `production_pin_manifest`, `cloudflare_edge_routing` | `R-012`, `R-015`, `R-018`, `R-020`, `R-025`, `R-026`, `R-028`, `R-029` | `hosts/vps00/` |
 | `MOD-07` | `MOD-07` | `L5_Bot` | `home` | `bot_os_sandbox` | `codeowners_trust_root`, `pool_vms`, `internal_dns_in_domain`, `zero_trust_firewall_flows` | `R-001`, `R-002`, `R-012`, `R-023`, `R-024` | `hosts/ubuntu102/`, `scripts/bootstrap_bot_os.sh` |
-| `MOD-08.worm` | `MOD-08` | `L0_Cloud` | `cloud` | `worm_backup_assurance`, `live_governance_readings` | `codeowners_trust_root` | `R-002`, `R-003`, `R-021`, `R-022`, `R-023`, `R-024` | `scripts/backup_and_verify.sh`, `scripts/probe_live_facts.py`, `scripts/storage_backup.py` |
+| `MOD-08.worm` | `MOD-08` | `L0_Cloud` | `cloud` | `worm_backup_assurance`, `live_governance_readings` | `codeowners_trust_root` | `R-002`, `R-003`, `R-021`, `R-022`, `R-023`, `R-024` | `scripts/backup_and_verify.sh`, `scripts/probe_live_facts.py`, `scripts/storage_backup.sh` |
 | `MOD-08.watchdog` | `MOD-08` | `L2_CloudEdge` | `cloud` | `oob_blackout_alerting` | `codeowners_trust_root`, `cloudflare_edge_routing` | `R-002`, `R-003`, `R-021`, `R-022`, `R-023`, `R-024` | `services/watchdog/`, `scripts/watchdog_report.py` |
 | `MOD-08.homer` | `MOD-08` | `L4_Observer` | `home` | `single_page_status_board`, `local_alert_evaluation` | `cloudflare_edge_routing`, `internal_dns_in_domain`, `modules_stack_interface`, `pinned_ansible_pull` | `R-002`, `R-003`, `R-021`, `R-022`, `R-023`, `R-024` | `services/homer/`, `hosts/common/runtime_guards.yml`, `scripts/availability_ledger.py`, `scripts/runtime_guards.sh` |
 
@@ -808,7 +807,7 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `V-M3-04` | `M3` | `V-M3-02`, `V-M3-03` | `MOD-06` | `R-020` | waiting |
 | `V-M3-05` | `M3` | `V-M3-04` | `MOD-06` | `R-018` | waiting |
 | `V-M3-06` | `M3` | `V-M3-05` | `MOD-06`, `MOD-08` | `R-009` | waiting |
-| `V-M3-07` | `M3` | `V-M3-06` | `MOD-08` | `R-025` | broken |
+| `V-M3-07` | `M3` | `V-M3-06` | `MOD-08` | `R-025` | waiting |
 | `V-M4-01` | `M4` | `V-M2-10` | `MOD-03`, `MOD-04`, `MOD-06` | `R-028` | proposal |
 | `V-M4-02` | `M4` | `V-M2-10` | `MOD-02` | `R-027` | proposal |
 | `V-M4-03` | `M4` | `V-M2-10` | `MOD-05`, `MOD-06` | `R-029` | proposal |
