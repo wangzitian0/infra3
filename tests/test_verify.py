@@ -870,33 +870,15 @@ def test_r020_workflow_hooks_and_digest_breakages_fail_closed(tmp_path: Path) ->
     reset_sh.write_text(orig_reset, encoding="utf-8")
 
 
-@pytest.mark.proof
-def test_r020_staging_pin_and_uncommitted_app_breakages_fail_closed(tmp_path: Path) -> None:
-    """Staging upgrade passes; downgrade and uncommitted production app fail closed."""
+def _init_r020_git_probe(
+    tmp_path: Path,
+) -> tuple[Path, Path, str, str, str, str, str, str]:
     mutated, prod_path, prod_tag, pinned_digest = _copy_pinned_repo(tmp_path)
-    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
     orig_prod = prod_path.read_text(encoding="utf-8")
-    canary_compose = mutated / "services" / "canary" / "compose.yaml"
-    orig_canary = canary_compose.read_text(encoding="utf-8")
-
-    # Non-prod staging upgrade (>= prod_pin) passes without deadlocking production.json,
-    # whereas downgrading staging below production.json fails red_rollback_ge_prod_pin.
-    stg_vars = mutated / "stacks" / "30-apps" / "staging" / "variables.tf"
-    orig_stg_vars = stg_vars.read_text(encoding="utf-8")
-    next_dig = "sha256:" + ("a" * 64)
-    canary_compose.write_text(
-        orig_canary.replace(f":{prod_tag}@{pinned_digest}", f":v4.19.0@{next_dig}"),
-        encoding="utf-8",
-    )
-    stg_vars.write_text(
-        orig_stg_vars.replace(f'"{prod_tag}"', '"v4.19.0"').replace(pinned_digest, next_dig),
-        encoding="utf-8",
-    )
-    # Give mutated a minimal git repo with production.json's .iac snapshot so .iac lookup succeeds.
+    orig_canary = (mutated / "services" / "canary" / "compose.yaml").read_text(encoding="utf-8")
     iac_sha = json.loads(orig_prod)["iac"]
     git_dir = tmp_path / "git_probe"
     shutil.copytree(mutated, git_dir, symlinks=True)
-    (git_dir / "services" / "canary" / "compose.yaml").write_text(orig_canary, encoding="utf-8")
     subprocess.run(["git", "-C", str(git_dir), "init", "-b", "main"], check=True)
     subprocess.run(
         ["git", "-C", str(git_dir), "config", "user.email", "t@users.noreply.github.com"],
@@ -913,8 +895,27 @@ def test_r020_staging_pin_and_uncommitted_app_breakages_fail_closed(tmp_path: Pa
     ).stdout.strip()
     git_prod = git_dir / "production.json"
     git_prod.write_text(orig_prod.replace(iac_sha, pinned_sha), encoding="utf-8")
+    return git_dir, git_prod, orig_prod, orig_canary, prod_tag, pinned_digest, iac_sha, pinned_sha
+
+
+@pytest.mark.proof
+def test_r020_staging_pin_upgrade_and_downgrade_breakages_fail_closed(tmp_path: Path) -> None:
+    """Staging upgrade passes; downgrade below production.json fails red_rollback_ge_prod_pin."""
+    git_dir, git_prod, _orig_prod, orig_canary, prod_tag, pinned_digest, _iac, _pin = (
+        _init_r020_git_probe(tmp_path)
+    )
+    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
+    stg_vars = git_dir / "stacks" / "30-apps" / "staging" / "variables.tf"
+    orig_stg_vars = stg_vars.read_text(encoding="utf-8")
+    next_dig = "sha256:" + ("a" * 64)
+
+    # Non-prod staging upgrade (>= prod_pin) passes without deadlocking production.json.
     (git_dir / "services" / "canary" / "compose.yaml").write_text(
         orig_canary.replace(f":{prod_tag}@{pinned_digest}", f":v4.19.0@{next_dig}"),
+        encoding="utf-8",
+    )
+    stg_vars.write_text(
+        orig_stg_vars.replace(f'"{prod_tag}"', '"v4.19.0"').replace(pinned_digest, next_dig),
         encoding="utf-8",
     )
     vr_stg_bump = verify_repo(facts, laws, ratchet, production_path=git_prod, root=git_dir)
@@ -925,7 +926,7 @@ def test_r020_staging_pin_and_uncommitted_app_breakages_fail_closed(tmp_path: Pa
         orig_canary.replace(f":{prod_tag}@{pinned_digest}", f":v4.17.0@{next_dig}"),
         encoding="utf-8",
     )
-    (git_dir / "stacks" / "30-apps" / "staging" / "variables.tf").write_text(
+    stg_vars.write_text(
         orig_stg_vars.replace(f'"{prod_tag}"', '"v4.17.0"').replace(pinned_digest, next_dig),
         encoding="utf-8",
     )
@@ -935,10 +936,14 @@ def test_r020_staging_pin_and_uncommitted_app_breakages_fail_closed(tmp_path: Pa
         for e in vr_downgrade.hard_errors
     )
 
-    # Onboarding a new app in production.json without advancing .iac fails closed.
-    (git_dir / "services" / "canary" / "compose.yaml").write_text(orig_canary, encoding="utf-8")
-    staging_tf = git_dir / "stacks" / "30-apps" / "staging" / "variables.tf"
-    staging_tf.write_text(orig_stg_vars, encoding="utf-8")  # undo the downgrade above
+
+@pytest.mark.proof
+def test_r020_uncommitted_production_app_fails_closed(tmp_path: Path) -> None:
+    """Onboarding a new app in production.json without advancing .iac fails closed."""
+    git_dir, git_prod, orig_prod, orig_canary, _prod_tag, pinned_digest, iac_sha, pinned_sha = (
+        _init_r020_git_probe(tmp_path)
+    )
+    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
     new_app_dir = git_dir / "services" / "newapp"
     new_app_dir.mkdir(parents=True)
     (new_app_dir / "compose.yaml").write_text(orig_canary, encoding="utf-8")

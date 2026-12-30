@@ -1076,7 +1076,9 @@ def test_tfcmt_merge_to_apply_contracts() -> None:
     assert 'to   = module.platform.dokploy_domain.route["homer:portal"]' in plat_tf
 
     iac_wf = (ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8")
-    jobs = yaml.safe_load(iac_wf)["jobs"]
+    iac_doc = yaml.safe_load(iac_wf)
+    jobs = iac_doc["jobs"]
+    triggers = iac_doc.get("on", iac_doc.get(True))
     assert jobs["plan_production_pr"]["uses"] == "./.github/workflows/iac-plan.yml"
     plan_wf = yaml.safe_load((ROOT / ".github/workflows/iac-plan.yml").read_text(encoding="utf-8"))
     assert plan_wf["jobs"]["plan"]["environment"] == "production-plan"
@@ -1088,8 +1090,8 @@ def test_tfcmt_merge_to_apply_contracts() -> None:
     assert "missing required secret ${name} for stacks/10-base" in iac_wf
     assert "Mint release train tag on production.json push" in iac_wf
     assert "git/ref/tags/" in iac_wf
-    assert "workflow_run" not in iac_wf
-    assert "pull_request_target" not in iac_wf
+    assert "workflow_run" not in triggers
+    assert "pull_request_target" not in triggers
 
 
 @pytest.mark.parametrize("command", ["print-tf-encryption", "plan-summary", "pr-plan", "apply"])

@@ -301,18 +301,7 @@ def test_oss_parsers_hcl2_dotenv_and_yaml_edges(tmp_path: Path) -> None:
     assert any("broken.toml: invalid TOML" in e for e in berrs)
 
 
-def test_issue305_circuit_breaker_probe_isolates_host_podman_journalctl_and_home(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import os
-    import shutil
-    import subprocess
-    import sys
-
-    from formal.engine.paths import REPO_ROOT
-    from formal.model.extractors import breakers
-    from formal.model.probes.runtime_probes import probe_circuit_breaker_scripts
-
+def _write_issue305_host_stubs(tmp_path: Path) -> tuple[Path, Path, Path]:
     bin_dir = tmp_path / "host_bin"
     bin_dir.mkdir()
     podman_marker = tmp_path / "podman.ran"
@@ -334,7 +323,19 @@ def test_issue305_circuit_breaker_probe_isolates_host_podman_journalctl_and_home
         f'#!/bin/sh\necho ran >> "{journal_marker}"\nexit 0\n', encoding="utf-8"
     )
     journal_stub.chmod(0o755)
+    return bin_dir, podman_marker, journal_marker
 
+
+def test_issue305_circuit_breaker_probe_isolates_host_podman_journalctl_and_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from formal.engine.paths import REPO_ROOT
+    from formal.model.extractors import breakers
+    from formal.model.probes.runtime_probes import probe_circuit_breaker_scripts
+
+    bin_dir, podman_marker, journal_marker = _write_issue305_host_stubs(tmp_path)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
     breakers._GUARD_PROBE_CACHE.clear()
     res = probe_circuit_breaker_scripts(REPO_ROOT / "scripts" / "runtime_guards.sh")
@@ -347,6 +348,17 @@ def test_issue305_circuit_breaker_probe_isolates_host_podman_journalctl_and_home
     assert not podman_marker.exists(), "verify_repo invoked host podman"
     assert not journal_marker.exists(), "verify_repo invoked host journalctl"
 
+
+@pytest.mark.proof
+def test_issue305_copied_tree_double_ledger_leaves_no_home_dotfiles(tmp_path: Path) -> None:
+    import os
+    import shutil
+    import subprocess
+    import sys
+
+    from formal.engine.paths import REPO_ROOT
+
+    bin_dir, podman_marker, journal_marker = _write_issue305_host_stubs(tmp_path)
     # Two `ledger` runs on a copied tree with HOME inside the tree produce identical output
     # and leave zero .config/.local files behind.
     tree = tmp_path / "repo_copy"
