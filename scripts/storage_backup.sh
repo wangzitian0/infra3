@@ -51,18 +51,9 @@ safe_untar() {
 }
 
 cmd_setup() {
-  local boot_only=0 dry_run=0
+  [ "$#*${1:-}" = "2*--config" ] || die "usage: setup --config <file>" 2
+  CFG="$2"
   declare -A C=()
-  while [ "$#" -gt 0 ]; do
-    case "$1" in
-      --config) CFG="${2:-}" ;;
-      --bootstrap-only) boot_only=1 ;;
-      --dry-run) dry_run=1 ;;
-      *) die "unknown setup flag: $1" 2 ;;
-    esac
-    [ "$1" != "--config" ] || shift
-    shift
-  done
   load_cfg
   jq -e '((.rustfs_version // "1.1.0") == "1.1.0") and (((.rustfs_sha256 // "")|ascii_downcase)|(. == "" or test("^[0-9a-f]{64}$"))) and (((.rc_sha256 // "")|ascii_downcase)|(. == "" or test("^[0-9a-f]{64}$"))) and ((.lock_days // 3) >= 3) and ((.quota_bytes // 1) > 0) and ((.bind_host // "127.0.0.1") as $h | $h == "127.0.0.1" or $h == "::1") and (((.data_dir // "/srv/storage")|ascii_downcase)|contains("docker")|not)' "$CFG" >/dev/null || die "invalid setup config" 2
   local ddir="${C[data_dir]:-/srv/storage}" bkt="${C[local_bucket]}" days="${C[lock_days]}" quota="${C[quota_bytes]}" host="${C[bind_host]}" port="${C[rustfs_port]}" pdir="${C[policy_dir]}" udir="${C[unit_dir]}"
@@ -71,35 +62,29 @@ cmd_setup() {
   printf '[Unit]\nDescription=RustFS hot backup store\n[Service]\nEnvironmentFile=%s\nExecStart=%s --address %s:%s %s\n%s\nCPUWeight=25\nIOWeight=25\nNice=10\nRestart=on-failure\n[Install]\nWantedBy=multi-user.target\n' "${C[env_file]}" "${C[install_path]}" "$host" "$port" "$ddir" "$cg" > "$TD/rustfs-storage.service"
   printf '[Unit]\nDescription=Infra3 daily backup package\n[Service]\nType=oneshot\nExecStart=/bin/bash %s daily-run --config %s\n%s\nCPUWeight=20\nIOWeight=20\nNice=15\nIOSchedulingClass=idle\nTimeoutStartSec=1h\n' "${C[script_install_path]}" "${C[job_config_path]}" "$cg" > "$TD/infra3-storage-backup.service"
   printf '[Unit]\nDescription=Daily backup\n[Timer]\nOnCalendar=daily\nPersistent=true\n[Install]\nWantedBy=timers.target\n' > "$TD/infra3-storage-backup.timer"
-  if [ "$dry_run" -eq 1 ]; then
-    jq -n --arg b "$bkt" --argjson d "$days" --argjson q "$quota" --rawfile u1 "$TD/rustfs-storage.service" --rawfile u2 "$TD/infra3-storage-backup.service" --rawfile u3 "$TD/infra3-storage-backup.timer" '{ok:true,dry_run:true,changed:false,bucket:$b,lock_days:$d,quota_bytes:$q,units:{"rustfs-storage.service":$u1,"infra3-storage-backup.service":$u2,"infra3-storage-backup.timer":$u3}}'
-    return 0
-  fi
-  if [ "$boot_only" -eq 0 ]; then
-    for pair in "${C[rustfs_binary_src]:-}:${C[rustfs_sha256]:-}:${C[install_path]}" "${C[rc_binary_src]:-}:${C[rc_sha256]:-}:${C[rc_bin]}"; do
-      IFS=: read -r src pin dst <<<"$pair"
-      [ -n "$src" ] || continue
-      [ -z "$pin" ] || echo "${pin,,}  $src" | sha256sum -c --status - || die "sha256 mismatch: $src"
-      write_file "$dst" 0700 "$src"
+  for pair in "${C[rustfs_binary_src]:-}:${C[rustfs_sha256]:-}:${C[install_path]}" "${C[rc_binary_src]:-}:${C[rc_sha256]:-}:${C[rc_bin]}"; do
+    IFS=: read -r src pin dst <<<"$pair"
+    [ -n "$src" ] || continue
+    [ -z "$pin" ] || echo "${pin,,}  $src" | sha256sum -c --status - || die "sha256 mismatch: $src"
+    write_file "$dst" 0700 "$src"
+  done
+  write_file "${C[script_install_path]}" 0700 "$0"
+  printf 'RUSTFS_ACCESS_KEY=%s\nRUSTFS_SECRET_KEY=%s\n' "${C[root_access_key]}" "${C[root_secret_key]}" > "$TD/rustfs.env"
+  write_file "${C[env_file]}" 0600 "$TD/rustfs.env"
+  jq -S 'del(.root_access_key, .root_secret_key)' "$CFG" > "$TD/job.json"
+  write_file "${C[job_config_path]}" 0600 "$TD/job.json"
+  for un in rustfs-storage.service infra3-storage-backup.service infra3-storage-backup.timer; do
+    cmp -s "$TD/$un" "$udir/$un" 2>/dev/null || u_chg=1
+    write_file "$udir/$un" 0644 "$TD/$un"
+  done
+  if [ "${C[enable_systemd]}" = "true" ]; then
+    [ "$u_chg" -eq 0 ] || systemctl daemon-reload
+    for un in rustfs-storage.service infra3-storage-backup.timer; do
+      if ! systemctl is-enabled --quiet "$un" || { [ "$un" = "rustfs-storage.service" ] && ! systemctl is-active --quiet "$un"; }; then
+        systemctl enable --now "$un"
+        CHANGED=true
+      fi
     done
-    write_file "${C[script_install_path]}" 0700 "$0"
-    printf 'RUSTFS_ACCESS_KEY=%s\nRUSTFS_SECRET_KEY=%s\n' "${C[root_access_key]}" "${C[root_secret_key]}" > "$TD/rustfs.env"
-    write_file "${C[env_file]}" 0600 "$TD/rustfs.env"
-    jq -S 'del(.root_access_key, .root_secret_key)' "$CFG" > "$TD/job.json"
-    write_file "${C[job_config_path]}" 0600 "$TD/job.json"
-    for un in rustfs-storage.service infra3-storage-backup.service infra3-storage-backup.timer; do
-      cmp -s "$TD/$un" "$udir/$un" 2>/dev/null || u_chg=1
-      write_file "$udir/$un" 0644 "$TD/$un"
-    done
-    if [ "${C[enable_systemd]}" = "true" ]; then
-      [ "$u_chg" -eq 0 ] || systemctl daemon-reload
-      for un in rustfs-storage.service infra3-storage-backup.timer; do
-        if ! systemctl is-enabled --quiet "$un" || { [ "$un" = "rustfs-storage.service" ] && ! systemctl is-active --quiet "$un"; }; then
-          systemctl enable --now "$un"
-          CHANGED=true
-        fi
-      done
-    fi
   fi
   curl -fsS --retry 30 --retry-delay 1 --retry-all-errors --max-time 2 "http://$host:$port/health/ready" >/dev/null || die "rustfs not ready"
   for role in bucket writer operator; do

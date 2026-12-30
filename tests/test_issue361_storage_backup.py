@@ -363,11 +363,10 @@ def test_setup_policy_idempotency_and_rustfs_delete_refusal(
     }
     cfg_p = tmp_path / "setup.json"
     cfg_p.write_text(json.dumps(cfg), encoding="utf-8")
-    units = json.loads(
-        subprocess.check_output(
-            ["bash", str(SCRIPT), "setup", "--dry-run", "--config", str(cfg_p)], text=True
-        )
-    )["units"]
+    r1 = json.loads(
+        subprocess.check_output(["bash", str(SCRIPT), "setup", "--config", str(cfg_p)], text=True)
+    )
+    units = {p.name: p.read_text(encoding="utf-8") for p in (inst / "units").iterdir()}
     for u in ("rustfs-storage.service", "infra3-storage-backup.service"):
         for token in (
             "MemoryMax=512M",
@@ -378,9 +377,6 @@ def test_setup_policy_idempotency_and_rustfs_delete_refusal(
         ):
             assert token in units[u]
     assert "IOSchedulingClass=idle" in units["infra3-storage-backup.service"]
-    r1 = json.loads(
-        subprocess.check_output(["bash", str(SCRIPT), "setup", "--config", str(cfg_p)], text=True)
-    )
     assert r1["changed"] is True
     r2 = json.loads(
         subprocess.check_output(["bash", str(SCRIPT), "setup", "--config", str(cfg_p)], text=True)
