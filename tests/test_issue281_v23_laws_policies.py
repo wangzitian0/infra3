@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -455,20 +456,23 @@ resource "vault_approle_auth_backend_role" "ci_monitoring" {
     )
     assert extract_staging_secret_escalation_errors(tmp_path, facts=facts) == []
 
-    main_tf.write_text(
-        base_tf
-        + """
-resource "vault_policy" "snapshot_trigger" {
+    bad_trigger_block = """resource "vault_policy" "snapshot_trigger" {
   name   = "infra3-snapshot-trigger"
   policy = <<-EOT
     path "*" {
       policy = "sudo"
     }
   EOT
-}
-""",
-        encoding="utf-8",
+}"""
+    mutated_tf, count = re.subn(
+        r'resource "vault_policy" "snapshot_trigger" \{.*?\n\}',
+        bad_trigger_block,
+        base_tf,
+        count=1,
+        flags=re.DOTALL,
     )
+    assert count == 1, "expected vault_policy.snapshot_trigger in stacks/15-secrets/prod/main.tf"
+    main_tf.write_text(mutated_tf, encoding="utf-8")
     assert any(
         "unexpected_path_directives" in e
         for e in extract_staging_secret_escalation_errors(tmp_path, facts=facts)

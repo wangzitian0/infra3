@@ -142,3 +142,53 @@ resource "vault_approle_auth_backend_role" "ci_nonprod" {
   token_ttl      = 1800
   token_max_ttl  = 3600
 }
+
+# Least-privilege batch AppRole for Raft snapshots (#299).
+resource "vault_policy" "openbao_snapshot" {
+  name   = "infra3-openbao-snapshot"
+  policy = <<-EOT
+    path "sys/storage/raft/snapshot" {
+      capabilities = ["read"]
+    }
+    path "${vault_mount.kv.path}/data/*" {
+      capabilities = ["deny"]
+    }
+  EOT
+}
+
+resource "vault_approle_auth_backend_role" "openbao_snapshot" {
+  backend        = vault_auth_backend.approle.path
+  role_name      = "infra3-openbao-snapshot"
+  token_policies = [vault_policy.openbao_snapshot.name]
+  token_type     = "batch"
+  token_ttl      = 900
+  token_max_ttl  = 3600
+}
+
+# Least-privilege batch AppRole for snapshot change detection (#299).
+resource "vault_policy" "snapshot_trigger" {
+  name   = "infra3-snapshot-trigger"
+  policy = <<-EOT
+    path "${vault_mount.kv.path}/metadata/*" {
+      capabilities = ["read", "list"]
+    }
+    path "sys/policies/acl" {
+      capabilities = ["list"]
+    }
+    path "sys/policies/acl/*" {
+      capabilities = ["read", "list"]
+    }
+    path "${vault_mount.kv.path}/data/*" {
+      capabilities = ["deny"]
+    }
+  EOT
+}
+
+resource "vault_approle_auth_backend_role" "snapshot_trigger" {
+  backend        = vault_auth_backend.approle.path
+  role_name      = "infra3-snapshot-trigger"
+  token_policies = [vault_policy.snapshot_trigger.name]
+  token_type     = "batch"
+  token_ttl      = 900
+  token_max_ttl  = 3600
+}
