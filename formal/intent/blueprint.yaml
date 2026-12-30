@@ -18,13 +18,16 @@ nodes:
     says: "The lock on the off-site bucket is on."
   replacement_machine_within_48h:
     kind: assumption
-    says: "A machine to rebuild on is ready within 48 hours of losing the physical machine."
+    says: "A machine to rebuild on is ready, and the rebuild has started, within 48 hours of losing the physical machine."
   cold_rebuild_within_24h:
     kind: assumption
     says: "On a ready machine, rebuilding the platform and loading the cold copy takes at most 24 hours."
-  missing_cold_copy_replaced_within_20h:
+  stale_cold_copy_replaced_within_19h:
     kind: assumption
-    says: "When the alert for a missing off-site copy fires, a new copy lands within 20 hours."
+    says: "When the alert for a missing or stale off-site copy fires, a retry or a person reruns the backup and a good copy lands within 19 hours; the next daily run alone is too late."
+  landed_cold_copy_restores:
+    kind: assumption
+    says: "A copy that landed off site can be restored."
 
   cold_loss:
     kind: rule
@@ -39,16 +42,17 @@ nodes:
     formula: "implies(worm_lock_enabled, days_a_cold_copy_survives >= worm_retention_days)"
   cold_restore:
     kind: rule
-    says: "Coming back from the cold copy takes at most the wait for a machine plus the rebuild and load."
+    says: "Coming back from the cold copy takes at most 48 hours until the rebuild starts plus 24 hours to rebuild and load."
     formula: >-
-      implies(replacement_machine_within_48h and cold_rebuild_within_24h,
+      implies(replacement_machine_within_48h and cold_rebuild_within_24h and landed_cold_copy_restores,
       machine_lost_hours_to_restore <= 48 + 24)
   silent_failure_loss:
     kind: rule
-    says: "With the missing copy alerted and replaced, the data lost is at most the alert time plus the replacement time."
+    says: "With a stale copy alerted and replaced, the data lost is at most the alert time plus 19 hours to replace it plus the time a backup takes to land."
     formula: >-
-      implies(missing_cold_copy_replaced_within_20h,
-      machine_lost_hours_of_data_lost <= alert_missing_cold_copy_hours + 20)
+      implies(stale_cold_copy_replaced_within_19h and landed_cold_copy_restores,
+      machine_lost_hours_of_data_lost
+      <= alert_missing_cold_copy_hours + 19 + code_prod_backup_max_run_hours)
 
   MOD-08.cold-schedule:
     kind: promise
@@ -60,7 +64,7 @@ nodes:
   MOD-08.cold-missing-alert:
     kind: promise
     module: MOD-08
-    says: "A failed or skipped off-site run is alerted once no new package exists 27 hours after the last one."
+    says: "An alert fires when a source has had no good copy reach an off-site package for 27 hours, including when a run fails or is skipped."
     formula: >-
       code_prod_backup_period_hours + code_prod_backup_max_run_hours
       < alert_missing_cold_copy_hours <= 27

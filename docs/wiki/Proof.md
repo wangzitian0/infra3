@@ -9,7 +9,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. What the sta
 | claim | 3 | 4 |
 | promise | 3 | 3 |
 | rule | 4 | 4 |
-| assumption | 5 | 5 |
+| assumption | 6 | 6 |
 | value | 21 | 21 |
 
 ## Waiting for the owner: 9 proposed lines
@@ -32,15 +32,16 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. What the sta
 |---|---|---|---|---|
 | `stale_alert_repaired_by_next_run` | assumption | When the stale-backup alert fires, the backup is repaired before the next scheduled run. | `stale_alert_repaired_by_next_run` | a premise Nothing stands on it yet. |
 | `worm_lock_enabled` | assumption | The lock on the off-site bucket is on. | `worm_lock_enabled` | a premise |
-| `replacement_machine_within_48h` | assumption | A machine to rebuild on is ready within 48 hours of losing the physical machine. | `replacement_machine_within_48h` | a premise |
+| `replacement_machine_within_48h` | assumption | A machine to rebuild on is ready, and the rebuild has started, within 48 hours of losing the physical machine. | `replacement_machine_within_48h` | a premise |
 | `cold_rebuild_within_24h` | assumption | On a ready machine, rebuilding the platform and loading the cold copy takes at most 24 hours. | `cold_rebuild_within_24h` | a premise |
-| `missing_cold_copy_replaced_within_20h` | assumption | When the alert for a missing off-site copy fires, a new copy lands within 20 hours. | `missing_cold_copy_replaced_within_20h` | a premise |
+| `stale_cold_copy_replaced_within_19h` | assumption | When the alert for a missing or stale off-site copy fires, a retry or a person reruns the backup and a good copy lands within 19 hours; the next daily run alone is too late. | `stale_cold_copy_replaced_within_19h` | a premise |
+| `landed_cold_copy_restores` | assumption | A copy that landed off site can be restored. | `landed_cold_copy_restores` | a premise |
 | `cold_loss` | rule | If the machine is destroyed, the data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | `implies(stale_alert_repaired_by_next_run, machine_lost_hours_of_data_lost <= alert_daily_backup_stale_hours + code_prod_backup_period_hours + code_prod_backup_max_run_hours)` | a premise Nothing stands on it yet. |
 | `locked_copy` | rule | With the lock on, no machine credential can remove a cold copy before its retention ends. | `implies(worm_lock_enabled, days_a_cold_copy_survives >= worm_retention_days)` | a premise |
-| `cold_restore` | rule | Coming back from the cold copy takes at most the wait for a machine plus the rebuild and load. | `implies(replacement_machine_within_48h and cold_rebuild_within_24h, machine_lost_hours_to_restore <= 48 + 24)` | a premise |
-| `silent_failure_loss` | rule | With the missing copy alerted and replaced, the data lost is at most the alert time plus the replacement time. | `implies(missing_cold_copy_replaced_within_20h, machine_lost_hours_of_data_lost <= alert_missing_cold_copy_hours + 20)` | a premise |
-| `MOD-08.cold-schedule` | promise | Production is backed up off-site every 24 hours, a run lands within 2 hours, and a newest copy older than 48 hours raises an alert. | `code_prod_backup_period_hours == 24 and 0 < code_prod_backup_max_run_hours <= 2 and alert_daily_backup_stale_hours == 48` | **derived** Nothing stands on it yet. |
-| `MOD-08.cold-missing-alert` | promise | A failed or skipped off-site run is alerted once no new package exists 27 hours after the last one. | `code_prod_backup_period_hours + code_prod_backup_max_run_hours < alert_missing_cold_copy_hours <= 27` | **derived** |
+| `cold_restore` | rule | Coming back from the cold copy takes at most 48 hours until the rebuild starts plus 24 hours to rebuild and load. | `implies(replacement_machine_within_48h and cold_rebuild_within_24h and landed_cold_copy_restores, machine_lost_hours_to_restore <= 48 + 24)` | a premise |
+| `silent_failure_loss` | rule | With a stale copy alerted and replaced, the data lost is at most the alert time plus 19 hours to replace it plus the time a backup takes to land. | `implies(stale_cold_copy_replaced_within_19h and landed_cold_copy_restores, machine_lost_hours_of_data_lost <= alert_missing_cold_copy_hours + 19 + code_prod_backup_max_run_hours)` | a premise |
+| `MOD-08.cold-schedule` | promise | Production is backed up off-site every 24 hours, a run lands within 2 hours, and a newest copy older than 48 hours raises an alert. | `code_prod_backup_period_hours == 24 and 0 < code_prod_backup_max_run_hours <= 2 and alert_daily_backup_stale_hours == 48` | **derived** |
+| `MOD-08.cold-missing-alert` | promise | An alert fires when a source has had no good copy reach an off-site package for 27 hours, including when a run fails or is skipped. | `code_prod_backup_period_hours + code_prod_backup_max_run_hours < alert_missing_cold_copy_hours <= 27` | **derived** |
 | `MOD-08.cold-retention` | promise | Cold copies stay locked for at least 30 days. | `worm_retention_days >= 30` | **derived** |
 | `R-021.machine-lost-loss` | claim | If the physical machine is destroyed, at most 48 hours of production data are lost. | `machine_lost_hours_of_data_lost <= 48` | **derived** |
 | `R-021.cold-kept` | claim | No machine credential can remove a cold copy for 30 days. | `days_a_cold_copy_survives >= 30` | **derived** |
