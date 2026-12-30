@@ -517,6 +517,10 @@ def test_legacy_symbols_removed_and_iac_triggers_watchdog() -> None:
     assert "- archive" in wd_wf_src
     assert "- name: Install rclone\n        run:" in wd_wf_src
     assert "Install rclone for archive requests" not in wd_wf_src
+    assert 'REPORT_EVENT_NAME:-}" = "schedule"' in wd_wf_src
+    assert 'REPORT_SCHED:-}" = "17 2 * * *"' in wd_wf_src
+    assert "args+=(--also-archive)" in wd_wf_src
+    assert "scripts/watchdog_report.py --request-type archive" not in wd_wf_src
     assert wr.DEFAULT_DRIVE_SUBFOLDER_AGES == (
         ("host/", 172800),
         ("1password/", 691200),
@@ -994,3 +998,84 @@ def test_owner_bucket_lock_sources_and_public_sanitization(monkeypatch: pytest.M
     for leak in ("secret-owner-bucket-name", "tok-owner-ro-secret", "owner-r2.example.invalid",
                  "2505600", "d1-ledger"):
         assert leak not in safe_out
+
+
+def test_daily_report_also_archive_runs_before_governance_and_merges_problems(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """--also-archive runs before governance, merges findings once, and survives Worker outage."""
+    import json
+
+    status_path = tmp_path / "status.json"
+    outages_path = tmp_path / "outages.json"
+    status_path.write_text(
+        json.dumps({
+            "ok": True,
+            "tri_state": "HEALTHY",
+            "age_sec": 10,
+            "heartbeats": {
+                "production:platform-alerting-probes": {
+                    "age_sec": 30,
+                    "ok": True,
+                    "tri_state": "HEALTHY",
+                }
+            },
+            "active_alerts": [],
+        }),
+        encoding="utf-8",
+    )
+    outages_path.write_text(json.dumps({"outages": []}), encoding="utf-8")
+
+    monkeypatch.setenv("WATCHDOG_REPORT_CONFIG_JSON", json.dumps({
+        "worker_base_url": "https://wd.example.invalid",
+        "status_token": "st-tok",
+        "heartbeat_token": "hb-tok",
+    }))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "wangzitian0/infra3")
+    monkeypatch.setenv("GITHUB_TOKEN", "gh-tok")
+
+    order: list[str] = []
+    cards: list[dict[str, Any]] = []
+    synced: list[list[str]] = []
+
+    def _fake_archive(_cfg: dict[str, Any]) -> dict[str, Any]:
+        order.append("archive")
+        return {"ok": False, "problems": ["archive_failed(d1_put:http_502)"]}
+
+    def _fake_gov(*_a: Any, **_k: Any) -> tuple[list[str], list[str]]:
+        order.append("governance")
+        return [], []
+
+    def _fake_http(url: str, **_k: Any) -> tuple[int, dict[str, Any]]:
+        if url.endswith("/heartbeat"):
+            return 200, {"ok": True}
+        return 502, {"error": "worker_down"}
+
+    monkeypatch.setattr(wr, "archive_tfstate_and_d1", _fake_archive)
+    monkeypatch.setattr(wr, "assess_governance", _fake_gov)
+    monkeypatch.setattr(wr, "send_feishu_report", lambda _cfg, card: cards.append(card))
+    monkeypatch.setattr(wr, "sync_fallback_issue", lambda probs, **_k: synced.append(list(probs)))
+    monkeypatch.setattr(wr, "_http_json", _fake_http)
+
+    rc = wr.main([
+        "--request-type", "report",
+        "--mode", "daily",
+        "--also-archive",
+        "--status-file", str(status_path),
+        "--outages-file", str(outages_path),
+    ])
+    assert rc == 1
+    assert order == ["archive", "governance"]
+    assert len(cards) == 1
+    assert "DEGRADED" in cards[0]["elements"][0]["text"]["content"]
+    assert "archive_failed(d1_put:http_502)" in cards[0]["elements"][0]["text"]["content"]
+    assert synced == [["archive_failed(d1_put:http_502)"]]
+
+    # Even when Worker /status is unreachable, archive still runs and merges into fallback issue.
+    order.clear()
+    synced.clear()
+    rc_outage = wr.main(["--request-type", "report", "--mode", "daily", "--also-archive"])
+    assert rc_outage == 1
+    assert order == ["archive"]
+    assert synced == [["worker_api_error status_http=502 outages_http=502",
+                       "archive_failed(d1_put:http_502)"]]
