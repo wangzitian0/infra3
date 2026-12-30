@@ -23,7 +23,7 @@ Take the requirement you were given. With none given, GOAL's step "Pick" decides
 
 Then sort what the requirement says. Its wording can hold three things, and only the first becomes a claim:
 
-- **A need:** an outcome the owner wants, true or false whatever the design is (the worker's memory survives a rollback; nothing outside reaches the home network; staging is back within three minutes). Only a need becomes a claim (the owner's review of the first batches, wangzitian0/infra3#411).
+- **A need:** an outcome the owner wants, true or false whatever the design is (the worker's memory survives a rollback; nothing outside reaches the home network; staging is back within five minutes). Only a need becomes a claim (the owner's review of the first batches, wangzitian0/infra3#411).
 - **A means:** a named tool, setting or mechanism (`accept_ra = 0`, an independent Git repository, Docker images). It is the design's: at most a promise and its values, and no claim while the owner has not kept it. Name the need it serves, and propose to the owner that the wording drops it (1.4, 1.5).
 - **A list of failures to catch** (failed units, unhealthy containers, kills): no such list is complete. The need behind it is proof of health: a signal that says healthy, arrives on time, and raises an alert when it is missing or stale. What the signal covers is a promise: the need's row names it in a few words, and a listed failure that it does not cover is a gap of that promise. The health need is new wording: propose it (1.4, part 3); its claim is stated after the owner's answer, in the batch that carries the edit of 1.5.
 
@@ -73,7 +73,18 @@ A line with a gap carries the `not_yet` you propose; without it the check fails.
 
 ### 1.5 When the owner changes a requirement
 
-Then, and only then, edit its sentence in `formal/intent/confirmed.yaml`, in the same pull request as the lines. Lines that the answer adds or changes go through 1.4 again: the reviewer, and one short message that names the changed rows. The older model pins each sentence by a digest of its text (`formal.engine.requirements.sentence_digest`): replace the old digest in `formal/model/requirement_links.yaml`, `formal/intent/stories.yaml`, `formal/intent/acceptance.yaml` and `tests/test_verdicts.py`, update `missing` in the links for what the older formulas do not state, run `.venv/bin/python -m formal.engine render-wiki`, and run the cases of `tests/test_design_mutations.py` that edit requirement text. A sentence that the owner drops leaves the file; its link goes with it, and the older clause that stood for it is listed under `unstated` in the links file. Dropping that formula is the owner's (a `gone` line in `formal/intent/waivers.yaml`), or it goes when the requirement is derived here (GOAL, step "Retire"). `.venv/bin/python -m formal.engine check` names what is left.
+Then, and only then, edit its sentences in `formal/intent/confirmed.yaml`: in the same pull request as the lines, or in a pull request of its own when the answer changes wording only. Either way the reviewer of 1.4 reads the head, and one short message names the changed rows. A changed title also needs the two commands at the top.
+
+The pull request's description is what the owner approves, so it hides nothing: one table row for each old sentence with what happens to it (reworded, split, merged, dropped), every bound that gets weaker, and everything that leaves the text, an outcome as much as a tool. It says which changes the owner asked for in words and which are your proposal.
+
+The older model pins each sentence by a digest of its text (`formal.engine.requirements.sentence_digest`). `.venv/bin/python -m formal.engine check` names what is left after each step:
+
+- **A reworded sentence:** replace the old digest in `formal/model/requirement_links.yaml`, `formal/intent/stories.yaml`, `formal/intent/acceptance.yaml` and wherever a test pins it (`grep -rn <digest> tests/`). Read each story of the sentence against the new wording, and tell the owner of one that no longer fits.
+- **Its link:** under `missing`, what the older formula does not state of the new sentence (a formula that still compares with the old number does not state the new one); under `note`, what the formula asks beyond the sentence. Write what the formula reads, no kinder: a count that an assumption supplies is assumed, not counted. A sentence that no formula states gets a link with no clause and a `note`.
+- **A dropped, split or merged sentence:** each older clause stays linked to the new sentence that carries its need. A clause whose need no sentence states any more is listed under `unstated` in the links file, with the reason, and keeps running. What an old link noted as missing stays, on the link or the `unstated` entry that remains. Dropping that formula is the owner's (a `gone` line in `formal/intent/waivers.yaml`), or it goes when the requirement is derived here (GOAL, step "Retire"). A test pin of a dropped sentence moves to the sentence that carries its need.
+- **Mutation cases** (`tests/test_design_mutations.py`) match sentence text. Retarget a case whose text is gone to the same kind of breakage on a sentence that exists, keep its name and what it expects, and run the cases that edit requirement text.
+- **The same fact elsewhere:** search the other requirements, the stories, the module contracts (`formal/pinned/modules.yaml`) and the code for the same fact with another number, and show the owner each pair and which number is enforced.
+- Run `.venv/bin/python -m formal.engine render-wiki`.
 
 ### 1.6 Ground the sources
 
