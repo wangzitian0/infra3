@@ -16,6 +16,25 @@ SCAN_TEXT_SUFFIXES = frozenset({".yml", ".yaml", ".tf", ".py", ".sh"})
 _AUTHENTIK_RE = re.compile(r"authentik", re.IGNORECASE)
 
 
+_HYGIENE_SKIP_PARTS = frozenset(
+    {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".terraform"}
+)
+
+
+def _walk_files(base: Path) -> list[Path]:
+    """Walk regular files under `base` in sorted order, pruning `_HYGIENE_SKIP_PARTS`."""
+    found: list[Path] = []
+    for dirpath, dirs, files in os.walk(base):
+        dirs[:] = [d for d in sorted(dirs) if d not in _HYGIENE_SKIP_PARTS]
+        parent = Path(dirpath)
+        for fname in sorted(files):
+            full = parent / fname
+            if full.is_file():
+                found.append(full)
+    found.sort()
+    return found
+
+
 def iter_repo_text_files(
     root: Path,
     subdirs: tuple[str, ...],
@@ -29,8 +48,8 @@ def iter_repo_text_files(
         base = root / sub
         if not base.exists():
             continue
-        for p in sorted(base.rglob("*")):
-            if p.is_file() and (suffixes is None or p.suffix.lower() in suffixes):
+        for p in _walk_files(base):
+            if suffixes is None or p.suffix.lower() in suffixes:
                 paths.append(p)
     for rel_extra in extra_files:
         p = root / rel_extra
@@ -122,8 +141,8 @@ def extract_glue_to_compose_ratio_facts(
         gdir = root / sub
         if not gdir.is_dir():
             continue
-        for p in sorted(gdir.rglob("*")):
-            if not p.is_file() or p.suffix.lower() not in {".sh", ".py"}:
+        for p in _walk_files(gdir):
+            if p.suffix.lower() not in {".sh", ".py"}:
                 continue
             low_name = p.name.lower()
             if low_name.startswith(("app_verify", "app_benchmark", "test_app_")):
@@ -138,8 +157,8 @@ def extract_glue_to_compose_ratio_facts(
     vendored = {root / rel for rel in VENDORED_FILES}
     raw_compose_lines = sum(
         len(p.read_text(encoding="utf-8").splitlines())
-        for p in sorted(services_dir.rglob("*"))
-        if p.is_file() and p.suffix.lower() in {".yaml", ".yml", ".xml"} and p not in vendored
+        for p in _walk_files(services_dir)
+        if p.suffix.lower() in {".yaml", ".yml", ".xml"} and p not in vendored
     )
     return {
         "present": True,
@@ -151,9 +170,6 @@ def extract_glue_to_compose_ratio_facts(
     }
 
 
-_HYGIENE_SKIP_PARTS = frozenset(
-    {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".terraform"}
-)
 _HYGIENE_CACHE: dict[tuple[str, bool, str, str], list[str]] = {}
 _HYGIENE_CLEAN_DIGESTS: set[tuple[str, str]] = set()
 

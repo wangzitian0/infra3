@@ -15,6 +15,7 @@ from formal.engine.derivation import (
 )
 from formal.engine.priors import parse_strict_semver
 from formal.model.config_extract import extract_code_and_alert_facts
+from formal.model.extractors.compose_and_stack import extract_rustfs_and_driver_errors
 from formal.model.parsers import (
     extract_hcl_providers,
     extract_hcl_resources,
@@ -127,10 +128,7 @@ def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
     assert any(e.startswith("R-023 [V-M2-09]:") for e in vr_bad.hard_errors)
 
     (root / "scripts" / "zz_bad.env").write_text("STORAGE_HALT_PCT=99\n")
-    assert any(
-        "conflicting" in e
-        for e in verify_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root).hard_errors
-    )
+    assert any("conflicting" in e for e in extract_code_and_alert_facts(root)[2])
     (root / "scripts" / "zz_bad.env").unlink()
 
     code_cfg.write_text("STORAGE_HALT_PCT=-10\n")
@@ -140,10 +138,7 @@ def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
         for e in verify_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root).hard_errors
     )
     code_cfg.write_text("STORAGE_WARN_PCT=75\n")
-    assert any(
-        "alert keys inside code path" in e
-        for e in verify_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root).hard_errors
-    )
+    assert any("alert keys inside code path" in e for e in extract_code_and_alert_facts(root)[2])
 
 
 @pytest.mark.proof
@@ -165,13 +160,23 @@ def test_r021_capability_interval_and_pr29_compatibility(tmp_path: Path) -> None
         e.startswith("R-021 ") for e in verify_repo(facts, laws, ratchet, root=root).hard_errors
     )
 
-    for bad_img in (
-        "rustfs/rustfs:1.0.6", "rustfs/rustfs:2.0.0",
-        "rustfs/rustfs:1.0.7-rc.1", "rustfs/rustfs:latest", "ghcr.io:443/rustfs:1.0.6",
+    priors = load_priors()
+    for idx, bad_img in enumerate(
+        (
+            "rustfs/rustfs:1.0.6",
+            "rustfs/rustfs:2.0.0",
+            "rustfs/rustfs:1.0.7-rc.1",
+            "rustfs/rustfs:latest",
+            "ghcr.io:443/rustfs:1.0.6",
+        )
     ):
         compose.write_text(f"services:\n  rustfs:\n    image: {bad_img}\n")
-        errs_img = verify_repo(facts, laws, ratchet, root=root).hard_errors
-        assert any("rustfs_outside_interval" in e for e in errs_img)
+        assert any(
+            "rustfs_outside_interval" in e for e in extract_rustfs_and_driver_errors(root, priors)
+        ), bad_img
+        if idx == 0:
+            errs_img = verify_repo(facts, laws, ratchet, root=root).hard_errors
+            assert any("rustfs_outside_interval" in e for e in errs_img)
 
     (host_cfg / "daemon.json").write_text('{"storage-driver": "overlay"}\n')
     errs_drv = verify_repo(facts, laws, ratchet, root=root).hard_errors

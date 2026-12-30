@@ -37,6 +37,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -127,10 +128,15 @@ def _env_keys(root: Any, names: tuple[str, ...]) -> tuple[set[str], list[str]]:
     return static, dynamic
 
 
-def _parse(path: Path) -> Any:
+@lru_cache(maxsize=256)
+def _parse_hcl_tree(text: str) -> Any:
     import hcl2
 
-    return hcl2.parses(path.read_text(encoding="utf-8"))
+    return hcl2.parses(text)
+
+
+def _parse(path: Path) -> Any:
+    return _parse_hcl_tree(path.read_text(encoding="utf-8"))
 
 
 def _stack_sources(root: Path) -> Iterator[tuple[str, list[Path]]]:
@@ -366,18 +372,32 @@ def _words(node: Any) -> Iterator[str]:
             yield from _words(value)
 
 
-def _compose_refs(path: Path) -> tuple[set[str], set[str], set[str]]:
-    """Return (all read variables, required ones, ones with a default at every use)."""
-    doc = load_yaml_text(path.read_text(encoding="utf-8"))
+@lru_cache(maxsize=64)
+def _compose_info(
+    text: str,
+) -> tuple[frozenset[str], frozenset[str], frozenset[str], tuple[str, ...]]:
+    """Parse compose YAML once: (all read vars, required, always-defaulted, sorted words)."""
+    doc = load_yaml_text(text)
     req: set[str] = set()
     defaulted: set[str] = set()
     bare = _passed_through(doc)
-    for text in _leaves(doc):
-        for name, op, nested in _interpolations(text):
+    for leaf in _leaves(doc):
+        for name, op, nested in _interpolations(leaf):
             (defaulted if op in ("-", ":-") else bare).add(name)
             if op in ("?", ":?") and not nested:
                 req.add(name)
-    return bare | defaulted, req, defaulted - bare
+    return (
+        frozenset(bare | defaulted),
+        frozenset(req),
+        frozenset(defaulted - bare),
+        tuple(sorted(set(_words(doc)))),
+    )
+
+
+def _compose_refs(path: Path) -> tuple[set[str], set[str], set[str]]:
+    """Return (all read variables, required ones, ones with a default at every use)."""
+    refs, req, dflt, _words_tuple = _compose_info(path.read_text(encoding="utf-8"))
+    return set(refs), set(req), set(dflt)
 
 
 def _add_stack(g: Any, root: Path, stack: str, deployments: list[_Deployment]) -> None:
@@ -389,9 +409,9 @@ def _add_stack(g: Any, root: Path, stack: str, deployments: list[_Deployment]) -
     for d in deployments:
         b5 = f"B5.{stack}/{d.compose.parent.name if uses[d.compose] == 1 else d.key}"
         g.boundaries.add(b5)
-        refs, req, dflt = _compose_refs(d.compose)
+        refs, req, dflt, words = _compose_info(d.compose.read_text(encoding="utf-8"))
         rel = d.compose.relative_to(root).as_posix()
-        for name in sorted(set(_words(load_yaml_text(d.compose.read_text(encoding="utf-8"))))):
+        for name in words:
             g.mentions.setdefault((name, b5), rel)
         for v in sorted(refs):
             if v in d.delivered:

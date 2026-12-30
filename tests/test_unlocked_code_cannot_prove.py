@@ -35,6 +35,11 @@ def _ledger() -> tuple[dict[str, Obligation], list[str]]:
     return {o.id: o for o in result.obligations}, result.hard_errors
 
 
+@pytest.fixture(scope="module")
+def _baseline_ledger() -> dict[str, Obligation]:
+    return _ledger()[0]
+
+
 def _with_ir(monkeypatch: pytest.MonkeyPatch, change) -> None:
     def changed(*args: Any, **kwargs: Any) -> Any:
         ir = build_repo_ir(*args, **kwargs)
@@ -49,10 +54,10 @@ def _with_ir(monkeypatch: pytest.MonkeyPatch, change) -> None:
     "wrap", [z3.And, z3.Or], ids=["inside-and", "inside-or"]
 )
 def test_an_axiom_cannot_hide_the_assumption_it_borrows(
-    monkeypatch: pytest.MonkeyPatch, wrap
+    monkeypatch: pytest.MonkeyPatch, _baseline_ledger: dict[str, Obligation], wrap
 ) -> None:
     clause = "clause:R-002/bot_rollback_le_derived"
-    assert _ledger()[0][clause].state == "cannot_tell"  # nothing decides it today
+    assert _baseline_ledger[clause].state == "cannot_tell"  # nothing decides it today
     original = verify_mod.build_axioms
 
     def borrowing(w: Any, *args: Any, **kwargs: Any) -> list[z3.BoolRef]:
@@ -79,8 +84,10 @@ def test_code_cannot_settle_what_an_axiom_derives_from_assumptions(
 
 
 @pytest.mark.proof
-def test_code_cannot_write_its_own_live_readings(monkeypatch: pytest.MonkeyPatch) -> None:
-    before = _ledger()[0]
+def test_code_cannot_write_its_own_live_readings(
+    monkeypatch: pytest.MonkeyPatch, _baseline_ledger: dict[str, Obligation]
+) -> None:
+    before = _baseline_ledger
     _with_ir(
         monkeypatch,
         lambda ir: ir.live_facts.update({symbol: "2026-12-29" for symbol in ir.assumed_facts}),
@@ -285,10 +292,12 @@ def test_an_open_clause_has_to_be_listed_and_a_decided_one_taken_off() -> None:
 
 
 @pytest.mark.proof
-def test_every_assumption_a_clause_needs_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_every_assumption_a_clause_needs_is_named(
+    monkeypatch: pytest.MonkeyPatch, _baseline_ledger: dict[str, Obligation]
+) -> None:
     """The text walk finds one assumption of the clause and stops short of a second one."""
     clause = "clause:R-013/daily_op_http_fanout_bound"
-    assert _ledger()[0][clause].rests_on == ("daily_op_cli_calls",)
+    assert _baseline_ledger[clause].rests_on == ("daily_op_cli_calls",)
     original = verify_mod.build_axioms
 
     def hidden(w: Any, *args: Any, **kwargs: Any) -> list[z3.BoolRef]:

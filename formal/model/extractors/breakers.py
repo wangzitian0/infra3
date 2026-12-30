@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
 from formal.model.parsers import strict_yaml_load
 from formal.model.probes.monitoring_probes import probe_python_monitoring_modules
-from formal.model.probes.runtime_probes import probe_circuit_breaker_scripts
+from formal.model.probes.runtime_probes import _probe_path, probe_circuit_breaker_scripts
 
 __all__ = ["extract_circuit_breaker_facts"]
+
+_GUARD_PROBE_CACHE: dict[tuple[str, str], dict[str, bool]] = {}
 
 _FALLBACK_GUARD_HOSTS = (
     "gateway00",
@@ -208,7 +211,10 @@ def extract_circuit_breaker_facts(
     exec_start, timer_content = _parse_runtime_guards_unit(guard_yml, errs)
     exec_tokens = set(exec_start.split())
 
-    probe = probe_circuit_breaker_scripts(guard_sh)
+    probe_key = (hashlib.sha256(guard_sh.read_bytes()).hexdigest(), _probe_path())
+    if probe_key not in _GUARD_PROBE_CACHE:
+        _GUARD_PROBE_CACHE[probe_key] = dict(probe_circuit_breaker_scripts(guard_sh))
+    probe = dict(_GUARD_PROBE_CACHE[probe_key])
     storage_guard_ok = (
         probe["storage_prune_ok"]
         and probe["mount_ok"]
