@@ -325,7 +325,7 @@ Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_me
 Priors: measured_baselines
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
-1. `ubuntu102` LVM-thin golden snapshot rollback stays within `measured_p50_sec * jitter_multiplier` (`3s * 3 = 9s <= 15s` sync wait ceiling) without discarding externalized memory.
+1. `ubuntu102` LVM-thin golden snapshot rollback stays within `measured_p50_sec * jitter_multiplier` (`3s * 3 = 9s <= 10s`) without discarding externalized memory.
 2. Externalized agent memory (an independent Git repository with force push refused, and `$R2_BOT_BUCKET` written under a new object key each time and kept under a `65`-day bucket lock) supports reversible history rollback independent of `ubuntu102` local disk state.
 3. `staging-reset` restores `ubuntu100` within `measured_p50_sec * jitter_multiplier` (`60s * 3 = 180s`).
 
@@ -630,7 +630,7 @@ Depends on: R-004, R-005 · Target modules: MOD-02 · Planned ratchet: `V-M4-02`
 Sources: https://tailscale.com/pricing, https://pve.proxmox.com/pve-docs/pve-admin-guide.html
 
 1. Ratification trigger: any VM sustains `> 85%` peak memory utilization for `7` consecutive days, `$HOST_NODE_NAME` memory stays chronically constrained, or native macOS automation is required.
-2. Replaces virtual `ops00` in-place at `$OPS_LAN_IP` with dedicated physical Mac mini hardware (`ops00_host_ram_footprint_gb == 0`), freeing `>= 8 GB` on `$HOST_NODE_NAME` while keeping `$HOME_LAN_CIDR` addressing unchanged.
+2. Replaces virtual `ops00` in-place at `$OPS_LAN_IP` with dedicated physical Mac mini hardware (`ops00_host_ram_footprint_gb == 0`), freeing `>= 16 GB` on `$HOST_NODE_NAME` while keeping `$HOME_LAN_CIDR` addressing unchanged.
 3. Preserves both `R-004` out-of-band rescue channels (`<= 3` Tailscale nodes) and `R-005` strict exclusion of `$OPS_LAN_IP` from OpenTofu and Ansible pool credentials.
 
 ### `R-028` Cross-Site One-Way WireGuard Federation and Dual-Site HA (`Proposal`, P2)
@@ -679,7 +679,7 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 
 | L1 Bound | Derived Value | Ceiling / Role |
 | --- | --- | --- |
-| `lvm_thin_snapshot_rollback` | `9s` | `<= 15s` |
+| `lvm_thin_snapshot_rollback` | `9s` | `<= 10s` |
 | `staging_clean_seed_reset` | `180s` | `<= 180s` |
 | `ont_optical_cold_sync` | `120s` | `<= 300s` |
 | `human_async_interception` | `600s` | `<= 900s` |

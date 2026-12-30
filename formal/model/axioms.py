@@ -348,7 +348,12 @@ def operations_and_causal_axioms(
         w.derived_staging_reset_sla_sec == d.staging_reset_sla_sec,
         w.derived_recall_min_sec == d.recall_min_sec,
         w.ont_cold_sync_derived_sec == d.ont_cold_sync_sec,
-        w.post_wan_recovery_ceiling_sec == d.rollback_sync_ceiling_sec,
+        w.post_wan_recovery_ceiling_sec
+        == int(
+            priors["vendor_and_platform_priors"]["onepassword_individual_quota"][
+                "post_wan_recovery_ceiling_sec"
+            ]
+        ),
         w.post_wan_unseal_lag_sec >= 0,
         w.post_wan_unseal_lag_sec
         == z3.If(

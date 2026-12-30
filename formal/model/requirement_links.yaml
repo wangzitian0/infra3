@@ -32,7 +32,7 @@ links:
         - owner_can_self_merge
   R-002:
     # 1. ubuntu102 LVM-thin golden snapshot rollback stays within measured_p50_sec * ...
-    - sentence: "2f43acc8a33f4845"
+    - sentence: "517fb5de73a01175"
       clauses:
         - bot_rollback_le_derived
         - bot_memory_external
