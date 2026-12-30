@@ -112,7 +112,7 @@ def app_health_depends_on_telemetry(tree: Path) -> None:
 
 
 def inbound_ports_may_now_be_five(tree: Path) -> None:
-    _law(tree, "R-010", "R-011", "finds no open port", "finds up to `5` open ports")
+    _law(tree, "R-010", "R-011", "must equal `0`", "may be up to `5`")
 
 
 def requirement_sentence_deleted(tree: Path) -> None:

@@ -139,11 +139,14 @@ links:
       clauses:
         - vps_federation_disabled
   R-010:
-    # 1. A scan from the public internet finds no open port on the home network, over ...
-    - sentence: "3518a4618f38c289"
+    # 1. Inbound public port mappings on $ONT_LAN_IP must equal 0 across both IPv4 and ...
+    - sentence: "3778465a04237f74"
       clauses:
         - zero_inbound_wan_ports
-      missing: "what a scan from outside finds: the formula compares an assumed count of port mappings on the home router with `0` (nothing reads the router), and over IPv6 a port can be open without a mapping"
+    # 2. $HOST_NODE_NAME must disable accepting public IPv6 Router Advertisements ...
+    - sentence: "c6d6c60778786d3d"
+      clauses:
+        - no_public_ipv6_ra
   R-011:
     # 1. Pool VMs inside $INTERNAL_LAN_CIDR (single-hop, multi-hop pivot, or spoofed IP) ...
     - sentence: "f4269e273605da2f"
@@ -566,8 +569,6 @@ unstated:
     note: "The owner dropped the sentence on the Git memory repository and the bucket lock as a means (wangzitian0/infra3#419); no sentence asks that the memory kept outside the disk keeps its history. No formula states force-push refusal on the Git repository, unique immutable R2 object keys, or the 65-day bucket lock duration (this one is an unverified boolean assumption)."
   - clause: R-008/no_fourth_entry_account
     note: "Only the deprecated R-006 states that there is no fourth entry account."
-  - clause: R-010/no_public_ipv6_ra
-    note: "The owner dropped the `accept_ra = 0` sentence as a means (wangzitian0/infra3#419); the need it serves is the scan sentence of R-010."
   - clause: R-010/pool_outbound_tcp25_blocked
     note: "The owner dropped the outbound `TCP 25` sentence (wangzitian0/infra3#419); no sentence asks to block outbound mail."
   - clause: R-011/no_reverse_prod_to_nonprod

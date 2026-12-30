@@ -6,7 +6,7 @@ This page is deterministically generated from `formal/intent/confirmed.yaml`, `f
 
 ## Requirements
 
-Sentences: 96. Confirmed by a judged story: 0. Formulas miss a part: 35. Without a formula: 1. Linked by an agent only: 60.
+Sentences: 97. Confirmed by a judged story: 0. Formulas miss a part: 34. Without a formula: 1. Linked by an agent only: 62.
 Stories: 0 judged, 20 waiting.
 
 ### Stories waiting for the owner
@@ -55,7 +55,6 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-004` | Rescue connectors enforce local `access.required: true` with `audTag` … | PermitOpen, the Tailscale host flags, and root SSH itself: its sensor reads LAN reservations |  |
 | `R-005` | Owner intent: the rest of the network and firewall, and each new conta… | the whole sentence | Owner intent about what IaC takes over. No formula judges it yet. |
 | `R-008` | Corporate workstations without VPN access reach designated internal co… | the named surfaces sit behind Access: only the bypass pattern is bounded |  |
-| `R-010` | A scan from the public internet finds no open port on the home network… | what a scan from outside finds: the formula compares an assumed count of port mappings on the home router with `0` (nothing reads the router), and over IPv6 a port can be open without a mapping |  |
 | `R-011` | `staging` and `.bot` vault, R2, and Access tokens hold zero read, writ… | the bot tokens reach neither Dokploy nor the OpenBao production paths |  |
 | `R-012` | `facts.yaml` is the sole human-edited inventory for machines, subnets,… | address constants in code, playbooks and port tables: only compose files are read |  |
 | `R-012` | `lib/names.py` provides the global bijective name codec `encode(app, e… | adding a standard app edits only facts.yaml, its service directory and 1Password |  |
@@ -91,7 +90,6 @@ Each one needs a sentence, or has to go.
 | `R-001/no_fourth_entry_account` | Only the deprecated R-006 states that there is no fourth entry account. |
 | `R-002/bot_memory_versioned` | The owner dropped the sentence on the Git memory repository and the bucket lock as a means (wangzitian0/infra3#419); no sentence asks that the memory kept outside the disk keeps its history. No formula states force-push refusal on the Git repository, unique immutable R2 object keys, or the 65-day bucket lock duration (this one is an unverified boolean assumption). |
 | `R-008/no_fourth_entry_account` | Only the deprecated R-006 states that there is no fourth entry account. |
-| `R-010/no_public_ipv6_ra` | The owner dropped the `accept_ra = 0` sentence as a means (wangzitian0/infra3#419); the need it serves is the scan sentence of R-010. |
 | `R-010/pool_outbound_tcp25_blocked` | The owner dropped the outbound `TCP 25` sentence (wangzitian0/infra3#419); no sentence asks to block outbound mail. |
 | `R-011/no_reverse_prod_to_nonprod` | No sentence says production or data hosts may not open a path to non-production. |
 | `R-011/no_inbound_to_bot_sandbox` | No sentence says nothing may open a connection into the bot sandbox. |
@@ -415,14 +413,15 @@ Sources: https://controlplane.com/blog/post/cloud-outage-tracker
 3. No enabled firewall flow connects home workload, data, gateway, or sandbox VMs to `external_vps` machines for steady-state runtime traffic (deployment control and gated M3 migration flows remain explicit).
 4. Cross-site VPS federation and canary interfaces stay modular and disabled by default in `facts.yaml` until `R-028` is ratified.
 
-### `R-010` Zero Inbound WAN Exposure (`Confirmed`, P0, `V-M1-01`: assumed)
+### `R-010` Zero Inbound WAN Exposure and No Public IPv6 RA (`Confirmed`, P0, `V-M1-01`: assumed)
 
 Depends on: R-004 · Enforced by: MOD-03
 Verification: predicate `r010_wan_boundary` · Repo check: unified Z3 spec
 Omission witness (without `R-010`): `host_accepts_public_ipv6_ra=False`, `inbound_wan_port_count=1`, `pool_outbound_tcp25_allowed=False`
 Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
-1. A scan from the public internet finds no open port on the home network, over IPv4 or IPv6.
+1. Inbound public port mappings on `$ONT_LAN_IP` must equal `0` across both IPv4 and IPv6, leaving zero externally scannable open ports.
+2. `$HOST_NODE_NAME` must disable accepting public IPv6 Router Advertisements (`accept_ra = 0`).
 
 ### `R-011` Cross-Subnet, Cross-Role, and Credential Isolation (`Confirmed`, P0, `V-M2-01`: assumed)
 

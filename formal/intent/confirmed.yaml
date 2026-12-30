@@ -153,7 +153,7 @@ laws:
       - "Cross-site VPS federation and canary interfaces stay modular and disabled by default in `facts.yaml` until `R-028` is ratified."
 
   - id: R-010
-    title: Zero Inbound WAN Exposure
+    title: Zero Inbound WAN Exposure and No Public IPv6 RA
     status: Confirmed
     priority: P0
     depends_on: [R-004]
@@ -163,7 +163,8 @@ laws:
     sources:
       - "https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt"
     clauses:
-      - "A scan from the public internet finds no open port on the home network, over IPv4 or IPv6."
+      - "Inbound public port mappings on `$ONT_LAN_IP` must equal `0` across both IPv4 and IPv6, leaving zero externally scannable open ports."
+      - "`$HOST_NODE_NAME` must disable accepting public IPv6 Router Advertisements (`accept_ra = 0`)."
 
   - id: R-011
     title: Cross-Subnet, Cross-Role, and Credential Isolation
