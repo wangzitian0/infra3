@@ -30,6 +30,46 @@
     - name: Apply common Infra3 host baseline
       ansible.builtin.import_tasks: ../common/tasks.yml
 
+    - name: Ensure root filesystem (/) is mounted with noatime
+      ansible.builtin.shell: |
+        set -euo pipefail
+        python3 - <<'PY'
+        from pathlib import Path
+
+        fstab = Path("/etc/fstab")
+        lines = fstab.read_text(encoding="utf-8").splitlines(keepends=True)
+        out = []
+        updated = False
+        for line in lines:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                out.append(line)
+                continue
+            ending = "\n" if line.endswith("\n") else ""
+            body = line[:-1] if ending else line
+            parts = body.split()
+            if len(parts) >= 4 and parts[1] == "/":
+                opts = parts[3].split(",")
+                if "noatime" not in opts:
+                    opts.append("noatime")
+                    parts[3] = ",".join(opts)
+                    out.append(" ".join(parts) + ending)
+                    updated = True
+                    continue
+            out.append(line)
+        if updated:
+            fstab.write_text("".join(out), encoding="utf-8")
+            print("fstab_updated")
+        PY
+        if ! findmnt -rn -M / -o OPTIONS | tr ',' '\n' | grep -qx 'noatime'; then
+          mount -o remount,noatime /
+          echo "remounted"
+        fi
+      args:
+        executable: /bin/bash
+      register: root_noatime
+      changed_when: "'fstab_updated' in root_noatime.stdout or 'remounted' in root_noatime.stdout"
+
     - name: Install restic, openssl, and rclone for encrypted backups
       ansible.builtin.apt:
         lock_timeout: 300
