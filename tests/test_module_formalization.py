@@ -964,3 +964,26 @@ def test_plan_fixtures_match_real_tofu_provider_schemas_and_plan_output(tmp_path
     fw_vid = "vm_id         = proxmox_virtual_environment_vm.persistent[each.key].vm_id"
     fwf.write_text(fwf_orig.replace(fw_vid, "", 1), encoding="utf-8")
     assert any("node_level_firewall" in e for e in extract_foundation_facts(tmp_path)["bad_refs"])
+
+
+def test_modules_facet_prose_drift_rejects_stale_ram_and_retired_terms() -> None:
+    from formal.model.modules_ir import extract_facet_prose_drift
+
+    facts = load_facts(FACTS_PATH)
+    mods = load_modules()
+    assert extract_facet_prose_drift(mods, facts) == []
+
+    stale_ram = copy.deepcopy(mods)
+    stale_ram["units"][0]["facets"]["compute"] = "prod00 pinned 11 GB RAM, balloon=false"
+    ram_errs = extract_facet_prose_drift(stale_ram, facts)
+    assert any("ram_drift:" in e and "prod00=11!=8" in e for e in ram_errs)
+
+    stale_span = copy.deepcopy(mods)
+    stale_span["units"][0]["facets"]["compute"] = "ubuntu100 Elastic balloon 2..9 GB RAM"
+    span_errs = extract_facet_prose_drift(stale_span, facts)
+    assert any("ram_drift:" in e and "ubuntu100=2..9!=1..9" in e for e in span_errs)
+
+    retired = copy.deepcopy(mods)
+    retired["units"][0]["facets"]["telemetry"] = "Disk watermark checks and storage halt guard"
+    ret_errs = extract_facet_prose_drift(retired, facts)
+    assert any("retired_term:" in e and "storage halt guard" in e for e in ret_errs)

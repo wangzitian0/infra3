@@ -27,7 +27,17 @@ from lib.ssot import (
     shared_endpoint,
 )
 
-__all__ = ["extract_module_contracts"]
+__all__ = ["extract_facet_prose_drift", "extract_module_contracts"]
+
+_RETIRED_FACET_TERMS = (
+    "storage halt guard",
+    "bot_os_guardian",
+    "crawler-halt",
+)
+_FACET_RAM_RE = re.compile(
+    r"\b([a-z][a-z0-9_]*)\b[^.;]{0,40}?\b(\d+(?:\.\.\d+)?)\s*GB\s*RAM\b",
+    re.IGNORECASE,
+)
 
 _PARTITION_ROOTS = (
     "stacks",
@@ -523,6 +533,39 @@ def _extract_declared_and_flow_unit_edges(
             _add_edge(ir, "unit_run_dep", src_unit, "MOD-04.ctrl", f"flow:{src}->{dst}:{bao_port}")
 
 
+def extract_facet_prose_drift(mods: dict[str, Any], facts: dict[str, Any]) -> list[str]:
+    """Fail if modules.yaml facets cite retired terms or stale machine RAM figures."""
+    machines = facts.get("machines") or {}
+    errs: list[str] = []
+    for u in mods.get("units") or ():
+        uid = str(u.get("id") or "")
+        facets = u.get("facets") or {}
+        if not isinstance(facets, dict):
+            continue
+        for fname, raw_val in facets.items():
+            txt = str(raw_val or "")
+            low = txt.lower()
+            for term in _RETIRED_FACET_TERMS:
+                if term in low:
+                    errs.append(f"retired_term:{uid}.facets.{fname}:{term}")
+            for m in _FACET_RAM_RE.finditer(txt):
+                host, span = m.group(1), m.group(2)
+                mspec = machines.get(host)
+                if not isinstance(mspec, dict):
+                    continue
+                ram = mspec.get("ram_gb")
+                min_ram = mspec.get("min_ram_gb")
+                if ".." in span:
+                    lo, hi = (int(x) for x in span.split("..", 1))
+                    if lo != min_ram or hi != ram:
+                        errs.append(
+                            f"ram_drift:{uid}.facets.{fname}:{host}={span}!={min_ram}..{ram}"
+                        )
+                elif int(span) != ram:
+                    errs.append(f"ram_drift:{uid}.facets.{fname}:{host}={span}!={ram}")
+    return errs
+
+
 def extract_module_contracts(
     ir: RepoIR,
     root: Path = REPO_ROOT,
@@ -538,6 +581,7 @@ def extract_module_contracts(
         if (root == REPO_ROOT or (root / "facts.yaml").is_file())
         else []
     )
+    facet_errs = extract_facet_prose_drift(mods, ir.facts)
     _extract_declared_and_flow_unit_edges(ir, ir.facts, mods)
     encap_errs = _extract_stack_edges_and_encap(
         ir, root, ir.facts, r028_confirmed=r028_confirmed
@@ -551,12 +595,13 @@ def extract_module_contracts(
     _extract_storage_and_compute_damage_edges(ir)
 
     b = ir.scalar_bindings
-    b["module_partition_clean"] = not partition_errs
+    b["module_partition_clean"] = not partition_errs and not facet_errs
     b["module_encapsulation_clean"] = not encap_errs
     b["verifier_clean_env_isolated"] = clean_env_ok
-    if partition_errs or encap_errs:
+    if partition_errs or encap_errs or facet_errs:
         ir.fail_context[("R-016", "V-M2-07")] = (
-            f"module contract violations: partition={partition_errs} encap={encap_errs}"
+            f"module contract violations: partition={partition_errs} "
+            f"encap={encap_errs} facets={facet_errs}"
         )
     if not clean_env_ok:
         ir.fail_context[("R-017", "V-M1-01")] = (
