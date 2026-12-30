@@ -79,4 +79,4 @@ The first writes the board (`docs/wiki/Proof.md`) and the verdicts; the second w
 - **Ground a value:** add a test to `tests/test_design_values.py` that reads the code and compares it with `design_value("name")`. The grounding page counts the value as checked from that call.
 - **Ground an assumption:** its reading goes to `formal/pinned/live_facts.json` through `scripts/probe_live_facts.py`.
 
-Never add a code reader under `formal/`. Run `bash scripts/check.sh` before a pull request.
+Never add a code reader under `formal/`. Run `bash scripts/check.sh --pre` for fast local checks or `bash scripts/check.sh` before a pull request.

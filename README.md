@@ -29,7 +29,7 @@ Declarative home-centric infrastructure, SSOT naming, formal legislative checks,
 ```bash
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
-bash scripts/check.sh  # full local CI gate (--fix | --python-only)
+bash scripts/check.sh  # local CI gate (--pre | --fix | --python-only | --full)
 .venv/bin/ruff check .
 .venv/bin/python -m formal.engine.hygiene
 .venv/bin/python -m lib.names --check
