@@ -27,7 +27,7 @@ What to do next, in this order:
 
 1. A turn that is not on `main` yet (its issue is open, and the board shows no approved line of its batch): finish it. Apply an answer, fix a failing check or a conflict, merge at an approved head; with no pull request yet, write the batch and open one. A worktree (`git worktree list`) or a branch of the issue holds its unpushed work: go on there once nothing else writes to it. A pull request with none of this to do waits for the owner: go on.
 2. Lines in `formal/model/blueprint.proposed.yaml` that no open pull request carries: finish their turn, so that the owner can approve them.
-3. Older formulas that lines already on `main` replace (1.7; wangzitian0/infra3#435): retire them in a pull request of their own.
+3. Older formulas that lines already on `main` replace and no open pull request retires (1.7; wangzitian0/infra3#435): retire them in a pull request of their own.
 4. Otherwise pick the next requirement (1.1). A `not_yet` that the design can close is a turn of its own beside it (GOAL, step "Close"), under the issue that its text names.
 
 ### 1.1 Pick, then sort needs from means
