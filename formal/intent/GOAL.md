@@ -81,9 +81,9 @@ at the top of the board. Only the engine writes the board.
    promise: an agent changes the design value, then the code, and adds the test that compares
    them. An assumption that nothing reads: an agent builds its check. No line is softened to turn
    the board green.
-6. **Retire.** The pull request that approves a batch also deletes what the batch replaces in the
-   older model: each formula whose whole content approved lines state and keep holding, with the
-   readers and tests that only served it. What no approved line states stays.
+6. **Retire.** A pull request that approves lines, or closes a gap, also deletes what the approved
+   lines then replace in the older model: each formula whose whole content they state, derived and
+   checked, with the readers and tests that only served it. What no approved line states stays.
 
 ## What fails the check
 

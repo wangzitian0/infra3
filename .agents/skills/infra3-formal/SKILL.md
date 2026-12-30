@@ -19,15 +19,16 @@ The first writes the board (`docs/wiki/Proof.md`) and the verdicts; the second w
 
 ### 1.0 Start or resume
 
-A turn's state is on GitHub and in the repository, never only in a conversation. `git fetch`, then read GOAL, the board on `origin/main` (`docs/wiki/Proof.md`: what holds, what is `proposed`, each `not_yet` with its issue), the open turn issues (`gh issue list --state open --search '"as lines" in:title'`) and the open pull requests (`gh pr list --state open`).
+A turn's state is on GitHub and in the repository, never only in a conversation. `git fetch`, then read GOAL, the board on `origin/main` (`docs/wiki/Proof.md`: what holds, what is `proposed`, each `not_yet` with its issue), the open turn issues (`gh issue list --state open --search '"as lines" in:title'`), the questions on the roadmap (`gh issue view 254 --comments`) and the open pull requests (`gh pr list --state open`).
 
-What waits for the owner: an open pull request of a turn without their approval at its head commit (`gh pr view <n> --json headRefOid,reviews`); each question of a 1.4 message with no answer under it, on a merged pull request too; each `proposed` line of the board; and each `not_yet` that leaves them a choice.
+What waits for the owner: an open pull request of a turn without their approval at its head commit (`gh pr view <n> --json headRefOid,reviews`); each question of a 1.4 message with no answer under it, on a merged pull request too; each question on wangzitian0/infra3#254 with no answer under it; each `proposed` line of the board; and each `not_yet` that leaves them a choice.
 
 What to do next, in this order:
 
 1. A turn that is not on `main` yet (its issue is open, and the board shows no approved line of its batch): finish it. Apply an answer, fix a failing check or a conflict, merge at an approved head; with no pull request yet, write the batch and open one. A worktree (`git worktree list`) or a branch of the issue holds its unpushed work: go on there once nothing else writes to it. A pull request with none of this to do waits for the owner: go on.
 2. Lines in `formal/model/blueprint.proposed.yaml` that no open pull request carries: finish their turn, so that the owner can approve them.
-3. Otherwise pick the next requirement (1.1). A `not_yet` that the design can close is a turn of its own beside it (GOAL, step "Close"), under the issue that its text names.
+3. Older formulas that lines already on `main` replace (1.7; wangzitian0/infra3#435): retire them in a pull request of their own.
+4. Otherwise pick the next requirement (1.1). A `not_yet` that the design can close is a turn of its own beside it (GOAL, step "Close"), under the issue that its text names.
 
 ### 1.1 Pick, then sort needs from means
 
@@ -109,7 +110,7 @@ Never add a code reader under `formal/`.
 
 The batch's pull request also deletes from the older model (GOAL, step "Retire"). Sort every formula of the requirement (`formal/model/requirement_links.yaml`: its links, and `unstated`):
 
-- **Replaced:** approved lines, this batch's included, state all that it states, none has a `not_yet`, and `docs/wiki/Grounding.md` lists none of them as following from a source that nothing checks.
+- **Replaced:** approved lines, this batch's included, state all that it states; each of them reads derived on the board (a gap, a blocked line or a conflict replaces nothing); every value and assumption under them, through their promises, has a check in `docs/wiki/Grounding.md`; and nothing in the formula expires that the proof graph does not expire too (a live reading that goes stale, a confirmation that runs out: wangzitian0/infra3#412).
 - **Kept:** anything else, and the formula stays whole. A proposed line replaces nothing.
 
 For a replaced formula, delete it and its pin (`formal/pinned/ratchet.yaml`), then what only it used (`git grep` each name): reader code, `World` symbols, axioms, a declared assumption, and the tests that only tested the reader. A test of what the code does stays; one that used the formula as its example takes one that stays. Then:
