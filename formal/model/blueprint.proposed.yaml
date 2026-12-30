@@ -56,7 +56,154 @@ nodes:
       code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours
       < alert_weekly_backup_stale_hours <= 2 * code_nonprod_backup_period_hours
 
+  alert_chats_are_separate:
+    kind: assumption
+    says: "The production alert chat, the non-production alert chat and the report chat are three different chats."
+
+  MOD-05.stopped-service-alerts:
+    kind: promise
+    module: MOD-05
+    says: "The evaluator raises an alert when a shared service stops, and each time a pinned production app stops."
+    formula: "stopped_shared_service_is_alerted and every_app_outage_is_alerted"
+    not_yet: "An app that stopped once is never marked recovered, so its next outage sends no alert (wangzitian0/infra3#433)."
+  MOD-08.outside-probes:
+    kind: promise
+    module: MOD-08
+    says: "The watchdog outside the house raises an alert when the home or a public production address stops answering."
+    formula: "stopped_home_is_alerted and stopped_production_route_is_alerted"
+  MOD-08.external-machines-unwatched:
+    kind: promise
+    module: MOD-08
+    says: "No monitor at home watches a machine outside the home that is not switched on for use."
+    formula: "unactivated_external_machines_watched == 0"
+  MOD-08.module-signals:
+    kind: promise
+    module: MOD-08
+    says: "The monitoring gets a health or governance signal from every architecture module."
+    formula: "modules_without_a_signal == 0"
+    not_yet: "The physical host, its two rescue paths and ops00 (MOD-02) send nothing: their state is in a log kept by hand. The physical host and the rescue paths are wangzitian0/infra3#320."
+  MOD-08.watchdog-watched:
+    kind: promise
+    module: MOD-08
+    says: "The daily job on another cloud reports a watchdog that does not answer."
+    formula: "stopped_watchdog_is_reported"
+  MOD-08.silent-heartbeat-unknown:
+    kind: promise
+    module: MOD-08
+    says: "The watchdog's status view reads a heartbeat that never came, or is too old, as UNKNOWN."
+    formula: "silent_heartbeat_reads_unknown"
+  MOD-05.unread-host-unknown:
+    kind: promise
+    module: MOD-05
+    says: "The evaluator reports a VM with no report, an old report or a missing reading as UNKNOWN."
+    formula: "unread_host_reading_reads_unknown"
+    not_yet: "In what the evaluator sends the status view, a report with a missing reading reads OK and a VM with no report is left out; only an old report reads UNKNOWN. No issue yet."
+  MOD-08.status-view:
+    kind: promise
+    module: MOD-08
+    says: "The status view asks for sign-in and shows every active fault."
+    formula: "status_view_needs_sign_in and active_fault_shows_on_the_status_view"
+    not_yet: "A fault inside the home that the evaluator alerts leaves the view at OK, and the status page shows no readings (wangzitian0/infra3#319)."
+  MOD-08.downtime-record:
+    kind: promise
+    module: MOD-08
+    says: "The availability record counts time with no heartbeat as down, and counts nothing as down while heartbeats arrive on time."
+    formula: "silent_time_counts_as_down and not normal_wait_counts_as_down"
+  MOD-05.alert-routing:
+    kind: promise
+    module: MOD-05
+    says: "The evaluator sends every non-production alert to the non-production chat."
+    formula: "nonproduction_alerts_stay_off_the_production_chat"
+    not_yet: "A SigNoz alert from preview, or from any non-production name without 'stag' in it, goes to the production chat. No issue yet."
+  MOD-08.channel-routing:
+    kind: promise
+    module: MOD-08
+    says: "The watchdog pushes production faults only, and the periodic reports go to the report chat."
+    formula: "watchdog_pushes_only_production_faults and reports_stay_off_the_production_chat"
+  MOD-08.backup-mail:
+    kind: promise
+    module: MOD-08
+    says: "The watchdog tests the backup mail channel every 1 to 7 days and raises an alert when the test fails or the channel is not set up."
+    formula: >-
+      1 <= backup_mail_test_period_days <= 7 and failed_backup_mail_is_alerted
+      and missing_backup_mail_setup_is_alerted
+    not_yet: "With no mail key set, the weekly test is skipped without a word and the status view reads OK. No issue yet."
+  MOD-08.report-covers:
+    kind: promise
+    module: MOD-08
+    says: "A health report names every failed unit, unhealthy container and out-of-memory kill, on a VM with Docker, with Podman or with no containers."
+    formula: >-
+      report_names_every_failed_unit and report_names_unhealthy_docker_containers
+      and report_names_unhealthy_podman_containers and report_counts_oom_kills_with_containers
+      and report_counts_oom_kills_without_containers
+    not_yet: "Failed units other than services are dropped, unhealthy Podman containers are not read, and a VM with no containers reports no kill count (wangzitian0/infra3#405)."
+
+  R-022.ends-watched:
+    kind: claim
+    of: R-022
+    says: "The home itself, each shared service, each production app pinned for release and each public production address raise an alert every time they stop."
+    formula: >-
+      stopped_home_is_alerted and stopped_shared_service_is_alerted
+      and every_app_outage_is_alerted and stopped_production_route_is_alerted
+  R-022.external-quiet:
+    kind: claim
+    of: R-022
+    says: "A machine outside the home that is not switched on for use never raises a home production alert."
+    formula: "unactivated_external_machines_watched == 0"
+  R-022.every-module-signals:
+    kind: claim
+    of: R-022
+    says: "Every architecture module sends the monitoring at least one health or governance signal."
+    formula: "modules_without_a_signal == 0"
+  R-022.silent-monitor-alerted:
+    kind: claim
+    of: R-022
+    says: "When the monitoring at home goes silent, a watchdog outside the house raises an alert."
+    formula: "silent_monitor_is_alerted"
+  R-022.silent-watchdog-noticed:
+    kind: claim
+    of: R-022
+    says: "When the watchdog outside the house stops, a check on another cloud reports it."
+    formula: "stopped_watchdog_is_reported"
+  R-022.missing-reads-unknown:
+    kind: claim
+    of: R-022
+    says: "A signal that is missing, incomplete or old never reads healthy: it reads UNKNOWN."
+    formula: "silent_heartbeat_reads_unknown and unread_host_reading_reads_unknown"
+  R-022.one-status-view:
+    kind: claim
+    of: R-022
+    says: "One view behind sign-in shows the current state, every active fault included."
+    formula: "status_view_needs_sign_in and active_fault_shows_on_the_status_view"
+  R-022.downtime-recorded:
+    kind: claim
+    of: R-022
+    says: "The availability record counts time with no sign of life as downtime, and not the normal wait between two heartbeats."
+    formula: "silent_time_counts_as_down and not normal_wait_counts_as_down"
+  R-022.production-chat-clean:
+    kind: claim
+    of: R-022
+    says: "The production alert chat gets production faults only: other alerts and periodic reports go elsewhere."
+    formula: >-
+      nonproduction_alerts_stay_off_the_production_chat and watchdog_pushes_only_production_faults
+      and reports_stay_off_the_production_chat and alert_chats_are_separate
+  R-022.backup-mail-proven:
+    kind: claim
+    of: R-022
+    says: "The backup mail channel is proven alive every 1 to 7 days, and a failed or impossible proof raises an alert."
+    formula: >-
+      1 <= backup_mail_test_period_days <= 7 and failed_backup_mail_is_alerted
+      and missing_backup_mail_setup_is_alerted
+
 unstated:
+  R-022:
+    - "means: how the watched ends are picked (a dependency graph's roots and top services)."
+    - "means: the watchdog's place (Cloudflare D1), its three tables, their bucket width and row size, and 100 years of rows within 500 MB; no key-value store."
+    - "means: heartbeat interval x misses <= stale window < watchdog interval, with as many misses as the retry count."
+    - "undecided bound: detection of a P0 fault plus a person's reaction within the single-incident recovery budget."
+    - "means: the report job may not write the repository."
+    - "means: probe debounce, cascade suppression, read-only access, the free plan's daily quotas, a cap on mails, and fixed words on public pages."
+    - "means: which page shows the view; it is tied to no dashboard component."
   R-021:
     - "Kept VMs cannot be deleted by accident; disposable ones are rebuildable from code."
     - "Only the owner controls the backup account, and a cold copy stays locked longer than verifying it plus restoring from it."
