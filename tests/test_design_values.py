@@ -116,6 +116,15 @@ def test_every_pool_vm_runs_the_health_reporter_every_minute() -> None:
     # systemd.timer(5): a timer that sets no AccuracySec may start a run up to one minute late.
     slack = systemd_seconds(timer.get("AccuracySec", "1min"))
     assert slack == design_value("host_report_timer_slack_sec")
+    service = dict(
+        line.split("=", 1)
+        for line in units["infra3-runtime-guards.service"].splitlines()
+        if "=" in line and not line.startswith("#")
+    )
+    # Only a oneshot's start timeout bounds its whole run; After= would queue it behind Docker.
+    assert service["Type"] == "oneshot" and "After" not in service
+    run_max = sum(systemd_seconds(service[key]) for key in ("TimeoutStartSec", "TimeoutStopSec"))
+    assert run_max == design_value("host_report_run_max_sec")
     [enabled] = [
         task["ansible.builtin.systemd"]
         for task in tasks_of(yaml.safe_load(shared.read_text(encoding="utf-8")))
@@ -124,6 +133,18 @@ def test_every_pool_vm_runs_the_health_reporter_every_minute() -> None:
     assert enabled["enabled"] is True and enabled["state"] == "started"
     started = units["infra3-runtime-guards.service"]
     assert "--snapshot-out" in started and "--otlp-url" in started
+    # The cleanup can take minutes, so it runs apart from the report, with a far longer limit.
+    assert "--check-storage" not in started
+    cleanup = units["infra3-storage-guard.service"]
+    assert "--check-storage" in cleanup
+    [limit] = [line for line in cleanup.splitlines() if line.startswith("TimeoutStartSec=")]
+    assert systemd_seconds(limit.split("=")[1]) >= 600
+    [cleanup_timer] = [
+        task["ansible.builtin.systemd"]
+        for task in tasks_of(yaml.safe_load(shared.read_text(encoding="utf-8")))
+        if task.get("ansible.builtin.systemd", {}).get("name") == "infra3-storage-guard.timer"
+    ]
+    assert cleanup_timer["enabled"] is True and cleanup_timer["state"] == "started"
 
     machines = yaml.safe_load((ROOT / "facts.yaml").read_text(encoding="utf-8"))["machines"]
     pool = [name for name, m in machines.items() if not m.get("external")]
@@ -139,6 +160,47 @@ def test_every_pool_vm_runs_the_health_reporter_every_minute() -> None:
         if shared.resolve() not in imports:
             without.append(name)
     assert len(without) == design_value("pool_vms_without_health_reporter"), without
+
+
+def test_the_health_report_leaves_when_a_read_hangs(tmp_path: Path) -> None:
+    hang = "exec sleep 120"
+    reads = ("df", "docker", "journalctl", "mountpoint", "podman", "systemctl")
+    lists = ("unhealthy_containers", "running_containers")
+    # One command hangs in each case: (fakes, the fields the report then has not measured).
+    cases = {
+        "every read": (dict.fromkeys(reads, hang), ("disk_pct", "oom_count", *lists)),
+        "states": ({"docker": f'case "$*" in info|*.ID*) exit 0;; esac\n{hang}'}, lists),
+        "names": ({"docker": f'case "$1 $2" in "ps --format") {hang};; esac'}, lists),
+        "kernel log": ({"journalctl": hang}, ("oom_count",)),
+        "unit list": ({"systemctl": hang}, ("unhealthy_containers",)),
+    }
+    quiet = dict.fromkeys(("docker", "journalctl", "mountpoint", "systemctl"), "exit 0")
+    runs = {}
+    started = time.monotonic()
+    for case, (commands, _) in cases.items():
+        home = tmp_path / case.replace(" ", "-")
+        fakes = home / "bin"
+        fakes.mkdir(parents=True)
+        sent = home / "sent.json"
+        curl = f'for a in "$@"; do case "$a" in @*) cp "${{a#@}}" "{sent}";; esac; done'
+        for name, body in (quiet | commands | {"curl": curl}).items():
+            (fakes / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+            (fakes / name).chmod(0o755)
+        command = [BASH, str(GUARD), "--path", "/", "--check-systemd", "--require-mountpoint"]
+        command += ["--snapshot-out", str(home / "snapshot.json"), "--otlp-url", "http://stub"]
+        command += ["--backup-status-file", str(home / "none.json"), "--host-name", "stub"]
+        env = {"PATH": f"{fakes}:/usr/bin:/bin"}
+        process = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL)
+        runs[case] = (process, sent)
+    codes = {case: process.wait(timeout=60) for case, (process, _) in runs.items()}
+    took = time.monotonic() - started
+    assert not any(codes.values()), codes
+    for case, (_, sent) in runs.items():
+        record = json.loads(sent.read_text(encoding="utf-8"))["resourceLogs"][0]["scopeLogs"][0]
+        report = json.loads(record["logRecords"][0]["body"]["stringValue"])
+        # Inside the unit's 20 s start limit, and nothing unread shows as empty or healthy.
+        left = took < 20 and all(report[field] is None for field in cases[case][1])
+        assert left is design_value("report_leaves_when_a_read_hangs"), (case, took, report)
 
 
 def alert_evaluator(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:

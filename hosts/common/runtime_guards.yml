@@ -32,12 +32,15 @@
     mode: "0644"
     content: |
       [Unit]
-      Description=Infra3 storage prune, mountpoint, OOM, and systemd liveness guard
-      After=docker.service
+      # No After=docker.service: the report would wait behind a Docker restart (wangzitian0/infra3#425).
+      Description=Infra3 health report: disk, mountpoint, OOM and systemd liveness
 
       [Service]
       Type=oneshot
-      ExecStart=/usr/local/sbin/infra3-runtime-guards --check-storage --path {{ guard_path }} --check-systemd --snapshot-out /run/infra3/snapshot.json --otlp-url http://otlp.in.{{ infra3_guard_facts.domain }}:{{ infra3_guard_facts.shared.otlp.port }}/v1/logs{% if guard_require_mountpoint | default(false) | bool %} --require-mountpoint{% endif %}{% if guard_no_backup | default(false) | bool %} --no-backup{% elif guard_is_weekly | default(false) | bool %} --weekly-backup{% endif %}
+      # The script bounds its own reads; this is the backstop. A run is over within 25 s.
+      TimeoutStartSec=20s
+      TimeoutStopSec=5s
+      ExecStart=/usr/local/sbin/infra3-runtime-guards --path {{ guard_path }} --check-systemd --snapshot-out /run/infra3/snapshot.json --otlp-url http://otlp.in.{{ infra3_guard_facts.domain }}:{{ infra3_guard_facts.shared.otlp.port }}/v1/logs{% if guard_require_mountpoint | default(false) | bool %} --require-mountpoint{% endif %}{% if guard_no_backup | default(false) | bool %} --no-backup{% elif guard_is_weekly | default(false) | bool %} --weekly-backup{% endif %}
   notify: Reload systemd daemon
 
 - name: Install infra3-runtime-guards systemd timer
@@ -46,7 +49,49 @@
     mode: "0644"
     content: |
       [Unit]
-      Description=Run Infra3 runtime guards every minute
+      Description=Send the Infra3 health report
+
+      [Timer]
+      OnBootSec=1min
+      # A report at least every 60 s: 30 s, at most 5 s of starting slack and a run of at most 25 s.
+      OnUnitActiveSec=30s
+      AccuracySec=5s
+      Persistent=false
+
+      [Install]
+      WantedBy=timers.target
+
+- name: Enable infra3-runtime-guards timer
+  ansible.builtin.systemd:
+    name: infra3-runtime-guards.timer
+    daemon_reload: true
+    enabled: true
+    state: started
+
+# The cleanup can take minutes on a full disk, so it does not share the report's run or its timeout.
+- name: Install infra3-storage-guard systemd service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/infra3-storage-guard.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Prune unused Docker images when the disk passes the cleanup line
+      After=docker.service
+
+      [Service]
+      Type=oneshot
+      # A cleanup that hangs would never run again and show nowhere; cut off, it shows as failed.
+      TimeoutStartSec=30min
+      ExecStart=/usr/local/sbin/infra3-runtime-guards --check-storage --path {{ guard_path }}
+  notify: Reload systemd daemon
+
+- name: Install infra3-storage-guard systemd timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/infra3-storage-guard.timer
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Check the disk against the cleanup line every minute
 
       [Timer]
       OnBootSec=1min
@@ -56,9 +101,9 @@
       [Install]
       WantedBy=timers.target
 
-- name: Enable infra3-runtime-guards timer
+- name: Enable infra3-storage-guard timer
   ansible.builtin.systemd:
-    name: infra3-runtime-guards.timer
+    name: infra3-storage-guard.timer
     daemon_reload: true
     enabled: true
     state: started

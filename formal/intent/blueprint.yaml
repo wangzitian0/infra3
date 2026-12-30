@@ -64,10 +64,12 @@ nodes:
       <= alert_missing_cold_copy_hours + 19 + code_prod_backup_max_run_hours)
   health_report_gap:
     kind: rule
-    says: "Two health reports of one pool VM are at most the timer's period plus its starting slack apart."
+    says: "While a pool VM stays up, if every run sends its report before its time limit, also when a read hangs, and is over before the next is due, two sends are at most the period, the timer's starting slack and the longest run apart. A report lost on the way is a missing report."
     formula: >-
-      implies(pool_vms_without_health_reporter == 0,
-      health_report_gap_sec <= host_report_period_sec + host_report_timer_slack_sec)
+      implies(report_leaves_when_a_read_hangs and pool_vms_without_health_reporter == 0
+      and host_report_run_max_sec < host_report_period_sec,
+      health_report_gap_sec
+      <= host_report_period_sec + host_report_timer_slack_sec + host_report_run_max_sec)
   silent_server_alert_delay:
     kind: rule
     says: "While the VM that runs the evaluator is up, a pool VM other than the sandbox that stops reporting is alerted at most the stale-report line plus the evaluator's checks before it sends after its last report."
@@ -77,12 +79,11 @@ nodes:
       <= host_report_stale_after_sec + alert_check_period_sec * alert_checks_before_send)
   silent_monitor_alert_delay:
     kind: rule
-    says: "When the VM that runs the evaluator stops, the watchdog outside the house alerts at most one report interval, the stale-heartbeat line and one watchdog interval after that VM's last report."
+    says: "When the VM that runs the evaluator stops, the watchdog outside the house alerts at most one report gap, the stale-heartbeat line and one watchdog interval after that VM's last report."
     formula: >-
       implies(watchdog_alerts_on_time and silent_monitor_is_alerted,
       monitor_silence_to_alert_sec
-      <= host_report_period_sec + host_report_timer_slack_sec
-      + monitor_heartbeat_stale_after_sec + watchdog_check_period_sec)
+      <= health_report_gap_sec + monitor_heartbeat_stale_after_sec + watchdog_check_period_sec)
 
   MOD-08.cold-schedule:
     kind: promise
@@ -113,10 +114,12 @@ nodes:
   MOD-08.health-reporter:
     kind: promise
     module: MOD-08
-    says: "Every pool VM runs the health reporter on a 60-second timer, and a run may start up to 60 seconds late."
+    says: "Every pool VM runs the health reporter so that a report leaves even when a read hangs, a run is over before the next is due, and the timer's period, its starting slack and the longest run it allows add up to at most 60 seconds."
     formula: >-
-      pool_vms_without_health_reporter == 0 and host_report_period_sec == 60
-      and host_report_timer_slack_sec == 60
+      report_leaves_when_a_read_hangs and pool_vms_without_health_reporter == 0
+      and 0 <= host_report_timer_slack_sec
+      and 0 <= host_report_run_max_sec < host_report_period_sec
+      and host_report_period_sec + host_report_timer_slack_sec + host_report_run_max_sec <= 60
   MOD-05.silent-server-alerts:
     kind: promise
     module: MOD-05
@@ -170,7 +173,6 @@ nodes:
     of: R-023
     says: "Every pool VM sends a health report every minute."
     formula: "pool_vms_without_health_reporter == 0 and health_report_gap_sec <= 60"
-    not_yet: "Two reports can be 120 seconds apart: the timer runs every 60 seconds and sets no accuracy, so systemd may start a run up to 60 seconds late (wangzitian0/infra3#425)."
   R-023.silent-vm-alerted:
     kind: claim
     of: R-023
@@ -178,7 +180,7 @@ nodes:
     formula: >-
       incomplete_report_is_alerted and server_silence_to_alert_sec <= 240
       and monitor_silence_to_alert_sec <= 240
-    not_yet: "The alert leaves up to 480 seconds after the last report, when 7 reports are already missing and the eighth is due, not 3, and up to 600 seconds for the VM that runs the evaluator: a report is stale only above 300 seconds and the evaluator then sends at its third check. The design closes this (wangzitian0/infra3#431)."
+    not_yet: "The alert leaves up to 480 seconds after the last report, when at least 7 reports are already missing, not 3, and up to 540 seconds for the VM that runs the evaluator: a report is stale only above 300 seconds and the evaluator then sends at its third check. The design closes this (wangzitian0/infra3#431)."
   R-023.silent-sandbox-alerted:
     kind: claim
     of: R-023

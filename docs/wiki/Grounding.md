@@ -2,7 +2,7 @@
 
 Written by `python3 formal/model/grounding.py --write`. Do not edit. This page reads code: it shows that a test or a reading names a source, not that the check is a good one. The verdicts are on the [proof board](Proof.md).
 
-Sources in use that something outside the graph checks: 31 of 43.
+Sources in use that something outside the graph checks: 33 of 45.
 
 | Source | Kind | Says | Checked by |
 |---|---|---|---|
@@ -25,8 +25,10 @@ Sources in use that something outside the graph checks: 31 of 43.
 | `storage_halt_pct` | value | storage_halt_pct is 85 | tests/test_design_values.py |
 | `max_daily_ingest_growth_pct` | value | max_daily_ingest_growth_pct is 5 | tests/test_design_values.py |
 | `pool_vms_without_health_reporter` | value | pool_vms_without_health_reporter is 0 | tests/test_design_values.py |
-| `host_report_period_sec` | value | host_report_period_sec is 60 | tests/test_design_values.py |
-| `host_report_timer_slack_sec` | value | host_report_timer_slack_sec is 60 | tests/test_design_values.py |
+| `host_report_period_sec` | value | host_report_period_sec is 30 | tests/test_design_values.py |
+| `host_report_timer_slack_sec` | value | host_report_timer_slack_sec is 5 | tests/test_design_values.py |
+| `host_report_run_max_sec` | value | host_report_run_max_sec is 25 | tests/test_design_values.py |
+| `report_leaves_when_a_read_hangs` | value | report_leaves_when_a_read_hangs is True | tests/test_design_values.py |
 | `monitor_heartbeat_stale_after_sec` | value | monitor_heartbeat_stale_after_sec is 180 | tests/test_design_values.py |
 | `watchdog_check_period_sec` | value | watchdog_check_period_sec is 300 | tests/test_design_values.py |
 | `silent_monitor_is_alerted` | value | silent_monitor_is_alerted is True | tests/test_design_values.py |
@@ -43,9 +45,9 @@ Sources in use that something outside the graph checks: 31 of 43.
 | `locked_copy` | rule | With the lock on, no machine credential can remove a cold copy before its retention ends. | the owner's approval |
 | `cold_restore` | rule | Coming back from the cold copy takes at most 48 hours until the rebuild starts plus 24 hours to rebuild and load, if the landed copy restores. | the owner's approval |
 | `silent_failure_loss` | rule | With a stale copy alerted and replaced, the data lost is at most the alert time plus 19 hours to replace it plus the time a backup takes to land, if the landed copy restores. | the owner's approval |
-| `health_report_gap` | rule | Two health reports of one pool VM are at most the timer's period plus its starting slack apart. | the owner's approval |
+| `health_report_gap` | rule | While a pool VM stays up, if every run sends its report before its time limit, also when a read hangs, and is over before the next is due, two sends are at most the period, the timer's starting slack and the longest run apart. A report lost on the way is a missing report. | the owner's approval |
 | `silent_server_alert_delay` | rule | While the VM that runs the evaluator is up, a pool VM other than the sandbox that stops reporting is alerted at most the stale-report line plus the evaluator's checks before it sends after its last report. | the owner's approval |
-| `silent_monitor_alert_delay` | rule | When the VM that runs the evaluator stops, the watchdog outside the house alerts at most one report interval, the stale-heartbeat line and one watchdog interval after that VM's last report. | the owner's approval |
+| `silent_monitor_alert_delay` | rule | When the VM that runs the evaluator stops, the watchdog outside the house alerts at most one report gap, the stale-heartbeat line and one watchdog interval after that VM's last report. | the owner's approval |
 | `every_hot_copy_lands` | assumption | Every scheduled hot copy completes. | **nothing yet** |
 | `hot_loss` | rule | Restoring from a hot copy loses at most one hot-copy interval. | **nothing yet** |
 | `nonprod_loss` | rule | Non-production data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | **nothing yet** |
@@ -54,7 +56,7 @@ Sources that nothing stands on yet: 13.
 
 ## Claims that follow from a source that nothing checks
 
-Claims that are derived, or would be when approved: 6. Those that follow only if a source that nothing checks is true: 4. The board calls them derived all the same.
+Claims that are derived, or would be when approved: 7. Those that follow only if a source that nothing checks is true: 4. The board calls them derived all the same.
 
 | Claim | Sources under it that nothing checks |
 |---|---|
