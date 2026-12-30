@@ -6,11 +6,11 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. What the sta
 |---|---|---|
 | milestone | 0 | 23 |
 | requirement | 0 | 23 |
-| claim | 1 | 4 |
-| promise | 2 | 2 |
-| rule | 2 | 2 |
-| assumption | 2 | 2 |
-| value | 20 | 20 |
+| claim | 3 | 4 |
+| promise | 3 | 3 |
+| rule | 4 | 4 |
+| assumption | 6 | 6 |
+| value | 21 | 21 |
 
 ## Waiting for the owner: 9 proposed lines
 
@@ -30,16 +30,23 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. What the sta
 
 | Line | Kind | Says | Formula | Now |
 |---|---|---|---|---|
-| `stale_alert_repaired_by_next_run` | assumption | When the stale-backup alert fires, the backup is repaired before the next scheduled run. | `stale_alert_repaired_by_next_run` | a premise |
+| `stale_alert_repaired_by_next_run` | assumption | When the stale-backup alert fires, the backup is repaired before the next scheduled run. | `stale_alert_repaired_by_next_run` | a premise Nothing stands on it yet. |
 | `worm_lock_enabled` | assumption | The lock on the off-site bucket is on. | `worm_lock_enabled` | a premise |
-| `cold_loss` | rule | If the machine is destroyed, the data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | `implies(stale_alert_repaired_by_next_run, machine_lost_hours_of_data_lost <= alert_daily_backup_stale_hours + code_prod_backup_period_hours + code_prod_backup_max_run_hours)` | a premise |
+| `replacement_machine_within_48h` | assumption | A machine to rebuild on is ready, and the rebuild has started, within 48 hours of losing the physical machine. | `replacement_machine_within_48h` | a premise |
+| `cold_rebuild_within_24h` | assumption | On a ready machine, rebuilding the platform and loading the cold copy takes at most 24 hours. | `cold_rebuild_within_24h` | a premise |
+| `stale_cold_copy_replaced_within_19h` | assumption | When the alert for a missing or stale off-site copy fires, a retry or a person reruns the backup and a good copy lands within 19 hours; the next daily run alone is too late. | `stale_cold_copy_replaced_within_19h` | a premise |
+| `landed_cold_copy_restores` | assumption | A copy that landed off site can be restored. | `landed_cold_copy_restores` | a premise |
+| `cold_loss` | rule | If the machine is destroyed, the data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | `implies(stale_alert_repaired_by_next_run, machine_lost_hours_of_data_lost <= alert_daily_backup_stale_hours + code_prod_backup_period_hours + code_prod_backup_max_run_hours)` | a premise Nothing stands on it yet. |
 | `locked_copy` | rule | With the lock on, no machine credential can remove a cold copy before its retention ends. | `implies(worm_lock_enabled, days_a_cold_copy_survives >= worm_retention_days)` | a premise |
+| `cold_restore` | rule | Coming back from the cold copy takes at most 48 hours until the rebuild starts plus 24 hours to rebuild and load, if the landed copy restores. | `implies(replacement_machine_within_48h and cold_rebuild_within_24h and landed_cold_copy_restores, machine_lost_hours_to_restore <= 48 + 24)` | a premise |
+| `silent_failure_loss` | rule | With a stale copy alerted and replaced, the data lost is at most the alert time plus 19 hours to replace it plus the time a backup takes to land, if the landed copy restores. | `implies(stale_cold_copy_replaced_within_19h and landed_cold_copy_restores, machine_lost_hours_of_data_lost <= alert_missing_cold_copy_hours + 19 + code_prod_backup_max_run_hours)` | a premise |
 | `MOD-08.cold-schedule` | promise | Production is backed up off-site every 24 hours, a run lands within 2 hours, and a newest copy older than 48 hours raises an alert. | `code_prod_backup_period_hours == 24 and 0 < code_prod_backup_max_run_hours <= 2 and alert_daily_backup_stale_hours == 48` | **derived** |
+| `MOD-08.cold-missing-alert` | promise | An alert fires when no new good copy of a source has reached an off-site package for 27 hours, including when a run fails or is skipped. | `code_prod_backup_period_hours + code_prod_backup_max_run_hours < alert_missing_cold_copy_hours <= 27` | **derived** |
 | `MOD-08.cold-retention` | promise | Cold copies stay locked for at least 30 days. | `worm_retention_days >= 30` | **derived** |
-| `R-021.machine-lost-loss` | claim | If the physical machine is destroyed, at most 48 hours of production data are lost. | `machine_lost_hours_of_data_lost <= 48` | **gap** what it stands on allows machine_lost_hours_of_data_lost = 74 Known: A backup that fails silently alerts only after 48 hours and is then repaired by the next daily run, so 74 hours can go unsaved (#300 would alert on the failed run itself). |
+| `R-021.machine-lost-loss` | claim | If the physical machine is destroyed, at most 48 hours of production data are lost. | `machine_lost_hours_of_data_lost <= 48` | **derived** |
 | `R-021.cold-kept` | claim | No machine credential can remove a cold copy for 30 days. | `days_a_cold_copy_survives >= 30` | **derived** |
-| `R-021.machine-lost-restore` | claim | If the physical machine is destroyed, production is back from the cold copy within 72 hours. | `machine_lost_hours_to_restore <= 72` | **gap** nothing it stands on speaks of machine_lost_hours_to_restore Known: No drill has measured the time from a destroyed machine to production (#382 is that drill), and no source of a replacement machine is stated. |
-| `R-021.plane-alive-loss` | claim | If production data is damaged while the management plane survives, at most 1 hour of data is lost. | `plane_alive_hours_of_data_lost <= 1` | **gap** nothing it stands on speaks of plane_alive_hours_of_data_lost Known: No hourly hot copy is designed (#361 plans the hot store); today the newest copy can be 26 hours old. |
+| `R-021.machine-lost-restore` | claim | If the physical machine is destroyed, production is back from the cold copy within 72 hours. | `machine_lost_hours_to_restore <= 72` | **derived** |
+| `R-021.plane-alive-loss` | claim | If production data is damaged while the management plane survives, at most 1 hour of data is lost. | `plane_alive_hours_of_data_lost <= 1` | **gap** nothing it stands on speaks of plane_alive_hours_of_data_lost Known: Hourly copies arrive with Storage00 (#301), by the owner's choice; until then the newest hot copy can be 26 hours old. |
 
 ## Each requirement
 
@@ -62,7 +69,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. What the sta
 | `R-018` | Single Production Pointer, Tagging, and Zero Production Touch on Merge to main | `V-M1-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-019` | Unattended Cold-Boot Self-Healing | `V-M2-10` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-020` | Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks | `V-M2-07` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
-| `R-021` | Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups | `V-M3-03` | **open** 1 of 4 parts derived; not approved as stated in full | **open** 2 of 8 parts derived; not approved as stated in full | Kept VMs cannot be deleted by accident; disposable ones are rebuildable from code.; Only the owner controls the backup account, and a cold copy stays locked longer than verifying it plus restoring from it.; Mount check and 200 GiB headroom before writing; object store and driver capability limits. |
+| `R-021` | Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups | `V-M3-03` | **open** 3 of 4 parts derived; not approved as stated in full | **open** 4 of 8 parts derived; not approved as stated in full | Kept VMs cannot be deleted by accident; disposable ones are rebuildable from code.; Only the owner controls the backup account, and a cold copy stays locked longer than verifying it plus restoring from it.; Mount check and 200 GiB headroom before writing; object store and driver capability limits. |
 | `R-022` | Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain | `V-M2-09` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-023` | Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps | `V-M2-09` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-024` | Zero-Intrusion Internal VM Expansion and Single-Layer Control | `V-M2-02` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
