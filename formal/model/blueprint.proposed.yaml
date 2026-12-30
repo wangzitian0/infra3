@@ -1,0 +1,89 @@
+# Proposed nodes: written by agents, not approved. No verdict stands on them. The board lists
+# them with what approving each would give. Format: formal/intent/blueprint.yaml.
+# (Proposed requirements are a different thing: formal/model/proposals.yaml.)
+nodes:
+  every_backup_run_lands:
+    kind: assumption
+    says: "Every scheduled backup run reaches the off-site copy."
+  worm_lock_enabled:
+    kind: assumption
+    says: "The off-site bucket lock is on."
+
+  prod_loss:
+    kind: rule
+    says: "Production data lost is at most one backup interval plus the time a backup takes to land."
+    formula: >-
+      implies(every_backup_run_lands,
+      prod_hours_lost <= code_prod_backup_period_hours + code_prod_backup_max_run_hours)
+  nonprod_loss:
+    kind: rule
+    says: "Non-production data lost is at most one backup interval plus the time a backup takes to land."
+    formula: >-
+      implies(every_backup_run_lands,
+      nonprod_hours_lost <= code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours)
+  locked_copy:
+    kind: rule
+    says: "With the lock on, a copy survives any machine credential for its retention."
+    formula: "implies(worm_lock_enabled, days_a_copy_survives >= worm_retention_days)"
+
+  MOD-08.prod-period:
+    kind: promise
+    module: MOD-08
+    says: "Production is backed up every 24 hours."
+    formula: "code_prod_backup_period_hours == 24"
+  MOD-08.prod-run:
+    kind: promise
+    module: MOD-08
+    says: "A production backup lands within 2 hours."
+    formula: "0 < code_prod_backup_max_run_hours <= 2"
+  MOD-08.nonprod-period:
+    kind: promise
+    module: MOD-08
+    says: "Non-production is backed up every 168 hours."
+    formula: "code_nonprod_backup_period_hours == 168"
+  MOD-08.nonprod-run:
+    kind: promise
+    module: MOD-08
+    says: "A non-production backup lands within 6 hours."
+    formula: "0 < code_nonprod_backup_max_run_hours <= 6"
+  MOD-08.stale-alerts:
+    kind: promise
+    module: MOD-08
+    says: "A stale production backup alerts after 48 hours, a non-production one after 192."
+    formula: "alert_daily_backup_stale_hours == 48 and alert_weekly_backup_stale_hours == 192"
+  MOD-08.retention:
+    kind: promise
+    module: MOD-08
+    says: "Locked copies are kept for at least 65 days."
+    formula: "worm_retention_days >= 65"
+
+  R-021.prod-loss:
+    kind: claim
+    of: R-021
+    says: "At most 24 hours of production data are lost."
+    formula: "prod_hours_lost <= 24"
+  R-021.nonprod-loss:
+    kind: claim
+    of: R-021
+    says: "At most 168 hours of non-production data are lost."
+    formula: "nonprod_hours_lost <= 168"
+  R-021.stale-alert:
+    kind: claim
+    of: R-021
+    says: "A stale backup alerts after one run could have finished and within two periods."
+    formula: >-
+      code_prod_backup_period_hours + code_prod_backup_max_run_hours
+      < alert_daily_backup_stale_hours <= 2 * code_prod_backup_period_hours and
+      code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours
+      < alert_weekly_backup_stale_hours <= 2 * code_nonprod_backup_period_hours
+  R-021.locked-copy:
+    kind: claim
+    of: R-021
+    says: "No machine credential can remove a backup for 65 days."
+    formula: "days_a_copy_survives >= 65"
+
+unstated:
+  R-021:
+    - "Kept VMs cannot be deleted by accident; disposable ones are rebuildable from code."
+    - "Only the owner controls the backup account, and retention exceeds verify plus restore time."
+    - "Mount check and 200 GiB headroom before writing; object store and driver capability limits."

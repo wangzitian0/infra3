@@ -24,6 +24,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Before any install or repository code. A throwaway environment outside the checkout holds
+      # the checker's three libraries, so nothing in the repository can be imported into it.
+      - name: Check the proof graph
+        run: |
+          set -euo pipefail
+          python3 -I -m venv "$RUNNER_TEMP/graph"
+          "$RUNNER_TEMP/graph/bin/pip" install --quiet z3-solver==5.5.0 pyyaml==6.0.5 yamllint==1.38.0
+          "$RUNNER_TEMP/graph/bin/python" -I formal/engine/graph.py --check
+          python3 -I formal/model/grounding.py --check
+
       - uses: ./.github/actions/setup-ci
 
       - name: Run lint, SSOT checks, formal gates, script/playbook syntax, and fast tests

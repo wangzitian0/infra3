@@ -1,0 +1,19 @@
+# The approved nodes of the proof graph. A line is here because the owner approved it.
+# Agents propose lines in formal/model/blueprint.proposed.yaml, in this same format, and the
+# owner's approval of a pull request moves a line here unchanged. The kinds are in formal/intent/kinds.yaml.
+#
+#   <id>:
+#     kind: assumption | rule | promise | claim
+#     says: one plain sentence
+#     formula: comparisons, + - * /, and, or, not, implies(a, b)   (an assumption has none)
+#     module: MOD-xx        (a promise: the module that makes it)
+#     of: R-xxx             (a claim: the requirement it is a sentence of)
+#     not_yet: why          (it is known not to hold yet; without this, a gap fails the check)
+nodes: {}
+
+# The requirements whose every sentence a claim states. Until the owner lists one here it stays
+# open, however many of its claims are derived.
+complete: []
+
+# Notes for the board: the sentences of a requirement that no claim states yet.
+unstated: {}

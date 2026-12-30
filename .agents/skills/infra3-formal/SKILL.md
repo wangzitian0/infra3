@@ -1,11 +1,13 @@
 ---
 name: infra3-formal
-description: Formal verification discipline, Z3 domain taxonomy, Stage 1 extractor/probe boundaries, and M1-M4 ratchet review workflow for infra3.
+description: How to prove an infra3 design against its requirements and milestones - the proof graph, one turn of the flywheel, and the older Z3 model that is being retired.
 ---
 
 # infra3-formal: formal verification discipline and repository map
 
 This skill fuses universal formal-verification practices (distilled from `tlaplus/AgentSkills`, `Beneficial-AI-Foundation/formal-verification-skills`, and `trailofbits/skills`) with the exact layout and ratchet rules of `infra3`. Read it before editing `formal/`, or running an `M1 -> M4` review pass.
+
+Read [`formal/intent/GOAL.md`](../../../formal/intent/GOAL.md) first: the four layers, the kinds of node, and what fails the check. Sections 1 and 2 below describe the older model, which still runs and is not to be extended.
 
 ## 1. Universal formal verification discipline
 
@@ -59,25 +61,22 @@ A `(Law, Gate)` row reads its lowest clause: `FAIL`, `PENDING`, `UNKNOWN`, `ASSU
 - `derived`: mathematical or causal derivation (for axioms and derived thresholds).
 - `mandate`: explicit owner trade-off decision (required for every choice in laws/specs; an external link or whole-PR approval never substitutes for `mandate`).
 
-## 3. `M1 -> M4` review flywheel
+## 3. Flywheel: how to do one turn
 
-Work strictly in `exec_after` milestone order (`M1 -> M2 -> M3 -> M4`), one `V-M*` gate (`3-5` cards) per pass:
+The steps are in [`formal/intent/GOAL.md`](../../../formal/intent/GOAL.md), section "One turn of the flywheel". The owner decides them; this section only says how to carry them out.
 
-1. **Blind-review semantics.** Dispatch an isolated read-only subagent to re-derive natural-language intent vs. Z3 formula from source and tag each item `external`, `measured`, `derived`, or `mandate`. Surface ambiguities to the owner before changing ratified intent.
-2. **Eliminate yellow states honestly.** Replace `ASSUMED` / `PROXY` / `UNDECIDED` bindings with real declarative `EXTRACTED` sensors or dated `LIVE` readings (`scripts/probe_live_facts.py`, overriding `ir.assume()` only — never `ir.proxy()`), plus a negative test that fails when the config is deliberately broken.
-3. **Declare what you assume.** Starting on an assumption is allowed: declare it in `assumptions.yaml` in the same change, with how it ends. The board lists it until it is discharged.
-4. **Judge the design before the code.** For a new plan or module design, write its values to `design.yaml` (or a copy) and run `.venv/bin/python -m formal.engine design [--design <file>]`. It fails when a covered requirement does not follow, and names the sentence, the values in conflict and the single value that would settle it. Values that differ from the code print as work to do.
-5. **Link and tell the story.** When a sentence or a clause changes, update `requirement_links.yaml` and draft the stories that the owner judges. Ask the owner in plain words; the owner does not read formulas.
-6. **Pin what changed.** Add or update the digests in `pinned_clauses`. Progress needs no edit, the ratchet reads it from the ledgers; the exception is a clause listed in `undecided_clauses`, which the owner takes off. Never weaken a law or delete a test to turn red checks green; a clause that has to fall back needs an owner entry in `formal/intent/waivers.yaml`.
-7. **Verify and sync before opening a PR.** Use `.venv/bin/python` (system `python3` lacks `z3`/`networkx`/`hcl2`; in a git worktree prefix with `PYTHONPATH="$PWD"`). Run `bash scripts/check.sh` (read-only full CI gate; pass `--fix` to run `lib.names --generate` and `render-wiki` first, or `--python-only` to skip external CLIs), or individually:
+Use the repository's interpreter (`.venv/bin/python`, as `scripts/check.sh` does):
 
 ```bash
-.venv/bin/python -m formal.engine render-wiki
-.venv/bin/ruff check .
-.venv/bin/python -m formal.engine.hygiene
-.venv/bin/python -m lib.names --check
-.venv/bin/python -m formal.engine check
-.venv/bin/python -m formal.engine --check-wiki
-bash -n scripts/*.sh
-.venv/bin/pytest -q
+.venv/bin/python -I formal/engine/graph.py --write && .venv/bin/python -I formal/model/grounding.py --write
 ```
+
+The first writes the board (`docs/wiki/Proof.md`) and the verdicts; the second writes `docs/wiki/Grounding.md`, which says what checks each source. `--write` succeeds whatever the verdicts are, so the board always shows the current state; `--check` (in `scripts/check.sh` and CI) is what fails.
+
+- **Propose** in `formal/model/blueprint.proposed.yaml`; the format is at the top of `formal/intent/blueprint.yaml`. Note the sentences that no claim states yet under `unstated`.
+- **Design values:** a promise speaks of design values. One that the older model knows stays in `formal/model/design.yaml`; a new one goes in `formal/model/values.yaml`. A limit that the code has to stay under is a design value too.
+- **Ask** the owner in their language; they judge sentences, not formulas. Then open the pull request that moves the approved lines to `formal/intent/blueprint.yaml`. Add `not_yet` or `complete` only as they said.
+- **Ground a value:** add a test to `tests/test_design_values.py` that reads the code and compares it with `design_value("name")`. The grounding page counts the value as checked from that call.
+- **Ground an assumption:** its reading goes to `formal/pinned/live_facts.json` through `scripts/probe_live_facts.py`.
+
+Never add a code reader under `formal/`. Run `bash scripts/check.sh` before a pull request.
