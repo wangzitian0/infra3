@@ -17,9 +17,17 @@ One turn takes one requirement from its confirmed wording (`formal/intent/confir
 
 The first writes the board (`docs/wiki/Proof.md`) and the verdicts; the second writes `docs/wiki/Grounding.md`, which says what checks each source. `--write` succeeds whatever the verdicts are, so the board always shows the current state; `--check` (in `scripts/check.sh` and CI) is what fails.
 
-### 1.1 Pick
+### 1.1 Pick, then sort needs from means
 
 Take the requirement you were given. With none given, GOAL's step "Pick" decides: the earliest delivery step (`formal/intent/milestones.yaml` order, the "Due at" column of the board) with a requirement that is not derived. Within that step, a requirement that already has lines comes before one that has none. Read every sentence of it, and the code and configuration that carry it out, before you write a line.
+
+Then sort what the requirement says. Its wording can hold three things, and the owner judges only the first:
+
+- **A need:** an outcome the owner wants, true or false whatever the design is (the worker's memory survives a rollback; nothing outside reaches the home network; staging is back within three minutes). Only a need becomes a claim: GOAL lets a claim follow "whatever the detailed design is".
+- **A means:** a named tool, setting or mechanism (`accept_ra = 0`, an independent Git repository, Docker images, a baseline times a factor). It is the design's: at most a promise and its values, never a claim. Name the need it serves, and propose to the owner that the wording drops it (1.4, 1.5).
+- **A list of failures to catch** (failed units, unhealthy containers, kills): no such list is complete. The need behind it is proof of health: a signal that says healthy, arrives on time, and raises an alert when it is missing or stale. What the signal covers is the design's.
+
+A bound with no measurement and no decision of the owner behind it is not a need yet: ask the owner which bound they want.
 
 One turn is one issue, one worktree and one pull request. Search for the turn's issue first; open it with the task form when there is none (`feat(formal): state R-0xx as lines`, parent wangzitian0/infra3#254). The form asks whether production changes: `formal/intent/` is a production path of this repository (`AGENTS.md`), so the answer is yes, the pull request is the owner's to approve; add that nothing a host runs or stores changes.
 
@@ -27,10 +35,10 @@ One turn is one issue, one worktree and one pull request. Search for the turn's 
 
 Draft in `formal/model/blueprint.proposed.yaml`; the format is at the top of `formal/intent/blueprint.yaml`. A batch is about ten lines and is closed: everything a claim of the batch stands on is in the batch or already approved.
 
-- **Claim:** one statement of the requirement, with the requirement's own number and nothing the requirement does not say. A sentence that states several things gives several claims. A requirement speaks of what happens, not of what is configured: a time bound is a bound on the outcome. Where the sentence already is a formula over the design, the claim is that formula in the design's value names, and it stands on the promises that pin those values: add no rule, assumption or new variable to it. Do not change a number to make the claim hold.
-- **Rule:** how an outcome in the world (hours lost, a port reached) follows from the design. It states the worst case, not the usual one. Each wait is a term of its own in the formula: the time until someone notices (an alert, a check), the wait for the next scheduled run, the time the action takes. A rule never assumes that a step always succeeds. A term that the code has no number for leaves a gap; it does not move into an assumption.
+- **Claim:** one need of the requirement (1.1), with the requirement's own number and nothing the requirement does not say. A sentence that states several needs gives several claims. A requirement speaks of what happens, not of what is configured: a time bound is a bound on the outcome. Where the sentence already is a formula over the design, the claim is that formula in the design's value names, and it stands on the promises that pin those values: add no rule, assumption or new variable to it. Do not change a number to make the claim hold.
+- **Rule:** how an outcome in the world (hours lost, a port reached) follows from the design. It states the worst case, not the usual one. Each wait is a term of its own in the formula: the time until someone notices (an alert, a check), the wait for the next scheduled run, the time the action takes. A rule never assumes that a step always succeeds. A term that the code has no number for leaves a gap; it does not move into an assumption. A rule is a sum that the owner can judge. A step of technical reasoning (how a kernel switch or a firewall layer behaves) is not one: read the outcome instead, as the bullet on things outside the repository says.
 - **Assumption:** what the rule needs from a person or from the world, named as the weakest statement that makes the rule true and that someone could check. "Every run succeeds" is not one; "a stale-backup alert is repaired before the next scheduled run" is. An assumption has no formula. Where the design holds the number, the sentence names it ("the planned reaction time") and the rule uses the design value; a number that only a person or the world holds (hours until a replacement machine is ready) stands in the sentence and, the same, in the rule's formula.
-- **A sentence about something set up by hand outside the repository** (a router, a vendor console, the hypervisor host) becomes an assumption and the rule that leads from it to the claim. The board then calls the claim derived although nothing checks the assumption; `docs/wiki/Grounding.md` lists such claims, and 1.4 says how to show them.
+- **A need that rests on something outside the repository** (a router, a vendor console, the hypervisor host) stands on one assumption that states the outcome and that a check can read directly: a scan from outside finds no open port; a connection from a pool VM to a public mail port fails. The claim's formula is then the assumption's name, with no rule between them. Do not write one assumption for each setting and a rule about how the settings combine: the owner cannot judge either. The board calls such a claim derived although nothing checks the assumption yet; `docs/wiki/Grounding.md` lists it, and 1.4 says how to show it.
 - **Promise:** what one module guarantees about its own design values, with the numbers in the sentence.
 - **Design value:** a setting that the design chooses; the code follows it, and a test in `tests/test_design_values.py` shows that it does by reading the code and comparing it with `design_value("name")`. A new value goes in `formal/model/values.yaml`; `formal/model/design.yaml` gets no new entry: the older model reads it. Stating a requirement records the design as it is built: the value is what the code has today, and its test comes with it. A number that nothing has built yet (a lock period set by hand, an alert that does not exist) is a change of design, not part of stating: leave it out, and the promise shows a gap ("nothing it stands on speaks of ..."), or propose it in a turn of its own (GOAL, step "Close"), where the value comes first and the code and its test follow. Until they do, `docs/wiki/Grounding.md` lists the value as checked by nothing, with the claims above it. A declared number that no code acts on (a planning figure) is a value; say under your readings that nothing measures it.
   - A behaviour that is no constant in the code (a script reports something or does not) is a yes/no value named for the behaviour. Its test runs the code and watches the behaviour; it does not match the code's text. It runs the code with nothing on `PATH` but fakes of the commands it calls (`docker`, `systemctl`, `sudo`): the real ones delete images and stop services. A behaviour that differs by kind of host gets one value per kind.
@@ -45,17 +53,17 @@ Change a requirement's number or wording, an existing design value, code, a test
 
 ### 1.4 Ask the owner
 
-The owner judges sentences, not formulas, and reads the batch in their language (the repository stays in English). Send one message of this shape, and nothing longer:
+The owner judges needs and trade-offs, not the design, and reads in their language (the repository stays in English). Send one message of this shape, and nothing longer:
 
-1. One line: which requirement, and what the batch covers.
-2. A table, one row per line: number, kind, the sentence, the formula in plain words, and what approving it gives, in the board's words (a premise, derived from which rows, not met yet). A claim with the same formula as the one line it stands on shares that line's row: one decision, one row.
-3. For each line that is not met yet: the worst-case number, the situation that produces it in one or two sentences, the ways to close it (the requirement's number, or the design), and which one you would take and why.
-4. For each claim that `docs/wiki/Grounding.md` lists as following from a source that nothing checks: the rows it rests on, how the owner can look today (one command or one screen), and what would read it regularly. Say plainly that such a claim holds on the owner's word, or on a design that no code follows yet, until that check exists.
-5. Your readings: each place where the requirement's words left a choice and you made one.
-6. What the batch leaves out.
-7. How to answer: approving the pull request approves all lines; a change is a row number and the new wording or number.
+1. One line: which requirement.
+2. **The needs, for the owner to judge.** A table, one row per claim: number, the sentence in the owner's words with its one number, and what holds today: holds; not met, with the worst case; or cannot tell, with what would measure it. The question is whether each row is what they want and whether a need is missing.
+3. **Wording to drop.** Each means that the requirement's text names today, with the need it serves (1.1). The owner says keep or drop.
+4. **Decisions, only where one is needed.** A need that the design cannot meet: the worst-case number, the situation that produces it in one or two sentences, the two ways to close it (the requirement's number, or the design), and which one you would take and why. A rule: the sum, term by term. An outcome that only a person can look at: what to look at.
+5. **What the proof stands on, not for judging.** Each assumption with what reads it and how often, or "nothing yet" and the issue that will build the check. A claim that `docs/wiki/Grounding.md` lists as following from a source that nothing checks holds on the owner's word, or on a design that no code follows yet, until that check exists: say so. Promises and values get one line: they are in the pull request, the engine derives the promises and tests compare the values with the code.
+6. Your readings, and what the batch leaves out, where there are any.
+7. How to answer: a row number and the new wording or number; approving the pull request approves the lines.
 
-Before you send it, an independent read-only reviewer checks the head commit: every claim against the requirement's wording and number, every value against the code, the message against the board, and whether a line or a test that held before is weakened. It states whether the check gets stricter, equal or looser (`AGENTS.md`, "Merge gate"), and its verdict goes in the pull request.
+Before you send it, an independent read-only reviewer checks the head commit: every claim against the requirement's wording and number and that it states a need and no means (1.1), every value against the code, the message against the board, and whether a line or a test that held before is weakened. It states whether the check gets stricter, equal or looser (`AGENTS.md`, "Merge gate"), and its verdict goes in the pull request.
 
 The pull request moves the batch's lines from the proposed file into `formal/intent/blueprint.yaml`, unchanged, and names the turn's issue. The owner's approval of that pull request is the approval (`AGENTS.md`, production path 3): it merges only at the head commit that they approved. Never list a requirement under `complete`: only the owner says that its claims state all of it.
 
@@ -68,7 +76,7 @@ Then, and only then, edit its sentence in `formal/intent/confirmed.yaml`, in the
 ### 1.6 Ground the sources
 
 - **A value:** the test of 1.2. The grounding page counts the value as checked from the `design_value("name")` call.
-- **An assumption:** a dated reading under the assumption's own name in `formal/pinned/live_facts.json`, which the owner approves. `scripts/probe_live_facts.py` writes that file and reads only GitHub today. A turn adds no reading: it says in the message what would read each new assumption (1.4, part 4), and that check is built afterwards under an issue of its own (GOAL, step "Close").
+- **An assumption:** a dated reading under the assumption's own name in `formal/pinned/live_facts.json`, which the owner approves. `scripts/probe_live_facts.py` writes that file and reads only GitHub today. A turn adds no reading: it says in the message what would read each new assumption (1.4, part 5), and that check is built afterwards under an issue of its own (GOAL, step "Close").
 
 Never add a code reader under `formal/`.
 
