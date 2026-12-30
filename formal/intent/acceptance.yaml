@@ -16,7 +16,7 @@ steps:
   - step: V-M3-03
     approved_on: null
     shows:
-      - R-021/75eb5dd2061870ed  # cold period at most 24h for prod, 168h for non-prod; alerts fit
+      - R-021/c8f86212652916c7  # cold period at most 24h for prod, 168h for non-prod; alerts fit
       - R-021/3f59edfe31037dc7  # backups are locked longer than verification plus restore
   - step: V-M3-04
     approved_on: null
@@ -27,7 +27,7 @@ steps:
     shows:
       - R-018/48e4c8f27f5f4b8d  # production runs only what production.json pins
       - R-020/68a0ceedc7a7ba45  # before the cutover: staging is ready
-      - R-021/75eb5dd2061870ed  # before the cutover: backups meet the recovery point
+      - R-021/c8f86212652916c7  # before the cutover: backups meet the recovery point
       - R-021/3f59edfe31037dc7  # before the cutover: backups are locked
   - step: V-M3-06
     approved_on: null

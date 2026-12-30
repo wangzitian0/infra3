@@ -387,7 +387,7 @@ links:
         - staging_seed_benchmark_and_reset_ready
   R-021:
     # 1. Rejecting cross-site WAN write coupling on diurnal-reproducible workloads ...
-    - sentence: "75eb5dd2061870ed"
+    - sentence: "c8f86212652916c7"
       clauses:
         - reject_wan_write_coupling
         - prod_rpo_within_diurnal
@@ -396,7 +396,7 @@ links:
         - daily_alert_le_2x_period
         - weekly_alert_gt_period_plus_run
         - weekly_alert_le_2x_period
-      missing: "the 26h loss bound that counts the run, the 72h return from the cold copy, and the 1h bound while the management plane survives (formal/intent/blueprint.yaml states them)"
+      missing: "the 48h loss bound that counts the alert and the run, the 72h return from the cold copy, and the 1h bound while the management plane survives (formal/intent/blueprint.yaml states them)"
     # 2. Persistent VMs (keep: true) enforce dual deletion protection in both OpenTofu ...
     - sentence: "b816f557234c6527"
       clauses:

@@ -86,7 +86,7 @@ stories:
     verdict: reject
   - id: S-021-1
     law: R-021
-    sentence: "75eb5dd2061870ed"
+    sentence: "c8f86212652916c7"
     story: The daily backup runs every 24 hours, and a missing one raises an alert only after 72 hours.
     given: {code_prod_backup_period_hours: 24, alert_daily_backup_stale_hours: 72}
     verdict: reject

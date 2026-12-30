@@ -12,10 +12,11 @@ nodes:
     formula: "implies(every_hot_copy_lands, plane_alive_hours_of_data_lost <= hot_copy_period_hours)"
   nonprod_loss:
     kind: rule
-    says: "Non-production data lost is at most one backup interval plus the time a backup takes to land."
+    says: "Non-production data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land."
     formula: >-
-      implies(every_backup_run_lands,
-      nonprod_hours_lost <= code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours)
+      implies(stale_alert_repaired_by_next_run,
+      nonprod_hours_lost
+      <= alert_weekly_backup_stale_hours + code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours)
 
   MOD-08.hot-copy:
     kind: promise
@@ -25,13 +26,10 @@ nodes:
   MOD-08.nonprod-schedule:
     kind: promise
     module: MOD-08
-    says: "Non-production is backed up every 168 hours, and a run lands within 6 hours."
-    formula: "code_nonprod_backup_period_hours == 168 and 0 < code_nonprod_backup_max_run_hours <= 6"
-  MOD-08.stale-alerts:
-    kind: promise
-    module: MOD-08
-    says: "A stale production backup alerts after 48 hours, a non-production one after 192."
-    formula: "alert_daily_backup_stale_hours == 48 and alert_weekly_backup_stale_hours == 192"
+    says: "Non-production is backed up every 168 hours, a run lands within 6 hours, and a newest copy older than 192 hours raises an alert."
+    formula: >-
+      code_nonprod_backup_period_hours == 168 and 0 < code_nonprod_backup_max_run_hours <= 6
+      and alert_weekly_backup_stale_hours == 192
 
   R-021.hot-kept:
     kind: claim
