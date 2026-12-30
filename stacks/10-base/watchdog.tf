@@ -130,6 +130,11 @@ resource "cloudflare_workers_script" "watchdog" {
     },
     {
       type = "secret_text"
+      name = "STORAGE_BACKUP_HEARTBEAT_TOKEN"
+      text = try(local.watchdog_cfg.storage_backup_heartbeat_token, "")
+    },
+    {
+      type = "secret_text"
       name = "WATCHDOG_STATUS_TOKEN"
       text = try(local.watchdog_cfg.status_token, "")
     },
