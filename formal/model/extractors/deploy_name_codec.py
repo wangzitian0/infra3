@@ -17,7 +17,7 @@ _HEREDOC_PY_RE = re.compile(
 _ENV_SUFFIX_RE = re.compile(r"-(?:preview|staging|production)(?:\b|$)")
 _ENV_PATH_RE = re.compile(r"(?:^|/)(?:preview|staging|production)(?:/|$)")
 _SHELL_ASSIGN_RE = re.compile(
-    r"^\s*(?:export\s+)?(S3_BUCKET|SECRET_PATH|S3_HOST|INTERNAL_HOST)=([^\n#]+)"
+    r"^\s*(?:export\s+)?(S3_BUCKET|SECRET_PATH|S3_HOST|INTERNAL_HOST|S3_ENDPOINT)=([^\n#]+)"
 )
 
 
