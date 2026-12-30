@@ -8,6 +8,12 @@ from typing import Any
 
 import hcl2
 
+from formal.engine.paths import FACTS_PATH, load_facts
+from formal.model.extractors.openbao_kv import (
+    VAULT_KV_SECRET_V2_TYPE,
+    has_lifecycle_prevent_destroy,
+    validate_vault_kv_secret_v2_hcl,
+)
 from formal.model.ir_inventory import OUT_OF_POOL_HOSTS
 from formal.model.parsers import (
     extract_hcl_disks,
@@ -69,9 +75,23 @@ STATELESS_RESOURCE_TYPES = frozenset(
 
 
 def _has_prevent_destroy(body: dict[str, Any]) -> bool:
-    lc = body.get("lifecycle") or ()
-    pd_vals = [b.get("prevent_destroy") for b in lc if isinstance(b, dict)]
-    return bool(pd_vals) and all(v is True for v in pd_vals)
+    return has_lifecycle_prevent_destroy(body)
+
+
+def _known_apps_by_env(root: Path) -> tuple[set[str], set[str]]:
+    fpath = root / "facts.yaml" if (root / "facts.yaml").is_file() else FACTS_PATH
+    facts = load_facts(fpath)
+    prod_apps: set[str] = set()
+    staging_apps: set[str] = set()
+    for app, spec in (facts.get("apps") or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        envs = set(spec.get("envs") or ())
+        if "production" in envs:
+            prod_apps.add(str(app).lower())
+        if "staging" in envs:
+            staging_apps.add(str(app).lower())
+    return prod_apps, staging_apps
 
 
 def extract_stack_deletion_protection_errors(root: Path) -> list[str]:
@@ -79,6 +99,7 @@ def extract_stack_deletion_protection_errors(root: Path) -> list[str]:
     stacks_dir = root / "stacks"
     if not stacks_dir.is_dir():
         return []
+    prod_apps, staging_apps = _known_apps_by_env(root)
     errs: list[str] = []
     for tf in sorted(stacks_dir.rglob("*.tf")):
         rel = tf.relative_to(root).as_posix()
@@ -101,7 +122,13 @@ def extract_stack_deletion_protection_errors(root: Path) -> list[str]:
                     if rt == "proxmox_virtual_environment_vm":
                         # Checked in extract_foundation_facts (disposable VMs stay rebuildable).
                         continue
-                    if rt in STATEFUL_PROTECTED_RESOURCE_TYPES:
+                    if rt == VAULT_KV_SECRET_V2_TYPE:
+                        errs.extend(
+                            validate_vault_kv_secret_v2_hcl(
+                                rel, lbl, body, prod_apps=prod_apps, staging_apps=staging_apps
+                            )
+                        )
+                    elif rt in STATEFUL_PROTECTED_RESOURCE_TYPES:
                         if not _has_prevent_destroy(body):
                             errs.append(f"{rel}:{rt}.{lbl}:missing_prevent_destroy")
                     elif rt not in STATELESS_RESOURCE_TYPES:

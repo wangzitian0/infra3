@@ -10,7 +10,13 @@ from formal.model.extractors.infra_hcl import (
     STATEFUL_PROTECTED_RESOURCE_TYPES,
     STATELESS_RESOURCE_TYPES,
 )
+from formal.model.extractors.openbao_kv import (
+    VAULT_KV_SECRET_V2_TYPE,
+    validate_vault_kv_secret_v2_plan_changes,
+    validate_vault_kv_secret_v2_plan_resource,
+)
 from formal.model.extractors.openbao_policy import (
+    _known_secret_apps_by_env,
     validate_openbao_approle_least_privilege,
     validate_openbao_policy_least_privilege,
 )
@@ -214,7 +220,13 @@ def extract_secrets_plan_ir(
     bad_locks: list[str] = []
     pol_errs: list[str] = []
     active = iter_active_plan_resources(plan_json)
-    allowed_types = STATEFUL_PROTECTED_RESOURCE_TYPES | STATELESS_RESOURCE_TYPES
+    prod_apps, staging_apps = _known_secret_apps_by_env(facts)
+    allowed_types = STATEFUL_PROTECTED_RESOURCE_TYPES | STATELESS_RESOURCE_TYPES | {
+        VAULT_KV_SECRET_V2_TYPE
+    }
+    kv_lock_errs, kv_leak_errs = validate_vault_kv_secret_v2_plan_changes(plan_json)
+    bad_locks.extend(kv_lock_errs)
+    pol_errs.extend(kv_leak_errs)
 
     for rc in plan_json.get("resource_changes") or ():
         if not isinstance(rc, dict):
@@ -254,6 +266,13 @@ def extract_secrets_plan_ir(
                     res["name"],
                     facts=facts,
                     is_plan=True,
+                    token_type=vals.get("token_type"),
+                )
+            )
+        elif rt == VAULT_KV_SECRET_V2_TYPE:
+            pol_errs.extend(
+                validate_vault_kv_secret_v2_plan_resource(
+                    res, prod_apps=prod_apps, staging_apps=staging_apps
                 )
             )
 

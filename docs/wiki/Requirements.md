@@ -6,7 +6,7 @@ This page is deterministically generated from `formal/intent/confirmed.yaml`, `f
 
 ## Requirements
 
-Sentences: 98. Confirmed by a judged story: 0. Formulas miss a part: 27. Without a formula: 1. Linked by an agent only: 70.
+Sentences: 98. Confirmed by a judged story: 0. Formulas miss a part: 31. Without a formula: 1. Linked by an agent only: 66.
 Stories: 0 judged, 20 waiting.
 
 ### Stories waiting for the owner
@@ -45,6 +45,7 @@ What the formulas of a sentence leave out, or ask beyond it.
 | --- | --- | --- | --- |
 | `R-001` | `$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of … | custody of Cloudflare, R2, Tailscale, Drive and ops00: the sensor reads code-owner paths only |  |
 | `R-001` | `$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$… | no access to the host node, the staging vault or ops00 beyond its shared browser |  |
+| `R-002` | Externalized agent memory (an independent Git repository with force pu… | force-push refusal on the Git repository, unique immutable R2 object keys, and the 65-day bucket lock duration (only the two unverified boolean assumptions are checked) |  |
 | `R-003` | Annual allowed downtime is capped at `43.80` hours (`99.50%` availabil… | the monthly availability ledger that records overrides |  |
 | `R-003` | Any availability measure with recurring cost or maintenance overhead t… | a costly measure with another benefit than less downtime is not rejected |  |
 | `R-004` | `$HOST_NODE_NAME` runs two host-direct outbound rescue channels bypass… | both channels exist while the gateway is up, the five Access apps and who reaches what |  |
@@ -56,14 +57,17 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-012` | `facts.yaml` is the sole human-edited inventory for machines, subnets,… | address constants in code, playbooks and port tables: only compose files are read |  |
 | `R-012` | `lib/names.py` provides the global bijective name codec `encode(app, e… | adding a standard app edits only facts.yaml, its service directory and 1Password |  |
 | `R-012` | Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DO… | only the gateway DNS and Tailscale Split DNS resolve the private names |  |
-| `R-013` | Four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_… | the four vaults and their one-to-one service accounts |  |
+| `R-013` | Secrets have one source of truth by origin: externally issued secrets … | the four vaults, their one-to-one service accounts, and OpenBao-only generated secrets never entering .tfstate or 1Password |  |
 | `R-013` | OpenBao uses an encrypted persistent volume on `dokploy00` and bounds … | the encrypted persistent volume |  |
+| `R-013` | Application containers receive runtime secrets exclusively via `vault-… | continuous retry until OpenBao unseals, absence of plaintext secrets on persistent server disks or in Git, and that on-disk bootstrap files are limited to 0600 root:root AppRole files and dokploy00's unseal token |  |
+| `R-016` | The entire infrastructure must be rebuildable from bare metal using at… | which three authorities are used, that they survive loss of $AI_EMAIL, offline owner key custody, and owner-only locked R2 backups (only the assumed source count is bounded) |  |
 | `R-016` | Owner intent: PVE is installed on site, the Cloudflare and Tailscale d… | PVE is installed by hand and ops00 by script: only converge code per machine is read |  |
 | `R-017` | `$INFRA_REPO` stays public with mandatory workflow approval for outsid… | the repository stays public and the limits are renewed every six months |  |
 | `R-019` | OpenBao and dependent services retry unsealing autonomously until netw… | no 1Password call while the WAN is down |  |
 | `R-020` | Every service deploys through one declarative `modules/stack` invocati… | every service deploys through the module: only stray Dokploy declarations are refused |  |
 | `R-021` | Persistent VMs (`keep: true`) enforce dual deletion protection in both… | a disposable VM can be rebuilt from code |  |
-| `R-021` | Encrypted backups use compliance-mode object lock rejecting runtime to… | the backups are encrypted and the lock is in compliance mode |  |
+| `R-021` | Encrypted backups are written to an R2 account that only the owner con… | the backups are encrypted, reside in an owner-only R2 account under a lock neither machine tokens nor $AI_EMAIL can remove or shorten, and retain >= 65 days |  |
+| `R-021` | Backup volumes verify the mount point before writing keeping `200 GiB`… | that 200 GiB remains free empty headroom rather than total disk size (the formula compares configured host_backup_disk_gib against the derived minimum) |  |
 | `R-022` | Active dependency-DAG boundary nodes — foundational roots with no lowe… | something monitors the two rescue daemons: the formula only says that both run |  |
 | `R-022` | Every monitored signal evaluates strictly to `OK`, `FAULT`, or `UNKNOW… | the status view asks for sign-in |  |
 | `R-023` | Alert storage warning precedes the host auto-prune ceiling with growth… | that the deployed guard unit verifies mountpoints (the probe passes its own flags) |  |
@@ -72,7 +76,7 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-025` | Platform orchestration reuses open-source tools, managed cloud primiti… | open-source tools and managed services are reused |  |
 | `R-026` | No VM may enable dynamic memory overcommit simultaneously at both the … |  | Asks more: container overcommit is refused even without a balloon. |
 | `R-026` | Elastic burst roles (`nonprod_app`, `bot_sandbox`) require VM swap (`>… |  | Asks more: ballooning is required, and the sentence only permits it. |
-| `R-026` | User-upload buckets maintain live R2 sync copies while crawl buckets u… | live R2 copies of uploads, crawl buckets on RustFS with T-1 backups, one app at a time |  |
+| `R-026` | User-upload buckets keep an encrypted append-only copy, lagging the so… | encrypted append-only upload copies lagging the source by at most 24 hours with a daily object list under keep/, crawl buckets on RustFS with T-1 backups, one app at a time |  |
 
 ### Formulas that no sentence states
 
@@ -128,11 +132,11 @@ The owner approves what a step has to show by dating its list in
 | `V-M3-00` | - | no requirement sentence says what this step shows | - |
 | `V-M3-01` | not yet | `R-012` Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with `0` public DNS rec<br>`R-012` `facts.yaml` is the sole human-edited inventory for machines, subnets, environments, apps, shared po | assumed |
 | `V-M3-02` | not yet | `R-015` Legacy self-hosted `authentik` identity middleware is retired in favor of Cloudflare Access; `0` tra | assumed |
-| `V-M3-03` | not yet | `R-021` Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_ba<br>`R-021` Encrypted backups use compliance-mode object lock rejecting runtime token deletes, with retention st | assumed |
+| `V-M3-03` | not yet | `R-021` Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_ba<br>`R-021` Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock tha | assumed |
 | `V-M3-04` | not yet | `R-020` All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `sta | assumed |
-| `V-M3-05` | not yet | `R-018` `production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/produ<br>`R-020` All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `sta<br>`R-021` Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_ba<br>`R-021` Encrypted backups use compliance-mode object lock rejecting runtime token deletes, with retention st | assumed |
+| `V-M3-05` | not yet | `R-018` `production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/produ<br>`R-020` All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `sta<br>`R-021` Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_ba<br>`R-021` Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock tha | assumed |
 | `V-M3-06` | not yet | `R-009` Disconnecting external VPS links for `>= 7` consecutive days must leave home apps, deployments, L4 w<br>`R-018` `production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/produ | assumed |
-| `V-M3-07` | not yet | `R-025` Unique imperative control-plane glue across `scripts/`, `.github/actions/`, and `stacks/` (`*.{sh,py<br>`R-025` Platform orchestration reuses open-source tools, managed cloud primitives, and upstream application <br>`R-009` Disconnecting external VPS links for `>= 7` consecutive days must leave home apps, deployments, L4 w<br>`R-021` Encrypted backups use compliance-mode object lock rejecting runtime token deletes, with retention st | assumed |
+| `V-M3-07` | not yet | `R-025` Unique imperative control-plane glue across `scripts/`, `.github/actions/`, and `stacks/` (`*.{sh,py<br>`R-025` Platform orchestration reuses open-source tools, managed cloud primitives, and upstream application <br>`R-009` Disconnecting external VPS links for `>= 7` consecutive days must leave home apps, deployments, L4 w<br>`R-021` Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock tha | assumed |
 
 ## Assumptions
 
@@ -147,7 +151,7 @@ requirement rests on it.
 | `backup_mount_verified_before_write` | repository | Add the mount guard to the backup script and test it (#116). | #267 | never | 2027-03-29 |
 | `bot_access_prod_or_backup_r2` | api_read | List the bucket scopes of the bot's R2 tokens in the Cloudflare API. | #267 | never | 2027-03-29 |
 | `bot_identity_count` | inspection | List the accounts that hold the bot role. | #267 | never | 2027-03-29 |
-| `bot_memory_and_r2_versioned` | host_probe | Overwrite a probe object in the bot bucket and read the old version back (#60). | #267 | never | 2027-03-29 |
+| `bot_memory_and_r2_versioned` | host_probe | Write each probe object under a unique immutable key in the bot bucket and verify the 65-day bucket lock rejects overwrite or delete (R2 has no S3 versioning, #60). | #267 | never | 2027-03-29 |
 | `bot_memory_external_preserved` | drill | Run the V-M2-08 rebuild drill and compare the bot memory. | #267 | never | 2027-03-29 |
 | `burst_container_dynamic_overcommit` | host_probe | Read the cgroup limits of the containers on the burst guest. | #267 | never | 2027-03-29 |
 | `cf_local_audtag_enforced` | host_probe | Read the audTag rule in the cloudflared config of the L1 host. | #267 | never | 2027-03-29 |
@@ -308,7 +312,7 @@ Omission witness (without `R-001`): `ai_holds_infra_custody=False`, `bot_access_
 Sources: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
 
 1. `$OWNER_GITHUB` and `$OWNER_EMAIL` credentials, browser cookies, and private keys must never reside on any server, including `$HOST_NODE_NAME` and `ops00`.
-2. `$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of Cloudflare, R2, Tailscale, Google Drive cold backups, and `ops00`, isolating infrastructure risk from `$OWNER_EMAIL` personal accounts.
+2. `$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of Cloudflare, R2, Tailscale, Google Drive cold backups, and `ops00`, isolating infrastructure risk from `$OWNER_EMAIL` personal accounts. The one exception is the locked backup R2 account, its lock rules and the offline recovery keys, which stay with `$OWNER_EMAIL` alone.
 3. `$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$R2_BOT_BUCKET`, `$BOT_DOMAIN`, and non-protected GitHub branches, and must hold zero access to `$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$HOST_NODE_NAME`, or `ops00` shared Chrome (`:9222`).
 4. Every pull request or escalation requiring `$OWNER_GITHUB` approval must include a concise background summary and its formal impact closure (`R_delta -> MOD_delta -> V_delta`).
 5. Repository rulesets on `$INFRA_REPO` must grant `$OWNER_GITHUB` bypass rights so owner-authored pull requests cannot deadlock on self-review.
@@ -322,7 +326,7 @@ Priors: measured_baselines
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
 1. `ubuntu102` LVM-thin golden snapshot rollback stays within `measured_p50_sec * jitter_multiplier` (`3s * 3 = 9s <= 15s` sync wait ceiling) without discarding externalized memory.
-2. Externalized agent memory (independent Git repository and versioned `$R2_BOT_BUCKET`) supports reversible history rollback independent of `ubuntu102` local disk state.
+2. Externalized agent memory (an independent Git repository with force push refused, and `$R2_BOT_BUCKET` written under a new object key each time and kept under a `65`-day bucket lock) supports reversible history rollback independent of `ubuntu102` local disk state.
 3. `staging-reset` restores `ubuntu100` within `measured_p50_sec * jitter_multiplier` (`60s * 3 = 180s`).
 
 ### `R-003` Downtime Budget, Empirical Priors, and Anti-Overengineering Floor (`Confirmed`, P0, `V-M2-09`: open)
@@ -444,10 +448,10 @@ Omission witness (without `R-013`): `ci_secrets_o1_bounded=False`, `ci_secrets_r
 Priors: onepassword_individual_quota
 Sources: https://developer.1password.com/docs/service-accounts/rate-limits/, https://openbao.org/docs/agent-and-proxy/agent/
 
-1. Four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) serve as the sole secret SSOT with strict `1:1` Service Accounts, zero Connect Server, and zero reusable Tailscale auth keys stored in 1Password.
+1. Secrets have one source of truth by origin: externally issued secrets in four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) with strict `1:1` Service Accounts, and secrets the platform generates or rotates in OpenBao, never in `.tfstate` and never written back to 1Password; zero Connect Server and zero reusable Tailscale auth keys stored in 1Password.
 2. Steady-state workloads and health checks execute `0` 1Password API calls (`runtime_op_qps == 0`); API calls occur only during cold-boot unseal, secret-rotation deploys, and initial sandbox bootstrap.
-3. OpenBao uses an encrypted persistent volume on `dokploy00` and bounds automated unseal 1Password API retries under any outage or reboot sequence to `<= 10` CLI calls/hr/host and `<= 200` CLI calls/day (`<= 600` HTTP requests/day against 1Password Individual's `1,000` requests/24h account-wide limit).
-4. Application containers receive runtime secrets exclusively via `vault-agent` `tmpfs` mounts (retrying continuously until OpenBao unseals), with zero plaintext secrets on persistent server disks or in Git.
+3. OpenBao uses an encrypted persistent volume on `dokploy00` and bounds automated unseal 1Password API retries under any outage or reboot sequence to `<= 10` CLI calls/hr/host and `<= 200` CLI calls/day (`<= 600` HTTP requests/day against the 1Password account-wide limit of `1,000` requests/24h).
+4. Application containers receive runtime secrets exclusively via `vault-agent` `tmpfs` mounts (retrying continuously until OpenBao unseals); no plaintext application secret is kept on a persistent server disk or in Git, and the only credentials on a server disk are `0600 root:root` bootstrap files (a host's AppRole `role_id`/`secret_id`, and on `dokploy00` the 1Password Service Account token used to unseal).
 5. GitHub Actions workflows reference only the fixed `O(1)` bootstrap secret allowlist declared in `formal/pinned/modules.yaml`, never per-app credentials, cross-stack IDs, or notification webhooks (ratcheted down from baseline debt during #135).
 
 ### `R-014` Prohibit Connect Server and Fifth Bootstrap Vault on Deploy Controller (`Deprecated`, P1, `V-M2-03`: assumed)
@@ -480,7 +484,7 @@ Sources: https://docs.docker.com/reference/compose-file/configs/, https://opento
 1. Outside at most `3` declared platform exceptions (OpenBao, Traefik, OpenPanel), replacing any service component edits at most `2` locations (`services/<component>/` and one `facts.yaml` entry).
 2. `modules/stack` is the sole module permitted to declare the Dokploy OpenTofu provider or `dokploy_*` resources, keeping deployment vendor lock-in isolated to one interface.
 3. Sidecar configuration files are inlined into Compose `configs:` blocks by `modules/stack` (escaping literal `$` as `$$`) so services stay single-file declarative artifacts.
-4. The entire infrastructure must be rebuildable from bare metal using at most `3` external authorities: GitHub (`$INFRA_REPO`), 1Password (`4` vaults), and Google Drive cold backups (plus immutable R2 backups).
+4. The entire infrastructure must be rebuildable from bare metal using at most `3` external authorities that survive the loss of `$AI_EMAIL`: GitHub (`$INFRA_REPO`), keys the owner keeps offline, and the locked backups in the owner-only R2 account.
 5. No persistent server stores irreplaceable state solely on local VM disks outside declarative IaC and the `3` external rebuild sources.
 6. Owner intent: PVE is installed on site, the Cloudflare and Tailscale doors open, `ops00` is set up by script, and the rest is IaC (board `V-M2-10`). The bootstrap chain is scripted, not IaC: `$OWNER_GITHUB` installs PVE on site, Cloudflare makes the host reachable from the web, Tailscale gives SSH from other machines, and `ops00` is built by the `cornerstone` repository (environment install and skill sync only) plus a separate VM build step; apart from the `R-005` host-script exception, everything after it, including every new container and machine, is IaC.
 7. Owner intent: rescue by hand from a clear document, management `100%` by script, business `100%` by IaC (board `V-M2-10`). Rebuild follows three planes: the rescue plane is restored by hand plus scripts with no IaC, following one clear document that names the link to open at each step (held privately, `R-017`); the management plane is restored `100%` by scripts, keeping IaC where it already is IaC; the business plane is `100%` IaC with no manual operation.
@@ -543,12 +547,12 @@ Depends on: R-003, R-013 · Enforced by: MOD-05, MOD-08
 Verification: predicate `r021_worm_backup_protection` · Repo check: unified Z3 spec
 Omission witness (without `R-021`): `alert_daily_backup_stale_hours=51`, `alert_weekly_backup_stale_hours=339`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
 Priors: replication_topologies, component_capabilities, measured_baselines
-Sources: https://developers.cloudflare.com/r2/buckets/object-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
+Sources: https://developers.cloudflare.com/r2/buckets/bucket-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
 
 1. Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_batch`, deriving prod RPO `<= 24h` and non-prod RPO `<= 168h`; staleness alerts satisfy `period + max_run < alert <= 2 * period`.
 2. Persistent VMs (`keep: true`) enforce dual deletion protection in both OpenTofu (`prevent_destroy = true`) and Proxmox (`protection = true`), while disposable VMs (`keep: false`) remain rebuildable from code.
-3. Encrypted backups use compliance-mode object lock rejecting runtime token deletes, with retention strictly exceeding automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`).
-4. Backup volumes verify the mount point before writing with capacity `>=` staged dump footprint (`2 * 80 + 40 = 200 GiB`), object stores and Docker drivers fall inside verified `component_capabilities` intervals, and missing native provider auth headers require `cloudflared access tcp` compensation.
+3. Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock that neither machine tokens nor `$AI_EMAIL` can remove or shorten, with retention `>= 65` days and strictly exceeding automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`).
+4. Backup volumes verify the mount point before writing keeping `200 GiB` of empty headroom, object stores and Docker drivers fall inside verified `component_capabilities` intervals, and missing native provider auth headers require `cloudflared access tcp` compensation.
 
 ### `R-022` Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain (`Confirmed`, P1, `V-M2-09`: open)
 
@@ -616,7 +620,7 @@ Sources: https://pve.proxmox.com/wiki/Dynamic_Memory_Management, https://pve.pro
 7. Net pool guaranteed RAM floor: define `POOL_RAM_BUDGET_GB = HOST_USABLE_RAM_GB - HOST_RESERVED_RAM_GB - OPS00_RAM_GB` (every size comes from `facts.yaml`); the sum of all pool VM `min_ram` values must satisfy `<= floor(POOL_RAM_BUDGET_GB * 2 / 3)`.
 8. Net pool overcommit RAM ceiling: the sum of all pool VM `max_ram` values must satisfy `<= floor(POOL_RAM_BUDGET_GB * 4 / 3)`.
 9. Thin-pool disk limit: total virtual disks plus `ops00` and the host backup volume must not exceed `85%` of thin-pool capacity (sizes in `facts.yaml`), and every virtual disk enables `discard`.
-10. User-upload buckets maintain live R2 sync copies while crawl buckets use home RustFS plus encrypted `T-1` offsite backups, and VPS cutover migrates apps sequentially while retaining old VPS copies until `>= 2` restore drills pass.
+10. User-upload buckets keep an encrypted append-only copy, lagging the source by at most 24 hours, with a daily object list, under the `keep/` prefix of the locked backup bucket while crawl buckets use home RustFS plus encrypted `T-1` offsite backups, and VPS cutover migrates apps sequentially while retaining old VPS copies until `>= 2` restore drills pass.
 
 ## Proposal Inbox (`formal/model/proposals.yaml`, non-blocking)
 
@@ -691,7 +695,7 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `docker_overlay2_cgroupv2_xfs` | `docker_storage` | yes, driver=`overlay2` | https://docs.docker.com/engine/storage/drivers/ |
 | `dokploy_official_tf_api` | `dokploy` | yes, `[0.31.9, 1.0.0)` | https://github.com/Dokploy/dokploy/releases |
 | `dokploy_provider_native_cf_headers` | `dokploy_tf_provider` | no (needs compensation), `[0.1.0, 0.2.0)` | https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/ |
-| `r2_compliance_worm_lock` | `cloudflare_r2` | yes | https://developers.cloudflare.com/r2/buckets/object-locks/ |
+| `r2_compliance_worm_lock` | `cloudflare_r2` | yes | https://developers.cloudflare.com/r2/buckets/bucket-locks/ |
 | `pve_vm_onboot_and_protection` | `proxmox_ve` | yes | https://pve.proxmox.com/pve-docs/qm.1.html |
 | `opentofu_lifecycle_prevent_destroy` | `opentofu` | yes | https://opentofu.org/docs/language/meta-arguments/lifecycle/ |
 | `cloudflare_account_scoped_tunnel_rbac` | `cloudflare_iam` | no (needs compensation) | https://developers.cloudflare.com/fundamentals/api/reference/permissions/ |

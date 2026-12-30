@@ -69,6 +69,9 @@ rejected_mitigations:
     target_prior: operator_config_error
 
 vendor_and_platform_priors:
+  # Key name retained for compatibility with locked formal/engine references.
+  # Connect Server is rejected due to vault-wide static tokens, lack of generation/rotation/tmpfs,
+  # and dokploy00's 3 GB RAM budget (account-wide limit applies across plans).
   onepassword_individual_quota:
     hourly_read_per_token: 1000
     hourly_write_per_token: 100
@@ -137,7 +140,7 @@ replication_topologies:
       wan_write_coupled: false
       requires_standby_compute: false
       rpo_cycles: 1
-      source_url: "https://developers.cloudflare.com/r2/buckets/object-locks/"
+      source_url: "https://developers.cloudflare.com/r2/buckets/bucket-locks/"
       basis: "Off-peak encrypted batch dump to compliance-locked offsite object storage."
 
 component_capabilities:
@@ -173,7 +176,7 @@ component_capabilities:
   r2_compliance_worm_lock:
     component: cloudflare_r2
     supported: true
-    source_url: "https://developers.cloudflare.com/r2/buckets/object-locks/"
+    source_url: "https://developers.cloudflare.com/r2/buckets/bucket-locks/"
     basis: "Compliance-mode object lock rejects deletion by runtime tokens throughout retention."
   pve_vm_onboot_and_protection:
     component: proxmox_ve
@@ -249,4 +252,4 @@ measured_baselines:
     local_staged_copies: 2
     scratch_headroom_gib: 40
     source_url: "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"
-    basis: "2 local staged dump generations * 80 GiB + 40 GiB scratch = 200 GiB minimum /srv/backup volume."
+    basis: "200 GiB of empty headroom required on the /srv/backup volume before writing."

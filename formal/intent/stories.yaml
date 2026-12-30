@@ -92,7 +92,7 @@ stories:
     verdict: reject
   - id: S-021-2
     law: R-021
-    sentence: "54af4adb466b40bb"
+    sentence: "11fb9e32f0b85573"
     story: A backup stays locked for 2 days, finding it corrupt takes a day and restoring takes another.
     given: {worm_retention_days: 2, code_auto_integrity_verify_hours: 24}
     verdict: reject
@@ -116,13 +116,13 @@ stories:
     verdict: reject
   - id: S-026-1
     law: R-026
-    sentence: "e63e03e1561efa65"
+    sentence: "442bbb146f24a42c"
     story: The old VPS is wiped after a single restore drill.
     given: {vps_restore_drills_before_wipe: 1, vps_min_restore_drills: 2}
     verdict: reject
   - id: S-026-2
     law: R-026
-    sentence: "e63e03e1561efa65"
+    sentence: "442bbb146f24a42c"
     story: The old VPS is wiped after two restore drills have passed.
     given: {vps_restore_drills_before_wipe: 2, vps_min_restore_drills: 2}
     verdict: pass
