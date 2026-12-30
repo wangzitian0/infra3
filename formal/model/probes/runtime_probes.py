@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -92,10 +93,9 @@ def _disk_cache_put(namespace: str, key_obj: Any, value: Any) -> None:
         os.replace(tmp_name, path)
     except OSError:
         if tmp_name:
-            try:
+            # Best-effort cleanup of an uncommitted cache temp file.
+            with contextlib.suppress(OSError):
                 os.unlink(tmp_name)
-            except OSError:
-                pass
 
 
 def _make_unseal_probe_handler(state: dict[str, Any], op_log: Path) -> type[BaseHTTPRequestHandler]:
