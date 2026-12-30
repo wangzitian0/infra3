@@ -174,11 +174,11 @@ nodes:
   R-023.silent-vm-alerted:
     kind: claim
     of: R-023
-    says: "A pool VM whose report is missing 3 times in a row, or is incomplete, raises an alert."
+    says: "A pool VM whose report is missing 3 times in a row, or is incomplete, raises an alert before a fourth report is due (240 seconds after the last one)."
     formula: >-
       incomplete_report_is_alerted and server_silence_to_alert_sec <= 240
       and monitor_silence_to_alert_sec <= 240
-    not_yet: "The alert leaves up to 480 seconds after the last report, when 8 reports are already missing, not 3, and up to 600 seconds for the VM that runs the evaluator: a report is stale only above 300 seconds and the evaluator then sends at its third check. The design closes this (wangzitian0/infra3#431)."
+    not_yet: "The alert leaves up to 480 seconds after the last report, when 7 reports are already missing and the eighth is due, not 3, and up to 600 seconds for the VM that runs the evaluator: a report is stale only above 300 seconds and the evaluator then sends at its third check. The design closes this (wangzitian0/infra3#431)."
   R-023.silent-sandbox-alerted:
     kind: claim
     of: R-023
