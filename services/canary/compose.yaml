@@ -142,7 +142,7 @@ services:
       start_period: 30s
 
   s3-init:
-    image: &canary_image ghcr.io/wangzitian0/infra2-canary-todo:v4.19.0@sha256:f44deb28384d669b108c99d42dc15c26863709213fdff7fe7a046a2be116dc33
+    image: &canary_image ghcr.io/wangzitian0/infra2-canary-todo:v4.19.5@sha256:c68e3a5e44ae8f52f18ffb07dc05d9bdfc0faab4e2c9ec8f04dfaaf96816117c
     restart: "no"
     depends_on:
       vault-agent:
@@ -188,7 +188,7 @@ services:
     command:
       - sh
       - -c
-      - ". /secrets/app.env && { [ ! -f /app/alembic.ini ] || alembic -c /app/alembic.ini upgrade head; } && exec python /app/app.py"
+      - ". /secrets/app.env && alembic -c /app/alembic.ini upgrade head && exec python /app/app.py"
     environment:
       PORT: "${PORT:-8000}"
       ENVIRONMENT: "${ENVIRONMENT:?ENVIRONMENT is required}"
@@ -284,7 +284,7 @@ services:
     command:
       - sh
       - -c
-      - ". /secrets/app.env && if [ -f /app/reminders.py ]; then exec python /app/reminders.py; else exec sleep infinity; fi"
+      - ". /secrets/app.env && exec python /app/reminders.py"
     environment:
       ENVIRONMENT: "${ENVIRONMENT:?ENVIRONMENT is required}"
       SERVICE_VERSION: "${SERVICE_VERSION:?SERVICE_VERSION is required}"
@@ -303,7 +303,7 @@ services:
       - backend
       - egress
     healthcheck:
-      test: ["CMD-SHELL", "[ ! -f /app/reminders.py ] || { . /secrets/app.env && python /app/reminders.py --registered; }"]
+      test: ["CMD-SHELL", ". /secrets/app.env && python /app/reminders.py --registered"]
       interval: 10s
       timeout: 30s
       retries: 30
