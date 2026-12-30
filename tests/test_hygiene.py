@@ -621,6 +621,7 @@ def test_check_sh_pre_mode_and_fast_before_slow_ordering(tmp_path: Path) -> None
         "PYTHON": str(stub_bin / "python"),
         "RUFF": str(stub_bin / "ruff"),
         "PYTEST": str(stub_bin / "pytest"),
+        "ANSIBLE_PLAYBOOK": str(stub_bin / "ansible-playbook"),
     }
 
     # Contradictory flags fail with exit 2.
