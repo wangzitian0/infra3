@@ -300,6 +300,8 @@ def _node_dir() -> str:
     return str(Path(out.stdout.strip()).parent)
 
 
+# `MODULES` must stay because operations_theorems() and build_world() read modules.yaml.
+# `MILESTONES` is omitted because verify_repo() runs the identical milestone validators.
 _PROVE_INPUTS = (
     "facts.yaml",
     LAWS,
@@ -307,14 +309,17 @@ _PROVE_INPUTS = (
     RATCHET,
     "formal/pinned/priors.yaml",
     MODULES,
-    MILESTONES,
 )
 
 
-def _run(tree: Path, module: str, *args: str) -> subprocess.CompletedProcess[str]:
+def _run(
+    tree: Path, module: str, *args: str, cache_dir: Path | None = None
+) -> subprocess.CompletedProcess[str]:
     python_dir = str(Path(sys.executable).parent)
     path = f"{python_dir}:/usr/bin:/bin:{_node_dir()}"
     env = {"PATH": path, "PYTHONPATH": str(tree), "HOME": str(tree)}
+    if cache_dir is not None:
+        env["INFRA3_PROBE_CACHE_DIR"] = str(cache_dir)
     proc = subprocess.run(
         [sys.executable, "-m", module, *args], cwd=tree, env=env, capture_output=True, text=True
     )
@@ -340,16 +345,17 @@ def _prove_inputs_match(tree: Path, template: Path) -> bool:
 
 
 def _check(tree: Path, template: Path, ledger_out: Path) -> subprocess.CompletedProcess[str]:
+    cache_dir = template.parent / "probe_cache"
     if (tree / "facts.yaml").read_bytes() != (template / "facts.yaml").read_bytes():
-        proc = _run(tree, "lib.names", "--generate")
+        proc = _run(tree, "lib.names", "--generate", cache_dir=cache_dir)
         if proc.returncode != 0:
             return proc
     cmd = "verify" if _prove_inputs_match(tree, template) else "check"
-    return _run(tree, "formal.engine", cmd, "--ledger-out", str(ledger_out))
+    return _run(tree, "formal.engine", cmd, "--ledger-out", str(ledger_out), cache_dir=cache_dir)
 
 
 def _ledger(tree: Path) -> str:
-    proc = _run(tree, "formal.engine", "ledger")
+    proc = _run(tree, "formal.engine", "ledger", cache_dir=tree.parent / "probe_cache")
     proc.check_returncode()
     return proc.stdout
 
@@ -404,7 +410,12 @@ def unchanged(_shared_baseline: tuple[Path, list[Obligation]]) -> list[Obligatio
 
 
 def test_the_unchanged_copy_passes(tmp_path: Path, _base_tree: Path) -> None:
-    proc = _run(_copy_tree(_base_tree, tmp_path / "repo"), "formal.engine", "check")
+    proc = _run(
+        _copy_tree(_base_tree, tmp_path / "repo"),
+        "formal.engine",
+        "check",
+        cache_dir=_base_tree.parent / "probe_cache",
+    )
     assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-3000:]
 
 
