@@ -419,21 +419,23 @@ def evaluate_host_faults(
     optional_hosts: tuple[str, ...] = (),
     expected_prod_app_containers: tuple[str, ...] = DEFAULT_EXPECTED_PROD_APP_CONTAINERS,
     clickhouse_ok: bool = True,
-) -> list[dict[str, str]]:
-    faults: list[dict[str, str]] = []
+) -> list[dict[str, Any]]:
+    faults: list[dict[str, Any]] = []
     optional_set = set(optional_hosts)
     for host in dict.fromkeys((*expected_hosts, *optional_hosts)):
         is_optional = host in optional_set and host not in expected_hosts
         env_name = "staging" if host in STAGING_HOSTS else "production"
         snap = snapshots.get(host)
         if not isinstance(snap, dict) or not snap:
-            if not is_optional and clickhouse_ok:
+            if clickhouse_ok:
+                sev = "INFO" if is_optional else ("P0" if env_name == "production" else "P2")
                 faults.append(
                     {
                         "id": f"host:{host}:stale",
                         "env": env_name,
                         "status": "UNKNOWN",
-                        "severity": "P0" if env_name == "production" else "P2",
+                        "severity": sev,
+                        "page": not is_optional,
                         "target": f"host/{host}",
                         "symptom": "No host guard snapshot received in last 15m",
                     }
@@ -454,18 +456,22 @@ def evaluate_host_faults(
             continue
         age = now_ts - gen_ts
         if age > HOST_STALE_SEC:
-            if is_optional or not clickhouse_ok:
+            if not clickhouse_ok:
                 continue
+            sev = "INFO" if is_optional else ("P0" if env_name == "production" else "P2")
             faults.append(
                 {
                     "id": f"host:{host}:stale",
                     "env": env_name,
                     "status": "UNKNOWN",
-                    "severity": "P0" if env_name == "production" else "P2",
+                    "severity": sev,
+                    "page": not is_optional,
                     "target": f"host/{host}",
                     "symptom": f"Host guard snapshot stale ({age}s > {HOST_STALE_SEC}s)",
                 }
             )
+            if is_optional:
+                continue
         missing_fields: list[str] = []
         disk_pct = snap.get("disk_pct")
         oom_count = snap.get("oom_count")
@@ -678,6 +684,7 @@ def build_heartbeat_payload(
     failing_public_routes: list[str],
     ledger: dict[str, Any],
     hosts: dict[str, dict[str, Any]],
+    optional_hosts: tuple[str, ...] = (),
     service_ok: bool | None = None,
 ) -> dict[str, Any]:
     now_d = datetime.now(UTC).date()
@@ -692,16 +699,20 @@ def build_heartbeat_payload(
             healthy += int(d.get("healthy") or 0)
         return {"total": total, "healthy": healthy}
 
-    host_sum = {
-        h: {
+    now_unix = int(time.time())
+    host_sum: dict[str, dict[str, Any]] = {}
+    for h, s in sorted(hosts.items()):
+        age_s = max(0, now_unix - int(s.get("generated_at_unix") or 0))
+        host_sum[h] = {
+            "status": "UNKNOWN" if age_s > HOST_STALE_SEC else "OK",
             "disk": int(s.get("disk_pct") or 0),
             "bkp_h": s.get("daily_backup_age_hours")
             if s.get("daily_backup_age_hours") is not None
             else s.get("weekly_backup_age_hours"),
-            "age_s": max(0, int(time.time()) - int(s.get("generated_at_unix") or 0)),
+            "age_s": age_s,
         }
-        for h, s in sorted(hosts.items())
-    }
+    for h in sorted(set(optional_hosts) - set(host_sum)):
+        host_sum[h] = {"status": "UNKNOWN", "disk": None, "bkp_h": None, "age_s": None}
     payload: dict[str, Any] = {
         "schema": 2,
         "environment": "production",
@@ -775,6 +786,8 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
         sid = f"probe:{res['name']}"
         signals[sid] = {
             "ok": bool(res["ok"]),
+            "status": "OK" if res["ok"] else "FAULT",
+            "page": True,
             "env": res["env"],
             "severity": res["severity"],
             "target": res["name"],
@@ -786,6 +799,8 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
     for fid, f in fault_map.items():
         signals[fid] = {
             "ok": False,
+            "status": str(f.get("status") or "FAULT"),
+            "page": bool(f.get("page", True)),
             "env": f["env"],
             "severity": f["severity"],
             "target": f["target"],
@@ -807,6 +822,8 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
                     continue
             signals[prev_id] = {
                 "ok": True,
+                "status": "OK",
+                "page": True,
                 "env": "staging" if host in STAGING_HOSTS else "production",
                 "severity": "P1",
                 "target": f"host/{host}",
@@ -848,13 +865,16 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
                 rec["active"] = False
                 rec["paged"] = False
                 rec["since"] = None
+            if not rec["active"]:
+                rec["status"] = "OK"
         else:
             rec["passes"] = 0
             rec["fails"] = int(rec["fails"]) + 1
+            rec["status"] = str(sig.get("status") or "FAULT")
             if not rec["active"] and rec["fails"] >= FAILURE_THRESHOLD:
                 rec["active"] = True
                 rec["since"] = now_ts
-            if rec["active"] and not rec.get("paged"):
+            if rec["active"] and not rec.get("paged") and sig.get("page", True):
                 card = build_feishu_card(
                     f"[infra3] {sig['severity']}: {sig['target']}",
                     level=sig["severity"],
@@ -912,6 +932,7 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
             failing_public_routes=failing_public,
             ledger=ledger,
             hosts=snapshots,
+            optional_hosts=optional_hosts,
         )
         try:
             st, _ = _http_req(

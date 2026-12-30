@@ -51,7 +51,8 @@ def snap(h, **kw):
     d.update(kw)
     return d
 
-base = {h: snap(h) for h in eh}
+eh_base = {h: snap(h) for h in eh}
+base = {**eh_base, **{h: snap(h) for h in oh}}
 chk = lambda s, e=eh, o=oh: ev(
     s, th, now_ts=now, expected_hosts=e, optional_hosts=o, expected_prod_app_containers=apps
 )
@@ -66,6 +67,18 @@ miss_cases = [
 ]
 missing_ok = (
     all(bool(chk(c)) for c in miss_cases)
+    and any(
+        f.get("id") == "host:ubuntu102:stale"
+        and f.get("status") == "UNKNOWN"
+        and f.get("page") is False
+        for f in chk(eh_base)
+    )
+    and any(
+        f.get("id") == "host:ubuntu102:stale"
+        and f.get("status") == "UNKNOWN"
+        and f.get("page") is False
+        for f in chk({**eh_base, "ubuntu102": snap("ubuntu102", generated_at_unix=now - 901)})
+    )
     and bool(chk({"pve_host": snap("pve_host", cf_rescue_ok=None, ts_rescue_ok=None)},
                  ("pve_host",), ()))
     and bool(chk({"ubuntu102": {k: v for k, v in snap("ubuntu102").items() if k != "disk_pct"}},
