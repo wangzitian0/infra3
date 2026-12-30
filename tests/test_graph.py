@@ -344,3 +344,4 @@ def test_the_grounding_page_counts_a_value_that_a_test_follows(tmp_path: Path) -
     (tmp_path / "formal/pinned/live_facts.json").write_text('{"facts": {}}', encoding="utf-8")
     page = grounding.render(graph.judge(tree(tmp_path)), tmp_path)
     assert "checks: 2 of 4." in page and "| `run` | value | run is 2 | **nothing yet** |" in page
+    assert "| `R-900.loss` | `run`, `runs_land` |" in page

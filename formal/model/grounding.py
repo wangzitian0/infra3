@@ -59,12 +59,30 @@ def render(proof: dict[str, Any], root: Path) -> str:
         owner_said = row["kind"] == "rule" and row["state"] != "proposed"
         return "the owner's approval" if owner_said else NOTHING
 
+    by_id = {row["id"]: row for row in rows}
+
+    def unread(row: dict[str, Any]) -> list[str]:
+        """The sources under a line that nothing checks, through every line it stands on."""
+        found: set[str] = set()
+        for j in (row.get("if_approved") or row).get("uses") or []:
+            if kinds[by_id[j]["kind"]]["from"]:
+                found |= set(unread(by_id[j]))
+            elif grounding(by_id[j]) == NOTHING:
+                found.add(j)
+        return sorted(found)
+
     intro = (
         "Written by `python3 formal/model/grounding.py --write`. Do not edit. This page reads "
         "code: it shows that a test or a reading names a source, not that the check is a good "
         "one. The verdicts are on the [proof board](Proof.md)."
     )
     count = sum(grounding(row) != NOTHING for row in in_use)
+    holding = [
+        row
+        for row in rows
+        if row["kind"] == "claim" and (row.get("if_approved") or row)["state"] == "derived"
+    ]
+    on_word = [(row["id"], unread(row)) for row in holding if unread(row)]
     lines = [
         "# What checks the sources",
         "",
@@ -80,6 +98,16 @@ def render(proof: dict[str, Any], root: Path) -> str:
         ),
         "",
         f"Sources that nothing stands on yet: {len(sources) - len(in_use)}.",
+        "",
+        "## Claims that follow from a source that nothing checks",
+        "",
+        f"Claims that are derived, or would be when approved: {len(holding)}. Those that follow "
+        f"only if a source that nothing checks is true: {len(on_word)}. The board calls them "
+        "derived all the same.",
+        "",
+        "| Claim | Sources under it that nothing checks |",
+        "|---|---|",
+        *(f"| `{i}` | {', '.join(f'`{j}`' for j in found)} |" for i, found in on_word),
     ]
     return "\n".join(lines) + "\n"
 
