@@ -35,7 +35,7 @@ _RETIRED_FACET_TERMS = (
     "crawler-halt",
 )
 _FACET_RAM_RE = re.compile(
-    r"\b([a-z][a-z0-9_]*)\b[^.;]{0,40}?\b(\d+(?:\.\.\d+)?)\s*GB\s*RAM\b",
+    r"(?:(?P<span_ram>\d+\.\.\d+)\s*Gi?B\b|(?P<single_ram>\d+)\s*Gi?B\s*RAM\b)",
     re.IGNORECASE,
 )
 
@@ -535,7 +535,9 @@ def _extract_declared_and_flow_unit_edges(
 
 def extract_facet_prose_drift(mods: dict[str, Any], facts: dict[str, Any]) -> list[str]:
     """Fail if modules.yaml facets cite retired terms or stale machine RAM figures."""
-    machines = facts.get("machines") or {}
+    machines = {str(k).lower(): v for k, v in (facts.get("machines") or {}).items()}
+    host_alt = "|".join(re.escape(h) for h in sorted(machines, key=len, reverse=True))
+    host_re = re.compile(rf"\b({host_alt})\b", re.IGNORECASE) if machines else None
     errs: list[str] = []
     for u in mods.get("units") or ():
         uid = str(u.get("id") or "")
@@ -548,21 +550,28 @@ def extract_facet_prose_drift(mods: dict[str, Any], facts: dict[str, Any]) -> li
             for term in _RETIRED_FACET_TERMS:
                 if term in low:
                     errs.append(f"retired_term:{uid}.facets.{fname}:{term}")
-            for m in _FACET_RAM_RE.finditer(txt):
-                host, span = m.group(1), m.group(2)
-                mspec = machines.get(host)
-                if not isinstance(mspec, dict):
-                    continue
-                ram = mspec.get("ram_gb")
-                min_ram = mspec.get("min_ram_gb")
-                if ".." in span:
-                    lo, hi = (int(x) for x in span.split("..", 1))
-                    if lo != min_ram or hi != ram:
-                        errs.append(
-                            f"ram_drift:{uid}.facets.{fname}:{host}={span}!={min_ram}..{ram}"
-                        )
-                elif int(span) != ram:
-                    errs.append(f"ram_drift:{uid}.facets.{fname}:{host}={span}!={ram}")
+            if host_re is None:
+                continue
+            for clause in re.split(r"[;]|(?<![.\d])\.(?![.\d])", txt):
+                for m in _FACET_RAM_RE.finditer(clause):
+                    hosts = [hm.group(1).lower() for hm in host_re.finditer(clause[: m.start()])]
+                    if not hosts:
+                        continue
+                    host = hosts[-1]
+                    mspec = machines.get(host)
+                    if not isinstance(mspec, dict):
+                        continue
+                    span = m.group("span_ram") or m.group("single_ram")
+                    ram = mspec.get("ram_gb")
+                    min_ram = mspec.get("min_ram_gb")
+                    if ".." in span:
+                        lo, hi = (int(x) for x in span.split("..", 1))
+                        if lo != min_ram or hi != ram:
+                            errs.append(
+                                f"ram_drift:{uid}.facets.{fname}:{host}={span}!={min_ram}..{ram}"
+                            )
+                    elif int(span) != ram:
+                        errs.append(f"ram_drift:{uid}.facets.{fname}:{host}={span}!={ram}")
     return errs
 
 

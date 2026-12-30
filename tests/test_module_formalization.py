@@ -974,12 +974,16 @@ def test_modules_facet_prose_drift_rejects_stale_ram_and_retired_terms() -> None
     assert extract_facet_prose_drift(mods, facts) == []
 
     stale_ram = copy.deepcopy(mods)
-    stale_ram["units"][0]["facets"]["compute"] = "prod00 pinned 11 GB RAM, balloon=false"
+    stale_ram["units"][0]["facets"]["compute"] = "Host Prod00 pinned 11 GiB RAM, balloon=false"
     ram_errs = extract_facet_prose_drift(stale_ram, facts)
     assert any("ram_drift:" in e and "prod00=11!=8" in e for e in ram_errs)
 
+    multi_host_ok = copy.deepcopy(mods)
+    multi_host_ok["units"][0]["facets"]["compute"] = "dokploy00 connects to prod00 8 GB RAM"
+    assert extract_facet_prose_drift(multi_host_ok, facts) == []
+
     stale_span = copy.deepcopy(mods)
-    stale_span["units"][0]["facets"]["compute"] = "ubuntu100 Elastic balloon 2..9 GB RAM"
+    stale_span["units"][0]["facets"]["compute"] = "ubuntu100 Elastic balloon 2..9 GB + 4 GB swap"
     span_errs = extract_facet_prose_drift(stale_span, facts)
     assert any("ram_drift:" in e and "ubuntu100=2..9!=1..9" in e for e in span_errs)
 
