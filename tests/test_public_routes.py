@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import hcl2
 import pytest
 
 from formal.model.extractors.monitoring import (
@@ -71,6 +72,19 @@ const outages = () => shim.readCronMeta().outages || [];
         timeout=60,
     )
     return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def test_the_home_target_is_a_name_that_the_home_tunnel_answers_by_itself() -> None:
+    # python-hcl2 keeps the quotes of block labels and of strings.
+    with (ROOT / "stacks" / "10-base" / "locals.tf").open(encoding="utf-8") as file:
+        [home] = [
+            block["primary_control_plane_routes"]
+            for block in hcl2.load(file)["locals"]
+            if "primary_control_plane_routes" in block
+        ]
+    assert home["home_health"]["service"] == '"http_status:200"'
+    with WATCHDOG_TF.open(encoding="utf-8") as file:
+        assert "local.control_plane_routes.home_health.hostname" in json.dumps(hcl2.load(file))
 
 
 def test_each_target_gets_its_own_token_and_a_redirect_is_not_followed() -> None:

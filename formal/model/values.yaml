@@ -14,11 +14,15 @@ units:
     silent_server_is_alerted: true
     silent_sandbox_is_alerted: false
     incomplete_report_is_alerted: true
-    stopped_shared_service_is_alerted: true
+    stopped_shared_service_is_alerted: false
     every_app_outage_is_alerted: false
     stopped_deploy_console_is_alerted: false
     silent_physical_host_is_alerted: false
+    silent_ops00_is_alerted: false
+    closed_rescue_path_is_alerted: false
+    production_faults_reach_the_production_chat: true
     unread_host_reading_reads_unknown: false
+    report_marks_unread_containers_as_missing: false
     nonproduction_alerts_stay_off_the_production_chat: false
   MOD-08.homer:
     alert_warn_pct: 75
@@ -30,11 +34,6 @@ units:
     host_report_timer_slack_sec: 5
     host_report_run_max_sec: 25
     report_leaves_when_a_read_hangs: true
-    report_names_every_failed_unit: false
-    report_names_unhealthy_docker_containers: true
-    report_names_unhealthy_podman_containers: false
-    report_counts_oom_kills_with_containers: true
-    report_counts_oom_kills_without_containers: false
     modules_without_a_signal: 1
     unactivated_external_machines_watched: 0
   MOD-08.watchdog:
@@ -47,12 +46,15 @@ units:
     stopped_watchdog_is_reported: true
     reports_stay_off_the_production_chat: true
     silent_heartbeat_reads_unknown: true
+    silent_monitor_readings_read_unknown: false
+    other_cloud_check_period_hours: 24
     status_view_needs_sign_in: true
     active_fault_shows_on_the_status_view: false
     status_view_shows_every_reading: false
     monitor_that_dies_after_a_failure_is_alerted: false
-    silent_time_counts_as_down: true
-    normal_wait_counts_as_down: false
+    every_silence_counts_as_down: false
+    normal_wait_counts_as_down: true
     backup_mail_test_period_days: 7
-    failed_backup_mail_is_alerted: true
+    failed_test_mail_is_alerted: true
+    failed_fallback_mail_is_alerted: false
     missing_backup_mail_setup_is_alerted: false

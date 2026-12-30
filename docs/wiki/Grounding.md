@@ -2,7 +2,7 @@
 
 Written by `python3 formal/model/grounding.py --write`. Do not edit. This page reads code: it shows that a test or a reading names a source, not that the check is a good one. The verdicts are on the [proof board](Proof.md).
 
-Sources in use that something outside the graph checks: 61 of 74.
+Sources in use that something outside the graph checks: 63 of 76.
 
 | Source | Kind | Says | Checked by |
 |---|---|---|---|
@@ -20,11 +20,15 @@ Sources in use that something outside the graph checks: 61 of 74.
 | `silent_server_is_alerted` | value | silent_server_is_alerted is True | tests/test_design_values.py |
 | `silent_sandbox_is_alerted` | value | silent_sandbox_is_alerted is False | tests/test_design_values.py |
 | `incomplete_report_is_alerted` | value | incomplete_report_is_alerted is True | tests/test_design_values.py |
-| `stopped_shared_service_is_alerted` | value | stopped_shared_service_is_alerted is True | tests/test_design_values.py |
+| `stopped_shared_service_is_alerted` | value | stopped_shared_service_is_alerted is False | tests/test_design_values.py |
 | `every_app_outage_is_alerted` | value | every_app_outage_is_alerted is False | tests/test_design_values.py |
 | `stopped_deploy_console_is_alerted` | value | stopped_deploy_console_is_alerted is False | tests/test_design_values.py |
 | `silent_physical_host_is_alerted` | value | silent_physical_host_is_alerted is False | tests/test_design_values.py |
+| `silent_ops00_is_alerted` | value | silent_ops00_is_alerted is False | tests/test_design_values.py |
+| `closed_rescue_path_is_alerted` | value | closed_rescue_path_is_alerted is False | tests/test_design_values.py |
+| `production_faults_reach_the_production_chat` | value | production_faults_reach_the_production_chat is True | tests/test_design_values.py |
 | `unread_host_reading_reads_unknown` | value | unread_host_reading_reads_unknown is False | tests/test_design_values.py |
+| `report_marks_unread_containers_as_missing` | value | report_marks_unread_containers_as_missing is False | tests/test_design_values.py |
 | `nonproduction_alerts_stay_off_the_production_chat` | value | nonproduction_alerts_stay_off_the_production_chat is False | tests/test_design_values.py |
 | `alert_warn_pct` | value | alert_warn_pct is 75 | tests/test_design_values.py |
 | `operator_reaction_days` | value | operator_reaction_days is 2 | tests/test_design_values.py |
@@ -35,11 +39,6 @@ Sources in use that something outside the graph checks: 61 of 74.
 | `host_report_timer_slack_sec` | value | host_report_timer_slack_sec is 5 | tests/test_design_values.py |
 | `host_report_run_max_sec` | value | host_report_run_max_sec is 25 | tests/test_design_values.py |
 | `report_leaves_when_a_read_hangs` | value | report_leaves_when_a_read_hangs is True | tests/test_design_values.py |
-| `report_names_every_failed_unit` | value | report_names_every_failed_unit is False | tests/test_design_values.py |
-| `report_names_unhealthy_docker_containers` | value | report_names_unhealthy_docker_containers is True | tests/test_design_values.py |
-| `report_names_unhealthy_podman_containers` | value | report_names_unhealthy_podman_containers is False | tests/test_design_values.py |
-| `report_counts_oom_kills_with_containers` | value | report_counts_oom_kills_with_containers is True | tests/test_design_values.py |
-| `report_counts_oom_kills_without_containers` | value | report_counts_oom_kills_without_containers is False | tests/test_design_values.py |
 | `modules_without_a_signal` | value | modules_without_a_signal is 1 | tests/test_design_values.py |
 | `unactivated_external_machines_watched` | value | unactivated_external_machines_watched is 0 | tests/test_design_values.py |
 | `monitor_heartbeat_stale_after_sec` | value | monitor_heartbeat_stale_after_sec is 180 | tests/test_design_values.py |
@@ -51,14 +50,17 @@ Sources in use that something outside the graph checks: 61 of 74.
 | `stopped_watchdog_is_reported` | value | stopped_watchdog_is_reported is True | tests/test_design_values.py |
 | `reports_stay_off_the_production_chat` | value | reports_stay_off_the_production_chat is True | tests/test_design_values.py |
 | `silent_heartbeat_reads_unknown` | value | silent_heartbeat_reads_unknown is True | tests/test_design_values.py |
+| `silent_monitor_readings_read_unknown` | value | silent_monitor_readings_read_unknown is False | tests/test_design_values.py |
+| `other_cloud_check_period_hours` | value | other_cloud_check_period_hours is 24 | tests/test_design_values.py |
 | `status_view_needs_sign_in` | value | status_view_needs_sign_in is True | tests/test_design_values.py |
 | `active_fault_shows_on_the_status_view` | value | active_fault_shows_on_the_status_view is False | tests/test_design_values.py |
 | `status_view_shows_every_reading` | value | status_view_shows_every_reading is False | tests/test_design_values.py |
 | `monitor_that_dies_after_a_failure_is_alerted` | value | monitor_that_dies_after_a_failure_is_alerted is False | tests/test_design_values.py |
-| `silent_time_counts_as_down` | value | silent_time_counts_as_down is True | tests/test_design_values.py |
-| `normal_wait_counts_as_down` | value | normal_wait_counts_as_down is False | tests/test_design_values.py |
+| `every_silence_counts_as_down` | value | every_silence_counts_as_down is False | tests/test_design_values.py |
+| `normal_wait_counts_as_down` | value | normal_wait_counts_as_down is True | tests/test_design_values.py |
 | `backup_mail_test_period_days` | value | backup_mail_test_period_days is 7 | tests/test_design_values.py |
-| `failed_backup_mail_is_alerted` | value | failed_backup_mail_is_alerted is True | tests/test_design_values.py |
+| `failed_test_mail_is_alerted` | value | failed_test_mail_is_alerted is True | tests/test_design_values.py |
+| `failed_fallback_mail_is_alerted` | value | failed_fallback_mail_is_alerted is False | tests/test_design_values.py |
 | `missing_backup_mail_setup_is_alerted` | value | missing_backup_mail_setup_is_alerted is False | tests/test_design_values.py |
 | `stale_alert_repaired_by_next_run` | assumption | When the stale-backup alert fires, the backup is repaired before the next scheduled run. | **nothing yet** |
 | `worm_lock_enabled` | assumption | The lock on the off-site bucket is on. | **nothing yet** |
@@ -79,13 +81,13 @@ Sources in use that something outside the graph checks: 61 of 74.
 | `every_hot_copy_lands` | assumption | Every scheduled hot copy completes. | **nothing yet** |
 | `hot_loss` | rule | Restoring from a hot copy loses at most one hot-copy interval. | **nothing yet** |
 | `nonprod_loss` | rule | Non-production data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | **nothing yet** |
-| `alert_chats_are_separate` | assumption | The production alert chat, the non-production alert chat and the report chat are three different chats. | **nothing yet** |
+| `alert_chats_are_separate` | assumption | The evaluator delivers through the chat app, not one shared webhook, and the production, non-production and report chats are three different chats. | **nothing yet** |
 
 Sources that nothing stands on yet: 13.
 
 ## Claims that follow from a source that nothing checks
 
-Claims that are derived, or would be when approved: 12. Those that follow only if a source that nothing checks is true: 4. The board calls them derived all the same.
+Claims that are derived, or would be when approved: 10. Those that follow only if a source that nothing checks is true: 4. The board calls them derived all the same.
 
 | Claim | Sources under it that nothing checks |
 |---|---|
