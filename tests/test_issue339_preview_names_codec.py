@@ -69,3 +69,11 @@ def test_issue339_rejects_handbuilt_bucket_secret_and_host_names(tmp_path: Path)
     errs3 = extract_handbuilt_env_name_errors(tmp_path)
     assert any("bad_assign.py:S3_BUCKET:handbuilt_env_name" in e for e in errs3)
     assert any("bad_assign.py:S3_ENDPOINT:handbuilt_env_name" in e for e in errs3)
+
+    # 4. Shell assignment of S3_ENDPOINT
+    (sc / "bad_shell.sh").write_text(
+        'S3_ENDPOINT="http://s3-staging.in.example:9000"\n',
+        encoding="utf-8",
+    )
+    errs4 = extract_handbuilt_env_name_errors(tmp_path)
+    assert any("bad_shell.sh:1:S3_ENDPOINT:handbuilt_env_name" in e for e in errs4)
