@@ -1088,13 +1088,11 @@ def test_runtime_guards_clean_snapshot_and_backup_direct_offsite(tmp_path: Path)
     assert snap_data["daily_backup_age_hours"] is None
     assert snap_data["weekly_backup_age_hours"] is None
 
-    # Direct offsite streaming + metadata-only restore + OpenBao PebbleDB snapshot.
+    # Direct offsite streaming + metadata-only restore (OpenBao moved to Raft snapshots, #296).
     bkp = SCRIPTS / "backup_and_verify.sh"
-    bao_dir = tmp_path / "openbao_data"
-    bao_dir.mkdir()
-    (bao_dir / "CURRENT").write_text("MANIFEST-000001\n", encoding="utf-8")
-    (bao_dir / "MANIFEST-000001").write_bytes(b"manifest")
-    (bao_dir / "LOCK").write_text("", encoding="utf-8")
+    data_dir = tmp_path / "service_data"
+    data_dir.mkdir()
+    (data_dir / "payload.bin").write_bytes(b"payload")
 
     # Stub restic & rclone to prove zero local repo creation, zero R2 forget/prune,
     # and metadata-only --include flags during restore-verify.
@@ -1121,9 +1119,7 @@ if args[:2] == ["cat", "config"]:
 if args and args[0] == "snapshots":
     print('[{{"id":"snap123"}}]')
 if args and args[0] == "ls":
-    print({str(bao_dir / "CURRENT")!r})
-    for i in range(20000):
-        print(f"/openbao_data/sst_{{i:05d}}.sst")
+    print({str(data_dir / "payload.bin")!r})
 if args and args[0] == "restore":
     tidx = args.index("--target") + 1
     target = pathlib.Path(args[tidx]) / "meta"
@@ -1145,10 +1141,11 @@ if args and args[0] == "restore":
         "BACKUP_EPHEMERAL_PG_VERIFY": "0",
         "BACKUP_DIRECT_OFFSITE": "1",
         "BACKUP_METADATA_ONLY_RESTORE": "1",
-        "BACKUP_OPENBAO_DATA_DIR": str(bao_dir),
+        "BACKUP_DATA_DIR": str(data_dir),
+        "BACKUP_EXPECTED_STORES": f"data:{data_dir},s3:s3:mybucket",
         "BACKUP_S3_SOURCE": "s3:mybucket",
-        "BACKUP_R2_DEST": "r2:infra3-backups/dokploy00",
-        "BACKUP_DRIVE_DEST": "drive:infra3/dokploy00",
+        "BACKUP_R2_DEST": "r2:infra3-backups/data00",
+        "BACKUP_DRIVE_DEST": "drive:infra3/data00",
         "BACKUP_STATUS_FILE": str(tmp_path / "bkp-status.json"),
     }
     res = subprocess.run(
@@ -1158,36 +1155,34 @@ if args and args[0] == "restore":
     assert not (dest / "restic-repo").exists()
     lines = log.read_text(encoding="utf-8").splitlines()
     assert any(
-        "repo=rclone:r2:infra3-backups/dokploy00/restic-repo args=backup --no-lock" in x
-        and f"--exclude {bao_dir}/LOCK" in x
-        and str(bao_dir) in x
+        "repo=rclone:r2:infra3-backups/data00/restic-repo args=backup --no-lock" in x
+        and str(data_dir) in x
         for x in lines
     )
     assert any(
-        "repo=rclone:r2:infra3-backups/dokploy00/restic-repo args=check --no-lock" in x
+        "repo=rclone:r2:infra3-backups/data00/restic-repo args=check --no-lock" in x
         for x in lines
     )
     assert not any(
         "r2:infra3-backups" in x and ("forget" in x or "prune" in x) for x in lines
     )
     assert any(
-        "repo=rclone:drive:infra3/dokploy00/restic-repo args=backup --quiet" in x
-        and f"--exclude {bao_dir}/LOCK" in x
-        and str(bao_dir) in x
+        "repo=rclone:drive:infra3/data00/restic-repo args=backup --quiet" in x
+        and str(data_dir) in x
         for x in lines
     )
     assert any(
-        "repo=rclone:drive:infra3/dokploy00/restic-repo args=forget --quiet" in x for x in lines
+        "repo=rclone:drive:infra3/data00/restic-repo args=forget --quiet" in x for x in lines
     )
     assert any("--read-data-subset=10%" in x for x in lines)
     assert any("args=ls --no-lock --quiet snap123" in x for x in lines)
     assert any(
-        "rclone sync --backup-dir drive:infra3/dokploy00/s3-archive-" in x
-        and "-- s3:mybucket drive:infra3/dokploy00/s3-objects" in x
+        "rclone sync --backup-dir drive:infra3/data00/s3-archive-" in x
+        and "-- s3:mybucket drive:infra3/data00/s3-objects" in x
         for x in lines
     )
     assert any(
-        "rclone copy --immutable -- s3:mybucket r2:infra3-backups/dokploy00/s3-objects" in x
+        "rclone copy --immutable -- s3:mybucket r2:infra3-backups/data00/s3-objects" in x
         for x in lines
     )
 

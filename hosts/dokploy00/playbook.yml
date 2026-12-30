@@ -153,13 +153,13 @@
         update_cache: true
       when: op_repo is changed
 
-    - name: Install 1Password CLI, restic, and rclone for OpenBao auto-unseal and backups
+    - name: Install 1Password CLI, age, and rclone for OpenBao auto-unseal and snapshots
       ansible.builtin.apt:
         lock_timeout: 300
         name:
           - 1password-cli
+          - age
           - rclone
-          - restic
         state: present
 
     - name: Check installed OpenBao version
@@ -212,18 +212,34 @@
         mode: "{{ item.mode }}"
       loop:
         - { path: /var/lib/openbao, mode: "0750" }
-        - { path: /var/lib/openbao/data, mode: "0700" }
+        - { path: /var/lib/openbao/raft, mode: "0700" }
 
     - name: Ensure OpenBao config and systemd drop-in directories exist
       ansible.builtin.file:
-        path: "{{ item }}"
+        path: "{{ item.path }}"
         state: directory
         owner: root
         group: root
-        mode: "0755"
+        mode: "{{ item.mode }}"
       loop:
-        - /etc/openbao
-        - /etc/systemd/system/openbao.service.d
+        - { path: /etc/openbao, mode: "0755" }
+        - { path: /etc/openbao/approle, mode: "0700" }
+        - { path: /etc/systemd/system/openbao.service.d, mode: "0755" }
+
+    - name: Install OpenBao Raft snapshot and migration guard script
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/openbao_raft_snapshot.sh"
+        dest: /usr/local/sbin/infra3-openbao-snapshot
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Guard against unmigrated legacy OpenBao storage before switching to Raft
+      ansible.builtin.command: >-
+        /usr/local/sbin/infra3-openbao-snapshot guard-migration
+        --old-dir /var/lib/openbao/data
+        --raft-dir /var/lib/openbao/raft
+      changed_when: false
 
     - name: Write OpenBao server configuration
       ansible.builtin.copy:
@@ -234,16 +250,19 @@
         content: |
           ui = true
 
-          storage "pebbledb" {
-            path = "/var/lib/openbao/data"
+          storage "raft" {
+            path    = "/var/lib/openbao/raft"
+            node_id = "dokploy00"
           }
 
           listener "tcp" {
-            address     = "0.0.0.0:{{ bao_port }}"
-            tls_disable = 1
+            address         = "0.0.0.0:{{ bao_port }}"
+            cluster_address = "127.0.0.1:8201"
+            tls_disable     = 1
           }
 
-          api_addr = "http://{{ bao_fqdn }}:{{ bao_port }}"
+          api_addr     = "http://{{ bao_fqdn }}:{{ bao_port }}"
+          cluster_addr = "http://127.0.0.1:8201"
       notify: Restart openbao
 
     - name: Configure OpenBao systemd drop-in for persistent storage and auto-unseal
@@ -373,17 +392,85 @@
       delay: 3
       until: dokploy_http.status in [200, 302, 307]
 
-    - name: Ensure backup config, staging, and status directories exist on dokploy00
+    - name: Ensure backup status directory exists on dokploy00
       ansible.builtin.file:
-        path: "{{ item.path }}"
+        path: /var/lib/infra3
         state: directory
         owner: root
         group: root
-        mode: "{{ item.mode }}"
-      loop:
-        - { path: /etc/infra3, mode: "0700" }
-        - { path: /srv/backups, mode: "0700" }
-        - { path: /var/lib/infra3, mode: "0755" }
+        mode: "0755"
+
+    - name: Write OpenBao snapshot agent configuration
+      ansible.builtin.copy:
+        dest: /etc/openbao/snapshot-agent.hcl
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          exit_after_auth = true
+
+          vault {
+            address = "http://127.0.0.1:{{ bao_port }}"
+          }
+
+          auto_auth {
+            method "approle" {
+              mount_path = "auth/approle"
+              config = {
+                role_id_file_path                   = "/etc/openbao/approle/snapshot-role_id"
+                secret_id_file_path                 = "/etc/openbao/approle/snapshot-secret_id"
+                remove_secret_id_file_after_reading = false
+              }
+            }
+            sink "file" {
+              config = {
+                path = "/run/infra3/openbao-snapshot.token"
+                mode = 0600
+              }
+            }
+          }
+
+          template {
+            destination = "/run/infra3/openbao-snapshot.env"
+            perms       = 0600
+            contents    = <<-EOT
+            {% raw %}{{- with secret "kv/data/infra3/production/openbao-snapshot" -}}
+            {{- range $k, $v := .Data.data }}
+            {{ $k }}='{{ printf "%v" $v | replaceAll "'" "'\"'\"'" }}'
+            {{- end -}}
+            {{- end -}}{% endraw %}
+            EOT
+          }
+
+    - name: Write OpenBao trigger agent configuration
+      ansible.builtin.copy:
+        dest: /etc/openbao/trigger-agent.hcl
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          exit_after_auth = true
+
+          vault {
+            address = "http://127.0.0.1:{{ bao_port }}"
+          }
+
+          auto_auth {
+            method "approle" {
+              mount_path = "auth/approle"
+              config = {
+                role_id_file_path                   = "/etc/openbao/approle/trigger-role_id"
+                secret_id_file_path                 = "/etc/openbao/approle/trigger-secret_id"
+                remove_secret_id_file_after_reading = false
+              }
+            }
+            sink "file" {
+              config = {
+                path = "/run/infra3/openbao-trigger.token"
+                mode = 0600
+              }
+            }
+          }
 
     - name: Run the runtime guards every minute
       ansible.builtin.import_tasks: ../common/runtime_guards.yml
@@ -391,11 +478,18 @@
         guard_path: /
         guard_traefik_boot: true
 
-    - name: Install backup verification script on dokploy00
-      ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../../scripts/backup_and_verify.sh"
-        dest: /usr/local/sbin/infra3-backup-verify
-        mode: "0755"
+    - name: Remove legacy backup verification script on dokploy00
+      ansible.builtin.file:
+        path: /usr/local/sbin/infra3-backup-verify
+        state: absent
+
+    - name: Remove legacy backup env and staging directory on dokploy00
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/infra3/backup.env
+        - /srv/backups
 
     - name: Install infra3-backup-verify systemd service on dokploy00
       ansible.builtin.copy:
@@ -403,15 +497,18 @@
         mode: "0644"
         content: |
           [Unit]
-          Description=Infra3 encrypted daily control-plane backup and restore integrity check
-          After=docker.service openbao.service network-online.target
+          Description=Infra3 encrypted OpenBao Raft snapshot backup to owner R2
+          After=openbao.service network-online.target
           Wants=network-online.target
 
           [Service]
           Type=oneshot
-          Environment=BACKUP_REQUIRE_OFFSITE=1
-          EnvironmentFile=/etc/infra3/backup.env
-          ExecStart=/usr/local/sbin/infra3-backup-verify scheduled-run
+          RuntimeDirectory=infra3
+          RuntimeDirectoryMode=0700
+          TimeoutStartSec=2h
+          ExecStartPre=/usr/bin/bao agent -config=/etc/openbao/trigger-agent.hcl -exit-after-auth
+          ExecStartPre=/usr/bin/bao agent -config=/etc/openbao/snapshot-agent.hcl -exit-after-auth
+          ExecStart=/usr/bin/flock -n /run/infra3/openbao-snapshot.lock /usr/local/sbin/infra3-openbao-snapshot run
       notify: Reload systemd daemon
 
     - name: Install infra3-backup-verify systemd timer on dokploy00
@@ -420,23 +517,82 @@
         mode: "0644"
         content: |
           [Unit]
-          Description=Run Infra3 encrypted control-plane backup and restore verification every 24h
+          Description=Run Infra3 OpenBao Raft snapshot backup daily at 01:40 UTC
 
           [Timer]
-          OnBootSec=20min
-          OnUnitActiveSec=24h
+          OnCalendar=*-*-* 01:40:00 UTC
           Persistent=true
 
           [Install]
           WantedBy=timers.target
       notify: Reload systemd daemon
 
-    - name: Enable infra3-backup-verify timer on dokploy00
+    - name: Install infra3-openbao-digest-watch systemd service on dokploy00
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/infra3-openbao-digest-watch.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Infra3 OpenBao metadata digest watcher triggering Raft snapshot backup
+          After=openbao.service network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/bin/systemctl start infra3-backup-verify.service
+      notify: Reload systemd daemon
+
+    - name: Install infra3-openbao-digest-watch systemd timer on dokploy00
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/infra3-openbao-digest-watch.timer
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Poll OpenBao metadata digest every 15 minutes for Raft snapshot backup
+
+          [Timer]
+          OnBootSec=15min
+          OnUnitActiveSec=15min
+          Persistent=true
+
+          [Install]
+          WantedBy=timers.target
+      notify: Reload systemd daemon
+
+    - name: Enable infra3-backup-verify and digest watch timers on dokploy00
       ansible.builtin.systemd:
-        name: infra3-backup-verify.timer
+        name: "{{ item }}"
         daemon_reload: true
         enabled: true
         state: started
+      loop:
+        - infra3-backup-verify.timer
+        - infra3-openbao-digest-watch.timer
+
+    - name: Check Raft database before retiring legacy OpenBao data directory
+      ansible.builtin.stat:
+        path: /var/lib/openbao/raft/openbao.db
+      register: openbao_raft_db_stat
+
+    - name: Check backup status file before retiring legacy OpenBao data directory
+      ansible.builtin.stat:
+        path: /var/lib/infra3/backup-status.json
+      register: openbao_backup_status_stat
+
+    - name: Read backup status file before retiring legacy OpenBao data directory
+      ansible.builtin.slurp:
+        src: /var/lib/infra3/backup-status.json
+      register: openbao_backup_status_raw
+      when: openbao_backup_status_stat.stat.exists
+
+    - name: Remove legacy OpenBao data directory after verified Raft snapshot
+      ansible.builtin.file:
+        path: /var/lib/openbao/data
+        state: absent
+      when:
+        - openbao_raft_db_stat.stat.exists
+        - openbao_backup_status_stat.stat.exists
+        - "'openbao/' in (openbao_backup_status_raw.content | default('') | b64decode)"
 
     - name: Converge pending service reloads via config SHA-256 stamps
       ansible.builtin.import_tasks: ../common/tasks.yml
