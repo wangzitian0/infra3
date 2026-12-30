@@ -33,7 +33,7 @@ assumptions:
     since: 2026-12-29
   bot_memory_and_r2_versioned:
     discharge: host_probe
-    how: "Overwrite a probe object in the bot bucket and read the old version back (#60)."
+    how: "Write each probe object under a unique immutable key in the bot bucket and verify the 65-day bucket lock rejects overwrite or delete (R2 has no S3 versioning, #60)."
     issue: 267
     since: 2026-12-29
   bot_memory_external_preserved:

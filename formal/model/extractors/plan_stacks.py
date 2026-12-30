@@ -254,8 +254,14 @@ def extract_secrets_plan_ir(
                     res["name"],
                     facts=facts,
                     is_plan=True,
+                    token_type=vals.get("token_type"),
                 )
             )
+        elif rt == "vault_kv_secret_v2":
+            vals = res["values"]
+            unknown = res.get("unknown_keys") or frozenset()
+            if vals.get("data_json") not in (None, "") or "data_json" in unknown:
+                pol_errs.append(f"{addr}:vault_kv_secret_v2_data_json_leaks_to_state")
 
     if not active and not (plan_json.get("resource_changes") or ()):
         pol_errs.append("empty 15-secrets/prod plan contains zero resources or changes")

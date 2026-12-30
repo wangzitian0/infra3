@@ -11,7 +11,7 @@ links:
       clauses:
         - no_owner_cred_on_machine
     # 2. $AI_EMAIL (via $AI_GITHUB and $OP_VAULT_AI_ID) holds custody of Cloudflare, R2, ...
-    - sentence: "c0e0acc9f929d308"
+    - sentence: "8fbcb6c6f0702792"
       clauses:
         - ai_holds_infra_custody
       missing: "custody of Cloudflare, R2, Tailscale, Drive and ops00: the sensor reads code-owner paths only"
@@ -36,8 +36,8 @@ links:
       clauses:
         - bot_rollback_le_derived
         - bot_memory_external
-    # 2. Externalized agent memory (independent Git repository and versioned ...
-    - sentence: "01a08e27d49bc34b"
+    # 2. Externalized agent memory (an independent Git repository with force push ...
+    - sentence: "25dfff73ec200d4f"
       clauses:
         - bot_memory_external
         - bot_memory_versioned
@@ -206,25 +206,25 @@ links:
         - compose_zero_hardcoded_internal_ips
       missing: "only the gateway DNS and Tailscale Split DNS resolve the private names"
   R-013:
-    # 1. Four 1Password vaults ($OP_VAULT_AI_ID, $OP_VAULT_PROD_NAME, ...
-    - sentence: "23a501426d60eff1"
+    # 1. Secrets have one source of truth by origin: externally issued secrets in four ...
+    - sentence: "075dd7b6ffb9c778"
       clauses:
         - no_connect_server
         - no_reusable_ts_auth_key
-      missing: "the four vaults and their one-to-one service accounts"
+      missing: "the four vaults, their one-to-one service accounts, and OpenBao-only generated secrets never entering .tfstate or 1Password"
     # 2. Steady-state workloads and health checks execute 0 1Password API calls ...
     - sentence: "60c85340f8a9fe6b"
       clauses:
         - runtime_op_qps_zero
     # 3. OpenBao uses an encrypted persistent volume on dokploy00 and bounds automated ...
-    - sentence: "7429e5777bfa7add"
+    - sentence: "c76a8e7378063cfe"
       clauses:
         - daily_op_cli_bound
         - daily_op_http_fanout_bound
         - unseal_calls_per_hr_bound
       missing: "the encrypted persistent volume"
     # 4. Application containers receive runtime secrets exclusively via vault-agent tmpfs ...
-    - sentence: "41f1c542a09219e2"
+    - sentence: "c761b25535c4f550"
       clauses:
         - secrets_tmpfs_only
         - env_sensitive_not_plain
@@ -272,7 +272,7 @@ links:
       clauses:
         - sidecar_configs_inlined
     # 4. The entire infrastructure must be rebuildable from bare metal using at most 3 ...
-    - sentence: "bece7c4d204d237b"
+    - sentence: "ea5c1023f3bc7f4a"
       clauses:
         - external_rebuild_sources_bounded
     # 5. No persistent server stores irreplaceable state solely on local VM disks outside ...
@@ -398,15 +398,15 @@ links:
       clauses:
         - keep_vms_dual_delete_protected
       missing: "a disposable VM can be rebuilt from code"
-    # 3. Encrypted backups use compliance-mode object lock rejecting runtime token ...
-    - sentence: "54af4adb466b40bb"
+    # 3. Encrypted backups are written to an R2 account that only the owner controls, ...
+    - sentence: "11fb9e32f0b85573"
       clauses:
         - worm_lock_enabled
         - worm_token_no_delete
         - worm_retention_gt_verify_plus_restore
-      missing: "the backups are encrypted and the lock is in compliance mode"
-    # 4. Backup volumes verify the mount point before writing with capacity >= staged ...
-    - sentence: "f07323d2a100f12b"
+      missing: "the backups are encrypted, reside in an owner-only R2 account under a lock neither machine tokens nor $AI_EMAIL can remove or shorten, and retain >= 65 days"
+    # 4. Backup volumes verify the mount point before writing keeping 200 GiB of empty ...
+    - sentence: "92dab8f51f99f00f"
       clauses:
         - backup_mount_verified
         - host_backup_disk_ge_derived
@@ -557,12 +557,12 @@ links:
       clauses:
         - disk_within_thin_pool_limit
         - all_disks_discard_enabled
-    # 10. User-upload buckets maintain live R2 sync copies while crawl buckets use home ...
-    - sentence: "e63e03e1561efa65"
+    # 10. User-upload buckets keep an encrypted append-only copy, with a daily object ...
+    - sentence: "b8d88a558345a2df"
       clauses:
         - vps_min_restore_drills_ge_2
         - vps_restore_drills_ge_min
-      missing: "live R2 copies of uploads, crawl buckets on RustFS with T-1 backups, one app at a time"
+      missing: "encrypted append-only upload copies under keep/ with a daily object list, crawl buckets on RustFS with T-1 backups, one app at a time"
 unstated:
   - clause: R-001/no_fourth_entry_account
     note: "Only the deprecated R-006 states that there is no fourth entry account."

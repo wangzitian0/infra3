@@ -22,6 +22,7 @@ _NONPROD_FORBIDDEN_NONPROD_STACK_TYPES = frozenset(
         "vault_approle_auth_backend_role",
         "vault_mount",
         "vault_auth_backend",
+        "vault_kv_secret_v2",
     }
 )
 _OPENBAO_MUTATING_CAPS = frozenset({"create", "update", "delete", "patch", "sudo"})
@@ -64,6 +65,14 @@ _OPENBAO_ALLOWED_APP_STAGING_KV_RE = re.compile(
 )
 _OPENBAO_ALLOWED_APP_PROD_KV_RE = re.compile(
     r"^kv/(?:data|metadata)/[A-Za-z0-9_.-]+/production/.+$"
+)
+_OPENBAO_ALLOWED_BACKUP_HOSTS = frozenset({"dokploy00", "data00", "prod00"})
+_OPENBAO_ALLOWED_CI_MONITORING_ENVS = frozenset({"staging", "production"})
+_OPENBAO_SNAPSHOT_ALLOWED_PATH = "sys/storage/raft/snapshot"
+_SNAPSHOT_TRIGGER_ALLOWED_ACL_PATHS = frozenset({"sys/policies/acl", "sys/policies/acl/*"})
+_SNAPSHOT_TRIGGER_ALLOWED_KV_METADATA_RE = re.compile(r"^kv/metadata/.+$")
+_BATCH_ROLE_KINDS = frozenset(
+    {"raft_snapshot", "snapshot_trigger", "prod_backup", "ci_monitoring"}
 )
 _HEREDOC_CHUNK_RE = re.compile(r"<<-?([A-Za-z_][A-Za-z0-9_]*)\n(.*?)\n\s*\1", re.DOTALL)
 
@@ -131,19 +140,35 @@ def _strip_hcl_heredoc(raw: str) -> str:
     return m.group(2) if m else s
 
 
-def _normalize_openbao_policy_hcl(raw: str, *, is_prod_app: bool = False) -> str:
+def _normalize_openbao_policy_hcl(
+    raw: str, *, is_prod_app: bool = False, role_kind: str | None = None
+) -> str:
     sample_sp = (
         "__template_app__/production/secret" if is_prod_app else "__template_app__/staging/secret"
     )
-    return (
+    out = (
         raw.replace("${vault_mount.kv.path}", "kv")
         .replace("${vault_auth_backend.approle.path}", "approle")
         .replace("${sp}", sample_sp)
     )
+    if role_kind == "prod_backup":
+        out = out.replace("${each.key}", "__template_host__").replace(
+            "${each.value}", "__template_host__"
+        )
+    elif role_kind == "ci_monitoring":
+        out = out.replace("${each.key}", "__template_env__").replace(
+            "${each.value}", "__template_env__"
+        )
+    return out
 
 
 def _extract_hcl_policy_source(
-    raw_policy: str, label: str, *, is_prod_app: bool, allow_hcl_expr: bool
+    raw_policy: str,
+    label: str,
+    *,
+    is_prod_app: bool,
+    allow_hcl_expr: bool,
+    role_kind: str | None = None,
 ) -> tuple[str | None, list[str]]:
     raw_str = str(hcl_unquote(raw_policy)).strip()
     if not allow_hcl_expr:
@@ -152,7 +177,10 @@ def _extract_hcl_policy_source(
         return raw_str, []
     single = _strip_hcl_heredoc(raw_str)
     if single != raw_str or not (raw_str.startswith("${") and raw_str.endswith("}")):
-        return _normalize_openbao_policy_hcl(single, is_prod_app=is_prod_app), []
+        return (
+            _normalize_openbao_policy_hcl(single, is_prod_app=is_prod_app, role_kind=role_kind),
+            [],
+        )
     inner_expr = raw_str[2:-1].strip()
     chunks = [m.group(2) for m in _HEREDOC_CHUNK_RE.finditer(inner_expr)]
     if not chunks:
@@ -161,7 +189,10 @@ def _extract_hcl_policy_source(
     if re.search(r"\bpath\b|[{}]", residue):
         return None, [f"{label}:unexpected_policy_tokens_outside_heredoc"]
     joined = "\n\n".join(chunks)
-    return _normalize_openbao_policy_hcl(joined, is_prod_app=is_prod_app), []
+    return (
+        _normalize_openbao_policy_hcl(joined, is_prod_app=is_prod_app, role_kind=role_kind),
+        [],
+    )
 
 
 def _parse_openbao_policy_rules(
@@ -170,11 +201,16 @@ def _parse_openbao_policy_rules(
     *,
     is_prod_app: bool = False,
     allow_hcl_expr: bool = True,
+    role_kind: str | None = None,
 ) -> tuple[dict[str, set[str]], set[str], list[str]]:
     if not isinstance(raw_policy, str) or not raw_policy.strip():
         return {}, set(), [f"{label}:non_string_policy"]
     source, src_errs = _extract_hcl_policy_source(
-        raw_policy, label, is_prod_app=is_prod_app, allow_hcl_expr=allow_hcl_expr
+        raw_policy,
+        label,
+        is_prod_app=is_prod_app,
+        allow_hcl_expr=allow_hcl_expr,
+        role_kind=role_kind,
     )
     if src_errs or source is None:
         return {}, set(), src_errs or [f"{label}:unparseable_policy"]
@@ -220,6 +256,76 @@ def _known_secret_apps_by_env(facts: dict[str, Any] | None) -> tuple[set[str], s
     return prod_apps, staging_apps
 
 
+_FIXED_ROLES = (
+    ("infra3-ci-nonprod", "ci_nonprod", frozenset({"", "ci_nonprod"})),
+    (
+        "infra3-openbao-snapshot",
+        "raft_snapshot",
+        frozenset({"", "openbao_snapshot", "raft_snapshot"}),
+    ),
+    ("infra3-snapshot-trigger", "snapshot_trigger", frozenset({"", "snapshot_trigger"})),
+)
+_BATCH_SCOPED_SPECS = (
+    (
+        "infra3-backup-production-",
+        "",
+        "prod_backup",
+        "__template_host__",
+        _OPENBAO_ALLOWED_BACKUP_HOSTS,
+        frozenset({"prod_backups", "backup_hosts"}),
+        "backup_",
+    ),
+    (
+        "infra3-ci-",
+        "-monitoring",
+        "ci_monitoring",
+        "__template_env__",
+        _OPENBAO_ALLOWED_CI_MONITORING_ENVS,
+        frozenset({"ci_monitoring"}),
+        "ci_",
+    ),
+)
+
+
+def _classify_openbao_role(
+    name_low: str,
+    lbl_low: str,
+    prod_apps: set[str],
+    staging_apps: set[str],
+    *,
+    is_plan: bool,
+) -> tuple[str | None, str | None, set[str] | None]:
+    """Classify an OpenBao policy or AppRole name/label into (kind, target, expected_policies)."""
+    if is_plan and "${" in name_low:
+        return None, None, None
+    for fixed_name, kind, allowed_lbls in _FIXED_ROLES:
+        if name_low == fixed_name and lbl_low in allowed_lbls:
+            if is_plan or not lbl_low:
+                return kind, None, {name_low}
+            return kind, None, {name_low, f"${{vault_policy.{lbl_low}.name}}"}
+    for prefix, allowed_lbl, kind, apps in (
+        ("infra3-production-", "prod_apps", "prod_app", prod_apps),
+        ("infra3-staging-", "staging_apps", "staging_app", staging_apps),
+    ):
+        if lbl_low in {"", allowed_lbl} and name_low.startswith(prefix):
+            app = name_low.removeprefix(prefix)
+            if not is_plan and app == "${each.value.app}":
+                return kind, "__template_app__", {f"${{vault_policy.{allowed_lbl}[each.key].name}}"}
+            return (kind, app, {f"{prefix}{app}"}) if app in apps else (None, None, None)
+    for prefix, suffix, kind, tmpl_target, allowed, map_lbls, lbl_prefix in _BATCH_SCOPED_SPECS:
+        if name_low.startswith(prefix) and name_low.endswith(suffix):
+            part = name_low.removeprefix(prefix).removesuffix(suffix)
+            if not is_plan and part in {"${each.key}", "${each.value}"} and lbl_low in map_lbls:
+                return kind, tmpl_target, {f"${{vault_policy.{lbl_low}[each.key].name}}"}
+            single_lbl = f"{lbl_prefix}{part}{suffix.replace('-', '_')}"
+            if part in allowed and lbl_low in {"", *map_lbls, single_lbl}:
+                if is_plan or not lbl_low:
+                    return kind, part, {name_low}
+                ref = f'["{part}"]' if lbl_low in map_lbls else ""
+                return kind, part, {name_low, f"${{vault_policy.{lbl_low}{ref}.name}}"}
+    return None, None, None
+
+
 def validate_openbao_policy_least_privilege(
     policy_name: str,
     raw_policy: Any,
@@ -233,33 +339,17 @@ def validate_openbao_policy_least_privilege(
     prod_apps, staging_apps = _known_secret_apps_by_env(facts)
     name_low = str(hcl_unquote(policy_name)).strip().lower()
     lbl_low = resource_lbl.strip().lower()
-
-    role_kind: str | None = None
-    expected_app: str | None = None
-    if is_plan and "${" in name_low:
-        role_kind = None
-    elif name_low == "infra3-ci-nonprod" and lbl_low in {"", "ci_nonprod"}:
-        role_kind = "ci_nonprod"
-    elif lbl_low in {"", "prod_apps"} and name_low.startswith("infra3-production-"):
-        app_part = name_low.removeprefix("infra3-production-")
-        if not is_plan and app_part == "${each.value.app}":
-            role_kind = "prod_app"
-            expected_app = "__template_app__"
-        elif app_part in prod_apps:
-            role_kind = "prod_app"
-            expected_app = app_part
-    elif lbl_low in {"", "staging_apps"} and name_low.startswith("infra3-staging-"):
-        app_part = name_low.removeprefix("infra3-staging-")
-        if not is_plan and app_part == "${each.value.app}":
-            role_kind = "staging_app"
-            expected_app = "__template_app__"
-        elif app_part in staging_apps:
-            role_kind = "staging_app"
-            expected_app = app_part
+    role_kind, expected_target, _ = _classify_openbao_role(
+        name_low, lbl_low, prod_apps, staging_apps, is_plan=is_plan
+    )
 
     is_prod_app = role_kind == "prod_app"
     rules, pure_denies, errs = _parse_openbao_policy_rules(
-        raw_policy, label, is_prod_app=is_prod_app, allow_hcl_expr=not is_plan
+        raw_policy,
+        label,
+        is_prod_app=is_prod_app,
+        allow_hcl_expr=not is_plan,
+        role_kind=role_kind,
     )
     if role_kind is None:
         errs.append(f"{label}:unauthorized_vault_policy({lbl_low}:{name_low})")
@@ -287,8 +377,8 @@ def validate_openbao_policy_least_privilege(
                 _OPENBAO_ALLOWED_APP_PROD_KV_RE.match(pkey) and non_deny <= _OPENBAO_READONLY_CAPS
             ):
                 errs.append(f"{label}:disallowed_prod_grant({pkey}:{sorted(non_deny)})")
-            elif expected_app and pkey.split("/")[2].lower() != expected_app:
-                errs.append(f"{label}:cross_app_prod_grant({pkey}!=app:{expected_app})")
+            elif expected_target and pkey.split("/")[2].lower() != expected_target:
+                errs.append(f"{label}:cross_app_prod_grant({pkey}!=app:{expected_target})")
         elif role_kind == "ci_nonprod":
             if any(
                 _openbao_glob_overlaps(pkey, target) for target in _OPENBAO_FORBIDDEN_PROD_PATTERNS
@@ -312,8 +402,39 @@ def validate_openbao_policy_least_privilege(
                 and non_deny <= _OPENBAO_READONLY_CAPS
             ):
                 errs.append(f"{label}:disallowed_nonprod_grant({pkey}:{sorted(non_deny)})")
-            elif expected_app and pkey.split("/")[2].lower() != expected_app:
-                errs.append(f"{label}:cross_app_staging_grant({pkey}!=app:{expected_app})")
+            elif expected_target and pkey.split("/")[2].lower() != expected_target:
+                errs.append(f"{label}:cross_app_staging_grant({pkey}!=app:{expected_target})")
+        elif role_kind == "raft_snapshot":
+            if _openbao_glob_overlaps(pkey, "kv/data/*") or ".." in pkey.split("/"):
+                errs.append(f"{label}:snapshot_policy_covers_kv_data({pkey}:{sorted(non_deny)})")
+            if pkey != _OPENBAO_SNAPSHOT_ALLOWED_PATH or not (non_deny <= {"read"}):
+                errs.append(f"{label}:disallowed_snapshot_grant({pkey}:{sorted(non_deny)})")
+        elif role_kind == "snapshot_trigger":
+            has_dotdot = ".." in pkey.split("/")
+            hits_kv_data = _openbao_glob_overlaps(pkey, "kv/data/*")
+            if hits_kv_data or has_dotdot:
+                errs.append(f"{label}:snapshot_trigger_covers_kv_data({pkey}:{sorted(non_deny)})")
+            ok_meta = (
+                not has_dotdot
+                and not hits_kv_data
+                and bool(_SNAPSHOT_TRIGGER_ALLOWED_KV_METADATA_RE.match(pkey))
+                and non_deny <= _OPENBAO_READONLY_CAPS
+            )
+            ok_acl = (
+                pkey in _SNAPSHOT_TRIGGER_ALLOWED_ACL_PATHS and non_deny <= _OPENBAO_READONLY_CAPS
+            )
+            if not (ok_meta or ok_acl):
+                errs.append(
+                    f"{label}:disallowed_snapshot_trigger_grant({pkey}:{sorted(non_deny)})"
+                )
+        elif role_kind == "prod_backup":
+            expected_path = f"kv/data/backup/production/{expected_target}"
+            if pkey != expected_path or not (non_deny <= {"read"}):
+                errs.append(f"{label}:disallowed_prod_backup_grant({pkey}:{sorted(non_deny)})")
+        elif role_kind == "ci_monitoring":
+            expected_path = f"kv/data/ci/{expected_target}/monitoring"
+            if pkey != expected_path or not (non_deny <= {"read"}):
+                errs.append(f"{label}:disallowed_ci_monitoring_grant({pkey}:{sorted(non_deny)})")
         else:
             errs.append(f"{label}:disallowed_grant_on_unauthorized_policy({pkey})")
     return errs
@@ -328,40 +449,32 @@ def validate_openbao_approle_least_privilege(
     *,
     facts: dict[str, Any] | None = None,
     is_plan: bool = False,
+    token_type: Any = None,
 ) -> list[str]:
-    """Verify AppRole role_name and token_policies enforce strict 1:1 policy scoping."""
+    """Verify AppRole role_name, token_policies, and token_type enforce strict 1:1 scoping."""
     prod_apps, staging_apps = _known_secret_apps_by_env(facts)
     rname = str(hcl_unquote(role_name)).strip().lower() if isinstance(role_name, str) else ""
     lbl_low = resource_lbl.strip().lower()
     if not rname or (is_plan and "${" in rname):
         return [f"{label}:invalid_approle_name"]
 
-    expected_policies: set[str] | None = None
-    if rname == "infra3-ci-nonprod" and lbl_low in {"", "ci_nonprod"}:
-        expected_policies = (
-            {"infra3-ci-nonprod"}
-            if is_plan
-            else {"infra3-ci-nonprod", "${vault_policy.ci_nonprod.name}"}
-        )
-    elif lbl_low in {"", "prod_apps"} and rname.startswith("infra3-production-"):
-        app_part = rname.removeprefix("infra3-production-")
-        if not is_plan and app_part == "${each.value.app}":
-            expected_policies = {"${vault_policy.prod_apps[each.key].name}"}
-        elif app_part in prod_apps:
-            expected_policies = {f"infra3-production-{app_part}"}
-    elif lbl_low in {"", "staging_apps"} and rname.startswith("infra3-staging-"):
-        app_part = rname.removeprefix("infra3-staging-")
-        if not is_plan and app_part == "${each.value.app}":
-            expected_policies = {"${vault_policy.staging_apps[each.key].name}"}
-        elif app_part in staging_apps:
-            expected_policies = {f"infra3-staging-{app_part}"}
-
+    role_kind, _, expected_policies = _classify_openbao_role(
+        rname, lbl_low, prod_apps, staging_apps, is_plan=is_plan
+    )
     if expected_policies is None:
         return [f"{label}:unauthorized_approle({lbl_low}:{rname})"]
-    if not isinstance(token_policies, list) or not token_policies:
-        return [f"{label}:missing_token_policies"]
-    norm_tp = [str(hcl_unquote(p)).strip().lower() for p in token_policies]
+
     errs: list[str] = []
+    if role_kind in _BATCH_ROLE_KINDS:
+        norm_tt = (
+            str(hcl_unquote(token_type)).strip().lower() if isinstance(token_type, str) else ""
+        )
+        if norm_tt != "batch":
+            errs.append(f"{label}:requires_batch_token_type({norm_tt or 'unset'})")
+    if not isinstance(token_policies, list) or not token_policies:
+        errs.append(f"{label}:missing_token_policies")
+        return errs
+    norm_tp = [str(hcl_unquote(p)).strip().lower() for p in token_policies]
     if len(norm_tp) != 1 or norm_tp[0] not in expected_policies:
         errs.append(f"{label}:approle_policy_mismatch({norm_tp})")
     if legacy_policies is not None:
@@ -450,6 +563,7 @@ def extract_staging_secret_escalation_errors(
                             lbl,
                             facts=facts,
                             is_plan=False,
+                            token_type=body.get("token_type"),
                         )
                     )
         if not found_ci_nonprod:

@@ -47,6 +47,7 @@ STATEFUL_PROTECTED_RESOURCE_TYPES = frozenset(
         "cloudflare_workers_kv_namespace",
         "vault_mount",
         "vault_auth_backend",
+        "vault_kv_secret_v2",
     }
 )
 STATELESS_RESOURCE_TYPES = frozenset(
@@ -104,6 +105,8 @@ def extract_stack_deletion_protection_errors(root: Path) -> list[str]:
                     if rt in STATEFUL_PROTECTED_RESOURCE_TYPES:
                         if not _has_prevent_destroy(body):
                             errs.append(f"{rel}:{rt}.{lbl}:missing_prevent_destroy")
+                        if rt == "vault_kv_secret_v2" and body.get("data_json") is not None:
+                            errs.append(f"{rel}:{rt}.{lbl}:plaintext_data_json_leaks_to_state")
                     elif rt not in STATELESS_RESOURCE_TYPES:
                         errs.append(f"{rel}:{rt}.{lbl}:unclassified_resource_type")
     return errs
