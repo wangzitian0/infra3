@@ -234,14 +234,24 @@
         group: root
         mode: "0755"
 
-    - name: Guard against unmigrated legacy OpenBao storage before switching to Raft
+    # Unmigrated data (#296) is not an error: this host then keeps its storage engine, its backup
+    # job and its backup files, and the rest of the play still applies.
+    - name: Check whether legacy OpenBao storage still waits for its migration
       ansible.builtin.command: >-
         /usr/local/sbin/infra3-openbao-snapshot guard-migration
         --old-dir /var/lib/openbao/data
         --raft-dir /var/lib/openbao/raft
+      register: openbao_raft_guard
       changed_when: false
+      failed_when: openbao_raft_guard.rc not in [0, 1]
+
+    - name: OpenBao keeps its current storage and backup until the data is migrated
+      ansible.builtin.debug:
+        msg: "Migration #296 is pending: storage engine, backup job and backup files are left as they are."
+      when: openbao_raft_guard.rc | default(1) != 0
 
     - name: Write OpenBao server configuration
+      when: openbao_raft_guard.rc | default(1) == 0
       ansible.builtin.copy:
         dest: /etc/openbao/openbao.hcl
         owner: root
@@ -503,11 +513,13 @@
         guard_traefik_boot: true
 
     - name: Remove legacy backup verification script on dokploy00
+      when: openbao_raft_guard.rc | default(1) == 0
       ansible.builtin.file:
         path: /usr/local/sbin/infra3-backup-verify
         state: absent
 
     - name: Remove legacy backup env and staging directory on dokploy00
+      when: openbao_raft_guard.rc | default(1) == 0
       ansible.builtin.file:
         path: "{{ item }}"
         state: absent
@@ -516,6 +528,7 @@
         - /srv/backups
 
     - name: Install infra3-backup-verify systemd service on dokploy00
+      when: openbao_raft_guard.rc | default(1) == 0
       ansible.builtin.copy:
         dest: /etc/systemd/system/infra3-backup-verify.service
         mode: "0644"
@@ -537,6 +550,7 @@
       notify: Reload systemd daemon
 
     - name: Install infra3-backup-verify systemd timer on dokploy00
+      when: openbao_raft_guard.rc | default(1) == 0
       ansible.builtin.copy:
         dest: /etc/systemd/system/infra3-backup-verify.timer
         mode: "0644"
@@ -553,6 +567,7 @@
       notify: Reload systemd daemon
 
     - name: Install infra3-openbao-digest-watch systemd service on dokploy00
+      when: openbao_raft_guard.rc | default(1) == 0
       ansible.builtin.copy:
         dest: /etc/systemd/system/infra3-openbao-digest-watch.service
         mode: "0644"
@@ -568,6 +583,7 @@
       notify: Reload systemd daemon
 
     - name: Install infra3-openbao-digest-watch systemd timer on dokploy00
+      when: openbao_raft_guard.rc | default(1) == 0
       ansible.builtin.copy:
         dest: /etc/systemd/system/infra3-openbao-digest-watch.timer
         mode: "0644"
@@ -585,6 +601,7 @@
       notify: Reload systemd daemon
 
     - name: Enable infra3-backup-verify and digest watch timers on dokploy00
+      when: openbao_raft_guard.rc | default(1) == 0
       ansible.builtin.systemd:
         name: "{{ item }}"
         daemon_reload: true

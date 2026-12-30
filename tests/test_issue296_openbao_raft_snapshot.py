@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAP_SH = ROOT / "hosts" / "dokploy00" / "files" / "openbao_raft_snapshot.sh"
@@ -258,6 +259,26 @@ def test_syntax_shellcheck_and_ansible_check() -> None:
         capture_output=True,
         text=True,
     )
+
+
+def test_unmigrated_store_keeps_its_storage_backup_job_and_files() -> None:
+    tasks = yaml.safe_load(PLAYBOOK.read_text(encoding="utf-8"))[0]["tasks"]
+    gate = "openbao_raft_guard.rc | default(1) == 0"
+    touches = re.compile(
+        r"/etc/openbao/openbao\.hcl|/etc/infra3/backup\.env|/srv/backups"
+        r"|/usr/local/sbin/infra3-backup-verify|infra3-backup-verify\.(service|timer)"
+        r"|infra3-openbao-digest-watch"
+    )
+    guard = next(i for i, task in enumerate(tasks) if task.get("register") == "openbao_raft_guard")
+    changing = [
+        (i, task)
+        for i, task in enumerate(tasks)
+        if task.keys() & {"ansible.builtin.copy", "ansible.builtin.file", "ansible.builtin.systemd"}
+        and touches.search(json.dumps(task, default=str))
+    ]
+    assert len(changing) == 8, [task["name"] for _, task in changing]
+    for i, task in changing:
+        assert i > guard and task.get("when") == gate, task["name"]
 
 
 def test_guard_migration_fail_closed_and_pass_cases(tmp_path: Path) -> None:
