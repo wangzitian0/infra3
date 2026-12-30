@@ -315,6 +315,8 @@ from pathlib import Path
 import yaml
 
 repo_root, pdir, run_id = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+sys.path.insert(0, str(repo_root))
+from lib.names import encode as names_encode
 prod_pin = json.loads((repo_root / "production.json").read_text(encoding="utf-8"))
 prev_apps = prod_pin.get("apps") or {}
 dry_run = os.environ.get("PREVIEW_DRY_RUN") == "1"
@@ -515,6 +517,16 @@ rustfs_data = pdir / "data" / "rustfs"
 mk_writable_dir(rustfs_data)
 rustfs_proj = f"infra3-preview-{run_id}-rustfs"
 rustfs_files = [repo_root / "services" / "rustfs" / "compose.yaml", rustfs_override]
+def parse_service_version(app: str, service_name: str) -> str:
+    cpath = repo_root / "services" / app / "compose.yaml"
+    data = yaml.safe_load(cpath.read_text(encoding="utf-8"))
+    img = str(data["services"][service_name]["image"]).strip()
+    m = re.fullmatch(r".+:v?(\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}", img)
+    if not m:
+        sys.exit(f"ERROR: services/{app}/compose.yaml {service_name} image lacks semver@sha256 (got {img!r})")
+    return f"v{m.group(1)}"
+
+rustfs_ver = parse_service_version("rustfs", "s3")
 rustfs_env = {
     **base_env,
     "ENVIRONMENT": "preview",
@@ -522,7 +534,7 @@ rustfs_env = {
     "APP_CONTAINER": rustfs_proj,
     "VAULT_AGENT_CONTAINER": f"{rustfs_proj}-vault",
     "VAULT_ADDR": "http://127.0.0.1:8200",
-    "SECRET_PATH": "preview/rustfs",
+    "SECRET_PATH": names_encode("rustfs", "preview", rustfs_ver, "secret_path:app"),
     "DATA_PATH": str(rustfs_data),
 }
 print(f"==> preview booting blank-store {rustfs_proj}", flush=True)
@@ -551,11 +563,11 @@ def run_app_smoke(app: str, ver: str, digest: str, data_subdir: str) -> bool:
         "POSTGRES_CONTAINER": f"{proj}-postgres",
         "REDIS_CONTAINER": f"{proj}-redis",
         "VAULT_ADDR": "http://127.0.0.1:8200",
-        "SECRET_PATH": f"preview/{app}",
+        "SECRET_PATH": names_encode(app, "preview", ver, "secret_path:app"),
         "DATA_ROOT": str(data_root),
         "PORT": "8000",
         "S3_ENDPOINT": f"http://{rustfs_proj}:9000",
-        "S3_BUCKET": f"{app}-preview",
+        "S3_BUCKET": names_encode(app, "preview", ver, "s3_target").rsplit("/", 1)[1],
         "S3_REGION": "us-east-1",
         "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:14318",
         "OTEL_SERVICE_NAME": f"infra3-{app}-preview",
