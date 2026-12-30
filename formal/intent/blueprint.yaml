@@ -16,6 +16,15 @@ nodes:
   worm_lock_enabled:
     kind: assumption
     says: "The lock on the off-site bucket is on."
+  replacement_machine_within_48h:
+    kind: assumption
+    says: "A machine to rebuild on is ready within 48 hours of losing the physical machine."
+  cold_rebuild_within_24h:
+    kind: assumption
+    says: "On a ready machine, rebuilding the platform and loading the cold copy takes at most 24 hours."
+  missing_cold_copy_replaced_within_20h:
+    kind: assumption
+    says: "When the alert for a missing off-site copy fires, a new copy lands within 20 hours."
 
   cold_loss:
     kind: rule
@@ -28,6 +37,18 @@ nodes:
     kind: rule
     says: "With the lock on, no machine credential can remove a cold copy before its retention ends."
     formula: "implies(worm_lock_enabled, days_a_cold_copy_survives >= worm_retention_days)"
+  cold_restore:
+    kind: rule
+    says: "Coming back from the cold copy takes at most the wait for a machine plus the rebuild and load."
+    formula: >-
+      implies(replacement_machine_within_48h and cold_rebuild_within_24h,
+      machine_lost_hours_to_restore <= 48 + 24)
+  silent_failure_loss:
+    kind: rule
+    says: "With the missing copy alerted and replaced, the data lost is at most the alert time plus the replacement time."
+    formula: >-
+      implies(missing_cold_copy_replaced_within_20h,
+      machine_lost_hours_of_data_lost <= alert_missing_cold_copy_hours + 20)
 
   MOD-08.cold-schedule:
     kind: promise
@@ -36,6 +57,13 @@ nodes:
     formula: >-
       code_prod_backup_period_hours == 24 and 0 < code_prod_backup_max_run_hours <= 2
       and alert_daily_backup_stale_hours == 48
+  MOD-08.cold-missing-alert:
+    kind: promise
+    module: MOD-08
+    says: "A failed or skipped off-site run is alerted once no new package exists 27 hours after the last one."
+    formula: >-
+      code_prod_backup_period_hours + code_prod_backup_max_run_hours
+      < alert_missing_cold_copy_hours <= 27
   MOD-08.cold-retention:
     kind: promise
     module: MOD-08
@@ -47,7 +75,6 @@ nodes:
     of: R-021
     says: "If the physical machine is destroyed, at most 48 hours of production data are lost."
     formula: "machine_lost_hours_of_data_lost <= 48"
-    not_yet: "A backup that fails silently alerts only after 48 hours and is then repaired by the next daily run, so 74 hours can go unsaved (#300 would alert on the failed run itself)."
   R-021.cold-kept:
     kind: claim
     of: R-021
@@ -58,13 +85,12 @@ nodes:
     of: R-021
     says: "If the physical machine is destroyed, production is back from the cold copy within 72 hours."
     formula: "machine_lost_hours_to_restore <= 72"
-    not_yet: "No drill has measured the time from a destroyed machine to production (#382 is that drill), and no source of a replacement machine is stated."
   R-021.plane-alive-loss:
     kind: claim
     of: R-021
     says: "If production data is damaged while the management plane survives, at most 1 hour of data is lost."
     formula: "plane_alive_hours_of_data_lost <= 1"
-    not_yet: "No hourly hot copy is designed (#361 plans the hot store); today the newest copy can be 26 hours old."
+    not_yet: "Hourly copies arrive with Storage00 (#301), by the owner's choice; until then the newest hot copy can be 26 hours old."
 
 # The requirements whose every sentence a claim states. Until the owner lists one here it stays
 # open, however many of its claims are derived.

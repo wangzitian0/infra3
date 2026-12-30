@@ -2,7 +2,7 @@
 
 Written by `python3 formal/model/grounding.py --write`. Do not edit. This page reads code: it shows that a test or a reading names a source, not that the check is a good one. The verdicts are on the [proof board](Proof.md).
 
-Sources in use that something outside the graph checks: 9 of 14.
+Sources in use that something outside the graph checks: 11 of 20.
 
 | Source | Kind | Says | Checked by |
 |---|---|---|---|
@@ -13,10 +13,16 @@ Sources in use that something outside the graph checks: 9 of 14.
 | `code_prod_backup_max_run_hours` | value | code_prod_backup_max_run_hours is 2 | tests/test_design_values.py |
 | `code_nonprod_backup_period_hours` | value | code_nonprod_backup_period_hours is 168 | tests/test_design_values.py |
 | `code_nonprod_backup_max_run_hours` | value | code_nonprod_backup_max_run_hours is 6 | tests/test_design_values.py |
+| `alert_missing_cold_copy_hours` | value | alert_missing_cold_copy_hours is 27 | **nothing yet** |
 | `stale_alert_repaired_by_next_run` | assumption | When the stale-backup alert fires, the backup is repaired before the next scheduled run. | **nothing yet** |
 | `worm_lock_enabled` | assumption | The lock on the off-site bucket is on. | **nothing yet** |
+| `replacement_machine_within_48h` | assumption | A machine to rebuild on is ready within 48 hours of losing the physical machine. | **nothing yet** |
+| `cold_rebuild_within_24h` | assumption | On a ready machine, rebuilding the platform and loading the cold copy takes at most 24 hours. | **nothing yet** |
+| `missing_cold_copy_replaced_within_20h` | assumption | When the alert for a missing off-site copy fires, a new copy lands within 20 hours. | **nothing yet** |
 | `cold_loss` | rule | If the machine is destroyed, the data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | the owner's approval |
 | `locked_copy` | rule | With the lock on, no machine credential can remove a cold copy before its retention ends. | the owner's approval |
+| `cold_restore` | rule | Coming back from the cold copy takes at most the wait for a machine plus the rebuild and load. | the owner's approval |
+| `silent_failure_loss` | rule | With the missing copy alerted and replaced, the data lost is at most the alert time plus the replacement time. | the owner's approval |
 | `every_hot_copy_lands` | assumption | Every scheduled hot copy completes. | **nothing yet** |
 | `hot_loss` | rule | Restoring from a hot copy loses at most one hot-copy interval. | **nothing yet** |
 | `nonprod_loss` | rule | Non-production data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | **nothing yet** |

@@ -1,4 +1,6 @@
 # Design values that the older model does not know (it accepts only its own symbols in
 # design.yaml). Same shape as `units` there; a value lives in one of the two files. Agents choose
 # these. When the older model is retired, design.yaml folds into this file.
-units: {}
+units:
+  MOD-08:
+    alert_missing_cold_copy_hours: 27
