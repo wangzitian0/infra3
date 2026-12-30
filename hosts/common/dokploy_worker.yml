@@ -20,7 +20,11 @@
     - /etc/dokploy/traefik
     - /etc/dokploy/traefik/dynamic
     - /etc/dokploy/traefik/dynamic/certificates
-    - /etc/dokploy/volume-backups
+
+- name: Remove unused /etc/dokploy/volume-backups directory
+  ansible.builtin.file:
+    path: /etc/dokploy/volume-backups
+    state: absent
 
 - name: Ensure /etc/dokploy/ssh exists with restricted permissions for zitian
   ansible.builtin.file:
@@ -73,6 +77,7 @@
         sendAnonymousUsage: false
       providers:
         docker:
+          endpoint: "tcp://dokploy-socket-proxy:2375"
           exposedByDefault: false
           watch: true
           network: dokploy-network
@@ -105,28 +110,91 @@
               scheme: https
               permanent: true
 
-- name: Ensure standalone dokploy-traefik container is running on dokploy-network
+- name: Ensure readonly dokploy-socket-proxy runs on dedicated internal bridge network
+  ansible.builtin.shell: |
+    set -euo pipefail
+    proxy_img="ghcr.io/tecnativa/docker-socket-proxy:v0.4.1@sha256:3400c429c5f9e1b21d62130fb93b16e2e772d4fb7695bd52fc2b743800b9fe9e"
+    sock_net="dokploy-traefik-sock"
+    changed=0
+    if ! docker network inspect "$sock_net" >/dev/null 2>&1; then
+      docker network create --driver bridge --internal "$sock_net" >/dev/null
+      changed=1
+    fi
+    if docker container inspect dokploy-socket-proxy >/dev/null 2>&1; then
+      cur_img="$(docker container inspect -f '{{ '{{' }}.Config.Image{{ '}}' }}' dokploy-socket-proxy)"
+      cur_nets="$(docker container inspect -f '{{ '{{' }}range $k, $_ := .NetworkSettings.Networks{{ '}}' }}{{ '{{' }}$k{{ '}}' }} {{ '{{' }}end{{ '}}' }}' dokploy-socket-proxy | tr ' ' '\n' | sed '/^$/d' | sort | paste -sd, -)"
+      if [ "$cur_img" != "$proxy_img" ] || [ "$cur_nets" != "$sock_net" ]; then
+        docker rm -f dokploy-socket-proxy >/dev/null
+      fi
+    fi
+    if ! docker container inspect dokploy-socket-proxy >/dev/null 2>&1; then
+      docker run -d \
+        --name dokploy-socket-proxy \
+        --restart always \
+        --network "$sock_net" \
+        --memory 64m \
+        --memory-swap 64m \
+        -v /var/run/docker.sock:/var/run/docker.sock:ro \
+        -e POST=0 \
+        -e CONTAINERS=1 \
+        -e NETWORKS=1 \
+        -e SERVICES=1 \
+        -e TASKS=1 \
+        -e INFO=1 \
+        -e VERSION=1 \
+        -e EVENTS=1 \
+        -e PING=1 \
+        -e EXEC=0 \
+        -e VOLUMES=0 \
+        -e AUTH=0 \
+        -e SECRETS=0 \
+        -e BUILD=0 \
+        -e COMMIT=0 \
+        -e CONFIGS=0 \
+        -e IMAGES=0 \
+        -e NODES=0 \
+        -e PLUGINS=0 \
+        -e SYSTEM=0 \
+        "$proxy_img" >/dev/null
+      changed=1
+    elif [ "$(docker container inspect -f '{{ '{{' }}.State.Running{{ '}}' }}' dokploy-socket-proxy)" != "true" ]; then
+      docker start dokploy-socket-proxy >/dev/null
+      changed=1
+    fi
+    if [ "$changed" -eq 1 ]; then
+      echo "changed"
+    fi
+  args:
+    executable: /bin/bash
+  register: dokploy_socket_proxy_state
+  changed_when: "'changed' in dokploy_socket_proxy_state.stdout"
+  notify: Restart dokploy-traefik
+
+- name: Ensure standalone dokploy-traefik container is running via socket proxy
   ansible.builtin.shell: |
     set -euo pipefail
     traefik_img="traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09"
     changed=0
     if docker container inspect dokploy-traefik >/dev/null 2>&1; then
       cur_img="$(docker container inspect -f '{{ '{{' }}.Config.Image{{ '}}' }}' dokploy-traefik)"
-      if [ "$cur_img" != "$traefik_img" ]; then
+      cur_mounts="$(docker container inspect -f '{{ '{{' }}json .Mounts{{ '}}' }}' dokploy-traefik)"
+      if [ "$cur_img" != "$traefik_img" ] || [[ "$cur_mounts" == *docker.sock* ]]; then
         docker rm -f dokploy-traefik >/dev/null
       fi
     fi
     if ! docker container inspect dokploy-traefik >/dev/null 2>&1; then
-      docker run -d \
+      docker create \
         --name dokploy-traefik \
         --restart always \
+        --network dokploy-network \
         -p 80:80 \
         -p 443:443 \
         -p 443:443/udp \
         -v /etc/dokploy/traefik/traefik.yml:/etc/traefik/traefik.yml:ro \
         -v /etc/dokploy/traefik/dynamic:/etc/dokploy/traefik/dynamic \
-        -v /var/run/docker.sock:/var/run/docker.sock:ro \
         "$traefik_img" >/dev/null
+      docker network connect dokploy-traefik-sock dokploy-traefik
+      docker start dokploy-traefik >/dev/null
       changed=1
     elif [ "$(docker container inspect -f '{{ '{{' }}.State.Running{{ '}}' }}' dokploy-traefik)" != "true" ]; then
       docker start dokploy-traefik >/dev/null
@@ -134,6 +202,10 @@
     fi
     if ! docker container inspect -f '{{ '{{' }}json .NetworkSettings.Networks{{ '}}' }}' dokploy-traefik | grep -q '"dokploy-network"'; then
       docker network connect dokploy-network dokploy-traefik
+      changed=1
+    fi
+    if ! docker container inspect -f '{{ '{{' }}json .NetworkSettings.Networks{{ '}}' }}' dokploy-traefik | grep -q '"dokploy-traefik-sock"'; then
+      docker network connect dokploy-traefik-sock dokploy-traefik
       changed=1
     fi
     if [ "$changed" -eq 1 ]; then
