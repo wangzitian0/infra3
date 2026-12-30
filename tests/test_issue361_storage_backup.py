@@ -378,22 +378,14 @@ def test_setup_policy_idempotency_and_rustfs_delete_refusal(
         ):
             assert token in units[u]
     assert "IOSchedulingClass=idle" in units["infra3-storage-backup.service"]
-    assert (
-        json.loads(
-            subprocess.check_output(
-                ["bash", str(SCRIPT), "setup", "--config", str(cfg_p)], text=True
-            )
-        )["changed"]
-        is True
+    r1 = json.loads(
+        subprocess.check_output(["bash", str(SCRIPT), "setup", "--config", str(cfg_p)], text=True)
     )
-    assert (
-        json.loads(
-            subprocess.check_output(
-                ["bash", str(SCRIPT), "setup", "--config", str(cfg_p)], text=True
-            )
-        )["changed"]
-        is False
+    assert r1["changed"] is True
+    r2 = json.loads(
+        subprocess.check_output(["bash", str(SCRIPT), "setup", "--config", str(cfg_p)], text=True)
     )
+    assert r2["changed"] is False
     assert ((inst / "storage_backup.sh").stat().st_mode & 0o777) == 0o700
     assert ((inst / "storage-backup.json").stat().st_mode & 0o777) == 0o600
     jdoc = json.loads((inst / "storage-backup.json").read_text(encoding="utf-8"))
@@ -451,15 +443,16 @@ def test_setup_policy_idempotency_and_rustfs_delete_refusal(
             ),
         ):
             for c in cmds:
-                assert subprocess.run([rc, *c], env=env_u, capture_output=True).returncode != 0, c
-        assert _sigv4_force_delete(port, bkt, oak, osk) >= 400
-        assert _sigv4_force_delete(port, bkt, rustfs_env["root_ak"], rustfs_env["root_sk"]) >= 400
-        assert any(
-            it.get("key") == "k1.txt"
-            for it in json.loads(
-                subprocess.check_output([rc, "ls", "--json", f"admin/{bkt}"], env=aenv, text=True)
-            )["items"]
-        )
+                res = subprocess.run([rc, *c], env=env_u, capture_output=True)
+                assert res.returncode != 0, c
+        op_del = _sigv4_force_delete(port, bkt, oak, osk)
+        root_del = _sigv4_force_delete(port, bkt, rustfs_env["root_ak"], rustfs_env["root_sk"])
+        assert op_del >= 400
+        assert root_del >= 400
+        listed = json.loads(
+            subprocess.check_output([rc, "ls", "--json", f"admin/{bkt}"], env=aenv, text=True)
+        )["items"]
+        assert any(it.get("key") == "k1.txt" for it in listed)
 
 
 def test_daily_run_guards_freshness_and_live_restore(
@@ -608,7 +601,7 @@ def test_daily_run_guards_freshness_and_live_restore(
         assert rb and rb.returncode == 1 and "disk_guard_refused" in json.loads(rb.stdout)["errors"]
         with tempfile.TemporaryDirectory() as td:
             aenv = _rc_env(Path(td), "admin", rustfs_env["root_ak"], rustfs_env["root_sk"], port)
-            assert (
+            dg_items = (
                 json.loads(
                     subprocess.check_output(
                         [rc, "ls", "--recursive", "--json", "admin/e2e-diskguard-361"],
@@ -617,7 +610,8 @@ def test_daily_run_guards_freshness_and_live_restore(
                     )
                 ).get("items")
                 or []
-            ) == []
+            )
+            assert dg_items == []
             tf_f, d1_f, bao_f = tmp_path / "tf", tmp_path / "d1", tmp_path / "bao"
             tf_f.write_bytes(
                 json.dumps({"encrypted_data": "YWJjZA==", "meta": {"k": "v"}}).encode()
@@ -789,24 +783,22 @@ def test_daily_run_guards_freshness_and_live_restore(
                 and by["d1-ledger"]["d1_rows"] == {"sla_hourly": 1, "schedules": 1}
                 and by["git-bundle"]["git_bundle_verified"] is True
             )
-            assert (
-                subprocess.check_output(
-                    [
-                        "docker",
-                        "exec",
-                        pg_cid,
-                        "psql",
-                        "-U",
-                        "postgres",
-                        "-d",
-                        "restore_test",
-                        "-Atc",
-                        "SELECT note FROM items WHERE id=1;",
-                    ],
-                    text=True,
-                ).strip()
-                == "marker-282"
-            )
+            got_note = subprocess.check_output(
+                [
+                    "docker",
+                    "exec",
+                    pg_cid,
+                    "psql",
+                    "-U",
+                    "postgres",
+                    "-d",
+                    "restore_test",
+                    "-Atc",
+                    "SELECT note FROM items WHERE id=1;",
+                ],
+                text=True,
+            ).strip()
+            assert got_note == "marker-282"
             got = tmp_path / "got.txt"
             with tempfile.TemporaryDirectory() as td:
                 subprocess.run(
@@ -819,12 +811,14 @@ def test_daily_run_guards_freshness_and_live_restore(
             assert (
                 hashlib.sha256(got.read_bytes()).hexdigest() == hashlib.sha256(marker).hexdigest()
             )
-            assert rst(tmp_path / "dup-pg", "restore_test", tmp_path / "r2.json").returncode != 0
+            dup_pg = rst(tmp_path / "dup-pg", "restore_test", tmp_path / "r2.json")
+            assert dup_pg.returncode != 0
             subprocess.run(
                 ["docker", "exec", pg_cid, "createdb", "-U", "postgres", "restore_test_2"],
                 check=True,
             )
-            assert rst(tmp_path / "dup-s3", "restore_test_2", tmp_path / "r3.json").returncode != 0
+            dup_s3 = rst(tmp_path / "dup-s3", "restore_test_2", tmp_path / "r3.json")
+            assert dup_s3.returncode != 0
         finally:
             subprocess.run(["docker", "rm", "-f", pg_cid], capture_output=True)
     finally:
