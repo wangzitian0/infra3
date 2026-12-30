@@ -14,12 +14,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Literal
 
-import yaml
 import z3
 from pydantic import BaseModel, ConfigDict, Field
 
 from formal.engine.ledger import Obligation, State, worst
-from formal.engine.paths import ACCEPTANCE_PATH, DESIGN_PATH
+from formal.engine.paths import ACCEPTANCE_PATH, DESIGN_PATH, load_yaml_file
 from formal.engine.requirements import given
 
 Values = dict[str, bool | int]
@@ -70,7 +69,7 @@ class DesignReport:
 
 
 def _load[T: BaseModel](model: type[T], path: Path) -> T:
-    return model.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    return model.model_validate(load_yaml_file(path))
 
 
 def load_design(path: Path = DESIGN_PATH) -> Design:

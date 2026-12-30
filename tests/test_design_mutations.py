@@ -11,6 +11,8 @@ is an error, never an expected failure.
 
 from __future__ import annotations
 
+import fcntl
+import os
 import re
 import shutil
 import subprocess
@@ -298,12 +300,23 @@ def _node_dir() -> str:
     return str(Path(out.stdout.strip()).parent)
 
 
-def _run(tree: Path, module: str, command: str) -> subprocess.CompletedProcess[str]:
+_PROVE_INPUTS = (
+    "facts.yaml",
+    LAWS,
+    "formal/model/proposals.yaml",
+    RATCHET,
+    "formal/pinned/priors.yaml",
+    MODULES,
+    MILESTONES,
+)
+
+
+def _run(tree: Path, module: str, *args: str) -> subprocess.CompletedProcess[str]:
     python_dir = str(Path(sys.executable).parent)
     path = f"{python_dir}:/usr/bin:/bin:{_node_dir()}"
     env = {"PATH": path, "PYTHONPATH": str(tree), "HOME": str(tree)}
     proc = subprocess.run(
-        [sys.executable, "-m", module, command], cwd=tree, env=env, capture_output=True, text=True
+        [sys.executable, "-m", module, *args], cwd=tree, env=env, capture_output=True, text=True
     )
     if proc.returncode not in (0, 1) or "Traceback" in proc.stdout + proc.stderr:
         # Not an AssertionError, so an expected failure cannot hide it.
@@ -311,48 +324,87 @@ def _run(tree: Path, module: str, command: str) -> subprocess.CompletedProcess[s
     return proc
 
 
-def _check(tree: Path, template: Path) -> subprocess.CompletedProcess[str]:
+def _prove_inputs_match(tree: Path, template: Path) -> bool:
+    for rel in _PROVE_INPUTS:
+        src = tree / rel
+        tpl = template / rel
+        if src.is_file() != tpl.is_file():
+            return False
+        if src.is_file() and src.read_bytes() != tpl.read_bytes():
+            return False
+    tpl_pys = {p.relative_to(template): p for p in (template / "formal" / "model").rglob("*.py")}
+    tree_pys = {p.relative_to(tree): p for p in (tree / "formal" / "model").rglob("*.py")}
+    if set(tpl_pys) != set(tree_pys):
+        return False
+    return all(tree_pys[rel].read_bytes() == tpl_py.read_bytes() for rel, tpl_py in tpl_pys.items())
+
+
+def _check(tree: Path, template: Path, ledger_out: Path) -> subprocess.CompletedProcess[str]:
     if (tree / "facts.yaml").read_bytes() != (template / "facts.yaml").read_bytes():
         proc = _run(tree, "lib.names", "--generate")
         if proc.returncode != 0:
             return proc
-    return _run(tree, "formal.engine", "check")
+    cmd = "verify" if _prove_inputs_match(tree, template) else "check"
+    return _run(tree, "formal.engine", cmd, "--ledger-out", str(ledger_out))
 
 
-def _ledger(tree: Path) -> list[Obligation]:
+def _ledger(tree: Path) -> str:
     proc = _run(tree, "formal.engine", "ledger")
     proc.check_returncode()
-    return load(proc.stdout)
+    return proc.stdout
 
 
 @pytest.fixture(scope="module")
-def _base_tree(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def _shared_baseline(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, list[Obligation]]:
     from lib.names import build_names_table, render_json
     from lib.ssot import load_facts
 
-    tpl = tmp_path_factory.mktemp("base_tree") / "repo"
-    shutil.copytree(
-        REPO_ROOT,
-        tpl,
-        symlinks=True,
-        ignore=shutil.ignore_patterns(".git", ".venv", ".claude", "__pycache__", ".pytest_cache"),
-    )
-    (tpl / ".claude").mkdir()
-    (tpl / ".claude" / "skills").symlink_to("../.agents/skills")
-    pin_canary_to_production(tpl)
-    (tpl / "names.json").write_text(
-        render_json(build_names_table(load_facts(tpl / "facts.yaml"))), encoding="utf-8"
-    )
-    return tpl
+    uid = os.environ.get("PYTEST_XDIST_TESTRUNUID")
+    if uid:
+        shared = tmp_path_factory.getbasetemp().parent / f"design_mut_{uid}"
+        shared.mkdir(parents=True, exist_ok=True)
+    else:
+        shared = tmp_path_factory.mktemp("design_mut")
+
+    tpl = shared / "base_repo"
+    ledger_file = shared / "unchanged.json"
+    with (shared / "init.lock").open("a+", encoding="utf-8") as lock_fh:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        if not ledger_file.is_file():
+            if tpl.exists():
+                shutil.rmtree(tpl)
+            shutil.copytree(
+                REPO_ROOT,
+                tpl,
+                symlinks=True,
+                ignore=shutil.ignore_patterns(
+                    ".git", ".venv", ".claude", "__pycache__", ".pytest_cache"
+                ),
+            )
+            (tpl / ".claude").mkdir()
+            (tpl / ".claude" / "skills").symlink_to("../.agents/skills")
+            pin_canary_to_production(tpl)
+            (tpl / "names.json").write_text(
+                render_json(build_names_table(load_facts(tpl / "facts.yaml"))), encoding="utf-8"
+            )
+            tmp_ledger = shared / "unchanged.json.tmp"
+            tmp_ledger.write_text(_ledger(tpl), encoding="utf-8")
+            tmp_ledger.replace(ledger_file)
+    return tpl, load(ledger_file.read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")
-def unchanged(tmp_path_factory: pytest.TempPathFactory, _base_tree: Path) -> list[Obligation]:
-    return _ledger(_copy_tree(_base_tree, tmp_path_factory.mktemp("unchanged") / "repo"))
+def _base_tree(_shared_baseline: tuple[Path, list[Obligation]]) -> Path:
+    return _shared_baseline[0]
+
+
+@pytest.fixture(scope="module")
+def unchanged(_shared_baseline: tuple[Path, list[Obligation]]) -> list[Obligation]:
+    return _shared_baseline[1]
 
 
 def test_the_unchanged_copy_passes(tmp_path: Path, _base_tree: Path) -> None:
-    proc = _check(_copy_tree(_base_tree, tmp_path / "repo"), _base_tree)
+    proc = _run(_copy_tree(_base_tree, tmp_path / "repo"), "formal.engine", "check")
     assert proc.returncode == 0, proc.stdout[-3000:] + proc.stderr[-3000:]
 
 
@@ -365,11 +417,12 @@ def test_the_gate_rejects(
     expected: str,
 ) -> None:
     tree = _copy_tree(_base_tree, tmp_path / "repo")
+    ledger_out = tmp_path / "ledger.json"
     mutate(tree)
-    proc = _check(tree, _base_tree)
+    proc = _check(tree, _base_tree, ledger_out)
     output = proc.stdout + proc.stderr
     errors = [line for line in output.splitlines() if "ERROR" in line]
     if proc.returncode == 0:
-        errors = compare(unchanged, _ledger(tree))[0]
+        errors = compare(unchanged, load(ledger_out.read_text(encoding="utf-8")))[0]
     assert errors, f"nothing rejects {mutate.__name__}"
     assert any(expected in line for line in errors), errors

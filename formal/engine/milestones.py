@@ -10,7 +10,7 @@ import yaml
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from formal.engine.modules import REQUIRED_MODULES
-from formal.engine.paths import MILESTONES_PATH
+from formal.engine.paths import MILESTONES_PATH, load_yaml_file
 
 __all__ = [
     "REQUIRED_PHASES",
@@ -140,7 +140,7 @@ class _MilestonesDoc(BaseModel):
 
 def load_milestones(path: Path = MILESTONES_PATH) -> dict[str, Any]:
     """Load raw YAML dict from formal/intent/milestones.yaml."""
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = load_yaml_file(path)
     if not isinstance(data, dict):
         raise ValueError(f"{path} must parse to a YAML mapping")
     return data

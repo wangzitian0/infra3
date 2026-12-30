@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Any
 
-import yaml
 from packaging.specifiers import SpecifierSet
 from packaging.version import InvalidVersion, Version
 from pydantic import (
@@ -21,7 +20,7 @@ from formal.engine.derivation import (
     derive_retry_breaker_k,
     derived_operation_bound_sec,
 )
-from formal.engine.paths import PRIORS_PATH
+from formal.engine.paths import PRIORS_PATH, load_yaml_file
 
 
 def _require_non_empty(val: str) -> str:
@@ -110,7 +109,7 @@ def known_prior_refs(priors: dict[str, Any]) -> set[str]:
 
 
 def load_priors(path: Path = PRIORS_PATH) -> dict[str, Any]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = load_yaml_file(path)
     if not isinstance(data, dict):
         raise ValueError(f"{path} must parse to a YAML mapping")
     return data

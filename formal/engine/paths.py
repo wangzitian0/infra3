@@ -2,10 +2,30 @@
 
 from __future__ import annotations
 
+import pickle
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, TypeGuard
 
 import yaml
+
+_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+@lru_cache(maxsize=256)
+def _parse_yaml_bytes(text: str) -> bytes:
+    """Cache safe YAML parse by text so callers receive independent copies."""
+    return pickle.dumps(yaml.load(text, Loader=_SAFE_LOADER))
+
+
+def load_yaml_text(text: str) -> Any:
+    """Load YAML text using CSafeLoader when available with content-keyed caching."""
+    return pickle.loads(_parse_yaml_bytes(text))
+
+
+def load_yaml_file(path: Path) -> Any:
+    """Load YAML file using CSafeLoader when available with content-keyed caching."""
+    return load_yaml_text(path.read_text(encoding="utf-8"))
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FACTS_PATH = REPO_ROOT / "facts.yaml"
@@ -36,7 +56,7 @@ def is_strict_int(val: Any) -> TypeGuard[int]:
 
 
 def load_facts(path: Path = FACTS_PATH) -> dict[str, Any]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = load_yaml_file(path)
     if not isinstance(data, dict):
         raise ValueError(f"{path} must parse to a YAML mapping")
     return data

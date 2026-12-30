@@ -16,11 +16,10 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from formal.engine.ledger import Obligation
-from formal.engine.paths import ASSUMPTIONS_PATH, CONFIRMATIONS_PATH
+from formal.engine.paths import ASSUMPTIONS_PATH, CONFIRMATIONS_PATH, load_yaml_file
 
 CONFIRMED_FOR = timedelta(days=90)
 
@@ -54,11 +53,11 @@ class _Confirmations(_Strict):
 
 
 def load_assumptions(path: Path = ASSUMPTIONS_PATH) -> dict[str, Assumption]:
-    return _Registry.model_validate(yaml.safe_load(path.read_text(encoding="utf-8"))).assumptions
+    return _Registry.model_validate(load_yaml_file(path)).assumptions
 
 
 def load_confirmations(path: Path = CONFIRMATIONS_PATH) -> dict[str, Confirmation]:
-    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    doc = load_yaml_file(path)
     return _Confirmations.model_validate(doc).confirmations
 
 

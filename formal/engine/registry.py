@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib
 import sys
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
@@ -147,6 +149,17 @@ def detect_untracked_ir_literals(
         targets = tuple(sorted((REPO_ROOT / "formal" / "model").rglob("*.py")))
     if not targets:
         return ["literal-binding scan found no Python files to check"]
+    key = tuple(
+        (str(p.resolve()), hashlib.sha256(p.read_bytes()).hexdigest()) for p in targets
+    )
+    return list(_detect_untracked_ir_literals_cached(key))
+
+
+@lru_cache(maxsize=16)
+def _detect_untracked_ir_literals_cached(
+    key: tuple[tuple[str, str], ...],
+) -> tuple[str, ...]:
+    targets = tuple(Path(path_str) for path_str, _digest in key)
     errs: list[str] = []
     for p in targets:
         assigns: dict[str, list[tuple[str, int, Any]]] = {}
@@ -212,7 +225,7 @@ def detect_untracked_ir_literals(
                         f"{fname}:{lineno}: untracked literal binding b[{sym!r}]; "
                         "use ir.assume(symbol, value, reason)"
                     )
-    return errs
+    return tuple(errs)
 
 
 def collect_symbol_names(exprs: list[z3.ExprRef]) -> set[str]:

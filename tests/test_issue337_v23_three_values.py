@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import copy
-from pathlib import Path
 
 import z3
 
-from formal.engine import load_laws, load_priors, load_ratchet, validate_priors, verify_repo
+from formal.engine import load_priors, validate_priors
 from formal.model.specs.rescue_net import r027_spec
 from formal.model.world import build_world
 from lib.ssot import FACTS_PATH, load_facts
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_lvm_thin_rollback_ceiling_is_10s_and_decoupled_from_post_wan_15s() -> None:
@@ -27,10 +24,6 @@ def test_lvm_thin_rollback_ceiling_is_10s_and_decoupled_from_post_wan_15s() -> N
     bad["measured_baselines"]["operations"]["lvm_thin_snapshot_rollback"]["measured_p50_sec"] = 4
     errs = validate_priors(bad)
     assert any("12s exceeds ceiling 10s" in e for e in errs), errs
-
-    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
-    vr = verify_repo(facts, laws, ratchet, root=ROOT)
-    assert vr.hard_errors == []
 
 
 def test_r027_requires_16gb_freed_host_ram() -> None:

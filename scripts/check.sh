@@ -24,9 +24,7 @@ if [ "$DO_FIX" -eq 1 ]; then "$PY" -m lib.names --generate && "$PY" -m formal.en
 "$RUFF" check .
 "$PY" -m formal.engine.hygiene
 "$PY" -m lib.names --check
-"$PY" -m formal.engine check
-"$PY" -m formal.engine --check-wiki
-"$PY" -m formal.engine ratchet
+"$PY" -m formal.engine check --check-wiki --ratchet
 bash -n scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
 if need_tool "shellcheck" "$(command -v shellcheck 2>/dev/null || true)"; then
   shellcheck scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh

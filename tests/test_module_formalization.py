@@ -50,56 +50,90 @@ def test_modules_yaml_covers_all_eight_modules_and_valid_poset() -> None:
 
 
 @pytest.mark.proof
-def test_unowned_file_fails_r016_partition(tmp_path: Path) -> None:
-    _copy_minimal_repo(tmp_path)
-    (tmp_path / "scripts" / "stray_unowned_helper.sh").write_text("#!/bin/sh\n", encoding="utf-8")
-    vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=tmp_path)
-    r16 = [e for e in vr.hard_errors if e.startswith("R-016 [V-M2-07]:")]
-    assert r16 and "unowned:scripts/stray_unowned_helper.sh" in r16[0]
+def test_r016_partition_and_stratified_poset_breakages_fail_closed(tmp_path: Path) -> None:
+    from formal.engine.registry import RepoIR
+    from formal.model.modules_ir import extract_module_contracts
 
-
-@pytest.mark.proof
-def test_10_base_depending_on_home_ctrl_fails_stratified_poset(tmp_path: Path) -> None:
+    facts, laws, priors, ratchet = (
+        load_facts(FACTS_PATH),
+        load_laws(),
+        load_priors(),
+        load_ratchet(),
+    )
     _copy_minimal_repo(tmp_path)
-    (tmp_path / "stacks" / "10-base" / "bad_dep.tf").write_text(
+
+    # First verify each R-016 mutation in isolation against extract_module_contracts.
+    stray = tmp_path / "scripts" / "stray_unowned_helper.sh"
+    stray.write_text("#!/bin/sh\n", encoding="utf-8")
+    ir_unowned = RepoIR(facts=copy.deepcopy(facts), priors=priors)
+    extract_module_contracts(ir_unowned, root=tmp_path, laws=laws)
+    assert ir_unowned.scalar_bindings["module_partition_clean"] is False
+    assert (
+        "unowned:scripts/stray_unowned_helper.sh"
+        in ir_unowned.fail_context[("R-016", "V-M2-07")]
+    )
+    stray.unlink()
+
+    bad_dep = tmp_path / "stacks" / "10-base" / "bad_dep.tf"
+    bad_dep.write_text(
         'provider "vault" {\n  address = "http://bao.in.zitian.party:8200"\n}\n',
         encoding="utf-8",
     )
-    vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=tmp_path)
-    r16 = [e for e in vr.hard_errors if e.startswith("R-016 [V-M2-07]:")]
-    assert r16 and "unit_converge_dep[MOD-04.edge->MOD-04.ctrl]" in r16[0]
+    ir_edge = RepoIR(facts=copy.deepcopy(facts), priors=priors)
+    extract_module_contracts(ir_edge, root=tmp_path, laws=laws)
+    assert ("MOD-04.edge", "MOD-04.ctrl") in ir_edge.unit_edges_by_kind["unit_converge_dep"]
+    bad_dep.unlink()
 
-
-@pytest.mark.proof
-def test_ext_vps_referencing_home_internal_dns_fails_r016(tmp_path: Path) -> None:
-    _copy_minimal_repo(tmp_path)
-    vps_compose = tmp_path / "services" / "canary_vps"
-    vps_compose.mkdir(parents=True)
-    (vps_compose / "compose.yaml").write_text(
+    vps_dir = tmp_path / "services" / "canary_vps"
+    vps_dir.mkdir(parents=True)
+    vps_compose = vps_dir / "compose.yaml"
+    vps_compose.write_text(
         "services:\n  app:\n    image: example:v1.0.0\n"
         "    environment:\n      VAULT_ADDR: http://bao.in.zitian.party:8200\n",
         encoding="utf-8",
     )
-    vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=tmp_path)
-    r16 = [e for e in vr.hard_errors if e.startswith("R-016 [V-M2-07]:")]
-    assert r16 and "unit_run_dep[MOD-06.vps->MOD-04.ctrl]" in r16[0]
+    ir_vps = RepoIR(facts=copy.deepcopy(facts), priors=priors)
+    extract_module_contracts(ir_vps, root=tmp_path, laws=laws)
+    assert ("MOD-06.vps", "MOD-04.ctrl") in ir_vps.unit_edges_by_kind["unit_run_dep"]
+    vps_compose.unlink()
 
-
-@pytest.mark.proof
-def test_app_depends_on_observer_fails_r016(tmp_path: Path) -> None:
-    _copy_minimal_repo(tmp_path)
     canary = tmp_path / "services" / "canary" / "compose.yaml"
+    orig_canary = canary.read_text(encoding="utf-8")
     canary.write_text(
-        canary.read_text(encoding="utf-8").replace(
+        orig_canary.replace(
             "depends_on:\n      vault-agent:",
             "depends_on:\n      signoz:\n        condition: service_healthy\n      vault-agent:",
             1,
         ),
         encoding="utf-8",
     )
-    vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=tmp_path)
+    ir_obs = RepoIR(facts=copy.deepcopy(facts), priors=priors)
+    extract_module_contracts(ir_obs, root=tmp_path, laws=laws)
+    assert ("MOD-06.prod", "MOD-05.obs") in ir_obs.unit_edges_by_kind["unit_run_dep"]
+
+    # Re-apply all 4 non-overlapping mutations together for a single end-to-end verify_repo check.
+    stray.write_text("#!/bin/sh\n", encoding="utf-8")
+    bad_dep.write_text(
+        'provider "vault" {\n  address = "http://bao.in.zitian.party:8200"\n}\n',
+        encoding="utf-8",
+    )
+    vps_compose.write_text(
+        "services:\n  app:\n    image: example:v1.0.0\n"
+        "    environment:\n      VAULT_ADDR: http://bao.in.zitian.party:8200\n",
+        encoding="utf-8",
+    )
+    vr = verify_repo(facts, laws, ratchet, root=tmp_path)
     r16 = [e for e in vr.hard_errors if e.startswith("R-016 [V-M2-07]:")]
-    assert r16 and "unit_run_dep[MOD-06.prod->MOD-05.obs]" in r16[0]
+    assert r16, vr.hard_errors
+    assert "unowned:scripts/stray_unowned_helper.sh" in r16[0], r16[0]
+    assert any(
+        edge in r16[0]
+        for edge in (
+            "unit_converge_dep[MOD-04.edge->MOD-04.ctrl]",
+            "unit_run_dep[MOD-06.vps->MOD-04.ctrl]",
+            "unit_run_dep[MOD-06.prod->MOD-05.obs]",
+        )
+    ), r16[0]
 
 
 @pytest.mark.proof

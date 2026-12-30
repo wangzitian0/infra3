@@ -13,11 +13,10 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-import yaml
 from yamllint import config as yamllint_config
 from yamllint import linter as yamllint_linter
 
-from formal.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
+from formal.engine.paths import FACTS_PATH, REPO_ROOT, load_facts, load_yaml_text
 
 _PKG_MODULES = frozenset({
     "ansible.builtin.apt", "apt", "ansible.builtin.package", "package",
@@ -379,7 +378,7 @@ def validate_workflows(root: Path = REPO_ROOT) -> list[str]:
         yl_errs = _yamllint_errors(raw, rel, "workflow/action")
         errors.extend(yl_errs)
         if not yl_errs:
-            data = yaml.safe_load(raw)
+            data = load_yaml_text(raw)
             if (
                 path.name in {"action.yml", "action.yaml"}
                 and act_dir in path.parents
@@ -472,7 +471,7 @@ def validate_host_playbooks(root: Path = REPO_ROOT) -> list[str]:
         raw = path.read_text(encoding="utf-8")
         yl_errs = _yamllint_errors(raw, rel, "host playbook")
         errors.extend(yl_errs)
-        if not yl_errs and yaml.safe_load(raw) is None:
+        if not yl_errs and load_yaml_text(raw) is None:
             errors.append(f"empty host playbook YAML at {rel}")
     return errors
 

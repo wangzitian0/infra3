@@ -13,19 +13,14 @@ from formal.engine import (
     build_axioms,
     compute_backoff_11th_call_sec,
     compute_impact,
-    load_confirmed_laws,
     load_laws,
     load_priors,
-    load_proposals,
-    load_ratchet,
     prove_laws,
-    render_wiki,
     validate_law_files,
     validate_laws,
     validate_priors,
     validate_world_coupling,
 )
-from formal.engine.paths import WIKI_PATH
 from formal.engine.priors import version_in_capability_interval
 from formal.engine.prove import prove_non_vacuous
 from formal.model.world import build_world
@@ -62,6 +57,11 @@ def test_laws_prove_consistent_non_redundant_and_necessary() -> None:
     assert pr.errors == []
     assert pr.unsat_core == []
     assert len(pr.theorem_proofs) == 9
+    assert {
+        "F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN",
+        "F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY",
+        "F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED",
+    } <= set(pr.theorem_proofs)
     for tid, info in pr.theorem_proofs.items():
         assert info["proven"] is True, f"{tid} failed: {info}"
         assert info["vacuous"] is False, f"{tid} vacuous"
@@ -74,6 +74,13 @@ def test_laws_prove_consistent_non_redundant_and_necessary() -> None:
     for pid in ("R-027", "R-028", "R-029", "R-030"):
         assert pr.proposal_checks[pid]["consistent"] is True
         assert pr.proposal_checks[pid]["non_redundant"] is True
+
+    by_id = {law["id"]: law for law in laws}
+    assert by_id["R-006"]["status"] == "Deprecated"
+    assert by_id["R-006"]["superseded_by"] == "R-001"
+    assert by_id["R-006"].get("predicate") is None
+    for lid in ("R-008", "R-009", "R-015", "R-016"):
+        assert by_id[lid]["status"] == "Confirmed"
 
 
 @pytest.mark.proof
@@ -375,18 +382,6 @@ def test_ten_adversarial_counterexample_traps_caught() -> None:
         laws,
     )
     assert {"R-021", "R-023"} <= core10
-
-
-@pytest.mark.proof
-def test_requirements_wiki_matches_rendered_output() -> None:
-    expected = render_wiki(
-        load_confirmed_laws(),
-        load_proposals(),
-        load_ratchet(),
-        priors=load_priors(),
-    )
-    assert WIKI_PATH.is_file()
-    assert WIKI_PATH.read_text(encoding="utf-8") == expected
 
 
 def test_v22_complete_30_laws_id_set_and_r025_param_bounds() -> None:

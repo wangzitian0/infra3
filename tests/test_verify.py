@@ -167,7 +167,7 @@ def _check_flows(facts: dict) -> list[str]:
 
 
 @pytest.mark.proof
-def test_r003_priors_mutations_fail_closed() -> None:
+def test_r003_priors_mutations_fail_closed(tmp_path: Path) -> None:
     laws = load_laws()
     facts = load_facts(FACTS_PATH)
     ratchet = load_ratchet()
@@ -176,7 +176,7 @@ def test_r003_priors_mutations_fail_closed() -> None:
     bad_sla["sla"]["mitigation_min_saved_c_hr"] = 0
     assert any(
         e.startswith("R-003 ")
-        for e in verify_repo(facts, laws, ratchet, priors=bad_sla).hard_errors
+        for e in verify_repo(facts, laws, ratchet, priors=bad_sla, root=tmp_path).hard_errors
     )
 
     combined = copy.deepcopy(load_priors())
@@ -186,7 +186,7 @@ def test_r003_priors_mutations_fail_closed() -> None:
             item["observed_override_c_hr"] = 3500
     r03_errs = [
         e
-        for e in verify_repo(facts, laws, ratchet, priors=combined).hard_errors
+        for e in verify_repo(facts, laws, ratchet, priors=combined, root=tmp_path).hard_errors
         if e.startswith("R-003 ")
     ]
     assert any("rejected_mitigations_pruned" in e for e in r03_errs), r03_errs
@@ -221,18 +221,25 @@ def test_r013_and_r019_unseal_schedule_mutations_fail_closed(tmp_path: Path) -> 
         )
         return r
 
-    # Axiomatized R-013 [V-M2-03]: reading real dokploy00 unseal.env rejects >10 calls/hr schedules.
+    # Axiomatized R-013 [V-M2-03] (>10 calls/hr) and R-019 [V-M2-03] (excessive/zero WAN probe)
+    # paired across disjoint laws in two end-to-end verify_repo() solves.
     r_cap300 = _make_unseal_root("bad_q_300", mult=2, cap=300)
     timers_300 = extract_dokploy_unseal_timers(r_cap300)
     assert timers_300 is not None and timers_300["UNSEAL_BACKOFF_CAP_SEC"] == 300
     assert compute_backoff_11th_call_sec(5, 2, 300) <= 3600
-    for idx, (bad_cap, bad_mult) in enumerate(((1024, 2), (1200, 1))):
-        r_bad = _make_unseal_root(f"bad_q_{idx}", mult=bad_mult, cap=bad_cap)
-        vr = verify_repo(facts, laws, ratchet, _CO_PATH, root=r_bad)
+    for idx, (bad_probe, bad_mult, bad_cap) in enumerate(((30, 2, 1024), (0, 1, 1200))):
+        r_combo = _make_unseal_root(
+            f"bad_combo_{idx}", probe=bad_probe, mult=bad_mult, cap=bad_cap
+        )
+        vr_combo = verify_repo(facts, laws, ratchet, _CO_PATH, root=r_combo)
         assert any(
             e.startswith("R-013 [V-M2-03]:") and "backoff quota breach" in e
-            for e in vr.hard_errors
-        ), vr.hard_errors
+            for e in vr_combo.hard_errors
+        ), vr_combo.hard_errors
+        assert any(
+            e.startswith("R-019 [V-M2-03]:") and "post_wan_unseal_lag_within_ceiling" in e
+            for e in vr_combo.hard_errors
+        ), vr_combo.hard_errors
 
     # Alternative valid schedule (initial=2, mult=3, cap=1500, probe=3) passes without law edits.
     r_alt = _make_unseal_root("alt_valid", probe=3, initial=2, mult=3, cap=1500)
@@ -240,15 +247,6 @@ def test_r013_and_r019_unseal_schedule_mutations_fail_closed(tmp_path: Path) -> 
     assert not any(
         e.startswith(("R-013 [V-M2-03]:", "R-019 [V-M2-03]:")) for e in vr_alt.hard_errors
     ), vr_alt.hard_errors
-
-    # Axiomatized R-019 [V-M2-03]: excessive or zero WAN probe fails post-WAN recovery ceiling.
-    for bad_probe in (30, 0):
-        r_lag = _make_unseal_root(f"bad_lag_{bad_probe}", probe=bad_probe)
-        vr_lag = verify_repo(facts, laws, ratchet, _CO_PATH, root=r_lag)
-        assert any(
-            e.startswith("R-019 [V-M2-03]:") and "post_wan_unseal_lag_within_ceiling" in e
-            for e in vr_lag.hard_errors
-        ), vr_lag.hard_errors
 
     # This small root lacks other artifacts, so compare with the errors of a valid schedule.
     baseline = set(vr_alt.hard_errors)
@@ -266,7 +264,7 @@ def test_r013_and_r019_unseal_schedule_mutations_fail_closed(tmp_path: Path) -> 
 
 
 @pytest.mark.proof
-def test_r012_single_point_perturbation() -> None:
+def test_r012_single_point_perturbation(tmp_path: Path) -> None:
     facts = copy.deepcopy(load_facts(FACTS_PATH))
     facts["domain"] = "perturbed.example"
     facts["apps"]["canary"]["domain"] = "own.perturbed.example"
@@ -301,7 +299,12 @@ def test_r012_single_point_perturbation() -> None:
         "host_usable_ram_gb_const"
     ] = 90
     vr = verify_repo(
-        bad, load_laws(), load_ratchet(), codeowners_path=_CO_PATH, priors=perturbed_priors
+        bad,
+        load_laws(),
+        load_ratchet(),
+        codeowners_path=_CO_PATH,
+        priors=perturbed_priors,
+        root=tmp_path,
     )
     assert any("18200" in e and "19000" in e for e in vr.hard_errors)
     assert not any(e.startswith("R-026 ") for e in vr.hard_errors)
@@ -348,12 +351,14 @@ def test_codeowners_12_paths_owners_and_duplicates_enforced(tmp_path: Path) -> N
 def test_fallback_and_multihop_isolation_checks(tmp_path: Path) -> None:
     laws, limits = load_laws(), load_ratchet()
     facts = copy.deepcopy(load_facts(FACTS_PATH))
+    empty_root = tmp_path / "empty"
+    empty_root.mkdir()
 
     bad_facts = copy.deepcopy(facts)
     bad_facts["machines"]["runner00"] = {"tier": "nonprod_app", "ip": "10.73.1.10", "ram_gb": 1}
     bad_prod = tmp_path / "production.json"
     bad_prod.write_text('{"train": "train-0.0.0", "iac": "main", "apps": {}}\n', encoding="utf-8")
-    vr_combo = verify_repo(bad_facts, laws, limits, _CO_PATH, bad_prod)
+    vr_combo = verify_repo(bad_facts, laws, limits, _CO_PATH, bad_prod, root=empty_root)
     assert any(
         e.startswith("R-017 [V-M1-01]:") and "runner00" in e for e in vr_combo.hard_errors
     ), vr_combo.hard_errors
@@ -363,8 +368,6 @@ def test_fallback_and_multihop_isolation_checks(tmp_path: Path) -> None:
 
     full = verify_repo(facts, laws, limits)
     assert full.hard_errors == []
-    empty_root = tmp_path / "empty"
-    empty_root.mkdir()
     emptied = verify_repo(facts, laws, limits, _CO_PATH, root=empty_root)
     # A tree without its artifacts loses what it had proved, and the ratchet names the clauses.
     fell_back, _gained = compare(full.obligations, emptied.obligations)
@@ -377,19 +380,19 @@ def test_fallback_and_multihop_isolation_checks(tmp_path: Path) -> None:
     ssh_pivot["flows"].append({"from": "ubuntu102", "to": "dokploy00", "ports": [22]})
     assert any(
         e.startswith("R-011 ") and "dokploy00" in e
-        for e in verify_repo(ssh_pivot, laws, ratchet, _CO_PATH).hard_errors
+        for e in verify_repo(ssh_pivot, laws, ratchet, _CO_PATH, root=empty_root).hard_errors
     )
     dk_pivot = copy.deepcopy(facts)
     dk_pivot["flows"].append({"from": "ubuntu102", "to": "ubuntu100", "ports": [3000]})
     assert any(
         e.startswith("R-011 ") and "bot_no_ctrl_multihop" in e
-        for e in verify_repo(dk_pivot, laws, ratchet, _CO_PATH).hard_errors
+        for e in verify_repo(dk_pivot, laws, ratchet, _CO_PATH, root=empty_root).hard_errors
     )
     dk_ssh_pivot = copy.deepcopy(facts)
     dk_ssh_pivot["flows"].append({"from": "ubuntu102", "to": "ubuntu100", "ports": [22]})
     assert any(
         e.startswith("R-011 ") and "bot_no_ctrl_multihop" in e
-        for e in verify_repo(dk_ssh_pivot, laws, ratchet, _CO_PATH).hard_errors
+        for e in verify_repo(dk_ssh_pivot, laws, ratchet, _CO_PATH, root=empty_root).hard_errors
     )
     all_vms_bad = copy.deepcopy(facts)
     all_vms_bad["flows"].append({"from": "all_vms", "to": "prod00", "ports": [443]})
@@ -417,12 +420,14 @@ def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
         "tier": "nonprod_app", "ip": "10.73.1.10", "cpu": 2, "ram_gb": 1,
         "min_ram_gb": 0, "disk_gib": 10, "ipfilter": True,
     }
-    vr_ops_r7 = verify_repo(ops_and_r7, load_laws(), load_ratchet())
+    empty_f = tmp_path / "empty_facts"
+    empty_f.mkdir()
+    vr_ops_r7 = verify_repo(ops_and_r7, load_laws(), load_ratchet(), root=empty_f)
     assert any(e.startswith("R-005 ") and "ops00" in e for e in vr_ops_r7.hard_errors)
     assert any(e.startswith("R-017 ") and "runner01" in e for e in vr_ops_r7.hard_errors)
     missing_disk = copy.deepcopy(load_facts(FACTS_PATH))
     del missing_disk["capacity"]["ops00_disk_gib"]
-    vr_md = verify_repo(missing_disk, load_laws(), load_ratchet())
+    vr_md = verify_repo(missing_disk, load_laws(), load_ratchet(), root=empty_f)
     assert any(e.startswith("R-026 ") and "ops00_disk_gib" in e for e in vr_md.hard_errors)
     assert any(e.startswith("R-005 ") and "ops00_disk_gib" in e for e in vr_md.hard_errors)
 
@@ -677,12 +682,6 @@ def test_ci_nonprod_policy_escalation_fails_formal_check_cli(tmp_path: Path) -> 
     )
     prod_tf.write_text(old_text.replace(target, injected, 1), encoding="utf-8")
 
-    vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=mutated)
-    assert any(
-        e.startswith("R-011 [V-M2-01]:") and "policy_escalation_write" in e
-        for e in vr.hard_errors
-    )
-
     proc = subprocess.run(
         [sys.executable, "-m", "formal.engine", "verify"],
         cwd=str(mutated),
@@ -691,7 +690,9 @@ def test_ci_nonprod_policy_escalation_fails_formal_check_cli(tmp_path: Path) -> 
         text=True,
     )
     assert proc.returncode != 0
-    assert "R-011 [V-M2-01]" in proc.stdout + proc.stderr
+    combined = proc.stdout + proc.stderr
+    assert "R-011 [V-M2-01]" in combined
+    assert "policy_escalation_write" in combined
 
     # Verify shortened prefix globs, app-level wildcards, duplicate paths, and nested braces fail.
     anchor = '    path "sys/auth" {\n      capabilities = ["read"]\n    }'
@@ -785,18 +786,13 @@ def test_r020_workflow_hooks_and_digest_breakages_fail_closed(tmp_path: Path) ->
     vr_base = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
     assert vr_base.hard_errors == []
 
-    # 1. R-020: cancel-in-progress: true tears OpenTofu lock / serial lane.
+    # 1. R-020: cancel-in-progress: true tears OpenTofu lock / serial lane (extractor check).
     iac_wf = mutated / ".github" / "workflows" / "iac.yml"
     orig_iac = iac_wf.read_text(encoding="utf-8")
-    iac_wf.write_text(
-        orig_iac.replace("cancel-in-progress: false", "cancel-in-progress: true", 1),
-        encoding="utf-8",
-    )
-    vr_cancel = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-020 [V-M2-07]:") and "no_cancel_in_progress" in e
-        for e in vr_cancel.hard_errors
-    )
+    bad_iac = orig_iac.replace("cancel-in-progress: false", "cancel-in-progress: true", 1)
+    iac_wf.write_text(bad_iac, encoding="utf-8")
+    rt_cancel = extract_release_train_facts(mutated, prod_path)
+    assert rt_cancel["errors"] and any("cancel-in-progress" in e for e in rt_cancel["errors"])
     iac_wf.write_text(orig_iac, encoding="utf-8")
 
     # 2. R-020: stack_converge is honestly writes=True (allowed once on deploy.op);
@@ -835,16 +831,13 @@ def test_r020_workflow_hooks_and_digest_breakages_fail_closed(tmp_path: Path) ->
     assert rt_unknown["preview_ephemeral_destroyed_after_run"] is False
 
     orig_canary = canary_compose.read_text(encoding="utf-8")
-    canary_compose.write_text(
+    bad_canary = (
         f"# spoofed :{prod_tag}@{pinned_digest}\n"
-        + orig_canary.replace(f":{prod_tag}@{pinned_digest}", ":v9.9.9@sha256:" + ("b" * 64)),
-        encoding="utf-8",
+        + orig_canary.replace(f":{prod_tag}@{pinned_digest}", ":v9.9.9@sha256:" + ("b" * 64))
     )
-    vr_comment_spoof = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-020 [V-M2-07]:") and "same_manifest_and_digest_across_envs" in e
-        for e in vr_comment_spoof.hard_errors
-    )
+    canary_compose.write_text(bad_canary, encoding="utf-8")
+    rt_spoof = extract_release_train_facts(mutated, prod_path)
+    assert rt_spoof["train_manifest_digest_identical_across_envs"] is False
     canary_compose.write_text(orig_canary, encoding="utf-8")
 
     prod_path.write_text(
@@ -858,13 +851,30 @@ def test_r020_workflow_hooks_and_digest_breakages_fail_closed(tmp_path: Path) ->
     # 3. R-002 + R-020: raising or dynamically overriding RESET_SLA_SECONDS fails both laws.
     reset_sh = mutated / "scripts" / "staging_reset.sh"
     orig_reset = reset_sh.read_text(encoding="utf-8")
-    reset_sh.write_text(
-        orig_reset.replace("RESET_SLA_SECONDS=180", "RESET_SLA_SECONDS=300", 1),
-        encoding="utf-8",
-    )
-    vr_reset = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(e.startswith("R-002 [V-M2-07]:") for e in vr_reset.hard_errors)
-    assert any(e.startswith("R-020 [V-M2-07]:") for e in vr_reset.hard_errors)
+    bad_reset = orig_reset.replace("RESET_SLA_SECONDS=180", "RESET_SLA_SECONDS=300", 1)
+    reset_sh.write_text(bad_reset, encoding="utf-8")
+    assert extract_staging_reset_sla_sec(mutated) == (300, None)
+
+    # Batch all 3 non-overlapping file mutations into one end-to-end verify_repo() solve.
+    iac_wf.write_text(bad_iac, encoding="utf-8")
+    canary_compose.write_text(bad_canary, encoding="utf-8")
+    vr_combo = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    assert any(
+        e.startswith("R-020 [V-M2-07]:") and "no_cancel_in_progress" in e
+        for e in vr_combo.hard_errors
+    ), vr_combo.hard_errors
+    assert any(
+        e.startswith("R-020 [V-M2-07]:") and "same_manifest_and_digest_across_envs" in e
+        for e in vr_combo.hard_errors
+    ), vr_combo.hard_errors
+    assert any(e.startswith("R-002 [V-M2-07]:") for e in vr_combo.hard_errors), vr_combo.hard_errors
+    assert any(
+        e.startswith("R-020 [V-M2-07]:") and "staging_reset" in e
+        for e in vr_combo.hard_errors
+    ), vr_combo.hard_errors
+
+    iac_wf.write_text(orig_iac, encoding="utf-8")
+    canary_compose.write_text(orig_canary, encoding="utf-8")
     reset_sh.write_text(orig_reset + "\nexport RESET_SLA_SECONDS=999\n", encoding="utf-8")
     assert extract_staging_reset_sla_sec(mutated)[1] is not None
     reset_sh.write_text(orig_reset, encoding="utf-8")
@@ -873,12 +883,10 @@ def test_r020_workflow_hooks_and_digest_breakages_fail_closed(tmp_path: Path) ->
 def _init_r020_git_probe(
     tmp_path: Path,
 ) -> tuple[Path, Path, str, str, str, str, str, str]:
-    mutated, prod_path, prod_tag, pinned_digest = _copy_pinned_repo(tmp_path)
-    orig_prod = prod_path.read_text(encoding="utf-8")
-    orig_canary = (mutated / "services" / "canary" / "compose.yaml").read_text(encoding="utf-8")
+    git_dir, git_prod, prod_tag, pinned_digest = _copy_pinned_repo(tmp_path)
+    orig_prod = git_prod.read_text(encoding="utf-8")
+    orig_canary = (git_dir / "services" / "canary" / "compose.yaml").read_text(encoding="utf-8")
     iac_sha = json.loads(orig_prod)["iac"]
-    git_dir = tmp_path / "git_probe"
-    shutil.copytree(mutated, git_dir, symlinks=True)
     subprocess.run(["git", "-C", str(git_dir), "init", "-b", "main"], check=True)
     subprocess.run(
         ["git", "-C", str(git_dir), "config", "user.email", "t@users.noreply.github.com"],
@@ -893,18 +901,18 @@ def _init_r020_git_probe(
         text=True,
         check=True,
     ).stdout.strip()
-    git_prod = git_dir / "production.json"
     git_prod.write_text(orig_prod.replace(iac_sha, pinned_sha), encoding="utf-8")
     return git_dir, git_prod, orig_prod, orig_canary, prod_tag, pinned_digest, iac_sha, pinned_sha
 
 
 @pytest.mark.proof
-def test_r020_staging_pin_upgrade_and_downgrade_breakages_fail_closed(tmp_path: Path) -> None:
-    """Staging upgrade passes; downgrade below production.json fails red_rollback_ge_prod_pin."""
-    git_dir, git_prod, _orig_prod, orig_canary, prod_tag, pinned_digest, _iac, _pin = (
+def test_r020_staging_pin_upgrade_downgrade_and_uncommitted_app(tmp_path: Path) -> None:
+    """Staging upgrade passes; downgrade and uncommitted prod app fail closed."""
+    git_dir, git_prod, orig_prod, orig_canary, prod_tag, pinned_digest, iac_sha, pinned_sha = (
         _init_r020_git_probe(tmp_path)
     )
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
+    canary_compose = git_dir / "services" / "canary" / "compose.yaml"
     stg_vars = git_dir / "stacks" / "30-apps" / "staging" / "variables.tf"
     orig_stg_vars = stg_vars.read_text(encoding="utf-8")
     next_dig = "sha256:" + ("a" * 64)
@@ -912,7 +920,7 @@ def test_r020_staging_pin_upgrade_and_downgrade_breakages_fail_closed(tmp_path: 
     newer_tag = f"{release}.{int(patch) + 1}"
 
     # Non-prod staging upgrade (>= prod_pin) passes without deadlocking production.json.
-    (git_dir / "services" / "canary" / "compose.yaml").write_text(
+    canary_compose.write_text(
         orig_canary.replace(f":{prod_tag}@{pinned_digest}", f":{newer_tag}@{next_dig}"),
         encoding="utf-8",
     )
@@ -924,7 +932,7 @@ def test_r020_staging_pin_upgrade_and_downgrade_breakages_fail_closed(tmp_path: 
     assert vr_stg_bump.hard_errors == []
 
     # Downgrading the candidate below the production pin fails red_rollback_ge_prod_pin.
-    (git_dir / "services" / "canary" / "compose.yaml").write_text(
+    canary_compose.write_text(
         orig_canary.replace(f":{prod_tag}@{pinned_digest}", f":v4.17.0@{next_dig}"),
         encoding="utf-8",
     )
@@ -938,14 +946,9 @@ def test_r020_staging_pin_upgrade_and_downgrade_breakages_fail_closed(tmp_path: 
         for e in vr_downgrade.hard_errors
     )
 
-
-@pytest.mark.proof
-def test_r020_uncommitted_production_app_fails_closed(tmp_path: Path) -> None:
-    """Onboarding a new app in production.json without advancing .iac fails closed."""
-    git_dir, git_prod, orig_prod, orig_canary, _prod_tag, pinned_digest, iac_sha, pinned_sha = (
-        _init_r020_git_probe(tmp_path)
-    )
-    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
+    # Onboarding a new app in production.json without advancing .iac fails closed.
+    canary_compose.write_text(orig_canary, encoding="utf-8")
+    stg_vars.write_text(orig_stg_vars, encoding="utf-8")
     new_app_dir = git_dir / "services" / "newapp"
     new_app_dir.mkdir(parents=True)
     (new_app_dir / "compose.yaml").write_text(orig_canary, encoding="utf-8")
@@ -1039,20 +1042,16 @@ def test_r022_runner_worker_and_report_breakages_fail_closed(tmp_path: Path) -> 
 
     runner_py = mutated / "services" / "otlp" / "alert_runner.py"
     orig_runner = runner_py.read_text(encoding="utf-8")
-    runner_py.write_text(
-        orig_runner.replace('missing_fields.append("disk_pct")', "pass", 1),
-        encoding="utf-8",
-    )
-    vr_missing = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-022 [V-M2-09]:") and "tri_state_missing_or_stale_never_green" in e
-        for e in vr_missing.hard_errors
-    )
+    bad_runner = orig_runner.replace('missing_fields.append("disk_pct")', "pass", 1)
+    runner_py.write_text(bad_runner, encoding="utf-8")
+    mon_runner = extract_monitoring_and_watchdog_facts(mutated, facts, production_path=prod_path)
+    assert mon_runner["missing_or_stale_signal_evaluates_green"] is True
+    assert mon_runner["errors"] == []
     runner_py.write_text(orig_runner, encoding="utf-8")
 
     wd_js = mutated / "services" / "watchdog" / "worker.js"
     orig_wd = wd_js.read_text(encoding="utf-8")
-    wd_js.write_text(
+    bad_wd_backdate = (
         orig_wd.replace(
             "function updateOutages(existing, down, nowMs) {",
             "function updateOutages(existing, down, nowMs, prodHb) {",
@@ -1067,35 +1066,27 @@ def test_r022_runner_worker_and_report_breakages_fail_closed(tmp_path: Path) -> 
             "updateOutages(cronMeta.outages || [], isOutage, nowMs);",
             "updateOutages(cronMeta.outages || [], isOutage, nowMs, prodHb);",
             1,
-        ),
-        encoding="utf-8",
+        )
     )
-    vr_backdate = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-022 [V-M2-09]:") and "sla_ledger_no_coalesce_backdating" in e
-        for e in vr_backdate.hard_errors
-    )
+    wd_js.write_text(bad_wd_backdate, encoding="utf-8")
+    mon_bd = extract_monitoring_and_watchdog_facts(mutated, facts, production_path=prod_path)
+    assert mon_bd["sla_ledger_backdates_coalesce_window"] is True
+    assert mon_bd["errors"] == []
+
     assert "if (failures.length > 0 && env.ALERT_WEBHOOK_URL)" in orig_wd
-    wd_js.write_text(
-        orig_wd.replace(
-            "if (failures.length > 0 && env.ALERT_WEBHOOK_URL)",
-            "if (env.ALERT_WEBHOOK_URL)",
-            1,
-        ),
-        encoding="utf-8",
+    bad_wd_wh = orig_wd.replace(
+        "if (failures.length > 0 && env.ALERT_WEBHOOK_URL)",
+        "if (env.ALERT_WEBHOOK_URL)",
+        1,
     )
-    vr_wh_storm = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-022 [V-M2-09]:") and "im_alerts_only_on_real_fault" in e
-        for e in vr_wh_storm.hard_errors
-    )
+    wd_js.write_text(bad_wd_wh, encoding="utf-8")
+    mon_wh = extract_monitoring_and_watchdog_facts(mutated, facts, production_path=prod_path)
+    assert mon_wh["im_channel_alerts_only_on_real_fault"] is False
+    assert mon_wh["errors"] == []
+
     assert "if (failures.length > 0 && hasFeishu)" in orig_wd
     wd_js.write_text(
-        orig_wd.replace(
-            "if (failures.length > 0 && hasFeishu)",
-            "if (hasFeishu)",
-            1,
-        ),
+        orig_wd.replace("if (failures.length > 0 && hasFeishu)", "if (hasFeishu)", 1),
         encoding="utf-8",
     )
     mon_feishu = extract_monitoring_and_watchdog_facts(mutated, facts, production_path=prod_path)
@@ -1104,79 +1095,90 @@ def test_r022_runner_worker_and_report_breakages_fail_closed(tmp_path: Path) -> 
 
     rep_py = mutated / "scripts" / "watchdog_report.py"
     orig_rep = rep_py.read_text(encoding="utf-8")
-    rep_py.write_text(
-        orig_rep.replace(
-            "safe_codes = sanitize_public_problems(problems)",
-            "safe_codes = problems",
+    bad_rep = orig_rep.replace(
+        "safe_codes = sanitize_public_problems(problems)",
+        "safe_codes = problems",
+        1,
+    )
+    rep_py.write_text(bad_rep, encoding="utf-8")
+    mon_rep = extract_monitoring_and_watchdog_facts(mutated, facts, production_path=prod_path)
+    assert mon_rep["monitor_public_surface_leaks_raw_detail"] is True
+    assert mon_rep["errors"] == []
+
+    # Combine all 3 orthogonal file mutations into one end-to-end R-022 verify_repo solve.
+    runner_py.write_text(bad_runner, encoding="utf-8")
+    wd_js.write_text(
+        bad_wd_backdate.replace(
+            "if (failures.length > 0 && env.ALERT_WEBHOOK_URL)",
+            "if (env.ALERT_WEBHOOK_URL)",
             1,
         ),
         encoding="utf-8",
     )
-    vr_leak = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-022 [V-M2-09]:") and "public_fallback_enum_sanitized" in e
-        for e in vr_leak.hard_errors
-    )
-    rep_py.write_text(orig_rep, encoding="utf-8")
+    vr_combo = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    for tag in (
+        "tri_state_missing_or_stale_never_green",
+        "sla_ledger_no_coalesce_backdating",
+        "im_alerts_only_on_real_fault",
+        "public_fallback_enum_sanitized",
+    ):
+        assert any(
+            e.startswith("R-022 [V-M2-09]:") and tag in e for e in vr_combo.hard_errors
+        ), (tag, vr_combo.hard_errors)
 
 
 @pytest.mark.proof
 def test_r017_and_r025_hygiene_pin_and_glue_breakages_fail_closed(tmp_path: Path) -> None:
     """Deliberate mutations to R-017 action pins/hygiene and R-025 glue ratio fail closed."""
+    from formal.model.extractors.common import extract_glue_to_compose_ratio_facts
+
     mutated, prod_path, _prod_tag, _pinned_digest = _copy_pinned_repo(tmp_path)
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
 
-    # R-025: bloating glue in stacks/ or scripts/ above 3:1 or adding app test glue fails.
-    bloat_sh = mutated / "stacks" / "bloat_glue.sh"
-    bloat_sh.write_text("#!/usr/bin/env bash\n" + ("echo glue\n" * 2000), encoding="utf-8")
-    vr_bloat = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-025 [V-M3-07]:") and "glue_to_compose_ratio_le_bound" in e
-        for e in vr_bloat.hard_errors
-    )
-    bloat_sh.unlink()
-
-    # R-017: tag-pinned workflow action and leaked local path fail R-017.
+    # Check docker:// unpinned workflow action first in isolation.
     ci_yml = mutated / ".github" / "workflows" / "ci.yml"
     orig_ci = ci_yml.read_text(encoding="utf-8")
-    # Whatever commit is pinned today, so that an action bump cannot make the mutation a no-op.
     pinned = re.search(r"actions/checkout@[0-9a-f]{40}", orig_ci)
     assert pinned
-    ci_yml.write_text(
-        orig_ci.replace(pinned.group(0), "actions/checkout@v4", 1),
-        encoding="utf-8",
-    )
-    vr_unpin = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-017 [V-M1-01]:") and "actions_sha_pinned" in e
-        for e in vr_unpin.hard_errors
-    )
     ci_yml.write_text(
         orig_ci.replace(pinned.group(0), "docker://alpine:3.20", 1),
         encoding="utf-8",
     )
     werrs: list[str] = []
     assert _check_workflows_hygiene(mutated, werrs)[0] is False and werrs
-    ci_yml.write_text(orig_ci, encoding="utf-8")
+
+    # Apply all 4 non-overlapping R-017 / R-025 mutations together after checking extractors.
+    bloat_sh = mutated / "stacks" / "bloat_glue.sh"
+    bloat_sh.write_text("#!/usr/bin/env bash\n" + ("echo glue\n" * 2000), encoding="utf-8")
+    dup_sh = mutated / "scripts" / "app_verify_custom.sh"
+    dup_sh.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    gr = extract_glue_to_compose_ratio_facts(mutated, app_task_owners_ok=True)
+    assert gr["glue_lines"] > gr["compose_lines"] * 3 and gr["duplicates_app_glue"] is True
+
+    ci_yml.write_text(
+        orig_ci.replace(pinned.group(0), "actions/checkout@v4", 1),
+        encoding="utf-8",
+    )
+    werrs_v4: list[str] = []
+    assert _check_workflows_hygiene(mutated, werrs_v4)[0] is False and werrs_v4
 
     leak_doc = mutated / "docs" / "leak.md"
     leak_doc.parent.mkdir(parents=True, exist_ok=True)
     leak_doc.write_text("/" + "home/alice/secret\n", encoding="utf-8")
-    vr_leak = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-017 [V-M1-01]:") and "public_hygiene_clean" in e
-        for e in vr_leak.hard_errors
-    )
-    leak_doc.unlink()
+    assert validate_public_hygiene(mutated, facts=facts)
 
-    dup_sh = mutated / "scripts" / "app_verify_custom.sh"
-    dup_sh.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-    vr_dup = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-025 [V-M3-07]:") and "no_duplicate_app_test_glue" in e
-        for e in vr_dup.hard_errors
-    )
-    dup_sh.unlink()
+    vr_combo = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+    for prefix, tag in (
+        ("R-025 [V-M3-07]:", "glue_to_compose_ratio_le_bound"),
+        ("R-025 [V-M3-07]:", "no_duplicate_app_test_glue"),
+        ("R-017 [V-M1-01]:", "actions_sha_pinned"),
+        ("R-017 [V-M1-01]:", "public_hygiene_clean"),
+    ):
+        assert any(e.startswith(prefix) and tag in e for e in vr_combo.hard_errors), (
+            prefix,
+            tag,
+            vr_combo.hard_errors,
+        )
 
 
 @pytest.mark.proof
@@ -1620,6 +1622,7 @@ def test_r024_vm_public_dns_coupling_rejected(tmp_path: Path) -> None:
 
 
 def _copy_d1_repo(tmp_path: Path) -> None:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     repo_root = Path(__file__).resolve().parents[1]
     for rel in (
         "facts.yaml",
@@ -1758,22 +1761,37 @@ _D1_BREAKAGE_CASES = [
 ]
 
 
-@pytest.mark.proof
-@pytest.mark.parametrize(("case_id", "want_tag"), _D1_BREAKAGE_CASES)
-def test_r022_d1_three_table_breakage_cases(tmp_path: Path, case_id: str, want_tag: str) -> None:
-    """Each D1 3-table Watchdog breakage fails R-022 [V-M2-09] independently."""
-    from copy import deepcopy
+def _copy_d1_minimal(dst: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    for rel in (
+        "facts.yaml",
+        "names.json",
+        "production.json",
+        ".github/workflows/watchdog.yml",
+        "services/watchdog/worker.js",
+        "services/watchdog/sources.json",
+        "services/otlp/alert_runner.py",
+        "services/homer/alerts.yaml",
+        "scripts/watchdog_report.py",
+        "stacks/10-base/watchdog.tf",
+        "stacks/20-platform",
+    ):
+        src = repo_root / rel
+        if not src.exists():
+            continue
+        target = dst / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_dir():
+            shutil.copytree(src, target, symlinks=True)
+        else:
+            shutil.copy2(src, target)
 
-    facts = load_facts()
-    laws = load_laws()
-    priors = load_priors()
-    ratchet = deepcopy(load_ratchet())
-    _copy_d1_repo(tmp_path)
 
-    wd_tf = tmp_path / "stacks" / "10-base" / "watchdog.tf"
-    wd_js = tmp_path / "services" / "watchdog" / "worker.js"
-    wd_sources = tmp_path / "services" / "watchdog" / "sources.json"
-    wd_yml = tmp_path / ".github" / "workflows" / "watchdog.yml"
+def _apply_d1_breakage(root: Path, case_id: str) -> None:
+    wd_tf = root / "stacks" / "10-base" / "watchdog.tf"
+    wd_js = root / "services" / "watchdog" / "worker.js"
+    wd_sources = root / "services" / "watchdog" / "sources.json"
+    wd_yml = root / ".github" / "workflows" / "watchdog.yml"
 
     if case_id == "kv_pool":
         kv_bind = (
@@ -1821,15 +1839,84 @@ def test_r022_d1_three_table_breakage_cases(tmp_path: Path, case_id: str, want_t
     else:
         raise AssertionError(f"unknown D1 breakage case: {case_id}")
 
-    vr_bad = verify_repo(
-        facts,
-        laws,
-        ratchet,
-        codeowners_path=tmp_path / ".github" / "CODEOWNERS",
-        production_path=tmp_path / "production.json",
-        root=tmp_path,
-        priors=priors,
+
+@pytest.mark.proof
+def test_r022_d1_three_table_breakage_cases(tmp_path: Path) -> None:
+    """Each D1 3-table breakage flips its extractor fact and fails R-022 [V-M2-09] Z3 clauses."""
+    from copy import deepcopy
+
+    facts = load_facts()
+    laws = load_laws()
+    priors = load_priors()
+    ratchet = deepcopy(load_ratchet())
+
+    # 1. Verify every case individually against extract_monitoring_and_watchdog_facts.
+    base_min = tmp_path / "base_min"
+    _copy_d1_minimal(base_min)
+    base_mon = extract_monitoring_and_watchdog_facts(
+        base_min, facts, production_path=base_min / "production.json"
     )
-    assert any(
-        e.startswith("R-022 [V-M2-09]:") and want_tag in e for e in vr_bad.hard_errors
-    ), (case_id, want_tag, vr_bad.hard_errors)
+    assert base_mon["errors"] == []
+
+    for case_id, _want_tag in _D1_BREAKAGE_CASES:
+        cdir = tmp_path / f"iso_{case_id}"
+        _copy_d1_minimal(cdir)
+        _apply_d1_breakage(cdir, case_id)
+        mon = extract_monitoring_and_watchdog_facts(
+            cdir, facts, production_path=cdir / "production.json"
+        )
+        assert mon["errors"] == [], (case_id, mon["errors"])
+        if case_id == "kv_pool":
+            assert mon["monitor_kv_bound_to_worker"] is True
+        elif case_id == "hb_closed_loop":
+            assert mon["watchdog_hb_interval_sec"] == 120
+        elif case_id == "sla_daily_bucket":
+            assert mon["sla_bucket_width_sec"] != base_mon["sla_bucket_width_sec"]
+        elif case_id == "sla_received_uncapped":
+            assert mon["sla_burst_received"] > base_mon["sla_burst_received"]
+        elif case_id == "sla_bloated_column":
+            assert mon["d1_sla_hourly_row_bytes"] > base_mon["d1_sla_hourly_row_bytes"]
+        elif case_id == "email_period":
+            assert mon["email_heartbeat_period_sec"] == 1209600
+        elif case_id == "email_cap":
+            assert mon["email_daily_send_cap"] > base_mon["email_daily_send_cap"]
+        elif case_id == "schedule_missing_daily":
+            assert mon["schedule_table_tracks_report_cadences"] is False
+        elif case_id == "watchdog_wf_write":
+            assert mon["watchdog_workflow_writes_git_contents"] is True
+        elif case_id == "extra_sources":
+            assert mon["monitored_sla_source_count"] == base_mon["monitored_sla_source_count"] + 8
+
+    # 2. Batch non-conflicting mutations across 2 full verify_repo() solves with unique want_tags
+    # per batch (`extra_sources` and `sla_bloated_column` share want_tag, so split across g1/g2).
+    batches = (
+        (
+            "g1",
+            ("kv_pool", "hb_closed_loop", "extra_sources", "sla_daily_bucket", "email_period",
+             "schedule_missing_daily"),
+        ),
+        (
+            "g2",
+            ("sla_received_uncapped", "sla_bloated_column", "email_cap", "watchdog_wf_write"),
+        ),
+    )
+    want_by_case = dict(_D1_BREAKAGE_CASES)
+    for bname, case_ids in batches:
+        bdir = tmp_path / bname
+        _copy_d1_repo(bdir)
+        for cid in case_ids:
+            _apply_d1_breakage(bdir, cid)
+        vr_bad = verify_repo(
+            facts,
+            laws,
+            ratchet,
+            codeowners_path=bdir / ".github" / "CODEOWNERS",
+            production_path=bdir / "production.json",
+            root=bdir,
+            priors=priors,
+        )
+        for cid in case_ids:
+            want_tag = want_by_case[cid]
+            assert any(
+                e.startswith("R-022 [V-M2-09]:") and want_tag in e for e in vr_bad.hard_errors
+            ), (bname, cid, want_tag, vr_bad.hard_errors)

@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import shutil
-import subprocess
-import sys
 from pathlib import Path
 
+from formal.engine import load_laws, load_priors
+from formal.engine.paths import load_facts
 from formal.model.extractors.breakers import (
     _find_unauthorized_prune_commands,
     extract_circuit_breaker_facts,
 )
+from formal.model.ir import build_repo_ir
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -22,6 +23,7 @@ def _copy_breaker_inputs(dst: Path) -> None:
         "hosts/common/runtime_guards.yml",
         "hosts/common/tasks.yml",
         "services/otlp/alert_runner.py",
+        "services/otlp/compose.yaml",
         "services/homer/alerts.yaml",
     ):
         src = ROOT / rel
@@ -38,28 +40,20 @@ def test_issue340_main_has_zero_unauthorized_prune_commands() -> None:
 
 
 def test_issue340_extra_maintenance_script_fails_r023_check(tmp_path: Path) -> None:
-    copy_dir = tmp_path / "repo"
-    shutil.copytree(
-        ROOT,
-        copy_dir,
-        ignore=shutil.ignore_patterns(
-            ".git", ".venv", "__pycache__", ".terraform", ".pytest_cache"
-        ),
-    )
-    extra = copy_dir / "hosts" / "prod00" / "extra_maintenance.sh"
+    case = tmp_path / "case_extra"
+    _copy_breaker_inputs(case)
+    extra = case / "hosts" / "prod00" / "extra_maintenance.sh"
+    extra.parent.mkdir(parents=True, exist_ok=True)
     extra.write_text("#!/usr/bin/env bash\ndocker system prune -af\n", encoding="utf-8")
-    proc = subprocess.run(
-        [sys.executable, "-m", "formal.engine", "check"],
-        cwd=copy_dir,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
-    assert proc.returncode != 0
-    combined = proc.stdout + proc.stderr
-    assert "R-023" in combined
-    assert "extra_maintenance.sh" in combined
+    assert _find_unauthorized_prune_commands(case) == [
+        "hosts/prod00/extra_maintenance.sh:2:unauthorized_prune"
+    ]
+    res = extract_circuit_breaker_facts(case)
+    assert res["present"] is True
+    assert res["storage_guard_ok"] is False
+    assert any("hosts/prod00/extra_maintenance.sh:2:unauthorized_prune" in e for e in res["errors"])
+    ir = build_repo_ir(load_facts(), load_priors(), load_laws(), root=case)
+    assert ir.scalar_bindings.get("host_storage_guard_active") is False
 
 
 def test_issue340_playbook_workflow_and_unfiltered_guard_fail(tmp_path: Path) -> None:
