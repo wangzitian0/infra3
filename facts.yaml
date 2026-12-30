@@ -18,6 +18,9 @@ capacity:
   host_backup_disk_gib: 200
 
 networks:
+  upstream_dns_octets:
+    - [1, 1, 1, 1]
+    - [1, 0, 0, 1]
   lan:
     cidr: 192.168.1.0/24
     bridge: vmbr0

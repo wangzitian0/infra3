@@ -596,3 +596,25 @@ def test_cached_public_hygiene_rejects_skipped_symlink_and_git_cross_hit(tmp_pat
     assert check_cached_public_hygiene(git_root, facts) == []
     errs_nogit = check_cached_public_hygiene(nogit_root, facts)
     assert any("local_home_path" in e for e in errs_nogit), errs_nogit
+
+
+def test_issue306_upstream_dns_and_ubuntu102_swap_derive_from_facts() -> None:
+    import ipaddress
+
+    repo_root = Path(__file__).resolve().parents[1]
+    facts = load_facts(FACTS_PATH)
+    octets_list = facts["networks"]["upstream_dns_octets"]
+    assert len(octets_list) == 2
+    for octets in octets_list:
+        assert len(octets) == 4
+        ipaddress.IPv4Address(".".join(str(o) for o in octets))
+
+    u102_txt = (repo_root / "hosts" / "ubuntu102" / "playbook.yml").read_text(encoding="utf-8")
+    assert "infra3_facts.machines.ubuntu102.swap_gib" in u102_txt
+    assert "creates: /swapfile" not in u102_txt
+
+    gw_txt = (repo_root / "hosts" / "gateway00" / "playbook.yml").read_text(encoding="utf-8")
+    assert 'facts["networks"]["upstream_dns_octets"]' in gw_txt
+
+    locals_txt = (repo_root / "stacks" / "00-foundation" / "locals.tf").read_text(encoding="utf-8")
+    assert "local.facts.networks.upstream_dns_octets" in locals_txt

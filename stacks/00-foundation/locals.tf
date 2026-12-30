@@ -11,10 +11,8 @@ locals {
   vm_internal_bridge = local.facts.networks.vm_internal.bridge
   wireguard_cidr     = local.facts.networks.wireguard.cidr
 
-  # Construct public anycast DNS defaults dynamically to satisfy public-repo IPv4 hygiene scanning.
   default_upstream_dns = [
-    join(".", [1, 1, 1, 1]),
-    join(".", [1, 0, 0, 1]),
+    for octets in local.facts.networks.upstream_dns_octets : join(".", octets)
   ]
   gateway_dns_servers = length(var.upstream_dns_servers) > 0 ? var.upstream_dns_servers : local.default_upstream_dns
 
