@@ -35,21 +35,13 @@ In-home `runner00` is retired (`R-007`); CI and deployments use GitHub-hosted ru
 
 `python3 -m lib.remote_dev probe` checks the CLI tools and all four forbidden `R-011` targets (`prod00:22`, `data00:9000`, `dokploy00:8200`, and `dokploy00:3000`); its isolation checks pass trivially until those VMs exist. Run `bash scripts/bootstrap_bot_os.sh` as `zitian` after injecting `~/.config/bot_os/bot.env` (`OP_VAULT_BOT_NAME=...`) and `~/.config/bot_os/op-service-account.token`; the script deletes the token and exits non-zero if the token sees anything other than that single vault.
 
-## 3. Bootstrap credential injection and cold rebuild (M2-10, #298)
+## 3. Bootstrap credential injection on rebuild (M2-10)
 
 When rebuilding stateless VMs or recovering from cold storage, inject only machine-identity bootstrap credentials from 1Password into the target host (root-readable `0600`):
 
 1. `gateway00`: Tunnel credentials and WireGuard private key (when enabled). Join Tailscale with `tailscale up --advertise-tags=tag:gateway --advertise-routes=10.73.1.0/24 --accept-dns=false --accept-routes=false` and pin auto-update off with `tailscale set --auto-update=false` (avoids Split-DNS loops, enforces tag ACLs, and satisfies `R-004` cl.3), and ensure `production.json` `.iac` points to a commit containing the converged `hosts/gateway00/playbook.yml` before relying on the 15-minute `infra3-ansible-pull.timer`.
-2. `dokploy00`: `infra3-prod` 1Password service account token (`/etc/openbao/op-service-account.token`) for automated OpenBao unseal retries (no Connect Server, `R-014`).
+2. `dokploy00`: `infra3-prod` 1Password service account token for automated OpenBao unseal retries (no Connect Server, `R-014`).
 3. `ubuntu102`: service account token limited to the restricted `infra3-bot` (`$OP_VAULT_BOT_NAME`) vault (never the agent-vault token), and its fixed SSH host key.
-
-### 3.1 `dokploy00` 3-phase cold rebuild (`#298`)
-
-Run `scripts/rebuild_dokploy00.sh` from `ops00` (start with `--dry-run` to inspect the ordered plan). Flags: `--snapshot-id <id|latest>`, `--compromised-ai` (adds `generate-root` and `rekey` rotation), and `--recreate-vm <vmid>`.
-
-1. **Foundation & state:** Restore `.tfstate` from `OWNER:<owner_r2_bucket>/tfstate/` (falling back to the Google Drive cold package); if recreating the VM, clear PVE protection (`qm set <vmid> --protection 0 && qm destroy <vmid>`), apply `stacks/00-foundation`, set `qm set <vmid> --startup order=2,up=30`, and seed `/etc/openbao/op-service-account.token` (`0600`).
-2. **4-step OpenBao Raft restore:** Pull the `openbao/` snapshot (`--snapshot-id` or latest) from `OWNER:` first (Drive package fallback) and decrypt locally with `age -d` using the offline identity. Stop and mask `infra3-openbao-unseal.service`, perform a throwaway 1-share `bao operator init` + unseal, run `bao operator raft snapshot restore -force`, and restart `openbao`; discard throwaway credentials, unmask and start `infra3-openbao-unseal.service`, and verify `sealed=false` (with `--compromised-ai`, run `generate-root` and `rekey`).
-3. **Control-plane reconciliation:** Rotate `DOKPLOY_API_KEY` in the `production`, `production-plan`, and `staging` GitHub environments, run `stacks/15-secrets/prod` sync, push the new `dokploy_deploy.pub` and remove stale `/etc/dokploy/compose/*` static `container_name` shells on surviving `stacks/10-base/nodes` workers without touching `/srv`, then run the 2-step `confirm_destroy_targets` reconciliation.
 
 ## 4. Host files for backups
 
@@ -94,17 +86,10 @@ Check: on the puller host, `ssh infra3-export@<host> id` exits `2` with `0` stdo
 
 1. Install PVE host and configure L1 rescue access (1Password runbook).
 2. Apply `stacks/00-foundation` from `ops00`.
-3. Bring up `dokploy00` using Section 3.1 (`scripts/rebuild_dokploy00.sh`) and verify OpenBao reports `sealed=false` via `op read` retries.
+3. Bring up `dokploy00` and verify OpenBao auto-unseals via `op read` retries.
 4. Apply `stacks/10-base`, `15-secrets`, `20-platform`, and `30-apps` via GitHub-hosted CI with Cloudflare Access service tokens (after verifying Section 1 locks).
-5. Rebuild `data00` (4 steps):
-   1. Recreate the disposable OS boot disk only (keep the separate `300 GiB` `scsi1` XFS data disk untouched).
-   2. Re-attach the intact `300 GiB` `scsi1` XFS disk at `/srv/rustfs`, or if that disk is lost, restore objects into a new empty directory with `scripts/storage_backup.py restore --package <path>|--ssh-src <spec> --date <YYYY-MM-DD|latest> --identity <keyfile> --target-dir <new_empty_dir> --report <json_path>` and verify the data-free SHA-256 report before loading.
-   3. Converge the `data00` host playbook and `stacks/30-apps/production` RustFS stack (`create_host_path=false` mount guard enforced).
-   4. Verify RustFS listens strictly on `127.0.0.1`/private network, `/minio/health/live` returns `200`, and bucket versioning/lock policies pass.
-6. Restore latest verified `prod00` backups from the storage machine / R2 / Google Drive using `scripts/storage_backup.py restore` and verify row counts and checksums.
-7. Cut over public domains via `stacks/10-base`.
-
-> Live `V-M2-10` cold-rebuild drill evidence remains pending until executed end-to-end against real infrastructure.
+5. Restore latest verified service backups from R2/Google Drive and verify row counts/checksums.
+6. Cut over public domains via `stacks/10-base`.
 
 ## 6. Release acceptance
 

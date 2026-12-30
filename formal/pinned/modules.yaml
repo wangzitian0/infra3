@@ -188,7 +188,6 @@ units:
       - names.json
       - scripts/ansible_pull_run.sh
       - scripts/openbao_unseal.sh
-      - scripts/rebuild_dokploy00.sh
       - scripts/staging_reset.sh
       - scripts/check.sh
     provides:
