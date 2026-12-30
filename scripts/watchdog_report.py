@@ -427,7 +427,7 @@ def archive_tfstate_and_d1(
                 h = (rows[0].get("Hashes") or {}) if rows and isinstance(rows[0], dict) else {}
                 et = str(h.get("md5") or h.get("MD5") or "").strip()
             except ValueError:
-                pass
+                et = ""  # malformed lsjson output falls back to content SHA-256
         return 200, cat.stdout, et or hashlib.sha256(cat.stdout).hexdigest()[:16]
     do_http, do_put = http_bytes_fn or _http_bytes, r2_put_fn or _put
     do_get = state_get_fn or _get_state
