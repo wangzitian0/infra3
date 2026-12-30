@@ -98,11 +98,11 @@ def test_wave3_rustfs_semver_and_stacks_split_state() -> None:
     assert 'key                         = "stacks/30-apps/production/terraform.tfstate"' in p30_p
 
 
-def test_staging_reset_script_guards_ubuntu100_and_180s_sla() -> None:
+def test_staging_reset_script_guards_ubuntu100_and_300s_sla() -> None:
     rs = ROOT / "scripts/staging_reset.sh"
     assert rs.is_file()
     txt = rs.read_text(encoding="utf-8")
-    assert "RESET_SLA_SECONDS=180" in txt
+    assert "RESET_SLA_SECONDS=300" in txt
     assert '"$(hostname -s)" != "ubuntu100"' in txt
     assert "docker compose down -v --remove-orphans" in txt
     assert "docker compose up -d --wait" in txt

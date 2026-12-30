@@ -851,9 +851,9 @@ def test_r020_workflow_hooks_and_digest_breakages_fail_closed(tmp_path: Path) ->
     # 3. R-002 + R-020: raising or dynamically overriding RESET_SLA_SECONDS fails both laws.
     reset_sh = mutated / "scripts" / "staging_reset.sh"
     orig_reset = reset_sh.read_text(encoding="utf-8")
-    bad_reset = orig_reset.replace("RESET_SLA_SECONDS=180", "RESET_SLA_SECONDS=300", 1)
+    bad_reset = orig_reset.replace("RESET_SLA_SECONDS=300", "RESET_SLA_SECONDS=600", 1)
     reset_sh.write_text(bad_reset, encoding="utf-8")
-    assert extract_staging_reset_sla_sec(mutated) == (300, None)
+    assert extract_staging_reset_sla_sec(mutated) == (600, None)
 
     # Batch all 3 non-overlapping file mutations into one end-to-end verify_repo() solve.
     iac_wf.write_text(bad_iac, encoding="utf-8")
@@ -1926,19 +1926,25 @@ def test_issue393_probe_poll_interval_and_opt_in_disk_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Issue #393: low shutdown stall, opt-in disk cache, corrupt fallback, and invalidation."""
-    import time
-
     from formal.model.probes import monitoring_probes, runtime_probes
 
     repo_root = Path(__file__).resolve().parents[1]
     unseal_sh = repo_root / "scripts" / "openbao_unseal.sh"
     monkeypatch.delenv("INFRA3_PROBE_CACHE_DIR", raising=False)
 
-    # 1. With cache env unset, healthy probe completes fast and writes nothing.
-    t0 = time.perf_counter()
+    # 1. With cache env unset, the healthy probe passes, and its mock server looks for the stop
+    #    request at least every 50 ms, so stopping it never stalls for the default half second.
+    #    A wall-clock bound on the whole probe measured the runner, not the probe (#424).
+    polls: list[float] = []
+    serve_forever = runtime_probes.HTTPServer.serve_forever
+
+    def recording(self: object, poll_interval: float = 0.5) -> None:  # 0.5: the library's default
+        polls.append(poll_interval)
+        serve_forever(self, poll_interval)
+
+    monkeypatch.setattr(runtime_probes.HTTPServer, "serve_forever", recording)
     assert runtime_probes.probe_openbao_unseal_behavior(unseal_sh) == []
-    elapsed = time.perf_counter() - t0
-    assert elapsed < 0.45, f"unseal probe took {elapsed:.3f}s (expected < 0.45s)"
+    assert polls and 0 < min(polls) and max(polls) <= 0.05, polls
 
     # 2. With cache env set, healthy probes persist entries; failing mutations miss and don't save.
     cdir = tmp_path / "pcache"

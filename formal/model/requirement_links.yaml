@@ -36,16 +36,22 @@ links:
       clauses:
         - bot_memory_external
       missing: "that a rollback leaves `ubuntu102` in a clean state and touches only its own disk (the one formula is an unverified boolean assumption that the memory kept outside survives)"
-    # 2. A rollback of ubuntu102 completes within 300 seconds.
+    # 2. The digital worker's memory kept outside that disk has a history that it can ...
+    - sentence: "2e5f0b9afec0bc94"
+      clauses:
+        - bot_memory_versioned
+      missing: "no formula reads a history or a revert: the one here is an unverified assumption about unique object keys and a bucket lock on the bot's R2 bucket (#60)"
+      note: "that assumption is one way of keeping history; the sentence leaves the means open"
+    # 3. A rollback of ubuntu102 completes within 300 seconds.
     - sentence: "96b9d3ed509f215f"
       clauses:
         - bot_rollback_le_derived
       missing: "the `300`-second bound: the formula still compares the rollback with the derived `3s * 3 = 9s`, and no fact gives a measured rollback time"
-    # 3. staging-reset restores ubuntu100 within 300 seconds or reports failure.
+    # 4. staging-reset restores ubuntu100 within 300 seconds or reports failure.
     - sentence: "ee57a4c042a0dcb4"
       clauses:
         - staging_reset_le_derived
-      missing: "the `300`-second bound (the formula still compares the script's own limit with the derived `60s * 3 = 180s`), and that a reset over its limit reports failure"
+      missing: "that a reset over its limit reports failure, and any measured restore time"
   R-003:
     # 1. Annual allowed downtime is capped at 43.80 hours (99.50% availability out of ...
     - sentence: "82b68eb4cc5538e1"
@@ -140,9 +146,10 @@ links:
         - vps_federation_disabled
   R-010:
     # 1. Inbound public port mappings on $ONT_LAN_IP must equal 0 across both IPv4 and ...
-    - sentence: "3778465a04237f74"
+    - sentence: "3518a4618f38c289"
       clauses:
         - zero_inbound_wan_ports
+      missing: "a scan and IPv6: the formula reads a count of port forwards that is assumed to be `0`, outside IaC"
     # 2. $HOST_NODE_NAME must disable accepting public IPv6 Router Advertisements ...
     - sentence: "c6d6c60778786d3d"
       clauses:
@@ -374,7 +381,7 @@ links:
       clauses:
         - agent_runs_todo_routine
     # 4. All three environments promote the identical train-X.Y.Z manifest and sha256 ...
-    - sentence: "68a0ceedc7a7ba45"
+    - sentence: "d6d991d07d95e5ae"
       clauses:
         - same_manifest_and_digest_across_envs
         - staging_no_full_prod_dump
@@ -470,11 +477,11 @@ links:
     - sentence: "67e3bb95ed641700"
       clauses:
         - storage_warn_lead_time
-    # 2. Every pool VM sends a health report every minute, and a report that is missing ...
-    - sentence: "784a3d36384b1c46"
+    # 2. Every pool VM sends a health report every minute, and `3` reports missing in ...
+    - sentence: "c0eaa0004645724b"
       clauses:
         - container_autostart_and_liveness
-      missing: "that a report arrives, the one-minute interval, and the alert when a report is missing for `5` minutes or incomplete (the formula reads that every managed host installs the guard, and that the guard writes a report with every field on its own disk when the probe runs it with its own flags)"
+      missing: "that a report arrives, the one-minute interval, and the alert when `3` reports are missing in a row or one is incomplete (the formula reads that every managed host installs the guard, and that the guard writes a report with every field on its own disk when the probe runs it with its own flags)"
       note: "The formula also asks for a restart policy on every long-running service and for fault checks on disk, failed units and OOM kills, which no sentence states (wangzitian0/infra3#419). It does not read: continuous export by the deployed unit, or finding unhealthy or OOM-killed containers (the probe's docker stub lists none)."
     # 3. The digital worker (ubuntu102) cannot spend past a hard limit that its vendors ...
     - sentence: "b53e5be4376ea29d"
@@ -565,8 +572,6 @@ links:
 unstated:
   - clause: R-001/no_fourth_entry_account
     note: "Only the deprecated R-006 states that there is no fourth entry account."
-  - clause: R-002/bot_memory_versioned
-    note: "The owner dropped the sentence on the Git memory repository and the bucket lock as a means (wangzitian0/infra3#419); no sentence asks that the memory kept outside the disk keeps its history. No formula states force-push refusal on the Git repository, unique immutable R2 object keys, or the 65-day bucket lock duration (this one is an unverified boolean assumption)."
   - clause: R-008/no_fourth_entry_account
     note: "Only the deprecated R-006 states that there is no fourth entry account."
   - clause: R-010/pool_outbound_tcp25_blocked

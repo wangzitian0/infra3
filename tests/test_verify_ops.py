@@ -41,7 +41,7 @@ def test_priors_derivations_and_cross_field_guards() -> None:
 
     ops = priors["measured_baselines"]["operations"]
     assert derived_operation_bound_sec(ops["lvm_thin_snapshot_rollback"]) == 9
-    assert derived_operation_bound_sec(ops["staging_clean_seed_reset"]) == 180
+    assert derived_operation_bound_sec(ops["staging_clean_seed_reset"]) == 300
     assert derived_operation_bound_sec(ops["ont_optical_cold_sync"]) == 120
     assert derived_operation_bound_sec(ops["human_async_interception"]) == 600
     assert derived_operation_bound_sec(ops["cold_host_rebuild_restore"]) == 86400

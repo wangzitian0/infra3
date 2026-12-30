@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Dynamically reset all Dokploy-deployed staging Compose stacks on ubuntu100 within <= 180s (R-002).
+# Dynamically reset all Dokploy-deployed staging Compose stacks on ubuntu100 within <= 300s (R-002).
 # Scales automatically across any number of onboarded M3 applications without hardcoded container lists.
 # Usage: bash scripts/staging_reset.sh [--remote]
 set -euo pipefail
 
-RESET_SLA_SECONDS=180
+RESET_SLA_SECONDS=300
 
 if [ "${1:-}" = "--remote" ]; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"

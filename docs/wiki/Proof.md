@@ -6,11 +6,11 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. What the sta
 |---|---|---|
 | milestone | 0 | 23 |
 | requirement | 0 | 23 |
-| claim | 3 | 4 |
-| promise | 3 | 3 |
-| rule | 4 | 4 |
-| assumption | 6 | 6 |
-| value | 21 | 21 |
+| claim | 5 | 9 |
+| promise | 7 | 8 |
+| rule | 7 | 7 |
+| assumption | 9 | 9 |
+| value | 37 | 37 |
 
 ## Waiting for the owner: 9 proposed lines
 
@@ -36,17 +36,33 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. What the sta
 | `cold_rebuild_within_24h` | assumption | On a ready machine, rebuilding the platform and loading the cold copy takes at most 24 hours. | `cold_rebuild_within_24h` | a premise |
 | `stale_cold_copy_replaced_within_19h` | assumption | When the alert for a missing or stale off-site copy fires, a retry or a person reruns the backup and a good copy lands within 19 hours; the next daily run alone is too late. | `stale_cold_copy_replaced_within_19h` | a premise |
 | `landed_cold_copy_restores` | assumption | A copy that landed off site can be restored. | `landed_cold_copy_restores` | a premise |
+| `worker_spend_stops_at_a_hard_limit` | assumption | The digital worker cannot spend past a hard limit that its vendors enforce. | `worker_spend_stops_at_a_hard_limit` | a premise |
+| `evaluator_alerts_on_time` | assumption | While a pool VM is silent and the VM that runs the evaluator is up, the report store answers, the evaluator runs its checks on schedule, and its alert channel accepts the message at the first try. | `evaluator_alerts_on_time` | a premise |
+| `watchdog_alerts_on_time` | assumption | While the VM that runs the evaluator is down, the watchdog outside the house runs its checks on schedule, and its alert channel accepts the message at the first try. | `watchdog_alerts_on_time` | a premise |
 | `cold_loss` | rule | If the machine is destroyed, the data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | `implies(stale_alert_repaired_by_next_run, machine_lost_hours_of_data_lost <= alert_daily_backup_stale_hours + code_prod_backup_period_hours + code_prod_backup_max_run_hours)` | a premise Nothing stands on it yet. |
 | `locked_copy` | rule | With the lock on, no machine credential can remove a cold copy before its retention ends. | `implies(worm_lock_enabled, days_a_cold_copy_survives >= worm_retention_days)` | a premise |
 | `cold_restore` | rule | Coming back from the cold copy takes at most 48 hours until the rebuild starts plus 24 hours to rebuild and load, if the landed copy restores. | `implies(replacement_machine_within_48h and cold_rebuild_within_24h and landed_cold_copy_restores, machine_lost_hours_to_restore <= 48 + 24)` | a premise |
 | `silent_failure_loss` | rule | With a stale copy alerted and replaced, the data lost is at most the alert time plus 19 hours to replace it plus the time a backup takes to land, if the landed copy restores. | `implies(stale_cold_copy_replaced_within_19h and landed_cold_copy_restores, machine_lost_hours_of_data_lost <= alert_missing_cold_copy_hours + 19 + code_prod_backup_max_run_hours)` | a premise |
+| `health_report_gap` | rule | Two health reports of one pool VM are at most the timer's period plus its starting slack apart. | `implies(pool_vms_without_health_reporter == 0, health_report_gap_sec <= host_report_period_sec + host_report_timer_slack_sec)` | a premise |
+| `silent_server_alert_delay` | rule | While the VM that runs the evaluator is up, a pool VM other than the sandbox that stops reporting is alerted at most the stale-report line plus the evaluator's checks before it sends after its last report. | `implies(evaluator_alerts_on_time and silent_server_is_alerted, server_silence_to_alert_sec <= host_report_stale_after_sec + alert_check_period_sec * alert_checks_before_send)` | a premise |
+| `silent_monitor_alert_delay` | rule | When the VM that runs the evaluator stops, the watchdog outside the house alerts at most one report interval, the stale-heartbeat line and one watchdog interval after that VM's last report. | `implies(watchdog_alerts_on_time and silent_monitor_is_alerted, monitor_silence_to_alert_sec <= host_report_period_sec + host_report_timer_slack_sec + monitor_heartbeat_stale_after_sec + watchdog_check_period_sec)` | a premise |
 | `MOD-08.cold-schedule` | promise | Production is backed up off-site every 24 hours, a run lands within 2 hours, and a newest copy older than 48 hours raises an alert. | `code_prod_backup_period_hours == 24 and 0 < code_prod_backup_max_run_hours <= 2 and alert_daily_backup_stale_hours == 48` | **derived** |
 | `MOD-08.cold-missing-alert` | promise | An alert fires when no new good copy of a source has reached an off-site package for 27 hours, including when a run fails or is skipped. | `code_prod_backup_period_hours + code_prod_backup_max_run_hours < alert_missing_cold_copy_hours <= 27` | **derived** |
 | `MOD-08.cold-retention` | promise | Cold copies stay locked for at least 30 days. | `worm_retention_days >= 30` | **derived** |
+| `MOD-08.storage-lines` | promise | The disk warning line is 75 % and the automatic cleanup line is 85 %; growth is planned at 5 % a day and the operator's reaction at 2 days. | `alert_warn_pct == 75 and storage_halt_pct == 85 and max_daily_ingest_growth_pct == 5 and operator_reaction_days == 2` | **derived** |
+| `MOD-08.health-reporter` | promise | Every pool VM runs the health reporter on a 60-second timer, and a run may start up to 60 seconds late. | `pool_vms_without_health_reporter == 0 and host_report_period_sec == 60 and host_report_timer_slack_sec == 60` | **derived** |
+| `MOD-05.silent-server-alerts` | promise | An incomplete report of any pool VM, and a report of a pool VM other than the sandbox that is missing or more than 300 seconds old, raise an alert once 3 checks in a row, 60 seconds apart, have seen it. | `host_report_stale_after_sec == 300 and alert_check_period_sec == 60 and alert_checks_before_send == 3 and silent_server_is_alerted and incomplete_report_is_alerted` | **derived** |
+| `MOD-05.silent-sandbox-alerts` | promise | A silent sandbox raises the same alert as any other pool VM. | `silent_sandbox_is_alerted` | **gap** what it stands on allows silent_sandbox_is_alerted = no Known: A silent sandbox raises no alert: it only shows as UNKNOWN, because stopping it or rolling it back is normal (wangzitian0/infra3#145). Either the owner rewords the need to leave out a sandbox that is stopped on purpose, or the alert is built (wangzitian0/infra3#410). |
+| `MOD-08.monitor-watched` | promise | The watchdog outside the house looks every 300 seconds and raises an alert when the evaluator's heartbeat is more than 180 seconds old. | `monitor_heartbeat_stale_after_sec == 180 and watchdog_check_period_sec == 300 and silent_monitor_is_alerted` | **derived** |
 | `R-021.machine-lost-loss` | claim | If the physical machine is destroyed, at most 48 hours of production data are lost. | `machine_lost_hours_of_data_lost <= 48` | **derived** |
 | `R-021.cold-kept` | claim | No machine credential can remove a cold copy for 30 days. | `days_a_cold_copy_survives >= 30` | **derived** |
 | `R-021.machine-lost-restore` | claim | If the physical machine is destroyed, production is back from the cold copy within 72 hours. | `machine_lost_hours_to_restore <= 72` | **derived** |
 | `R-021.plane-alive-loss` | claim | If production data is damaged while the management plane survives, at most 1 hour of data is lost. | `plane_alive_hours_of_data_lost <= 1` | **gap** nothing it stands on speaks of plane_alive_hours_of_data_lost Known: Hourly copies arrive with Storage00 (#301), by the owner's choice; until then the newest hot copy can be 26 hours old. |
+| `R-023.warn-before-cleanup` | claim | A disk warning precedes the automatic cleanup line by the planned reaction time at the planned daily growth. | `alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= storage_halt_pct` | **derived** |
+| `R-023.health-report-every-minute` | claim | Every pool VM sends a health report every minute. | `pool_vms_without_health_reporter == 0 and health_report_gap_sec <= 60` | **gap** what it stands on allows pool_vms_without_health_reporter = 0, health_report_gap_sec = 120 Known: Two reports can be 120 seconds apart: the timer runs every 60 seconds and sets no accuracy, so systemd may start a run up to 60 seconds late (wangzitian0/infra3#425). |
+| `R-023.silent-vm-alerted` | claim | A pool VM whose report is missing 3 times in a row, or is incomplete, raises an alert before a fourth report is due (240 seconds after the last one). | `incomplete_report_is_alerted and server_silence_to_alert_sec <= 240 and monitor_silence_to_alert_sec <= 240` | **gap** what it stands on allows incomplete_report_is_alerted = yes, server_silence_to_alert_sec = 480, monitor_silence_to_alert_sec = 600 Known: The alert leaves up to 480 seconds after the last report, when 7 reports are already missing and the eighth is due, not 3, and up to 600 seconds for the VM that runs the evaluator: a report is stale only above 300 seconds and the evaluator then sends at its third check. The design closes this (wangzitian0/infra3#431). |
+| `R-023.silent-sandbox-alerted` | claim | The digital worker's sandbox is no exception: its missing report raises the alert too. | `silent_sandbox_is_alerted` | **blocked** follows, but stands on MOD-05.silent-sandbox-alerts (gap) |
+| `R-023.worker-spend-capped` | claim | The digital worker cannot spend past a hard limit that its vendors enforce. | `worker_spend_stops_at_a_hard_limit` | **derived** |
 
 ## Each requirement
 
@@ -71,7 +87,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. What the sta
 | `R-020` | Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks | `V-M2-07` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-021` | Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups | `V-M3-03` | **open** 3 of 4 parts derived; not approved as stated in full | **open** 4 of 8 parts derived; not approved as stated in full | Kept VMs cannot be deleted by accident; disposable ones are rebuildable from code.; Only the owner controls the backup account, and a cold copy stays locked longer than verifying it plus restoring from it.; Mount check and 200 GiB headroom before writing; object store and driver capability limits. |
 | `R-022` | Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain | `V-M2-09` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
-| `R-023` | Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps | `V-M2-09` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-023` | Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps | `V-M2-09` | **open** 2 of 5 parts derived; not approved as stated in full | **open** 2 of 5 parts derived; not approved as stated in full |  |
 | `R-024` | Zero-Intrusion Internal VM Expansion and Single-Layer Control | `V-M2-02` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-025` | Control-Plane Custom Glue Ceiling and Open-Source Reuse | `V-M3-07` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-026` | Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover | `V-M2-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |

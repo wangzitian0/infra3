@@ -70,7 +70,7 @@ RELEASE_TASKS: dict[str, ReleaseTask] = {
         "readonly_smoke", "MOD-06", writes=False, needs_dataset=False, timeout_sec=120
     ),
     "staging_seed_reset": ReleaseTask(
-        "staging_seed_reset", "MOD-04", writes=True, needs_dataset=False, timeout_sec=180
+        "staging_seed_reset", "MOD-04", writes=True, needs_dataset=False, timeout_sec=300
     ),
 }
 
@@ -429,11 +429,11 @@ def extract_release_train_facts(
                 )
             if (env_name, event_name) == ("staging", "reset"):
                 max_reset_task_timeout = max(max_reset_task_timeout, t.timeout_sec)
-                if t.timeout_sec > 180:
+                if t.timeout_sec > 300:
                     hook_meta_ok = False
                     errs.append(
                         f"Hook(staging,reset,{phase_name}) {tname!r} "
-                        f"timeout={t.timeout_sec}s > 180s"
+                        f"timeout={t.timeout_sec}s > 300s"
                     )
             if env_name == "production" and t.writes:
                 if (
