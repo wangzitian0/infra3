@@ -192,3 +192,26 @@ resource "vault_approle_auth_backend_role" "snapshot_trigger" {
   token_ttl      = 900
   token_max_ttl  = 3600
 }
+
+# Scoped read-only batch AppRoles for release acceptance telemetry checks (#243).
+resource "vault_policy" "ci_monitoring" {
+  for_each = toset(["staging", "production"])
+
+  name   = "infra3-ci-${each.key}-monitoring"
+  policy = <<-EOT
+    path "${vault_mount.kv.path}/data/ci/${each.key}/monitoring" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+resource "vault_approle_auth_backend_role" "ci_monitoring" {
+  for_each = toset(["staging", "production"])
+
+  backend        = vault_auth_backend.approle.path
+  role_name      = "infra3-ci-${each.key}-monitoring"
+  token_policies = [vault_policy.ci_monitoring[each.key].name]
+  token_type     = "batch"
+  token_ttl      = 1800
+  token_max_ttl  = 3600
+}
