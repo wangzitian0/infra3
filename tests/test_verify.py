@@ -1926,19 +1926,25 @@ def test_issue393_probe_poll_interval_and_opt_in_disk_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Issue #393: low shutdown stall, opt-in disk cache, corrupt fallback, and invalidation."""
-    import time
-
     from formal.model.probes import monitoring_probes, runtime_probes
 
     repo_root = Path(__file__).resolve().parents[1]
     unseal_sh = repo_root / "scripts" / "openbao_unseal.sh"
     monkeypatch.delenv("INFRA3_PROBE_CACHE_DIR", raising=False)
 
-    # 1. With cache env unset, healthy probe completes fast and writes nothing.
-    t0 = time.perf_counter()
+    # 1. With cache env unset, the healthy probe passes, and its mock server looks for the stop
+    #    request at least every 50 ms, so stopping it never stalls for the default half second.
+    #    A wall-clock bound on the whole probe measured the runner, not the probe (#424).
+    polls: list[float] = []
+    serve_forever = runtime_probes.HTTPServer.serve_forever
+
+    def recording(self: object, poll_interval: float = 0.5) -> None:  # 0.5: the library's default
+        polls.append(poll_interval)
+        serve_forever(self, poll_interval)
+
+    monkeypatch.setattr(runtime_probes.HTTPServer, "serve_forever", recording)
     assert runtime_probes.probe_openbao_unseal_behavior(unseal_sh) == []
-    elapsed = time.perf_counter() - t0
-    assert elapsed < 0.45, f"unseal probe took {elapsed:.3f}s (expected < 0.45s)"
+    assert polls and max(polls) <= 0.05, polls
 
     # 2. With cache env set, healthy probes persist entries; failing mutations miss and don't save.
     cdir = tmp_path / "pcache"
