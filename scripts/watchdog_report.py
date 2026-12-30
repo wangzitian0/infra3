@@ -403,7 +403,7 @@ def archive_tfstate_and_d1(
         with tempfile.TemporaryDirectory() as td:
             (src := Path(td) / "payload.bin").write_bytes(body)
             os.chmod(src, 0o600)
-            uri = f":s3:{owner_bkt}/{key.lstrip('/')}" if use_r2 else f"gdrive:{key.lstrip('/')}"
+            uri = f"OWNER:{owner_bkt}/{key.lstrip('/')}" if use_r2 else f"gdrive:{key.lstrip('/')}"
             cargs = [] if use_r2 else ["--config", str(_write_rclone_drive_conf(
                 Path(td), root_folder_id=root_id, scope="drive.file", token_json=tok_json))]
             env = _rclone_env("OWNER", o_ep, o_ak, o_sk) if use_r2 else None
@@ -423,11 +423,11 @@ def archive_tfstate_and_d1(
             return 0, b"", "missing_rclone" if not rb else ""
         env = _rclone_env("SRC", s_ep, s_ak, s_sk)
         try:
-            cat = subprocess.run([rb, "cat", f":s3:{bkt}/{key}"], env=env,
+            cat = subprocess.run([rb, "cat", f"SRC:{bkt}/{key}"], env=env,
                                  capture_output=True, timeout=60)
             if cat.returncode != 0:
                 return 502, b"", f"rclone_rc_{cat.returncode}"
-            rc, rows = _run_rclone_lsjson([rb, "lsjson", "--hash", f":s3:{bkt}/{key}"], env)
+            rc, rows = _run_rclone_lsjson([rb, "lsjson", "--hash", f"SRC:{bkt}/{key}"], env)
         except subprocess.TimeoutExpired:
             return 0, b"", "rclone_timeout"
         h = (rows[0].get("Hashes") or {}) if rc == 0 and rows and isinstance(rows[0], dict) else {}
@@ -660,7 +660,7 @@ def check_owner_bucket_sources(gov: dict[str, Any], *, now_utc: datetime | None 
         ages.update({str(k).strip().strip("/"): int(v) for k, v in ov.items()})
     env = _rclone_env("OWNER", o_ep, o_ak, o_sk) if list_fn is None else None
     ls = list_fn or (lambda s: _run_rclone_lsjson(
-        [rb or "rclone", "lsjson", "-R", "--files-only", f":s3:{owner_bkt}/{s}"], env))
+        [rb or "rclone", "lsjson", "-R", "--files-only", f"OWNER:{owner_bkt}/{s}"], env))
     return _check_prefix_freshness("owner_r2_archive_freshness", ages, ls, now, "missing")
 
 def _check_cf_governance(gov: dict[str, Any], *,
