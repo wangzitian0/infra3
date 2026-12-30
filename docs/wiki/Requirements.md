@@ -6,7 +6,7 @@ This page is deterministically generated from `formal/intent/confirmed.yaml`, `f
 
 ## Requirements
 
-Sentences: 96. Confirmed by a judged story: 0. Formulas miss a part: 34. Without a formula: 1. Linked by an agent only: 61.
+Sentences: 96. Confirmed by a judged story: 0. Formulas miss a part: 35. Without a formula: 1. Linked by an agent only: 60.
 Stories: 0 judged, 20 waiting.
 
 ### Stories waiting for the owner
@@ -46,7 +46,7 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-001` | `$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of … | custody of Cloudflare, R2, Tailscale, Drive and ops00: the sensor reads code-owner paths only |  |
 | `R-001` | `$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$… | no access to the host node, the staging vault or ops00 beyond its shared browser |  |
 | `R-002` | `ubuntu102` can be rolled back to a clean state; the rollback touches … | that a rollback leaves `ubuntu102` in a clean state and touches only its own disk (the one formula is an unverified boolean assumption that the memory kept outside survives) |  |
-| `R-002` | A rollback of `ubuntu102` completes within `300` seconds.… | the `300`-second bound: the formula still compares the rollback with the derived `3s * 3 = 9s` |  |
+| `R-002` | A rollback of `ubuntu102` completes within `300` seconds.… | the `300`-second bound: the formula still compares the rollback with the derived `3s * 3 = 9s`, and no fact gives a measured rollback time |  |
 | `R-002` | `staging-reset` restores `ubuntu100` within `300` seconds or reports f… | the `300`-second bound (the formula still compares the script's own limit with the derived `60s * 3 = 180s`), and that a reset over its limit reports failure |  |
 | `R-003` | Annual allowed downtime is capped at `43.80` hours (`99.50%` availabil… | the monthly availability ledger that records overrides |  |
 | `R-003` | Any availability measure with recurring cost or maintenance overhead t… | a costly measure with another benefit than less downtime is not rejected |  |
@@ -55,7 +55,7 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-004` | Rescue connectors enforce local `access.required: true` with `audTag` … | PermitOpen, the Tailscale host flags, and root SSH itself: its sensor reads LAN reservations |  |
 | `R-005` | Owner intent: the rest of the network and firewall, and each new conta… | the whole sentence | Owner intent about what IaC takes over. No formula judges it yet. |
 | `R-008` | Corporate workstations without VPN access reach designated internal co… | the named surfaces sit behind Access: only the bypass pattern is bounded |  |
-| `R-010` | A scan from the public internet finds no open port on the home network… | what a scan from outside finds: the formula counts the port mappings on the home router, and over IPv6 a port can be open without a mapping |  |
+| `R-010` | A scan from the public internet finds no open port on the home network… | what a scan from outside finds: the formula compares an assumed count of port mappings on the home router with `0` (nothing reads the router), and over IPv6 a port can be open without a mapping |  |
 | `R-011` | `staging` and `.bot` vault, R2, and Access tokens hold zero read, writ… | the bot tokens reach neither Dokploy nor the OpenBao production paths |  |
 | `R-012` | `facts.yaml` is the sole human-edited inventory for machines, subnets,… | address constants in code, playbooks and port tables: only compose files are read |  |
 | `R-012` | `lib/names.py` provides the global bijective name codec `encode(app, e… | adding a standard app edits only facts.yaml, its service directory and 1Password |  |
@@ -74,7 +74,8 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-021` | Backup volumes verify the mount point before writing keeping `200 GiB`… | that 200 GiB remains free empty headroom rather than total disk size (the formula compares configured host_backup_disk_gib against the derived minimum) |  |
 | `R-022` | Active dependency-DAG boundary nodes — foundational roots with no lowe… | something monitors the two rescue daemons: the formula only says that both run |  |
 | `R-022` | Every monitored signal evaluates strictly to `OK`, `FAULT`, or `UNKNOW… | the status view asks for sign-in |  |
-| `R-023` | Every pool VM sends a health report every minute, and a report that is… | the one-minute interval, and the alert when a report is missing for `5` minutes or incomplete (the formula reads that every managed host installs the guard, and that the guard writes a report with every field when the probe runs it with its own flags) | The formula also asks for a restart policy on every long-running service and for fault checks on disk, failed units and OOM kills, which no sentence states (wangzitian0/infra3#419). |
+| `R-023` | Every pool VM sends a health report every minute, and a report that is… | that a report arrives, the one-minute interval, and the alert when a report is missing for `5` minutes or incomplete (the formula reads that every managed host installs the guard, and that the guard writes a report with every field on its own disk when the probe runs it with its own flags) | The formula also asks for a restart policy on every long-running service and for fault checks on disk, failed units and OOM kills, which no sentence states (wangzitian0/infra3#419). Of those it does not read: continuous export by the deployed unit, or finding unhealthy or OOM-killed containers (the probe's docker stub lists none). |
+| `R-023` | The digital worker (`ubuntu102`) cannot spend past a hard limit that i… | a limit at any vendor that is not a model provider: the one formula is an unverified boolean assumption, and its inspection reads the model provider consoles only |  |
 | `R-024` | Tailscale remains strictly restricted to the declared rescue/managemen… | no workload VM runs Tailscale: the node count is derived from the inventory, not measured |  |
 | `R-025` | Platform orchestration reuses open-source tools, managed cloud primiti… | open-source tools and managed services are reused |  |
 | `R-026` | No VM may enable dynamic memory overcommit simultaneously at both the … |  | Asks more: container overcommit is refused even without a balloon. |
@@ -88,7 +89,7 @@ Each one needs a sentence, or has to go.
 | Formula | Note |
 | --- | --- |
 | `R-001/no_fourth_entry_account` | Only the deprecated R-006 states that there is no fourth entry account. |
-| `R-002/bot_memory_versioned` | The owner dropped the sentence on the Git memory repository and the bucket lock as a means (wangzitian0/infra3#419); no sentence asks that the memory kept outside the disk keeps its history. |
+| `R-002/bot_memory_versioned` | The owner dropped the sentence on the Git memory repository and the bucket lock as a means (wangzitian0/infra3#419); no sentence asks that the memory kept outside the disk keeps its history. No formula states force-push refusal on the Git repository, unique immutable R2 object keys, or the 65-day bucket lock duration (this one is an unverified boolean assumption). |
 | `R-008/no_fourth_entry_account` | Only the deprecated R-006 states that there is no fourth entry account. |
 | `R-010/no_public_ipv6_ra` | The owner dropped the `accept_ra = 0` sentence as a means (wangzitian0/infra3#419); the need it serves is the scan sentence of R-010. |
 | `R-010/pool_outbound_tcp25_blocked` | The owner dropped the outbound `TCP 25` sentence (wangzitian0/infra3#419); no sentence asks to block outbound mail. |
@@ -99,8 +100,8 @@ Each one needs a sentence, or has to go.
 | `R-017/no_retired_runner` | Only the deprecated R-007 and AGENTS.md say the in-home runner is retired. |
 | `R-021/worm_retention_gt_weekly_alert` | No sentence compares lock retention with the weekly stale alert. |
 | `R-023/storage_halt_le_thin_max` | The storage sentence no longer compares the cleanup line with `thin_pool_max_pct` (wangzitian0/infra3#419). |
-| `R-023/host_storage_guard_active` | The owner dropped image pruning and the mountpoint check from the storage sentence as means (wangzitian0/infra3#419). The formula also reads the one-minute timer of the guard. |
-| `R-023/host_kernel_arp_isolation` | The owner dropped the ARP settings from the wording as a means (wangzitian0/infra3#419). |
+| `R-023/host_storage_guard_active` | The owner dropped image pruning and the mountpoint check from the storage sentence as means (wangzitian0/infra3#419). The formula also reads the one-minute timer of the guard. It does not state that the deployed guard unit verifies mountpoints (the probe passes its own flags). |
+| `R-023/host_kernel_arp_isolation` | The owner dropped the ARP settings from the wording as a means (wangzitian0/infra3#419). The old sentence also named PVE `ipfilter`/`macfilter`, which no formula of R-023 states; R-011 keeps `ipfilter`. |
 | `R-026/prod_s3_dedicated_disk_isolated` | No sentence asks for a dedicated production object storage disk of 300 GiB. |
 
 ## Module design

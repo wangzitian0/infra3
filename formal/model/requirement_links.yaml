@@ -40,7 +40,7 @@ links:
     - sentence: "96b9d3ed509f215f"
       clauses:
         - bot_rollback_le_derived
-      missing: "the `300`-second bound: the formula still compares the rollback with the derived `3s * 3 = 9s`"
+      missing: "the `300`-second bound: the formula still compares the rollback with the derived `3s * 3 = 9s`, and no fact gives a measured rollback time"
     # 3. staging-reset restores ubuntu100 within 300 seconds or reports failure.
     - sentence: "ee57a4c042a0dcb4"
       clauses:
@@ -143,7 +143,7 @@ links:
     - sentence: "3518a4618f38c289"
       clauses:
         - zero_inbound_wan_ports
-      missing: "what a scan from outside finds: the formula counts the port mappings on the home router, and over IPv6 a port can be open without a mapping"
+      missing: "what a scan from outside finds: the formula compares an assumed count of port mappings on the home router with `0` (nothing reads the router), and over IPv6 a port can be open without a mapping"
   R-011:
     # 1. Pool VMs inside $INTERNAL_LAN_CIDR (single-hop, multi-hop pivot, or spoofed IP) ...
     - sentence: "f4269e273605da2f"
@@ -471,12 +471,13 @@ links:
     - sentence: "784a3d36384b1c46"
       clauses:
         - container_autostart_and_liveness
-      missing: "the one-minute interval, and the alert when a report is missing for `5` minutes or incomplete (the formula reads that every managed host installs the guard, and that the guard writes a report with every field when the probe runs it with its own flags)"
-      note: "The formula also asks for a restart policy on every long-running service and for fault checks on disk, failed units and OOM kills, which no sentence states (wangzitian0/infra3#419)."
+      missing: "that a report arrives, the one-minute interval, and the alert when a report is missing for `5` minutes or incomplete (the formula reads that every managed host installs the guard, and that the guard writes a report with every field on its own disk when the probe runs it with its own flags)"
+      note: "The formula also asks for a restart policy on every long-running service and for fault checks on disk, failed units and OOM kills, which no sentence states (wangzitian0/infra3#419). Of those it does not read: continuous export by the deployed unit, or finding unhealthy or OOM-killed containers (the probe's docker stub lists none)."
     # 3. The digital worker (ubuntu102) cannot spend past a hard limit that its vendors ...
     - sentence: "b53e5be4376ea29d"
       clauses:
         - l4_upstream_hard_quota
+      missing: "a limit at any vendor that is not a model provider: the one formula is an unverified boolean assumption, and its inspection reads the model provider consoles only"
   R-024:
     # 1. Adding an internal pool VM requires zero Tailscale installation and zero public ...
     - sentence: "24ca50841bb19d7e"
@@ -562,7 +563,7 @@ unstated:
   - clause: R-001/no_fourth_entry_account
     note: "Only the deprecated R-006 states that there is no fourth entry account."
   - clause: R-002/bot_memory_versioned
-    note: "The owner dropped the sentence on the Git memory repository and the bucket lock as a means (wangzitian0/infra3#419); no sentence asks that the memory kept outside the disk keeps its history."
+    note: "The owner dropped the sentence on the Git memory repository and the bucket lock as a means (wangzitian0/infra3#419); no sentence asks that the memory kept outside the disk keeps its history. No formula states force-push refusal on the Git repository, unique immutable R2 object keys, or the 65-day bucket lock duration (this one is an unverified boolean assumption)."
   - clause: R-008/no_fourth_entry_account
     note: "Only the deprecated R-006 states that there is no fourth entry account."
   - clause: R-010/no_public_ipv6_ra
@@ -584,8 +585,8 @@ unstated:
   - clause: R-023/storage_halt_le_thin_max
     note: "The storage sentence no longer compares the cleanup line with `thin_pool_max_pct` (wangzitian0/infra3#419)."
   - clause: R-023/host_storage_guard_active
-    note: "The owner dropped image pruning and the mountpoint check from the storage sentence as means (wangzitian0/infra3#419). The formula also reads the one-minute timer of the guard."
+    note: "The owner dropped image pruning and the mountpoint check from the storage sentence as means (wangzitian0/infra3#419). The formula also reads the one-minute timer of the guard. It does not state that the deployed guard unit verifies mountpoints (the probe passes its own flags)."
   - clause: R-023/host_kernel_arp_isolation
-    note: "The owner dropped the ARP settings from the wording as a means (wangzitian0/infra3#419)."
+    note: "The owner dropped the ARP settings from the wording as a means (wangzitian0/infra3#419). The old sentence also named PVE `ipfilter`/`macfilter`, which no formula of R-023 states; R-011 keeps `ipfilter`."
   - clause: R-026/prod_s3_dedicated_disk_isolated
     note: "No sentence asks for a dedicated production object storage disk of 300 GiB."
