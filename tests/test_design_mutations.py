@@ -11,20 +11,16 @@ is an error, never an expected failure.
 
 from __future__ import annotations
 
-import fcntl
-import json
-import os
 import re
 import shutil
 import subprocess
 import sys
-import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-from formal.engine.ledger import Obligation, compare, dump, load
+from formal.engine.ledger import Obligation, compare, load
 from tests.pinned_copy import pin_canary_to_production
 
 pytestmark = pytest.mark.proof
@@ -289,177 +285,6 @@ CASES = [
 ]
 
 
-_LEDGER_MARKER = "\n---INFRA3-LEDGER-JSON---\n"
-_GATE_SCRIPT = (
-    "import functools, sys\n"
-    "from formal.engine import cli\n"
-    "cli._verify_tree = functools.cache(cli._verify_tree)\n"
-    "rc = cli.main(['check'])\n"
-    "if rc == 0:\n"
-    f"    sys.stdout.write({_LEDGER_MARKER!r})\n"
-    "    sys.stdout.flush()\n"
-    "    rc = cli.main(['ledger'])\n"
-    "raise SystemExit(rc)\n"
-)
-
-_WORKER_SCRIPT = (
-    "import functools, io, json, sys, traceback\n"
-    "from formal.engine import cli, paths\n"
-    "from formal.model.extractors import env_graph\n"
-    "real_out = sys.stdout\n"
-    "real_in = sys.stdin\n"
-    "prove_paths = (\n"
-    "    paths.CONFIRMED_PATH,\n"
-    "    paths.PROPOSALS_PATH,\n"
-    "    paths.RATCHET_PATH,\n"
-    "    paths.MODULES_PATH,\n"
-    "    paths.MILESTONES_PATH,\n"
-    "    paths.PRIORS_PATH,\n"
-    "    paths.FACTS_PATH,\n"
-    ")\n"
-    "prove_cache = {}\n"
-    "orig_run_prove = cli._run_prove\n"
-    "orig_verify_tree = cli._verify_tree\n"
-    "for _line in real_in:\n"
-    "    out_buf = io.StringIO()\n"
-    "    err_buf = io.StringIO()\n"
-    "    rc = 2\n"
-    "    try:\n"
-    "        env_graph._cached_universe.cache_clear()\n"
-    "        def _cached_prove():\n"
-    "            key = tuple(\n"
-    "                p.read_bytes() if p.is_file() else b'<MISSING>' for p in prove_paths\n"
-    "            ) + (repr(env_graph.env_universe(paths.REPO_ROOT)).encode('utf-8'),)\n"
-    "            if key not in prove_cache:\n"
-    "                p_out = io.StringIO()\n"
-    "                p_err = io.StringIO()\n"
-    "                prev_out, prev_err = sys.stdout, sys.stderr\n"
-    "                sys.stdout, sys.stderr = p_out, p_err\n"
-    "                try:\n"
-    "                    p_rc = orig_run_prove()\n"
-    "                finally:\n"
-    "                    sys.stdout, sys.stderr = prev_out, prev_err\n"
-    "                prove_cache[key] = (p_rc, p_out.getvalue(), p_err.getvalue())\n"
-    "            p_rc, p_out_s, p_err_s = prove_cache[key]\n"
-    "            sys.stdout.write(p_out_s)\n"
-    "            sys.stderr.write(p_err_s)\n"
-    "            return p_rc\n"
-    "        cli._run_prove = _cached_prove\n"
-    "        cli._verify_tree = functools.cache(orig_verify_tree)\n"
-    "        sys.stdout, sys.stderr = out_buf, err_buf\n"
-    "        try:\n"
-    "            rc = cli.main(['check'])\n"
-    "            if rc == 0:\n"
-    f"                sys.stdout.write({_LEDGER_MARKER!r})\n"
-    "                sys.stdout.flush()\n"
-    "                rc = cli.main(['ledger'])\n"
-    "        except SystemExit as exc:\n"
-    "            rc = exc.code if isinstance(exc.code, int) else 1\n"
-    "    except Exception:\n"
-    "        err_buf.write(traceback.format_exc())\n"
-    "        rc = 2\n"
-    "    finally:\n"
-    "        cli._run_prove = orig_run_prove\n"
-    "        cli._verify_tree = orig_verify_tree\n"
-    "        sys.stdout = real_out\n"
-    "        sys.stderr = sys.__stderr__\n"
-    "    real_out.write(json.dumps({'rc': rc, 'stdout': out_buf.getvalue(),\n"
-    "                               'stderr': err_buf.getvalue()}) + '\\n')\n"
-    "    real_out.flush()\n"
-)
-
-
-def _snapshot_tree(root: Path) -> dict[str, tuple[str, bytes]]:
-    snap: dict[str, tuple[str, bytes]] = {}
-    for dirpath, dirs, files in os.walk(root):
-        base = Path(dirpath)
-        kept_dirs: list[str] = []
-        for d in sorted(dirs):
-            full = base / d
-            if os.path.islink(full):
-                rel = full.relative_to(root).as_posix()
-                snap[rel] = ("L", os.readlink(full).encode("utf-8", errors="surrogateescape"))
-            else:
-                kept_dirs.append(d)
-        dirs[:] = kept_dirs
-        for fname in sorted(files):
-            full = base / fname
-            rel = full.relative_to(root).as_posix()
-            if os.path.islink(full):
-                snap[rel] = ("L", os.readlink(full).encode("utf-8", errors="surrogateescape"))
-            else:
-                snap[rel] = ("F", full.read_bytes())
-    return snap
-
-
-def _diff_trees(base: Path, target: Path) -> set[str]:
-    base_snap = _snapshot_tree(base)
-    target_snap = _snapshot_tree(target)
-    return {
-        rel
-        for rel in base_snap.keys() | target_snap.keys()
-        if base_snap.get(rel) != target_snap.get(rel)
-    }
-
-
-def _sync_paths(src_root: Path, dst_root: Path, rels: set[str]) -> None:
-    for rel in sorted(rels):
-        src = src_root / rel
-        dst = dst_root / rel
-        if os.path.islink(dst) or dst.is_file():
-            dst.unlink()
-        elif dst.is_dir():
-            shutil.rmtree(dst)
-        if os.path.islink(src):
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            os.symlink(os.readlink(src), dst)
-        elif src.is_file():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-
-
-class _GateWorker:
-    def __init__(self, tree: Path, home_dir: Path) -> None:
-        self.tree = tree
-        python_dir = str(Path(sys.executable).parent)
-        path = f"{python_dir}:/usr/bin:/bin:{_node_dir()}"
-        env = {"PATH": path, "PYTHONPATH": str(tree), "HOME": str(home_dir)}
-        self._proc = subprocess.Popen(
-            [sys.executable, "-u", "-c", _WORKER_SCRIPT],
-            cwd=tree,
-            env=env,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-
-    def run(self) -> subprocess.CompletedProcess[str]:
-        assert self._proc.stdin is not None and self._proc.stdout is not None
-        self._proc.stdin.write("run\n")
-        self._proc.stdin.flush()
-        line = self._proc.stdout.readline()
-        if not line:
-            stderr = self._proc.stderr.read() if self._proc.stderr is not None else ""
-            raise RuntimeError(f"a crash is not a verdict: worker exited early: {stderr[-3000:]}")
-        payload = json.loads(line)
-        rc = int(payload["rc"])
-        out = str(payload["stdout"])
-        err = str(payload["stderr"])
-        if rc not in (0, 1) or "Traceback" in out + err:
-            raise RuntimeError(f"a crash is not a verdict: {(out + err)[-3000:]}")
-        return subprocess.CompletedProcess(["gate-worker"], rc, out, err)
-
-    def close(self) -> None:
-        if self._proc.stdin is not None:
-            self._proc.stdin.close()
-        try:
-            self._proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            self._proc.kill()
-            self._proc.wait(timeout=5)
-
-
 def _copy_tree(template: Path, target: Path) -> Path:
     shutil.copytree(template, target, symlinks=True)
     return target
@@ -473,31 +298,24 @@ def _node_dir() -> str:
     return str(Path(out.stdout.strip()).parent)
 
 
-def _run_cmd(tree: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
+def _run(tree: Path, module: str, command: str) -> subprocess.CompletedProcess[str]:
     python_dir = str(Path(sys.executable).parent)
     path = f"{python_dir}:/usr/bin:/bin:{_node_dir()}"
     env = {"PATH": path, "PYTHONPATH": str(tree), "HOME": str(tree)}
-    proc = subprocess.run(args, cwd=tree, env=env, capture_output=True, text=True)
+    proc = subprocess.run(
+        [sys.executable, "-m", module, command], cwd=tree, env=env, capture_output=True, text=True
+    )
     if proc.returncode not in (0, 1) or "Traceback" in proc.stdout + proc.stderr:
         # Not an AssertionError, so an expected failure cannot hide it.
         raise RuntimeError(f"a crash is not a verdict: {(proc.stdout + proc.stderr)[-3000:]}")
     return proc
 
 
-def _run(tree: Path, module: str, command: str) -> subprocess.CompletedProcess[str]:
-    return _run_cmd(tree, [sys.executable, "-m", module, command])
-
-
-def _sync_names(tree: Path, template: Path) -> subprocess.CompletedProcess[str] | None:
-    if (tree / "facts.yaml").read_bytes() == (template / "facts.yaml").read_bytes():
-        return None
-    return _run(tree, "lib.names", "--generate")
-
-
 def _check(tree: Path, template: Path) -> subprocess.CompletedProcess[str]:
-    proc = _sync_names(tree, template)
-    if proc is not None and proc.returncode != 0:
-        return proc
+    if (tree / "facts.yaml").read_bytes() != (template / "facts.yaml").read_bytes():
+        proc = _run(tree, "lib.names", "--generate")
+        if proc.returncode != 0:
+            return proc
     return _run(tree, "formal.engine", "check")
 
 
@@ -530,40 +348,7 @@ def _base_tree(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def unchanged(tmp_path_factory: pytest.TempPathFactory, _base_tree: Path) -> list[Obligation]:
-    uid = os.environ.get("PYTEST_XDIST_TESTRUNUID")
-    if not uid:
-        return _ledger(_copy_tree(_base_tree, tmp_path_factory.mktemp("unchanged") / "repo"))
-    shared_dir = tmp_path_factory.getbasetemp().parent
-    lock_path = shared_dir / f"unchanged-ledger-{uid}.lock"
-    ledger_path = shared_dir / f"unchanged-ledger-{uid}.json"
-    with lock_path.open("a+") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        if ledger_path.is_file():
-            return load(ledger_path.read_text(encoding="utf-8"))
-        rows = _ledger(_copy_tree(_base_tree, tmp_path_factory.mktemp("unchanged") / "repo"))
-        fd, tmp_name = tempfile.mkstemp(dir=shared_dir, suffix=".json")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as out:
-                out.write(dump(rows))
-            os.replace(tmp_name, ledger_path)
-        except BaseException:
-            Path(tmp_name).unlink(missing_ok=True)
-            raise
-        return rows
-
-
-@pytest.fixture(scope="module")
-def _gate_worker(
-    tmp_path_factory: pytest.TempPathFactory, _base_tree: Path
-) -> Iterator[_GateWorker]:
-    worker = _GateWorker(
-        _copy_tree(_base_tree, tmp_path_factory.mktemp("gate_worker") / "repo"),
-        tmp_path_factory.mktemp("gate_worker_home"),
-    )
-    try:
-        yield worker
-    finally:
-        worker.close()
+    return _ledger(_copy_tree(_base_tree, tmp_path_factory.mktemp("unchanged") / "repo"))
 
 
 def test_the_unchanged_copy_passes(tmp_path: Path, _base_tree: Path) -> None:
@@ -575,55 +360,16 @@ def test_the_unchanged_copy_passes(tmp_path: Path, _base_tree: Path) -> None:
 def test_the_gate_rejects(
     tmp_path: Path,
     _base_tree: Path,
-    _gate_worker: _GateWorker,
     unchanged: list[Obligation],
     mutate: Mutation,
     expected: str,
 ) -> None:
     tree = _copy_tree(_base_tree, tmp_path / "repo")
     mutate(tree)
-    changed = _diff_trees(_base_tree, tree)
-    if any(rel.endswith(".py") for rel in changed):
-        names_proc = _sync_names(tree, _base_tree)
-        if names_proc is not None and names_proc.returncode != 0:
-            output = names_proc.stdout + names_proc.stderr
-            errors = [line for line in output.splitlines() if "ERROR" in line]
-        else:
-            proc = _run_cmd(tree, [sys.executable, "-c", _GATE_SCRIPT])
-            if proc.returncode != 0:
-                if _LEDGER_MARKER in proc.stdout:
-                    raise RuntimeError(
-                        f"ledger failed after check passed: {(proc.stdout + proc.stderr)[-3000:]}"
-                    )
-                output = proc.stdout + proc.stderr
-                errors = [line for line in output.splitlines() if "ERROR" in line]
-            else:
-                ledger_json = proc.stdout.split(_LEDGER_MARKER, 1)[1]
-                errors = compare(unchanged, load(ledger_json))[0]
-    else:
-        to_restore = set(changed)
-        if "facts.yaml" in changed:
-            to_restore.add("names.json")
-        _sync_paths(tree, _gate_worker.tree, changed)
-        try:
-            names_proc = _sync_names(_gate_worker.tree, _base_tree)
-            if names_proc is not None and names_proc.returncode != 0:
-                output = names_proc.stdout + names_proc.stderr
-                errors = [line for line in output.splitlines() if "ERROR" in line]
-            else:
-                proc = _gate_worker.run()
-                if proc.returncode != 0:
-                    if _LEDGER_MARKER in proc.stdout:
-                        raise RuntimeError(
-                            "ledger failed after check passed: "
-                            f"{(proc.stdout + proc.stderr)[-3000:]}"
-                        )
-                    output = proc.stdout + proc.stderr
-                    errors = [line for line in output.splitlines() if "ERROR" in line]
-                else:
-                    ledger_json = proc.stdout.split(_LEDGER_MARKER, 1)[1]
-                    errors = compare(unchanged, load(ledger_json))[0]
-        finally:
-            _sync_paths(_base_tree, _gate_worker.tree, to_restore)
+    proc = _check(tree, _base_tree)
+    output = proc.stdout + proc.stderr
+    errors = [line for line in output.splitlines() if "ERROR" in line]
+    if proc.returncode == 0:
+        errors = compare(unchanged, _ledger(tree))[0]
     assert errors, f"nothing rejects {mutate.__name__}"
     assert any(expected in line for line in errors), errors
