@@ -908,14 +908,16 @@ def test_r020_staging_pin_upgrade_and_downgrade_breakages_fail_closed(tmp_path: 
     stg_vars = git_dir / "stacks" / "30-apps" / "staging" / "variables.tf"
     orig_stg_vars = stg_vars.read_text(encoding="utf-8")
     next_dig = "sha256:" + ("a" * 64)
+    release, patch = prod_tag.rsplit(".", 1)
+    newer_tag = f"{release}.{int(patch) + 1}"
 
     # Non-prod staging upgrade (>= prod_pin) passes without deadlocking production.json.
     (git_dir / "services" / "canary" / "compose.yaml").write_text(
-        orig_canary.replace(f":{prod_tag}@{pinned_digest}", f":v4.19.0@{next_dig}"),
+        orig_canary.replace(f":{prod_tag}@{pinned_digest}", f":{newer_tag}@{next_dig}"),
         encoding="utf-8",
     )
     stg_vars.write_text(
-        orig_stg_vars.replace(f'"{prod_tag}"', '"v4.19.0"').replace(pinned_digest, next_dig),
+        orig_stg_vars.replace(f'"{prod_tag}"', f'"{newer_tag}"').replace(pinned_digest, next_dig),
         encoding="utf-8",
     )
     vr_stg_bump = verify_repo(facts, laws, ratchet, production_path=git_prod, root=git_dir)
