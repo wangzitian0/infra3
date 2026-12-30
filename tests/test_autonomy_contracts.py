@@ -20,7 +20,9 @@ from formal.engine import (
     validate_priors,
     verify_repo,
 )
-from formal.model.extractors.compose_and_stack import SDK_REQUIRED_ENV_TOKENS
+from formal.engine.paths import REPO_ROOT
+from formal.model.extractors.env_deploy import _env_keys, _parse
+from formal.model.extractors.env_sdk import load_sdk_contract
 from formal.model.specs.rescue_net import zero_client_browser_rescue_ok
 from formal.model.world import build_world
 from lib.ssot import FACTS_PATH, load_facts
@@ -135,7 +137,15 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
 
     # Live repo (with PR #51 stacks/10-base and modules/stack) passes all Batch 4 checks.
-    assert len(SDK_REQUIRED_ENV_TOKENS) == 14
+    sdk, sdk_errs = load_sdk_contract(REPO_ROOT)
+    assert sdk_errs == [] and sdk is not None
+    must_sdk_keys = sorted(
+        n for n, f in sdk.fields.items() if f["required"] or f["group"] == "runtime_identity"
+    )
+    declared_sdk_keys, _ = _env_keys(
+        _parse(REPO_ROOT / "modules" / "stack" / "variables.tf"), ("sdk_env",)
+    )
+    assert set(must_sdk_keys) <= declared_sdk_keys
     vr_live = verify_repo(facts, laws, ratchet)
     assert vr_live.hard_errors == []
     for prefix in (
@@ -233,12 +243,33 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
     assert any(e.startswith("R-015 ") and "missing=" in e for e in vr15.hard_errors)
 
     (svc_dir / "compose.yaml").write_text("services:\n  web:\n    image: nginx\n")
-    env_no_port = "\n".join(f'  {t} = "x"' for t in SDK_REQUIRED_ENV_TOKENS if t != "PORT")
+    env_no_port = "\n".join(f'  {t} = "x"' for t in must_sdk_keys if t != "PORT")
     (mod_dir / "main.tf").write_text(f"locals {{\n{env_no_port}\n}}\n")
     assert any(
         e.startswith("R-015 ") and "['PORT']" in e
         for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
     )
+
+    # An extra key declared in variables.tf sdk_env but omitted from rendered_env must fail R-015.
+    (mod_dir / "variables.tf").write_text(
+        'variable "compose_stacks" {\n'
+        "  type = map(object({\n"
+        "    sdk_env = optional(object({\n"
+        "      PORT = optional(string)\n"
+        "      S3_REGION = optional(string)\n"
+        "    }))\n"
+        "  }))\n"
+        "}\n"
+    )
+    env_all = "\n".join(f'  {t} = "x"' for t in must_sdk_keys)
+    (mod_dir / "main.tf").write_text(
+        f'provider "dokploy" {{}}\nlocals {{\n  rendered_env = {{\n{env_all}\n  }}\n}}\n'
+    )
+    assert any(
+        e.startswith("R-015 ") and "S3_REGION" in e
+        for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
+    )
+    (mod_dir / "variables.tf").unlink()
 
     # Invalid HCL in modules/stack returns FAIL (never uncaught exception).
     (mod_dir / "main.tf").write_text("locals { broken = [\n")
@@ -257,7 +288,7 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
         for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
     )
     (leak_dir / "bad.tf").write_text('# resource "dokploy_application" "comment" {}\n')
-    env_all = "\n".join(f'  {t} = "x"' for t in SDK_REQUIRED_ENV_TOKENS)
+    env_all = "\n".join(f'  {t} = "x"' for t in must_sdk_keys)
     (mod_dir / "main.tf").write_text(
         f'provider "dokploy" {{}}\nlocals {{\n{env_all}\n  cfg = "configs:\\n  x: $$FOO"\n}}\n'
     )

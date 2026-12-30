@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from pathlib import Path
 
@@ -13,8 +14,9 @@ from formal.engine.laws import load_laws, load_ratchet
 from formal.engine.paths import REPO_ROOT, load_facts
 from formal.engine.registry import RepoIR
 from formal.engine.verify import _canonical, bind_ir_assertions, verify_repo
-from formal.model.extractors.compose_and_stack import SDK_REQUIRED_ENV_TOKENS
+from formal.model.extractors.env_deploy import _env_keys, _parse
 from formal.model.extractors.env_graph import build_env_graph, extract_env_graph, load_env_contract
+from formal.model.extractors.env_sdk import load_sdk_contract
 from formal.model.specs.env_clauses import env_contract_clauses, env_secret_clauses
 from formal.model.world import build_world
 from tests.test_env_deploy import _B4, _B5, _tree
@@ -229,8 +231,16 @@ def test_real_repo_satisfies_the_clause(tag: str) -> None:
 def test_r015_clause_states_its_key_count_and_the_known_sensitive_gap() -> None:
     law = next(law for law in load_laws() if law["id"] == "R-015")
     clause = law["clauses"][0]
-    assert law["params"]["sdk_contract_env_var_count"] == len(SDK_REQUIRED_ENV_TOKENS)
-    assert all(f"`{name}`" in clause for name in SDK_REQUIRED_ENV_TOKENS)
+    m = re.search(r"renders the `\d+`-key set \(([^)]+)\)", clause)
+    assert m is not None
+    listed = re.findall(r"`([A-Z0-9_]+)`", m.group(1))
+    sdk, errs = load_sdk_contract(REPO_ROOT)
+    assert errs == [] and sdk is not None
+    known = set(sdk.fields) | set(sdk.shared_sensitive)
+    must = {n for n, f in sdk.fields.items() if f["required"] or f["group"] == "runtime_identity"}
+    declared, _ = _env_keys(_parse(REPO_ROOT / "modules" / "stack" / "variables.tf"), ("sdk_env",))
+    assert law["params"]["sdk_contract_env_var_count"] == len(listed)
+    assert must <= set(listed) <= declared <= known
     edges = build_env_graph(REPO_ROOT, as_of=TODAY).edges
     # The gap the clause admits is real; closing it must also update the law text.
     assert ("VAULT_SECRET_ID",) in edges["env_plain"]
