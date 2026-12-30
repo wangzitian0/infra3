@@ -21,19 +21,19 @@ The first writes the board (`docs/wiki/Proof.md`) and the verdicts; the second w
 
 Take the requirement you were given. With none given: a requirement that already has approved or proposed lines and is still open comes first; then the earliest delivery step (`formal/intent/milestones.yaml` order, the "Due at" column of the board) with a requirement that has no line. Read every sentence of it, and the code and configuration that carry it out, before you write a line.
 
-One turn is one issue, one worktree and one pull request. Search for the turn's issue first; open it with the task form when there is none ("formal: state R-0xx as lines", part of wangzitian0/infra3#254).
+One turn is one issue, one worktree and one pull request. Search for the turn's issue first; open it with the task form when there is none (`feat(formal): state R-0xx as lines`, parent wangzitian0/infra3#254). The form asks whether production changes: nothing a host runs or stores does, and the pull request still waits for the owner, because `formal/intent/` is theirs to approve.
 
 ### 1.2 Write the lines
 
 Draft in `formal/model/blueprint.proposed.yaml`; the format is at the top of `formal/intent/blueprint.yaml`. A batch is about ten lines and is closed: everything a claim of the batch stands on is in the batch or already approved.
 
-- **Claim:** one sentence of the requirement, with the requirement's own number and nothing the sentence does not say. Where the sentence already is a formula over the design, the claim is that formula in the design's value names, and it stands on the promises that pin those values: add no rule, assumption or new variable to it. Do not change a number to make the claim hold.
+- **Claim:** one statement of the requirement, with the requirement's own number and nothing the requirement does not say. A sentence that states several things gives several claims. A requirement speaks of what happens, not of what is configured: a time bound is a bound on the outcome. Where the sentence already is a formula over the design, the claim is that formula in the design's value names, and it stands on the promises that pin those values: add no rule, assumption or new variable to it. Do not change a number to make the claim hold.
 - **Rule:** how an outcome in the world (hours lost, a port reached) follows from the design. It states the worst case, not the usual one. Each wait is a term of its own in the formula: the time until someone notices (an alert, a check), the wait for the next scheduled run, the time the action takes. A rule never assumes that a step always succeeds. A term that the code has no number for leaves a gap; it does not move into an assumption.
-- **Assumption:** what the rule needs from a person or from the world, named as the weakest statement that makes the rule true and that someone could check. "Every run succeeds" is not one; "a stale-backup alert is repaired before the next scheduled run" is. An assumption has no formula, so its sentence carries no number: the number is a design value in the rule.
+- **Assumption:** what the rule needs from a person or from the world, named as the weakest statement that makes the rule true and that someone could check. "Every run succeeds" is not one; "a stale-backup alert is repaired before the next scheduled run" is. An assumption has no formula. Where the design holds the number, the sentence names it ("the planned reaction time") and the rule uses the design value; a number that only a person or the world holds (hours until a replacement machine is ready) stands in the sentence and, the same, in the rule's formula.
 - **A sentence about something set up by hand outside the repository** (a router, a vendor console, the hypervisor host) becomes an assumption and the rule that leads from it to the claim. The board then calls the claim derived although nothing checks the assumption; `docs/wiki/Grounding.md` lists such claims, and 1.4 says how to show them.
 - **Promise:** what one module guarantees about its own design values, with the numbers in the sentence.
-- **Design value:** what the code or configuration has today, not what it should have. A new value goes in `formal/model/values.yaml`, together with a test in `tests/test_design_values.py` that reads the code and compares it with `design_value("name")`. `formal/model/design.yaml` gets no new entry: the older model reads it. Where no code exists yet, add no value: the promise then shows a gap ("nothing it stands on speaks of ..."), which is the truth.
-  - A behaviour that is no constant in the code (a script reports something or does not) is a yes/no value named for the behaviour. Its test runs the code and watches the behaviour; it does not match the code's text.
+- **Design value:** what the code or configuration has today, not what it should have. A new value goes in `formal/model/values.yaml`, together with a test in `tests/test_design_values.py` that reads the code and compares it with `design_value("name")`. `formal/model/design.yaml` gets no new entry: the older model reads it. Where no code exists yet, add no value: the promise then shows a gap ("nothing it stands on speaks of ..."), which is the truth. That holds for a number that the design should own and that is set by hand today (a lock period, a quota). A declared number that no code acts on (a planning figure) is a value; say under your readings that nothing measures it.
+  - A behaviour that is no constant in the code (a script reports something or does not) is a yes/no value named for the behaviour. Its test runs the code and watches the behaviour; it does not match the code's text. It runs the code with nothing on `PATH` but fakes of the commands it calls (`docker`, `systemctl`, `sudo`): the real ones delete images and stop services. A behaviour that differs by kind of host gets one value per kind.
   - A test reads configuration through its own format (YAML, JSON, a tool's own output) where it has one.
 - A sentence and its formula say the same thing with the same numbers. Note the sentences of the requirement that no claim states yet under `unstated` in the proposed file; they stay there until a later batch states them.
 
@@ -55,9 +55,9 @@ The owner judges sentences, not formulas, and reads the batch in their language 
 6. What the batch leaves out.
 7. How to answer: approving the pull request approves all lines; a change is a row number and the new wording or number.
 
-The pull request moves the batch's lines from the proposed file into `formal/intent/blueprint.yaml`, unchanged, and names the turn's issue. The owner's approval of that pull request is the approval; nobody else can merge it. Never list a requirement under `complete`: only the owner says that its claims state all of it.
+The pull request moves the batch's lines from the proposed file into `formal/intent/blueprint.yaml`, unchanged, and names the turn's issue. The owner's approval of that pull request is the approval; nobody else can merge it, and it needs no separate audit (it changes no gate). Never list a requirement under `complete`: only the owner says that its claims state all of it.
 
-A line with a gap carries the `not_yet` you propose; without it the check fails. Its text is the reason and the issue that would close it: search first, and open one with the repository's issue form when there is none. A defect that you found in the code gets its own issue, with the evidence. A blocked line carries no `not_yet`: the board names what blocks it.
+A line with a gap carries the `not_yet` you propose; without it the check fails. Its text is the reason and the issue that would close it: search first, and open one with the repository's issue form when there is none. Where only the owner's rewording of the requirement can close it, the text says that. A defect that you found in the code gets its own issue, with the evidence. A blocked line carries no `not_yet`: the board names what blocks it.
 
 ### 1.5 When the owner changes a requirement
 
@@ -75,12 +75,14 @@ Never add a code reader under `formal/`.
 Run these, and leave the rest to CI:
 
 ```bash
-.venv/bin/python -I formal/engine/graph.py --check && .venv/bin/python -I formal/model/grounding.py --check
-.venv/bin/ruff check . && .venv/bin/python -m formal.engine.hygiene
+bash scripts/check.sh --pre
+.venv/bin/python -I formal/model/grounding.py --check && .venv/bin/python -m formal.engine.hygiene
 .venv/bin/python -m pytest tests/test_design_values.py tests/test_graph.py -q
 ```
 
-A turn that changed more than lines, values and their tests also runs `bash scripts/check.sh`.
+The first line checks the graph, the code style, the names and the shell scripts.
+
+A turn that changed more than lines, values and their tests also runs `bash scripts/check.sh`. In the pull request's checklist, tick what you ran and write "CI" beside the rest. `render-wiki` is for the older model's sources (1.5); the lines and values of this section need the two commands at the top only.
 
 ## 2. The older model: universal formal verification discipline
 
@@ -110,7 +112,7 @@ A turn that changed more than lines, values and their tests also runs `bash scri
 | 5. Milestones | `formal/intent/milestones.yaml` | `CODEOWNERS` | `M1 -> M4` (`V-M*`) topological delivery DAG. A step is delivered when every clause tagged with it is proved; the board shows what each step waits for. |
 | Stage 1 sensors | `formal/model/ir.py`, `formal/model/plan_verify.py`, `formal/model/extractors/*.py`, `formal/model/probes/*.py` | Open | Pure declarative AST/plan binding (`< 600` lines/file, zero policy inequalities, no new `.sh`/`.py` regex scraping). `probes/` wraps SHA-256-cached black-box `show-policy` / `status` and sandbox behavioral probes (retiring legacy script checks like `release_train.py` `RESET_SLA_SECONDS`). |
 
-Note: `formal/model/domains/` is an empty compatibility package imported by locked `formal/engine/registry.py`. **All files under `formal/intent/` and `formal/pinned/`** (including `live_facts.json` and `live_env_keys.json`) are `CODEOWNERS`-locked. `formal/model/` is directory-owned by `MOD-04.ctrl` (new files under `formal/model/` do not edit `formal/pinned/modules.yaml`), whereas `.agents/`, `.claude/`, and `scripts/` have no wildcard directory entry in `formal/pinned/modules.yaml`, so adding any new `.agents/skills/<name>/` or `scripts/*` file requires registering it in locked `formal/pinned/modules.yaml` + running `render-wiki` (and **any** edit affecting `formal/intent/*`, `formal/pinned/*`, `proposals.yaml`, `specs/*`, `facts.yaml`, or Status-Board verdicts requires `render-wiki`).
+Note: `formal/model/domains/` is an empty compatibility package imported by locked `formal/engine/registry.py`. **All files under `formal/intent/` and `formal/pinned/`** (including `live_facts.json` and `live_env_keys.json`) are `CODEOWNERS`-locked. `formal/model/` is directory-owned by `MOD-04.ctrl` (new files under `formal/model/` do not edit `formal/pinned/modules.yaml`), whereas `.agents/`, `.claude/`, and `scripts/` have no wildcard directory entry in `formal/pinned/modules.yaml`, so adding any new `.agents/skills/<name>/` or `scripts/*` file requires registering it in locked `formal/pinned/modules.yaml` + running `render-wiki` (and **any** edit affecting the older model's sources — `formal/intent/confirmed.yaml`, `stories.yaml`, `acceptance.yaml`, `milestones.yaml`, `formal/pinned/*`, `proposals.yaml`, `specs/*`, `facts.yaml` — or Status-Board verdicts requires `render-wiki`; the proof graph's lines and values do not).
 
 ### Dimension 2 — Evidence and verdict states
 
