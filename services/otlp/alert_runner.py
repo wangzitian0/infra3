@@ -37,6 +37,7 @@ DEFAULT_EXPECTED_PROD_APP_CONTAINERS: tuple[str, ...] = ()
 NO_BACKUP_HOSTS = frozenset({"gateway00"})
 NO_DOCKER_HOSTS = frozenset({"gateway00"})
 STAGING_HOSTS = frozenset({"ubuntu100", "ubuntu102"})
+BACKUP_VERIFY_UNITS = frozenset({"systemd:infra3-backup-verify.service"})
 
 
 def _is_strict_int(val: Any) -> bool:
@@ -469,6 +470,7 @@ def evaluate_host_faults(
         disk_pct = snap.get("disk_pct")
         oom_count = snap.get("oom_count")
         unhealthy = snap.get("unhealthy_containers")
+        failed_backup_units = snap.get("failed_backup_units")
         d_age = snap.get("daily_backup_age_hours")
         w_age = snap.get("weekly_backup_age_hours")
         cf_rescue = snap.get("cf_rescue_ok")
@@ -479,6 +481,8 @@ def evaluate_host_faults(
             missing_fields.append("oom_count")
         if not isinstance(unhealthy, list):
             missing_fields.append("unhealthy_containers")
+        if failed_backup_units is not None and not isinstance(failed_backup_units, list):
+            missing_fields.append("failed_backup_units")
         if d_age is not None and not _is_strict_int(d_age):
             missing_fields.append("daily_backup_age_hours")
         if w_age is not None and not _is_strict_int(w_age):
@@ -537,33 +541,53 @@ def evaluate_host_faults(
                     "symptom": f"OOMKilled container count={oom_count}",
                 }
             )
+        backup_unit_failures: list[str] = []
+        non_backup_unhealthy: list[str] = []
+        if isinstance(failed_backup_units, list):
+            for x in failed_backup_units:
+                s = str(x).strip()
+                if s and s not in backup_unit_failures:
+                    backup_unit_failures.append(s)
+        if isinstance(unhealthy, list):
+            for x in unhealthy:
+                s = str(x)
+                norm = s.strip()
+                if norm in BACKUP_VERIFY_UNITS:
+                    if norm not in backup_unit_failures:
+                        backup_unit_failures.append(norm)
+                else:
+                    non_backup_unhealthy.append(s)
+        backup_symptoms: list[str] = []
+        backup_severity: str | None = None
         if _is_strict_int(d_age) and d_age > thresholds["DAILY_BACKUP_STALE_ALERT_HOURS"]:
-            faults.append(
-                {
-                    "id": f"host:{host}:backup",
-                    "env": env_name,
-                    "severity": "P1",
-                    "target": f"host/{host}",
-                    "symptom": (
-                        f"Daily backup stale ({d_age}h > "
-                        f"{thresholds['DAILY_BACKUP_STALE_ALERT_HOURS']}h)"
-                    ),
-                }
+            backup_symptoms.append(
+                f"Daily backup stale ({d_age}h > "
+                f"{thresholds['DAILY_BACKUP_STALE_ALERT_HOURS']}h)"
             )
+            backup_severity = "P1"
         if _is_strict_int(w_age) and w_age > thresholds["WEEKLY_BACKUP_STALE_ALERT_HOURS"]:
+            backup_symptoms.append(
+                f"Weekly backup stale ({w_age}h > "
+                f"{thresholds['WEEKLY_BACKUP_STALE_ALERT_HOURS']}h)"
+            )
+            if backup_severity is None:
+                backup_severity = "P2"
+        if backup_unit_failures:
+            backup_symptoms.append(
+                f"Failed backup unit(s): {','.join(backup_unit_failures[:5])}"
+            )
+            backup_severity = "P1"
+        if backup_symptoms:
             faults.append(
                 {
                     "id": f"host:{host}:backup",
                     "env": env_name,
-                    "severity": "P2",
+                    "severity": backup_severity or "P1",
                     "target": f"host/{host}",
-                    "symptom": (
-                        f"Weekly backup stale ({w_age}h > "
-                        f"{thresholds['WEEKLY_BACKUP_STALE_ALERT_HOURS']}h)"
-                    ),
+                    "symptom": "; ".join(backup_symptoms),
                 }
             )
-        if isinstance(unhealthy, list) and unhealthy:
+        if non_backup_unhealthy:
             faults.append(
                 {
                     "id": f"host:{host}:containers",
@@ -572,7 +596,7 @@ def evaluate_host_faults(
                     "target": f"host/{host}",
                     "symptom": (
                         "Unhealthy/restarting containers: "
-                        f"{','.join(str(x) for x in unhealthy[:5])}"
+                        f"{','.join(non_backup_unhealthy[:5])}"
                     ),
                 }
             )
@@ -860,7 +884,10 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
         for r in probe_results
         if r["env"] == "production" and r.get("severity") != "P2"
     )
-    prod_hosts_ok = not any(f["env"] == "production" for f in host_faults)
+    prod_hosts_ok = not any(
+        f["env"] == "production" and not f["id"].endswith(":backup")
+        for f in host_faults
+    )
     service_ok = bool(prod_probes_ok and prod_hosts_ok)
     if service_ok:
         day_entry["healthy"] = int(day_entry["healthy"]) + 1
