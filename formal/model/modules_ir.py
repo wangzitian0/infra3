@@ -35,9 +35,19 @@ _RETIRED_FACET_TERMS = (
     "crawler-halt",
 )
 _FACET_RAM_RE = re.compile(
-    r"(?:(?P<span_ram>\d+\.\.\d+)\s*Gi?B\b|(?P<single_ram>\d+)\s*Gi?B\s*RAM\b)",
+    r"(?:(?P<span_ram>\d+\.\.\d+)\s*Gi?B\b|(?P<single_ram>\d+)\s*Gi?B\b)"
+    r"(?!\s*(?:swap|disk|xfs|ssd|nvme|volume)\b)",
     re.IGNORECASE,
 )
+_UNBUILT_MECHANISM_TOKENS = (
+    'storage "raft"',
+    "token_type",
+    "exit-after-auth",
+    "expire-97d",
+    "/sla-export",
+)
+_ISSUE_REF_RE = re.compile(r"#\d+")
+_OPERATIONAL_CODE_DIRS = ("hosts", "stacks", "scripts", "services")
 
 _PARTITION_ROOTS = (
     "stacks",
@@ -533,11 +543,37 @@ def _extract_declared_and_flow_unit_edges(
             _add_edge(ir, "unit_run_dep", src_unit, "MOD-04.ctrl", f"flow:{src}->{dst}:{bao_port}")
 
 
-def extract_facet_prose_drift(mods: dict[str, Any], facts: dict[str, Any]) -> list[str]:
-    """Fail if modules.yaml facets cite retired terms or stale machine RAM figures."""
+def _built_mechanism_tokens(root: Path) -> set[str]:
+    """Return mechanism tokens present in operational repo files."""
+    if not any((root / d).is_dir() for d in _OPERATIONAL_CODE_DIRS):
+        return set(_UNBUILT_MECHANISM_TOKENS)
+    found: set[str] = set()
+    for sub in _OPERATIONAL_CODE_DIRS:
+        base = root / sub
+        if not base.is_dir():
+            continue
+        for p in base.rglob("*"):
+            if not p.is_file() or p.suffix not in {".py", ".sh", ".yml", ".yaml", ".tf"}:
+                continue
+            txt = p.read_text(encoding="utf-8", errors="ignore")
+            for tok in _UNBUILT_MECHANISM_TOKENS:
+                if tok in txt:
+                    found.add(tok)
+            if len(found) == len(_UNBUILT_MECHANISM_TOKENS):
+                return found
+    return found
+
+
+def extract_facet_prose_drift(
+    mods: dict[str, Any], facts: dict[str, Any], *, root: Path | None = None
+) -> list[str]:
+    """Fail if modules.yaml facets cite retired terms, stale RAM, or uncited unbuilt design."""
     machines = {str(k).lower(): v for k, v in (facts.get("machines") or {}).items()}
     host_alt = "|".join(re.escape(h) for h in sorted(machines, key=len, reverse=True))
     host_re = re.compile(rf"\b({host_alt})\b", re.IGNORECASE) if machines else None
+    built_tokens = (
+        _built_mechanism_tokens(root) if root is not None else set(_UNBUILT_MECHANISM_TOKENS)
+    )
     errs: list[str] = []
     for u in mods.get("units") or ():
         uid = str(u.get("id") or "")
@@ -550,7 +586,10 @@ def extract_facet_prose_drift(mods: dict[str, Any], facts: dict[str, Any]) -> li
             for term in _RETIRED_FACET_TERMS:
                 if term in low:
                     errs.append(f"retired_term:{uid}.facets.{fname}:{term}")
-            if host_re is None:
+            for tok in _UNBUILT_MECHANISM_TOKENS:
+                if tok in txt and tok not in built_tokens and not _ISSUE_REF_RE.search(txt):
+                    errs.append(f"unbuilt_without_issue:{uid}.facets.{fname}:{tok}")
+            if host_re is None or fname != "compute":
                 continue
             for clause in re.split(r"[;]|(?<![.\d])\.(?![.\d])", txt):
                 for m in _FACET_RAM_RE.finditer(clause):
@@ -590,7 +629,7 @@ def extract_module_contracts(
         if (root == REPO_ROOT or (root / "facts.yaml").is_file())
         else []
     )
-    facet_errs = extract_facet_prose_drift(mods, ir.facts)
+    facet_errs = extract_facet_prose_drift(mods, ir.facts, root=root)
     _extract_declared_and_flow_unit_edges(ir, ir.facts, mods)
     encap_errs = _extract_stack_edges_and_encap(
         ir, root, ir.facts, r028_confirmed=r028_confirmed

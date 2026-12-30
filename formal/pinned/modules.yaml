@@ -205,10 +205,10 @@ units:
       - cloudflare_edge_routing
       - access_service_auth_apps
     facets:
-      network: "Single dokploy00:3000/8200 multi-env control plane (production, staging, ephemeral preview) behind Access TCP; remote worker deploy SSH"
-      storage: "Single-node OpenBao storage \"raft\" (mount prevent_destroy) with < 1 MB online atomic snapshot archival"
+      network: "Single dokploy00:3000/8200 multi-env control plane (production, staging, ephemeral preview, #289) behind Access TCP; remote worker deploy SSH"
+      storage: "Single-node OpenBao storage \"raft\" (#295, mount prevent_destroy) with < 1 MB online atomic snapshot archival"
       compute: "dokploy00 pinned RAM + swap, balloon=false (sizes in facts.yaml)"
-      secrets: "Two-class secret SSOT (external in 4 1Password vaults; generated/rotated in OpenBao); op read backoff unseal retries; token_type = \"batch\" least-privilege AppRoles; KV v2 prod/staging deny isolation"
+      secrets: "Two-class secret SSOT (external in 4 1Password vaults; generated/rotated in OpenBao); op read backoff unseal retries; token_type = \"batch\" least-privilege AppRoles (#281); KV v2 prod/staging deny isolation"
       telemetry: "Formal IR/plan extractors and post-apply zero-drift verification"
       ci: "IaC: single-approval production.json Merge-to-Apply + staging auto-apply; the first bootstrap is to be scripted"
 
@@ -349,7 +349,7 @@ units:
       - zero_trust_firewall_flows
     facets:
       network: "No Tailscale; blocked from prod00, data00:9000, dokploy00:3000/8200, LAN"
-      storage: "LVM-thin clean-base snapshot rollback + external bot memory with unique immutable keys and 65-day lock"
+      storage: "LVM-thin clean-base snapshot rollback + external bot memory with unique immutable keys and 65-day lock (#295)"
       compute: "ubuntu102 elastic balloon RAM + swap, rootless Podman (sizes and CPU weight in facts.yaml)"
       secrets: "Single restricted infra3-bot 1Password vault token only"
       telemetry: "One-way OTLP telemetry (4318), host storage/systemd liveness guards, and vendor-console spend caps"
@@ -369,9 +369,9 @@ units:
       - codeowners_trust_root
     facets:
       network: "Outbound encrypted restic backup upload and read-only GitHub API probe"
-      storage: "Streaming offsite 3-bucket 65-day R2 Bucket Lock (expire-97d/ monthly Restic epochs + keep/), remote pullback verification, and dokploy00 cold-rebuild raft bootstrap"
+      storage: "Streaming offsite 3-bucket 65-day R2 Bucket Lock (expire-97d/ monthly Restic epochs + keep/, #298), remote pullback verification, and dokploy00 cold-rebuild raft bootstrap (#295)"
       compute: "Scheduled batch jobs bounded outside production steady-state latency"
-      secrets: "One-shot bao agent -exit-after-auth tmpfs backup token lacking lock-override/delete; live probe is read-only"
+      secrets: "One-shot bao agent -exit-after-auth tmpfs backup token lacking lock-override/delete (#299); live probe is read-only"
       telemetry: "Backup staleness alerts and dated formal/pinned/live_facts.json snapshots"
       ci: "Periodic systemd timers and manual audit invocation"
 
@@ -389,10 +389,10 @@ units:
       - cloudflare_edge_routing
     facets:
       network: "Executes on Cloudflare edge independently of home WAN and power"
-      storage: "Cloudflare D1 three-table state (heartbeats, sla_hourly, schedules) with prevent_destroy plus encrypted .tfstate and gzipped /sla-export (< 50 KB) -meta archival"
+      storage: "Cloudflare D1 three-table state (heartbeats, sla_hourly, schedules) with prevent_destroy plus encrypted .tfstate and gzipped /sla-export (< 50 KB) -meta archival (#297)"
       compute: "Cloudflare Worker scheduled Cron bounded by derived MTTD and platform write quota plus scheduled watchdog_report.py"
       secrets: "Access probe token and alert webhook bound outside git"
-      telemetry: "Dispatches IM webhook strictly on active fault transitions plus dual-account >= 65d Bucket Lock metadata probes"
+      telemetry: "Dispatches IM webhook strictly on active fault transitions plus dual-account >= 65d Bucket Lock metadata probes (#297)"
       ci: "Deployed via stacks/10-base/watchdog.tf (plan-gated by R-022) and .github/workflows/watchdog.yml"
 
   - id: MOD-08.homer
