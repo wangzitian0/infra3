@@ -419,7 +419,7 @@ laws:
       - "https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt"
     clauses:
       - "A disk warning precedes the automatic cleanup line by the planned reaction time at the planned daily growth (`alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= storage_halt_pct`)."
-      - "Every pool VM sends a health report every minute, and a report that is missing for `5` minutes or is incomplete raises an alert."
+      - "Every pool VM sends a health report every minute, and `3` reports missing in a row, or an incomplete report, raise an alert."
       - "The digital worker (`ubuntu102`) cannot spend past a hard limit that its vendors enforce."
 
   - id: R-024

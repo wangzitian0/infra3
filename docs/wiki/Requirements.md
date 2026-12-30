@@ -75,7 +75,7 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-021` | Backup volumes verify the mount point before writing keeping `200 GiB`… | that 200 GiB remains free empty headroom rather than total disk size (the formula compares configured host_backup_disk_gib against the derived minimum) |  |
 | `R-022` | Active dependency-DAG boundary nodes — foundational roots with no lowe… | something monitors the two rescue daemons: the formula only says that both run |  |
 | `R-022` | Every monitored signal evaluates strictly to `OK`, `FAULT`, or `UNKNOW… | the status view asks for sign-in |  |
-| `R-023` | Every pool VM sends a health report every minute, and a report that is… | that a report arrives, the one-minute interval, and the alert when a report is missing for `5` minutes or incomplete (the formula reads that every managed host installs the guard, and that the guard writes a report with every field on its own disk when the probe runs it with its own flags) | The formula also asks for a restart policy on every long-running service and for fault checks on disk, failed units and OOM kills, which no sentence states (wangzitian0/infra3#419). It does not read: continuous export by the deployed unit, or finding unhealthy or OOM-killed containers (the probe's docker stub lists none). |
+| `R-023` | Every pool VM sends a health report every minute, and `3` reports miss… | that a report arrives, the one-minute interval, and the alert when `3` reports are missing in a row or one is incomplete (the formula reads that every managed host installs the guard, and that the guard writes a report with every field on its own disk when the probe runs it with its own flags) | The formula also asks for a restart policy on every long-running service and for fault checks on disk, failed units and OOM kills, which no sentence states (wangzitian0/infra3#419). It does not read: continuous export by the deployed unit, or finding unhealthy or OOM-killed containers (the probe's docker stub lists none). |
 | `R-023` | The digital worker (`ubuntu102`) cannot spend past a hard limit that i… | a limit at any vendor that is not a model provider: the one formula is an unverified boolean assumption, and its inspection reads the model provider consoles only |  |
 | `R-024` | Tailscale remains strictly restricted to the declared rescue/managemen… | no workload VM runs Tailscale: the node count is derived from the inventory, not measured |  |
 | `R-025` | Platform orchestration reuses open-source tools, managed cloud primiti… | open-source tools and managed services are reused |  |
@@ -587,7 +587,7 @@ Priors: measured_baselines, proxmox_memory_and_lvm_thin
 Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html, https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
 1. A disk warning precedes the automatic cleanup line by the planned reaction time at the planned daily growth (`alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= storage_halt_pct`).
-2. Every pool VM sends a health report every minute, and a report that is missing for `5` minutes or is incomplete raises an alert.
+2. Every pool VM sends a health report every minute, and `3` reports missing in a row, or an incomplete report, raise an alert.
 3. The digital worker (`ubuntu102`) cannot spend past a hard limit that its vendors enforce.
 
 ### `R-024` Zero-Intrusion Internal VM Expansion and Single-Layer Control (`Confirmed`, P1, `V-M2-02`: assumed)
