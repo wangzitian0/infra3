@@ -66,35 +66,24 @@ if [ "$do_policy" = "1" ]; then
     "$STORAGE_HALT_PCT" "$MAX_DAILY_INGEST_GROWTH_PCT"
 fi
 
-# A report has to leave on time, so its reads share one time budget. A read that is cut off is
-# reported as not measured, never as empty or healthy (wangzitian0/infra3#425). The cleanup on
-# its own, without --snapshot-out, is not bounded.
+# A report's reads share one time budget; a cut-off read is reported as not measured, never as
+# healthy (wangzitian0/infra3#425). The cleanup alone, without --snapshot-out, is not bounded.
 READ_BUDGET_SEC=10
 read_deadline=$((SECONDS + READ_BUDGET_SEC))
 bounded() {
-  if [ -z "$snapshot_out" ]; then
-    "$@"
-    return
-  fi
+  [ -n "$snapshot_out" ] || { "$@"; return; }
   local left=$((read_deadline - SECONDS))
   [ "$left" -ge 1 ] || return 124
   timeout --kill-after=1 "$left" "$@"
 }
 
 measure_disk_pct() {
-  local override="${1:-}"
-  if [ -n "$override" ]; then
-    printf '%s\n' "$override"
+  if [ -n "${1:-}" ]; then
+    printf '%s\n' "$1"
     return
   fi
-  local root_pct target_pct
-  root_pct="$(bounded df -P / | awk 'NR==2 {gsub(/%/, "", $5); print $5}')" || return 1
-  target_pct="$(bounded df -P "$check_path" | awk 'NR==2 {gsub(/%/, "", $5); print $5}')" || return 1
-  if [ "$target_pct" -gt "$root_pct" ]; then
-    printf '%s\n' "$target_pct"
-  else
-    printf '%s\n' "$root_pct"
-  fi
+  bounded df -P / "$check_path" |
+    awk 'NR > 1 {sub(/%/, "", $5); if ($5 + 0 > max) max = $5 + 0} END {if (NR < 2) exit 1; print max + 0}'
 }
 
 pct=0
@@ -275,33 +264,13 @@ tmp.write_text(body_text + "\n", encoding="utf-8")
 os.replace(tmp, out_path)
 
 if otlp_url:
-    otlp_path = Path(f"{out_path}.otlp.json")
-    now_ns = str(now * 1_000_000_000)
-    otlp_payload = {
-        "resourceLogs": [
-            {
-                "resource": {
-                    "attributes": [
-                        {"key": "service.name", "value": {"stringValue": "infra3-host-guard"}},
-                        {"key": "host.name", "value": {"stringValue": host_name}},
-                    ]
-                },
-                "scopeLogs": [
-                    {
-                        "scope": {"name": "infra3.runtime_guards"},
-                        "logRecords": [
-                            {
-                                "timeUnixNano": now_ns,
-                                "severityText": "INFO",
-                                "body": {"stringValue": body_text},
-                            }
-                        ],
-                    }
-                ],
-            }
-        ]
-    }
-    otlp_path.write_text(json.dumps(otlp_payload), encoding="utf-8")
+    def attr(key: str, value: str) -> dict:
+        return {"key": key, "value": {"stringValue": value}}
+    record = {"timeUnixNano": str(now * 1_000_000_000), "severityText": "INFO", "body": {"stringValue": body_text}}
+    resource = {"attributes": [attr("service.name", "infra3-host-guard"), attr("host.name", host_name)]}
+    scope = {"scope": {"name": "infra3.runtime_guards"}, "logRecords": [record]}
+    envelope = {"resourceLogs": [{"resource": resource, "scopeLogs": [scope]}]}
+    Path(f"{out_path}.otlp.json").write_text(json.dumps(envelope), encoding="utf-8")
 PY
   if [ -n "$otlp_url" ]; then
     otlp_payload_file="${snapshot_out}.otlp.json"
