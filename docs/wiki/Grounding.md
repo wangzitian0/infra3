@@ -22,8 +22,8 @@ Sources in use that something outside the graph checks: 11 of 21.
 | `landed_cold_copy_restores` | assumption | A copy that landed off site can be restored. | **nothing yet** |
 | `cold_loss` | rule | If the machine is destroyed, the data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | the owner's approval |
 | `locked_copy` | rule | With the lock on, no machine credential can remove a cold copy before its retention ends. | the owner's approval |
-| `cold_restore` | rule | Coming back from the cold copy takes at most 48 hours until the rebuild starts plus 24 hours to rebuild and load. | the owner's approval |
-| `silent_failure_loss` | rule | With a stale copy alerted and replaced, the data lost is at most the alert time plus 19 hours to replace it plus the time a backup takes to land. | the owner's approval |
+| `cold_restore` | rule | Coming back from the cold copy takes at most 48 hours until the rebuild starts plus 24 hours to rebuild and load, if the landed copy restores. | the owner's approval |
+| `silent_failure_loss` | rule | With a stale copy alerted and replaced, the data lost is at most the alert time plus 19 hours to replace it plus the time a backup takes to land, if the landed copy restores. | the owner's approval |
 | `every_hot_copy_lands` | assumption | Every scheduled hot copy completes. | **nothing yet** |
 | `hot_loss` | rule | Restoring from a hot copy loses at most one hot-copy interval. | **nothing yet** |
 | `nonprod_loss` | rule | Non-production data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | **nothing yet** |
