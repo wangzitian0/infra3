@@ -1,0 +1,37 @@
+# The mechanism: the kinds of node in the proof graph. The owner approves this file.
+# `from` lists the kinds a node of this kind may stand on. A kind with an empty `from` is a
+# source: nothing derives it, so something outside the graph has to ground it (`ground`).
+# `by` says who decides a node of this kind: the owner approves it, or an agent chooses it.
+# A kind that nothing stands on is a sink: it is what the graph is for.
+kinds:
+  value:
+    says: "A setting the design chooses."
+    from: []
+    by: agent
+    ground: "a test that reads the code and compares it with the value"
+  assumption:
+    says: "Something that has to be true of the world."
+    from: []
+    by: owner
+    ground: "a check that reads the world, on a schedule or before a deploy"
+  rule:
+    says: "A rule of thumb that connects what modules do to an outcome."
+    from: []
+    by: owner
+    ground: "the owner's judgment"
+  promise:
+    says: "What a module guarantees about its own settings."
+    from: [value]
+    by: owner
+  claim:
+    says: "One sentence of a requirement, as a formula."
+    from: [promise, rule, assumption]
+    by: owner
+  requirement:
+    says: "A confirmed requirement: the sum of its claims."
+    from: [claim]
+    by: owner
+  milestone:
+    says: "A delivery step: the sum of the requirements due at it."
+    from: [requirement]
+    by: owner

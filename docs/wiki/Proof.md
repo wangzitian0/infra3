@@ -1,0 +1,106 @@
+# Proof board
+
+Written by `python -I formal/engine/graph.py --write`. Do not edit. What the states mean: `formal/intent/GOAL.md`. What checks the sources: [Grounding](Grounding.md).
+
+| Kind | Hold | Of |
+|---|---|---|
+| milestone | 0 | 23 |
+| requirement | 0 | 23 |
+| claim | 0 | 0 |
+| promise | 0 | 0 |
+| rule | 0 | 0 |
+| assumption | 0 | 0 |
+| value | 20 | 20 |
+
+## Waiting for the owner: 15 proposed lines
+
+| Line | Kind | Says | Formula | If approved |
+|---|---|---|---|---|
+| `every_backup_run_lands` | assumption | Every scheduled backup run reaches the off-site copy. | `every_backup_run_lands` | a premise |
+| `worm_lock_enabled` | assumption | The off-site bucket lock is on. | `worm_lock_enabled` | a premise |
+| `prod_loss` | rule | Production data lost is at most one backup interval plus the time a backup takes to land. | `implies(every_backup_run_lands, prod_hours_lost <= code_prod_backup_period_hours + code_prod_backup_max_run_hours)` | a premise |
+| `nonprod_loss` | rule | Non-production data lost is at most one backup interval plus the time a backup takes to land. | `implies(every_backup_run_lands, nonprod_hours_lost <= code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours)` | a premise |
+| `locked_copy` | rule | With the lock on, a copy survives any machine credential for its retention. | `implies(worm_lock_enabled, days_a_copy_survives >= worm_retention_days)` | a premise |
+| `MOD-08.prod-period` | promise | Production is backed up every 24 hours. | `code_prod_backup_period_hours == 24` | **derived** |
+| `MOD-08.prod-run` | promise | A production backup lands within 2 hours. | `0 < code_prod_backup_max_run_hours <= 2` | **derived** |
+| `MOD-08.nonprod-period` | promise | Non-production is backed up every 168 hours. | `code_nonprod_backup_period_hours == 168` | **derived** |
+| `MOD-08.nonprod-run` | promise | A non-production backup lands within 6 hours. | `0 < code_nonprod_backup_max_run_hours <= 6` | **derived** |
+| `MOD-08.stale-alerts` | promise | A stale production backup alerts after 48 hours, a non-production one after 192. | `alert_daily_backup_stale_hours == 48 and alert_weekly_backup_stale_hours == 192` | **derived** |
+| `MOD-08.retention` | promise | Locked copies are kept for at least 65 days. | `worm_retention_days >= 65` | **gap** what it stands on allows worm_retention_days = 30 |
+| `R-021.prod-loss` | claim | At most 24 hours of production data are lost. | `prod_hours_lost <= 24` | **gap** what it stands on allows prod_hours_lost = 26 |
+| `R-021.nonprod-loss` | claim | At most 168 hours of non-production data are lost. | `nonprod_hours_lost <= 168` | **gap** what it stands on allows nonprod_hours_lost = 174 |
+| `R-021.stale-alert` | claim | A stale backup alerts after one run could have finished and within two periods. | `code_prod_backup_period_hours + code_prod_backup_max_run_hours < alert_daily_backup_stale_hours <= 2 * code_prod_backup_period_hours and code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours < alert_weekly_backup_stale_hours <= 2 * code_nonprod_backup_period_hours` | **derived** |
+| `R-021.locked-copy` | claim | No machine credential can remove a backup for 65 days. | `days_a_copy_survives >= 65` | **blocked** follows, but stands on MOD-08.retention (gap) |
+
+## Approved lines
+
+| Line | Kind | Says | Formula | Now |
+|---|---|---|---|---|
+
+## Each requirement
+
+| Requirement | Says | Due at | Now | If the proposals pass | Not stated |
+|---|---|---|---|---|---|
+| `R-001` | Separation of Powers and Anti-Self-Lockout Sovereignty | `V-M1-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-002` | Full-Plane Rapid Reversion SLA | `V-M2-08` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-003` | Downtime Budget, Empirical Priors, and Anti-Overengineering Floor | `V-M2-09` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-004` | Dual Outbound Rescue Channels and Local Fail-Closed Auth | `V-M1-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-005` | Rescue Base Excluded from IaC and Manual Auto-Rollback Lock | `V-M2-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-008` | Zero-Client Browser Rescue, Mobile Terminal, and VPN-Free Corporate Access | `V-M1-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-009` | Single-Center Home Autonomy and Decoupled External VPS | `V-M3-06` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-010` | Zero Inbound WAN Exposure, No Public IPv6 RA, and Outbound SMTP Block | `V-M1-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-011` | Cross-Subnet, Cross-Role, and Credential Isolation | `V-M2-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-012` | Single Source of Truth, Private Internal DNS, and Bijective Naming | `V-M1-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-013` | Four-Vault Secret SSOT, tmpfs Injection, and 1Password Backoff Quota Guard | `V-M2-03` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-015` | App SDK Environment Contract Compatibility and Legacy Auth Retirement | `V-M2-07` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-016` | Two-Touch Component Replaceability and Three-Source Zero-State Rebuild | `V-M2-10` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-017` | Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root | `V-M1-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-018` | Single Production Pointer, Tagging, and Zero Production Touch on Merge to main | `V-M1-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-019` | Unattended Cold-Boot Self-Healing | `V-M2-10` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-020` | Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks | `V-M2-07` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-021` | Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups | `V-M3-03` | **open** no part yet; not approved as stated in full | **open** 1 of 4 parts derived; not approved as stated in full | Kept VMs cannot be deleted by accident; disposable ones are rebuildable from code.; Only the owner controls the backup account, and retention exceeds verify plus restore time.; Mount check and 200 GiB headroom before writing; object store and driver capability limits. |
+| `R-022` | Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain | `V-M2-09` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-023` | Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps | `V-M2-09` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-024` | Zero-Intrusion Internal VM Expansion and Single-Layer Control | `V-M2-02` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-025` | Control-Plane Custom Glue Ceiling and Open-Source Reuse | `V-M3-07` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-026` | Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover | `V-M2-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+
+## Each milestone
+
+| Milestone | Says | Due at | Now | If the proposals pass | Not stated |
+|---|---|---|---|---|---|
+| `V-M1-01` | Bare-metal host, dual rescue doors, and out-of-pool ops00 baseline | `V-M1-01` | **open** 0 of 7 parts derived | **open** 0 of 7 parts derived |  |
+| `V-M2-01` | Pool bridge, template, state buckets, and inventory governance | `V-M2-01` | **open** 0 of 3 parts derived | **open** 0 of 3 parts derived |  |
+| `V-M2-02` | Foundation pool VMs, gateway00 firewall, and bot_os golden snapshot | `V-M2-02` | **open** 0 of 1 parts derived | **open** 0 of 1 parts derived |  |
+| `V-M2-03` | dokploy00 OpenBao auto-unseal retries and Swarm address | `V-M2-03` | **open** 0 of 1 parts derived | **open** 0 of 1 parts derived |  |
+| `V-M2-04` | Hosted runner Access TCP, provider encapsulation, and rebuild sources | `V-M2-04` | **open** no part yet | **open** no part yet |  |
+| `V-M2-05` | 10-base edge routing, 15-secrets isolation, and CI secret convergence | `V-M2-05` | **open** no part yet | **open** no part yet |  |
+| `V-M2-06` | Shared telemetry, per-env RustFS, and memory swap bounds | `V-M2-06` | **open** no part yet | **open** no part yet |  |
+| `V-M2-07` | Three-environment serial release train and module contract closure | `V-M2-07` | **open** 0 of 2 parts derived | **open** 0 of 2 parts derived |  |
+| `V-M2-08` | Immutable backup lock target and bot externalized reversion drill | `V-M2-08` | **open** 0 of 1 parts derived | **open** 0 of 1 parts derived |  |
+| `V-M2-09` | Single-page status summary, out-of-band watchdog, and runtime breakers | `V-M2-09` | **open** 0 of 3 parts derived | **open** 0 of 3 parts derived |  |
+| `V-M2-10` | Cold-boot drills, three-plane rebuild, and agent-run To Do routine: barrier for M3 | `V-M2-10` | **open** 0 of 2 parts derived | **open** 0 of 2 parts derived |  |
+| `V-M3-00` | One-way home-to-VPS SSH migration transport | `V-M3-00` | **open** no part yet | **open** no part yet |  |
+| `V-M3-01` | Service compose migration free of hardcoded internal IPs | `V-M3-01` | **open** no part yet | **open** no part yet |  |
+| `V-M3-02` | Portal migrated to Cloudflare Access with zero authentik | `V-M3-02` | **open** no part yet | **open** no part yet |  |
+| `V-M3-03` | Dedicated production RustFS storage and T-1 offsite backups | `V-M3-03` | **open** 0 of 1 parts derived | **open** 0 of 1 parts derived |  |
+| `V-M3-04` | Staging small-seed benchmark and reset SLA readiness | `V-M3-04` | **open** no part yet | **open** no part yet |  |
+| `V-M3-05` | Production cutover routes pinned with immutable digests | `V-M3-05` | **open** no part yet | **open** no part yet |  |
+| `V-M3-06` | Old VPS stopped and 7-day home autonomy soak | `V-M3-06` | **open** 0 of 1 parts derived | **open** 0 of 1 parts derived |  |
+| `V-M3-07` | Dual restore drills and glue-to-compose ceiling before VPS wipe | `V-M3-07` | **open** 0 of 1 parts derived | **open** 0 of 1 parts derived |  |
+| `V-M4-01` | Untrusted VPS federation via one-way WireGuard | `V-M4-01` | **open** no part yet | **open** no part yet |  |
+| `V-M4-02` | Physical Mac mini replacing ops00 VM | `V-M4-02` | **open** no part yet | **open** no part yet |  |
+| `V-M4-03` | Large online objects direct to Cloudflare R2 | `V-M4-03` | **open** no part yet | **open** no part yet |  |
+| `V-M4-04` | Fixed egress VM and second host subnet expansion slot | `V-M4-04` | **open** no part yet | **open** no part yet |  |
+
+## Kinds of node
+
+| Kind | Stands on | Decided by | Grounded by |
+|---|---|---|---|
+| value | nothing: a source | agent | a test that reads the code and compares it with the value |
+| assumption | nothing: a source | owner | a check that reads the world, on a schedule or before a deploy |
+| rule | nothing: a source | owner | the owner's judgment |
+| promise | value | owner | the nodes it stands on |
+| claim | promise, rule, assumption | owner | the nodes it stands on |
+| requirement | claim | owner | the nodes it stands on |
+| milestone | requirement | owner | the nodes it stands on |

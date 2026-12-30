@@ -21,6 +21,7 @@ need_tool() {
   exit 1
 }
 if [ "$DO_FIX" -eq 1 ]; then "$PY" -m lib.names --generate && "$PY" -m formal.engine render-wiki; fi
+"$PY" -I formal/engine/graph.py --check
 "$RUFF" check .
 "$PY" -m formal.engine.hygiene
 "$PY" -m lib.names --check
