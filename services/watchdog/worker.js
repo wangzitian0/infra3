@@ -42,6 +42,9 @@ export default {
     if (url.pathname === "/outages" && request.method === "GET") {
       return handleOutages(request, env);
     }
+    if (url.pathname === "/sla-export" && request.method === "GET") {
+      return handleSlaExport(request, env, url);
+    }
     if (url.pathname === "/" || url.pathname === "/probe" || url.pathname === "/trigger") {
       return handleTrigger(request, env, url);
     }
@@ -655,6 +658,67 @@ async function handleOutages(request, env) {
     }
   }
   return jsonResp(200, { outages });
+}
+
+// Read-only D1 export for off-platform archival. Strictly requires dedicated WATCHDOG_AUTH_TOKEN
+// with zero fallback to WATCHDOG_STATUS_TOKEN and performs zero D1 writes.
+async function handleSlaExport(request, env, url) {
+  if (!requireBearer(request, env.WATCHDOG_AUTH_TOKEN)) {
+    return jsonResp(401, { error: "unauthorized" });
+  }
+  if (!env.WATCHDOG_DB) {
+    return jsonResp(503, { error: "db_unavailable" });
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ready = await hasSchema(env.WATCHDOG_DB);
+  if (!ready) {
+    return jsonResp(503, { error: "schema_unavailable" });
+  }
+  let slaRows = [];
+  let scheduleRows = [];
+  try {
+    const [slaRes, schedRes] = await Promise.all([
+      env.WATCHDOG_DB.prepare(
+        "SELECT source, hour_bucket, expected, received, healthy " +
+          "FROM sla_hourly ORDER BY source, hour_bucket",
+      ).all(),
+      env.WATCHDOG_DB.prepare(
+        "SELECT name, period_sec, last_sent_sec, meta_json " +
+          "FROM schedules ORDER BY name",
+      ).all(),
+    ]);
+    slaRows = Array.isArray(slaRes?.results) ? slaRes.results : [];
+    scheduleRows = Array.isArray(schedRes?.results) ? schedRes.results : [];
+  } catch {
+    return jsonResp(503, { error: "db_read_failed" });
+  }
+  const payload = JSON.stringify({
+    schema_version: 1,
+    exported_at_sec: nowSec,
+    schema_ready: ready,
+    sla_hourly: slaRows,
+    schedules: scheduleRows,
+  });
+  const fmt = (url.searchParams.get("format") || "").trim().toLowerCase();
+  if (fmt === "json") {
+    return new Response(payload, {
+      status: 200,
+      headers: {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+      },
+    });
+  }
+  const gzStream = new Response(payload).body.pipeThrough(new CompressionStream("gzip"));
+  const gzBuf = await new Response(gzStream).arrayBuffer();
+  return new Response(gzBuf, {
+    status: 200,
+    headers: {
+      "content-type": "application/gzip",
+      "content-length": String(gzBuf.byteLength),
+      "cache-control": "no-store",
+    },
+  });
 }
 
 function isSuppressedByHeartbeat(target, prodHb, nowMs, lastHealthyMs, prodHbMaxAgeSec) {

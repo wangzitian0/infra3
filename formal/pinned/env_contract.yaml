@@ -80,11 +80,6 @@ allow:
   reason: Optional webhook delivery; guarded by an if on line 997 of worker.js, no binding means the webhook
     channel is off.
 - boundary: B7.watchdog
-  var: WATCHDOG_AUTH_TOKEN
-  side: unsupplied
-  reason: Optional override of the trigger bearer token; worker.js line 489 falls back to WATCHDOG_STATUS_TOKEN,
-    which is bound.
-- boundary: B7.watchdog
   var: WATCHDOG_DEADMAN_PING_URL
   side: unsupplied
   reason: Optional dead-man ping; guarded by an if on line 953 of worker.js, no binding means no ping.

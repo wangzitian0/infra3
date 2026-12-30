@@ -135,6 +135,11 @@ resource "cloudflare_workers_script" "watchdog" {
     },
     {
       type = "secret_text"
+      name = "WATCHDOG_AUTH_TOKEN"
+      text = try(local.watchdog_cfg.auth_token, "")
+    },
+    {
+      type = "secret_text"
       name = "RESEND_API_KEY"
       text = try(local.watchdog_cfg.resend_api_key, "")
     },
