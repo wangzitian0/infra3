@@ -37,6 +37,7 @@ groups:
       sensitive: false
     - name: OTEL_METRIC_EXPORT_INTERVAL
       sensitive: false
+  browser_telemetry:
     - name: NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT
       sensitive: false
     - name: NEXT_PUBLIC_DEPLOYMENT_ENVIRONMENT
@@ -84,3 +85,24 @@ groups:
       sensitive: false
     - name: LLM_MULTIMODAL_MODEL
       sensitive: false
+  jobs:
+    - name: PREFECT_API_URL
+      sensitive: false
+    - name: JOBS_QUEUE
+      sensitive: false
+  notify:
+    - name: NOTIFY_URLS
+      sensitive: true
+  auth:
+    - name: APP_PUBLIC_URL
+      sensitive: false
+    - name: AUTH_TOKEN_SECRET
+      sensitive: true
+    - name: GOOGLE_OAUTH_CLIENT_ID
+      sensitive: false
+    - name: GOOGLE_OAUTH_CLIENT_SECRET
+      sensitive: true
+    - name: GITHUB_OAUTH_CLIENT_ID
+      sensitive: false
+    - name: GITHUB_OAUTH_CLIENT_SECRET
+      sensitive: true
