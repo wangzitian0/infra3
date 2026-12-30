@@ -28,6 +28,12 @@ nodes:
   landed_cold_copy_restores:
     kind: assumption
     says: "A copy that landed off site can be restored."
+  worker_spend_stops_at_a_hard_limit:
+    kind: assumption
+    says: "The digital worker cannot spend past a hard limit that its vendors enforce."
+  alert_path_runs_on_time:
+    kind: assumption
+    says: "While a pool VM is silent, the report store answers, the evaluator and the outside watchdog run their checks on schedule, and the alert channel accepts the message at the first try."
 
   cold_loss:
     kind: rule
@@ -53,6 +59,27 @@ nodes:
       implies(stale_cold_copy_replaced_within_19h and landed_cold_copy_restores,
       machine_lost_hours_of_data_lost
       <= alert_missing_cold_copy_hours + 19 + code_prod_backup_max_run_hours)
+  health_report_gap:
+    kind: rule
+    says: "Two health reports of one pool VM are at most the timer's period plus its starting slack apart."
+    formula: >-
+      implies(pool_vms_without_health_reporter == 0,
+      health_report_gap_sec <= host_report_period_sec + host_report_timer_slack_sec)
+  silent_server_alert_delay:
+    kind: rule
+    says: "A pool VM other than the sandbox that stops reporting is alerted at most the stale-report line plus the evaluator's checks before it sends after its last report."
+    formula: >-
+      implies(alert_path_runs_on_time and silent_server_is_alerted,
+      server_silence_to_alert_sec
+      <= host_report_stale_after_sec + alert_check_period_sec * alert_checks_before_send)
+  silent_monitor_alert_delay:
+    kind: rule
+    says: "When the VM that runs the evaluator stops, the watchdog outside the house alerts at most one report interval, the stale-heartbeat line and one watchdog interval after that VM's last report."
+    formula: >-
+      implies(alert_path_runs_on_time and silent_monitor_is_alerted,
+      monitor_silence_to_alert_sec
+      <= host_report_period_sec + host_report_timer_slack_sec
+      + monitor_heartbeat_stale_after_sec + watchdog_check_period_sec)
 
   MOD-08.cold-schedule:
     kind: promise
@@ -73,6 +100,41 @@ nodes:
     module: MOD-08
     says: "Cold copies stay locked for at least 30 days."
     formula: "worm_retention_days >= 30"
+  MOD-08.storage-lines:
+    kind: promise
+    module: MOD-08
+    says: "The disk warning line is 75 % and the automatic cleanup line is 85 %; growth is planned at 5 % a day and the operator's reaction at 2 days."
+    formula: >-
+      alert_warn_pct == 75 and storage_halt_pct == 85
+      and max_daily_ingest_growth_pct == 5 and operator_reaction_days == 2
+  MOD-08.health-reporter:
+    kind: promise
+    module: MOD-08
+    says: "Every pool VM runs the health reporter on a 60-second timer, and a run may start up to 60 seconds late."
+    formula: >-
+      pool_vms_without_health_reporter == 0 and host_report_period_sec == 60
+      and host_report_timer_slack_sec == 60
+  MOD-05.silent-server-alerts:
+    kind: promise
+    module: MOD-05
+    says: "An incomplete report of any pool VM, and a report of a pool VM other than the sandbox that is missing or more than 300 seconds old, raise an alert once 3 checks in a row, 60 seconds apart, have seen it."
+    formula: >-
+      host_report_stale_after_sec == 300 and alert_check_period_sec == 60
+      and alert_checks_before_send == 3 and silent_server_is_alerted
+      and incomplete_report_is_alerted
+  MOD-05.silent-sandbox-alerts:
+    kind: promise
+    module: MOD-05
+    says: "A silent sandbox raises the same alert as any other pool VM."
+    formula: "silent_sandbox_is_alerted"
+    not_yet: "A silent sandbox raises no alert: it only shows as UNKNOWN, because stopping it or rolling it back is normal (wangzitian0/infra3#145). Either the owner rewords the need to leave out a sandbox that is stopped on purpose, or the alert is built (wangzitian0/infra3#410)."
+  MOD-08.monitor-watched:
+    kind: promise
+    module: MOD-08
+    says: "The watchdog outside the house looks every 300 seconds and raises an alert when the evaluator's heartbeat is more than 180 seconds old."
+    formula: >-
+      monitor_heartbeat_stale_after_sec == 180 and watchdog_check_period_sec == 300
+      and silent_monitor_is_alerted
 
   R-021.machine-lost-loss:
     kind: claim
@@ -95,6 +157,35 @@ nodes:
     says: "If production data is damaged while the management plane survives, at most 1 hour of data is lost."
     formula: "plane_alive_hours_of_data_lost <= 1"
     not_yet: "Hourly copies arrive with Storage00 (#301), by the owner's choice; until then the newest hot copy can be 26 hours old."
+  R-023.warn-before-cleanup:
+    kind: claim
+    of: R-023
+    says: "A disk warning precedes the automatic cleanup line by the planned reaction time at the planned daily growth."
+    formula: "alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= storage_halt_pct"
+  R-023.health-report-every-minute:
+    kind: claim
+    of: R-023
+    says: "Every pool VM sends a health report every minute."
+    formula: "pool_vms_without_health_reporter == 0 and health_report_gap_sec <= 60"
+    not_yet: "Two reports can be 120 seconds apart: the timer runs every 60 seconds and sets no accuracy, so systemd may start a run up to 60 seconds late (wangzitian0/infra3#425)."
+  R-023.silent-vm-alerted:
+    kind: claim
+    of: R-023
+    says: "A report of a pool VM that is missing for 5 minutes or is incomplete raises an alert."
+    formula: >-
+      incomplete_report_is_alerted and server_silence_to_alert_sec <= 300
+      and monitor_silence_to_alert_sec <= 300
+    not_yet: "The alert leaves up to 480 seconds after the last report, not 300: a report is stale at 300 seconds, and the evaluator sends at its third check, 60 seconds apart. For the evaluator's own VM it is up to 600 seconds: 120 between reports, 180 until the heartbeat is stale, 300 until the watchdog looks. A failed send or a late check adds to both. The owner chooses the bound or asks for a faster design (wangzitian0/infra3#410)."
+  R-023.silent-sandbox-alerted:
+    kind: claim
+    of: R-023
+    says: "The digital worker's sandbox is no exception: its missing report raises the alert too."
+    formula: "silent_sandbox_is_alerted"
+  R-023.worker-spend-capped:
+    kind: claim
+    of: R-023
+    says: "The digital worker cannot spend past a hard limit that its vendors enforce."
+    formula: "worker_spend_stops_at_a_hard_limit"
 
 # The requirements whose every sentence a claim states. Until the owner lists one here it stays
 # open, however many of its claims are derived.
