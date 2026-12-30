@@ -114,7 +114,7 @@ Formulas of the covered steps: 16 follow from the design, 0 do not. Only the cod
 | `V-M3-03` | `R-026/prod_s3_dedicated_disk_isolated` | follows | proved | `prod_s3_dedicated_disk_gib` |
 | `V-M3-04` | `R-020/staging_seed_benchmark_and_reset_ready` | follows | proved | `staging_benchmark_hook_wired`, `staging_holds_full_prod_dump`, `staging_reset_sec` |
 | `V-M3-05` | `R-018/cutover_public_routes_pinned_in_prod` | follows | proved | `public_routes_pinned_in_production` |
-| `V-M3-06` | `R-009/vps_cutover_offline_autonomy` | follows | proved | `home_runtime_depends_on_vps`, `vps_offline_days` |
+| `V-M3-06` | `R-009/vps_cutover_offline_autonomy` | follows | assumed | `home_runtime_depends_on_vps`, `vps_offline_days` |
 | `V-M3-07` | `R-025/no_duplicate_app_test_glue` | follows | proved | `infra_duplicates_app_test_glue` |
 | - | `R-025/glue_to_compose_ratio_le_bound` | it counts the lines of the scripts and Compose files that exist | - | - |
 
@@ -136,7 +136,7 @@ The owner approves what a step has to show by dating its list in
 
 ## Assumptions
 
-Open: 41. Overdue: 0. Never confirmed: 41. No longer assumed: 4.
+Open: 46. Overdue: 0. Never confirmed: 46. No longer assumed: 4.
 After the due date the assumption reads "cannot tell", and a promotion fails if a P0
 requirement rests on it.
 
@@ -183,20 +183,25 @@ requirement rests on it.
 | `workstation_fw_restricted_to_host` | host_probe | Read the firewall file of the workstation VM on the L1 host. | #267 | never | 2027-03-29 |
 | `worm_lock_enabled` | api_read | Read the lock rules of the backup bucket from the R2 API. | #267 | never | 2027-03-29 |
 | `worm_machine_token_can_delete` | host_probe | Try to delete a probe object with the backup token in a locked test bucket. | #267 | never | 2027-03-29 |
+| `iac_token_scoped_to_pool` | api_read | Read the Proxmox API token ACL grants and confirm pool-only scope (#162). | #267 | never | 2027-03-30 |
+| `root_ssh_disabled` | host_probe | Run sshd -T on the L1 host and gateway00 confirming PermitRootLogin no (#162). | #267 | never | 2027-03-30 |
+| `ts_node_count` | api_read | Count persistent Tailscale nodes from the Tailscale devices API (#162). | #267 | never | 2027-03-30 |
+| `vps_offline_days` | drill | Run an isolated VPS disconnect drill confirming home autonomy >= 7 days (#162). | #267 | never | 2027-03-30 |
+| `web_desktop_and_tty_available` | host_probe | Probe the L1 browser desktop and web TTY endpoints through Access (#162). | #267 | never | 2027-03-30 |
 
 ## Status Board
 
 One state for each clause. `python3 -m formal.engine ledger` prints the same as JSON.
 
-proved: 156 · assumed: 45 · not built: 5 · cannot tell: 4 · broken: 0
+proved: 149 · assumed: 52 · not built: 5 · cannot tell: 4 · broken: 0
 
 ### By milestone step
 
 | Step | Title | proved | assumed | not built | cannot tell | broken | Reads | Waits for |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `V-M1-01` | Bare-metal host, dual rescue doors, and out-of-pool ops00 baseline | 24 | 11 | 0 | 0 | 0 | assumed | - |
-| `V-M2-01` | Pool bridge, template, state buckets, and inventory governance | 43 | 26 | 0 | 0 | 0 | assumed | - |
-| `V-M2-02` | Foundation pool VMs, gateway00 firewall, and bot_os golden snapshot | 8 | 0 | 0 | 0 | 0 | assumed | - |
+| `V-M1-01` | Bare-metal host, dual rescue doors, and out-of-pool ops00 baseline | 21 | 14 | 0 | 0 | 0 | assumed | - |
+| `V-M2-01` | Pool bridge, template, state buckets, and inventory governance | 41 | 28 | 0 | 0 | 0 | assumed | - |
+| `V-M2-02` | Foundation pool VMs, gateway00 firewall, and bot_os golden snapshot | 7 | 1 | 0 | 0 | 0 | assumed | - |
 | `V-M2-03` | dokploy00 OpenBao auto-unseal retries and Swarm address | 3 | 0 | 0 | 0 | 0 | assumed | - |
 | `V-M2-04` | Hosted runner Access TCP, provider encapsulation, and rebuild sources | 1 | 4 | 0 | 0 | 0 | assumed | - |
 | `V-M2-05` | 10-base edge routing, 15-secrets isolation, and CI secret convergence | 4 | 0 | 2 | 2 | 0 | open | - |
@@ -211,7 +216,7 @@ proved: 156 · assumed: 45 · not built: 5 · cannot tell: 4 · broken: 0
 | `V-M3-03` | Dedicated production RustFS storage and T-1 offsite backups | 8 | 1 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
 | `V-M3-04` | Staging small-seed benchmark and reset SLA readiness | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
 | `V-M3-05` | Production cutover routes pinned with immutable digests | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-06` | Old VPS stopped and 7-day home autonomy soak | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
+| `V-M3-06` | Old VPS stopped and 7-day home autonomy soak | 0 | 1 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
 | `V-M3-07` | Dual restore drills and glue-to-compose ceiling before VPS wipe | 2 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
 | `V-M4-01` | Untrusted VPS federation via one-way WireGuard | 0 | 0 | 0 | 0 | 0 | - | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
 | `V-M4-02` | Physical Mac mini replacing ops00 VM | 0 | 0 | 0 | 0 | 0 | - | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
@@ -226,8 +231,11 @@ proved: 156 · assumed: 45 · not built: 5 · cannot tell: 4 · broken: 0
 | `V-M1-01` | `clause:R-001/owner_can_self_merge` | assumed | `owner_in_bypass_actors` |
 | `V-M1-01` | `clause:R-001/owner_pr_causal_closure` | assumed | `owner_pr_includes_causal_closure` |
 | `V-M1-01` | `clause:R-004/cf_local_audtag_enforced` | assumed | `cf_local_audtag_enforced` |
-| `V-M1-01` | `clause:R-004/gw_down_channel_survival` | assumed | `host_outbound_cf`, `host_outbound_ts`, `inbound_wan_port_count` |
+| `V-M1-01` | `clause:R-004/gw_down_channel_survival` | assumed | `host_outbound_cf`, `host_outbound_ts` |
+| `V-M1-01` | `clause:R-004/root_ssh_disabled` | assumed | `root_ssh_disabled` |
+| `V-M1-01` | `clause:R-004/ts_node_count_bounded` | assumed | `ts_node_count` |
 | `V-M1-01` | `clause:R-008/rescue_browser_app_count` | assumed | `access_browser_app_count` |
+| `V-M1-01` | `clause:R-008/web_desktop_and_tty` | assumed | `web_desktop_and_tty_available` |
 | `V-M1-01` | `clause:R-010/no_public_ipv6_ra` | assumed | `host_accepts_public_ipv6_ra` |
 | `V-M1-01` | `clause:R-010/zero_inbound_wan_ports` | assumed | `inbound_wan_port_count` |
 | `V-M1-01` | `clause:R-017/collaborators_only_pr` | assumed | `collaborators_only_pr` |
@@ -237,7 +245,9 @@ proved: 156 · assumed: 45 · not built: 5 · cannot tell: 4 · broken: 0
 | `V-M2-01` | `clause:R-005/host_manual_edit_logged` | assumed | `host_manual_edit_logged_to_drive` |
 | `V-M2-01` | `clause:R-005/host_rollback_timer_cap` | assumed | `host_rollback_timer_minutes` |
 | `V-M2-01` | `clause:R-005/host_rollback_timer_pos` | assumed | `host_rollback_timer_minutes` |
+| `V-M2-01` | `clause:R-005/iac_token_scoped_to_pool` | assumed | `iac_token_scoped_to_pool` |
 | `V-M2-01` | `clause:R-005/workstation_fw_restricted` | assumed | `workstation_fw_restricted_to_host` |
+| `V-M2-01` | `clause:R-009/vps_offline_autonomy_days` | assumed | `vps_offline_days` |
 | `V-M2-01` | `clause:R-011/bot_no_prod_or_backup_r2` | assumed | `bot_access_prod_or_backup_r2` |
 | `V-M2-01` | `clause:R-011/bot_no_prod_s3_multihop` | assumed | `bot_access_prod_or_backup_r2` |
 | `V-M2-01` | `clause:R-011/home_lan_no_ops` | assumed | `home_lan_device_reaches_ops` |
@@ -259,6 +269,7 @@ proved: 156 · assumed: 45 · not built: 5 · cannot tell: 4 · broken: 0
 | `V-M2-01` | `clause:R-026/burst_no_container_overcommit` | assumed | `burst_container_dynamic_overcommit` |
 | `V-M2-01` | `clause:R-026/no_dual_layer_overcommit` | assumed | `burst_container_dynamic_overcommit` |
 | `V-M2-01` | `clause:R-026/vps_restore_drills_ge_min` | assumed | `vps_restore_drills_before_wipe` |
+| `V-M2-02` | `clause:R-024/ts_max_nodes_le_3` | assumed | `ts_node_count` |
 | `V-M2-04` | `clause:R-016/external_rebuild_sources_bounded` | assumed | `external_rebuild_source_count` |
 | `V-M2-04` | `clause:R-016/no_irreplaceable_local_state` | assumed | `irreplaceable_local_only_state` |
 | `V-M2-04` | `clause:R-016/platform_exceptions_bounded` | assumed | `platform_swap_exceptions` |
@@ -276,8 +287,9 @@ proved: 156 · assumed: 45 · not built: 5 · cannot tell: 4 · broken: 0
 | `V-M2-10` | `clause:R-016/planes_rebuild_demonstrated` | not built | not built: no recorded rebuild of the three planes |
 | `V-M2-10` | `clause:R-020/agent_runs_todo_routine` | not built | not built: no recorded routine of the agent using the To Do app |
 | `V-M3-03` | `clause:R-021/prod_rpo_within_diurnal` | assumed | `prod_data_reproducible_in_diurnal_cycle`, `reject_wan_write_coupling` |
+| `V-M3-06` | `clause:R-009/vps_cutover_offline_autonomy` | assumed | `vps_offline_days` |
 
-Assumed literals: 45, of which 4 have a live reading. Judged as of 2026-12-26; `python3 -m formal.engine check` uses today's date.
+Assumed literals: 50, of which 4 have a live reading. Judged as of 2026-12-26; `python3 -m formal.engine check` uses today's date.
 
 | Live reading | Observed on |
 | --- | --- |
@@ -305,7 +317,7 @@ Sources: https://docs.github.com/en/repositories/managing-your-repositorys-setti
 
 Depends on: R-001 · Enforced by: MOD-07, MOD-08
 Verification: predicate `r002_reversion_sla` · Repo check: unified Z3 spec
-Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_snapshot_rollback_sec=0`, `derived_rollback_sla_sec=9`, `derived_staging_reset_sla_sec=180` (+1 more)
+Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_snapshot_rollback_sec=10`, `derived_rollback_sla_sec=9`, `derived_staging_reset_sla_sec=180` (+1 more)
 Priors: measured_baselines
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
@@ -317,7 +329,7 @@ Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
 Depends on: - · Enforced by: MOD-08
 Verification: predicate `r003_downtime_budget` · Repo check: unified Z3 spec
-Omission witness (without `R-003`): `annual_downtime_budget_c_hr=1`, `baseline_expected_downtime_c_hr=15`, `black_swan_fiber_c_hr=2000`, `mitigation_downtime_only=False`, `mitigation_has_cost=False` (+3 more)
+Omission witness (without `R-003`): `annual_downtime_budget_c_hr=1`, `baseline_expected_downtime_c_hr=1`, `black_swan_fiber_c_hr=2000`, `mitigation_downtime_only=False`, `mitigation_has_cost=False` (+3 more)
 Priors: sla, outage_priors, rejected_mitigations
 Sources: https://controlplane.com/blog/post/cloud-outage-tracker, https://www.tomshardware.com/news/backblaze-ssd-annual-stats-for-2022
 
@@ -380,7 +392,7 @@ Sources: https://developers.cloudflare.com/cloudflare-one/applications/configure
 
 Depends on: R-003 · Enforced by: MOD-02
 Verification: predicate `r009_single_center_vps_decoupled` · Repo check: unified Z3 spec
-Omission witness (without `R-009`): `home_runtime_depends_on_vps=False`, `vps_federation_enabled_in_facts=False`, `vps_min_offline_autonomy_days=7`, `vps_offline_days=0`
+Omission witness (without `R-009`): `home_runtime_depends_on_vps=True`, `vps_federation_enabled_in_facts=False`, `vps_min_offline_autonomy_days=7`, `vps_offline_days=0`
 Priors: sla
 Sources: https://controlplane.com/blog/post/cloud-outage-tracker
 
@@ -393,7 +405,7 @@ Sources: https://controlplane.com/blog/post/cloud-outage-tracker
 
 Depends on: R-004 · Enforced by: MOD-03
 Verification: predicate `r010_wan_boundary` · Repo check: unified Z3 spec
-Omission witness (without `R-010`): `host_accepts_public_ipv6_ra=False`, `inbound_wan_port_count=0`, `pool_outbound_tcp25_allowed=True`
+Omission witness (without `R-010`): `host_accepts_public_ipv6_ra=False`, `inbound_wan_port_count=1`, `pool_outbound_tcp25_allowed=False`
 Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
 1. Inbound public port mappings on `$ONT_LAN_IP` must equal `0` across both IPv4 and IPv6, leaving zero externally scannable open ports.
@@ -404,7 +416,7 @@ Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
 Depends on: R-001 · Enforced by: MOD-03, MOD-04, MOD-05
 Verification: predicate `r011_isolation` · Repo check: unified Z3 spec
-Omission witness (without `R-011`): `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=False`, `bot_reaches_prod_multihop=True`, `bot_reaches_prod_s3_multihop=True`, `gw_inner_ipfilter_enabled=False` (+14 more)
+Omission witness (without `R-011`): `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=False`, `bot_reaches_prod_multihop=False`, `bot_reaches_prod_s3_multihop=True`, `gw_inner_ipfilter_enabled=False` (+14 more)
 Sources: https://pve.proxmox.com/wiki/Firewall, https://tailscale.com/kb/1337/policy-syntax
 
 1. Pool VMs inside `$INTERNAL_LAN_CIDR` (single-hop, multi-hop pivot, or spoofed IP) are blocked from initiating connections to any `$HOME_LAN_CIDR` address, and household LAN devices are blocked from directly reaching `$OPS_LAN_IP`.
@@ -417,7 +429,7 @@ Sources: https://pve.proxmox.com/wiki/Firewall, https://tailscale.com/kb/1337/po
 
 Depends on: - · Enforced by: MOD-03, MOD-04, MOD-05, MOD-06, MOD-07
 Verification: predicate `r012_ssot_and_private_dns` · Repo check: unified Z3 spec
-Omission witness (without `R-012`): `compose_hardcoded_internal_ip_count=46`, `derived_files_parity_checked=False`, `internal_dns_public_records=1`, `names_bijective=False`, `single_editable_facts_source=False`
+Omission witness (without `R-012`): `compose_hardcoded_internal_ip_count=0`, `derived_files_parity_checked=False`, `internal_dns_public_records=1`, `names_bijective=False`, `single_editable_facts_source=False`
 
 1. `facts.yaml` is the sole human-edited inventory for machines, subnets, environments, apps, shared ports, and flows, prohibiting parallel hardcoded address or port constant tables in code or playbooks.
 2. Derived multi-copy artifacts (`names.json` and `docs/wiki/Requirements.md`) are generated one-way and verified for exact parity in CI; the Claude Code entry points `.claude/skills` and `CLAUDE.md` are symlinks to `.agents/skills` and `AGENTS.md`, verified in CI, so no second copy exists.
@@ -428,7 +440,7 @@ Omission witness (without `R-012`): `compose_hardcoded_internal_ip_count=46`, `d
 
 Depends on: R-001 · Enforced by: MOD-01, MOD-04
 Verification: predicate `r013_secrets_and_op_quota` · Repo check: unified Z3 spec
-Omission witness (without `R-013`): `ci_secrets_o1_bounded=False`, `ci_secrets_ratchet_held=False`, `connect_server_deployed=False`, `daily_op_cli_calls=201`, `op_account_daily_http_limit=1000` (+7 more)
+Omission witness (without `R-013`): `ci_secrets_o1_bounded=False`, `ci_secrets_ratchet_held=False`, `connect_server_deployed=False`, `daily_op_cli_calls=334`, `op_account_daily_http_limit=1000` (+7 more)
 Priors: onepassword_individual_quota
 Sources: https://developer.1password.com/docs/service-accounts/rate-limits/, https://openbao.org/docs/agent-and-proxy/agent/
 
@@ -478,7 +490,7 @@ Sources: https://docs.docker.com/reference/compose-file/configs/, https://opento
 
 Depends on: R-001 · Enforced by: MOD-01
 Verification: predicate `r017_public_repo_trust_root` · Repo check: unified Z3 spec
-Omission witness (without `R-017`): `actions_sha_pinned=False`, `ai_can_weaken_own_gate=False`, `collaborators_only_pr=False`, `external_wf_approval_required=False`, `gh_prod_env_requires_owner_on_main=True` (+7 more)
+Omission witness (without `R-017`): `actions_sha_pinned=False`, `ai_can_weaken_own_gate=True`, `collaborators_only_pr=False`, `external_wf_approval_required=False`, `gh_prod_env_requires_owner_on_main=True` (+7 more)
 Priors: github_public_repo_governance
 Sources: https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment, https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners, https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository
 
@@ -504,7 +516,7 @@ Sources: https://docs.ansible.com/ansible/latest/cli/ansible-pull.html, https://
 
 Depends on: R-013 · Enforced by: MOD-02, MOD-04
 Verification: predicate `r019_cold_boot_self_healing` · Repo check: unified Z3 spec
-Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=1282` (+1 more)
+Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=20225` (+1 more)
 Priors: measured_baselines, component_capabilities
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
@@ -529,7 +541,7 @@ Sources: https://docs.github.com/en/actions/using-jobs/using-concurrency, https:
 
 Depends on: R-003, R-013 · Enforced by: MOD-05, MOD-08
 Verification: predicate `r021_worm_backup_protection` · Repo check: unified Z3 spec
-Omission witness (without `R-021`): `alert_daily_backup_stale_hours=1`, `alert_weekly_backup_stale_hours=1`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
+Omission witness (without `R-021`): `alert_daily_backup_stale_hours=51`, `alert_weekly_backup_stale_hours=339`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
 Priors: replication_topologies, component_capabilities, measured_baselines
 Sources: https://developers.cloudflare.com/r2/buckets/object-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
 
@@ -569,7 +581,7 @@ Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html, https://www.kern
 
 Depends on: R-012 · Enforced by: MOD-03, MOD-07, MOD-08
 Verification: predicate `r024_zero_intrusion_vm_expansion` · Repo check: unified Z3 spec
-Omission witness (without `R-024`): `bot_sandbox_installs_tailscale=False`, `internal_vm_single_control_via_gateway=False`, `new_internal_vm_installs_tailscale=False`, `new_internal_vm_modifies_public_dns=False`, `ts_max_nodes=3`
+Omission witness (without `R-024`): `bot_sandbox_installs_tailscale=False`, `internal_vm_single_control_via_gateway=False`, `new_internal_vm_installs_tailscale=False`, `new_internal_vm_modifies_public_dns=False`, `ts_max_nodes=3` (+1 more)
 Priors: tailscale_free_plan
 Sources: https://tailscale.com/pricing
 
@@ -581,7 +593,7 @@ Sources: https://tailscale.com/pricing
 
 Depends on: R-003 · Enforced by: MOD-06
 Verification: predicate `r025_control_plane_glue_ratio` · Repo check: unified Z3 spec
-Omission witness (without `R-025`): `control_plane_glue_lines=4`, `declarative_compose_lines=1`, `infra_duplicates_app_test_glue=False`, `max_glue_to_compose_ratio=3`
+Omission witness (without `R-025`): `control_plane_glue_lines=42`, `declarative_compose_lines=1`, `infra_duplicates_app_test_glue=False`, `max_glue_to_compose_ratio=3`
 Sources: https://docs.docker.com/reference/compose-file/, https://opentofu.org/docs/language/modules/
 
 1. Unique imperative control-plane glue across `scripts/`, `.github/actions/`, and `stacks/` (`*.{sh,py}`, deduplicating byte-identical `CODEOWNERS` wrapper mirrors) must remain at most `3:1` in line count relative to declarative service manifests and inlined sidecar configs (`services/**/*.{yaml,yml,xml}`).
@@ -695,9 +707,9 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED` | enforced | SAT | PROVEN (UNSAT) | `R-016` | drop `R-016`: `component_swap_touch_points=1`, `dokploy_provider_outside_stack_module=0`, `external_rebuild_source_count=1` (+10 more) |
 | `F-MONITOR-UPPER-CRASH-NO-SILENT-FAILURE` | enforced | SAT | PROVEN (UNSAT) | `R-009`, `R-022` | drop `R-009`: `home_runtime_depends_on_vps=True`, `p0_fault_silently_missed=False`, `vps_federation_enabled_in_facts=True` (+3 more); drop `R-022`: `alert_channels_isolated_by_env_and_kind=False`, `alert_fallback_channel_independent=False`, `d1_single_db_byte_quota=500000000` (+60 more) |
 | `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_up=True`, `gw_up=False` (+7 more) |
-| `F-R004-EDGE-ACCESS-DELETED` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_rescue_unauthed_exposed=True`, `cf_up=False` (+7 more) |
+| `F-R004-EDGE-ACCESS-DELETED` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_rescue_unauthed_exposed=True`, `cf_up=True` (+7 more) |
 | `F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN` | enforced | SAT | PROVEN (UNSAT) | `R-004`, `R-008` | drop `R-004`: `access_browser_app_count=5`, `browser_rescue_locally_verified=False`, `cf_local_audtag_enforced=False` (+12 more); drop `R-008`: `access_browser_app_count=0`, `access_bypass_outside_vnc_ws=False`, `browser_rescue_locally_verified=True` (+5 more) |
-| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=True`, `total_expected_downtime_c_hr=3000` (+3 more) |
+| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=True`, `total_expected_downtime_c_hr=5190` (+3 more) |
 
 ## Three-Hop Impact Closure
 

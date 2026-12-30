@@ -82,8 +82,6 @@ def test_live_repo_verify_passes() -> None:
         "R-002 [V-M2-07]:",
         "R-005 [V-M2-02]:",
         "R-008 [V-M2-05]:",
-        "R-009 [V-M2-01]:",
-        "R-009 [V-M3-06]:",
         "R-011 [V-M3-00]:",
         "R-012 [V-M1-01]:",
         "R-012 [V-M3-01]:",
@@ -99,7 +97,6 @@ def test_live_repo_verify_passes() -> None:
         "R-020 [V-M3-04]:",
         "R-021 [V-M2-02]:",
         "R-022 [V-M2-09]:",
-        "R-024 [V-M2-02]:",
         "R-025 [V-M3-07]:",
         "R-026 [V-M2-02]:",
         "R-026 [V-M2-06]:",
@@ -110,7 +107,10 @@ def test_live_repo_verify_passes() -> None:
     for assumed_gate in (
         "R-001 [V-M1-01]:",
         "R-004 [V-M1-01]:",
+        "R-005 [V-M2-01]:",
         "R-008 [V-M1-01]:",
+        "R-009 [V-M2-01]:",
+        "R-009 [V-M3-06]:",
         "R-010 [V-M1-01]:",
         "R-011 [V-M2-01]:",
         "R-013 [V-M2-01]:",
@@ -121,6 +121,7 @@ def test_live_repo_verify_passes() -> None:
         "R-021 [V-M3-03]:",
         "R-022 [V-M1-01]:",
         "R-023 [V-M2-09]:",
+        "R-024 [V-M2-02]:",
         "R-026 [V-M2-01]:",
     ):
         assert any(
@@ -129,6 +130,13 @@ def test_live_repo_verify_passes() -> None:
         assert not any(
             msg.startswith(assumed_gate) for msg in vr.passed_checks
         ), f"{assumed_gate} must never masquerade as PASS"
+    assert {
+        "ts_node_count",
+        "root_ssh_disabled",
+        "iac_token_scoped_to_pool",
+        "web_desktop_and_tty_available",
+        "vps_offline_days",
+    } <= set(vr.assumed_facts)
     # No fact decides one clause of each of these rows, so they read neither proved nor assumed.
     for open_gate in (
         "R-002 [V-M2-08]:",

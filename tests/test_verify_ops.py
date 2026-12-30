@@ -377,3 +377,58 @@ def test_issue305_circuit_breaker_probe_isolates_host_podman_journalctl_and_home
         cwd=tree, env=env, capture_output=True, text=True, check=True, timeout=60,
     )
     assert r1.stdout == r2.stdout
+
+
+def test_issue162_shell_tailscale_install_and_gateway00_ipv6_autoupdate(tmp_path: Path) -> None:
+    import z3
+
+    from formal.engine.paths import REPO_ROOT
+    from formal.engine.registry import build_axioms
+    from formal.model.parsers import yaml_installs_tailscale
+    from formal.model.world import build_world
+
+    # Shell curl installer must be detected while commented lines and ubuntu102 purge stay clean.
+    pb = tmp_path / "playbook.yml"
+    pb.write_text(
+        "- hosts: localhost\n  tasks:\n"
+        "    - ansible.builtin.shell: curl -fsSL https://tailscale.com/install.sh | sh\n",
+        encoding="utf-8",
+    )
+    assert yaml_installs_tailscale(pb)
+    pb_comment = tmp_path / "playbook_comment.yml"
+    pb_comment.write_text(
+        "- hosts: localhost\n  tasks:\n"
+        "    - ansible.builtin.shell: |\n"
+        "        # curl -fsSL https://tailscale.com/install.sh | sh\n"
+        "        echo ok\n",
+        encoding="utf-8",
+    )
+    assert yaml_installs_tailscale(pb_comment) == []
+    assert yaml_installs_tailscale(REPO_ROOT / "hosts" / "ubuntu102" / "playbook.yml") == []
+
+    # gateway00 disables IPv6 forwarding/RAs, drops IPv6 before LAN accept, and locks auto-update.
+    gw_txt = (REPO_ROOT / "hosts" / "gateway00" / "playbook.yml").read_text(encoding="utf-8")
+    assert "net.ipv6.conf.all.forwarding = 0" in gw_txt
+    assert "net.ipv6.conf.default.forwarding = 0" in gw_txt
+    assert "net.ipv6.conf.all.accept_ra = 0" in gw_txt
+    assert "net.ipv6.conf.default.accept_ra = 0" in gw_txt
+    assert gw_txt.index("meta nfproto ipv6 drop") < gw_txt.index(
+        "iifname $INT_IF oifname $LAN_IF accept"
+    )
+    assert "oifname $LAN_IF meta nfproto ipv6 drop" in gw_txt
+    assert "tailscale set --auto-update=false" in gw_txt
+
+    # WAN port forwards must never satisfy rescue_via_cf or rescue_via_ts.
+    facts = load_facts(FACTS_PATH)
+    laws = load_laws()
+    priors = load_priors()
+    w = build_world("t162_", facts=facts)
+    s = z3.Solver()
+    s.add(*build_axioms(w, facts, priors, laws))
+    s.add(
+        w.inbound_wan_port_count > 0,
+        z3.Not(w.host_outbound_cf),
+        z3.Not(w.host_outbound_ts),
+        z3.Or(w.rescue_via_cf, w.rescue_via_ts),
+    )
+    assert s.check() == z3.unsat

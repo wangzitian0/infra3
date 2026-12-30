@@ -210,9 +210,15 @@ def build_repo_ir(
     lan_cfg = facts["networks"]["lan"]
     lan_net = ipaddress.ip_network(lan_cfg["cidr"])
     lan_reserved = lan_cfg.get("reserved") or {}
-    b["ts_node_count"] = 2 + len(net_gws)  # pve_host + ops00 + declared net_gateway pool node(s)
-    b["root_ssh_disabled"] = (
-        "pve_host" in lan_reserved and bool(net_gws & set(lan_reserved)) and len(net_gws) <= 1
+    ir.assume(
+        "ts_node_count",
+        2 + len(net_gws),
+        "persistent Tailscale node count requires Tailscale API reading (#162, R-004, R-024)",
+    )
+    ir.assume(
+        "root_ssh_disabled",
+        "pve_host" in lan_reserved and bool(net_gws & set(lan_reserved)) and len(net_gws) <= 1,
+        "sshd PermitRootLogin no on host and gateway00 requires host probe (#162, R-004)",
     )
     ir.assume(
         "cf_local_audtag_enforced",
@@ -261,7 +267,11 @@ def build_repo_ir(
             r05_errs.append(f"managed VM {name!r} uses home LAN address")
         if spec.get("lan_ip") is not None and str(spec["lan_ip"]) in non_gw_ips:
             r05_errs.append(f"managed VM {name!r} claims reserved host IP")
-    b["iac_token_scoped_to_pool"] = not r05_errs
+    ir.assume(
+        "iac_token_scoped_to_pool",
+        not r05_errs,
+        "Proxmox API token pool-only ACL scope requires API reading (#162, R-005)",
+    )
     if r05_errs:
         ir.fail_context[("R-005", "V-M2-01")] = f"rescue-base violations: {r05_errs}"
 
@@ -292,12 +302,11 @@ def build_repo_ir(
         if found["bad_locks"]:
             ir.fail_context[("R-021", "V-M2-02")] = f"delete-lock violations: {found['bad_locks']}"
 
-    public_labels = [
-        k
-        for k, v in (facts.get("shared") or {}).items()
-        if isinstance(v, dict) and v.get("public_label")
-    ]
-    b["web_desktop_and_tty_available"] = bool(public_labels)
+    ir.assume(
+        "web_desktop_and_tty_available",
+        True,
+        "L1 web desktop and TTY availability requires live endpoint probe (#162, R-008)",
+    )
     ir.assume(
         "access_browser_app_count",
         5,
@@ -336,12 +345,13 @@ def build_repo_ir(
             ok_wg = False
         if not ok_wg:
             vps_bad.append(f"external_vps {vps!r} invalid external/wg_ip")
-    b["vps_offline_days"] = (
-        0
-        if vps_bad
-        else int(
-            ((by_id.get("R-009") or {}).get("params") or {}).get("min_vps_offline_autonomy_days", 7)
-        )
+    min_vps_days = int(
+        ((by_id.get("R-009") or {}).get("params") or {}).get("min_vps_offline_autonomy_days", 7)
+    )
+    ir.assume(
+        "vps_offline_days",
+        0 if vps_bad else min_vps_days,
+        "VPS offline autonomy days requires disconnect drill evidence (#162, R-009)",
     )
     extract_flows(ir, r028_confirmed=(by_id.get("R-028") or {}).get("status") == "Confirmed")
     b["home_runtime_depends_on_vps"] = bool(b.get("home_runtime_depends_on_vps") or vps_bad)
