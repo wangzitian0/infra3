@@ -277,7 +277,9 @@ def _deployments(
         for t in sorted(set(templates) - {_CONTAINER_KEYS}):
             errors.append(f"unmodelled_for_key_template:{t[:80]}")
     blocks = [b for tree in trees for b in top_blocks(tree)]
-    ev = Evaluator(stack, _locals(blocks), {"names.json": names_doc} if names_doc else {})
+    ev = Evaluator(
+        stack, _locals(blocks), {"names.json": names_doc} if names_doc else {}, root=root
+    )
     out: list[_Deployment] = []
     for kind, attrs in blocks:
         if kind != "module" or "compose_stacks" not in attrs:

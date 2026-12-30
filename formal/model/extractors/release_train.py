@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from formal.engine.priors import parse_strict_semver
+from formal.model.extractors.env_hcl import Evaluator, Obj, top_blocks
 from formal.model.parsers import hcl_unquote, load_hcl_file, strict_yaml_load, walk_hcl_tokens
 
 TrainEnv = Literal["preview", "staging", "production"]
@@ -196,6 +197,37 @@ def _verify_compose_service_image(
     return ver, digest
 
 
+def _eval_app_compose_files(
+    root: Path, tf_path: Path, env_sub: str, names_doc: dict[str, Any] | None
+) -> dict[str, str] | None:
+    """Evaluate `local.app_compose_files` in a 30-apps stack when `names.json` is available."""
+    if names_doc is None:
+        return None
+    import hcl2
+
+    try:
+        tree = hcl2.parses(tf_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    blocks = top_blocks(tree)
+    locals_: dict[str, Any] = {}
+    for kind, attrs in blocks:
+        if kind == "locals":
+            locals_.update(attrs)
+    if "app_compose_files" not in locals_:
+        return None
+    ev = Evaluator(f"stacks/30-apps/{env_sub}", locals_, {"names.json": names_doc}, root=root)
+    val = ev.eval(locals_["app_compose_files"])
+    if not isinstance(val, Obj):
+        return None
+    out: dict[str, str] = {}
+    for key, thunk in val.items():
+        resolved = thunk()
+        if isinstance(resolved, str):
+            out[key] = resolved
+    return out
+
+
 def _check_manifest_digest_parity(
     root: Path, production_path: Path
 ) -> tuple[bool, bool, bool, list[str]]:
@@ -204,6 +236,16 @@ def _check_manifest_digest_parity(
     staging_full_dump = False
     rollback_ge_prod = True
     stack_tokens: dict[str, str] = {}
+    resolved_compose_maps: dict[str, dict[str, str] | None] = {}
+    names_path = root / "names.json"
+    names_doc: dict[str, Any] | None = None
+    if names_path.is_file():
+        try:
+            loaded = json.loads(names_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                names_doc = loaded
+        except json.JSONDecodeError:
+            names_doc = None
     for env_sub in ("staging", "production"):
         tf_path = root / "stacks" / "30-apps" / env_sub / "main.tf"
         if not tf_path.is_file():
@@ -216,6 +258,7 @@ def _check_manifest_digest_parity(
             continue
         tokens = "\n".join(walk_hcl_tokens(ast))
         stack_tokens[env_sub] = tokens
+        resolved_compose_maps[env_sub] = _eval_app_compose_files(root, tf_path, env_sub, names_doc)
         if "../../../modules/stack" not in tokens:
             errs.append(f"stacks/30-apps/{env_sub}/main.tf must invoke ../../../modules/stack")
         if env_sub == "staging":
@@ -340,11 +383,15 @@ def _check_manifest_digest_parity(
                 )
 
         for env_sub in ("staging", "production"):
-            toks = stack_tokens.get(env_sub, "")
-            if f"services/{app_name}/compose.yaml" not in toks:
-                errs.append(
-                    f"stacks/30-apps/{env_sub}/main.tf missing services/{app_name}/compose.yaml"
-                )
+            expected_path = f"services/{app_name}/compose.yaml"
+            resolved_map = resolved_compose_maps.get(env_sub)
+            if resolved_map is not None:
+                if resolved_map.get(app_name) != expected_path:
+                    errs.append(f"stacks/30-apps/{env_sub}/main.tf missing {expected_path}")
+            else:
+                toks = stack_tokens.get(env_sub, "")
+                if expected_path not in toks:
+                    errs.append(f"stacks/30-apps/{env_sub}/main.tf missing {expected_path}")
     return not errs, staging_full_dump, rollback_ge_prod, errs
 
 
