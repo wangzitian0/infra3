@@ -1004,8 +1004,6 @@ def test_daily_report_also_archive_runs_before_governance_and_merges_problems(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """--also-archive runs before governance, merges findings once, and survives Worker outage."""
-    import json
-
     status_path = tmp_path / "status.json"
     outages_path = tmp_path / "outages.json"
     status_path.write_text(
