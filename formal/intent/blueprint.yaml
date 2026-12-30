@@ -151,7 +151,7 @@ nodes:
     formula: >-
       stopped_shared_service_is_alerted and every_app_outage_is_alerted
       and stopped_deploy_console_is_alerted
-    not_yet: "The analytics API, worker and three stores and the OTLP ZooKeeper have no probe, so they stop without an alert: no issue yet. An app that stopped once is never marked recovered, so its next outage sends no alert (wangzitian0/infra3#433). No probe aims at the deploy console (wangzitian0/infra3#446)."
+    not_yet: "The analytics API, worker and three stores and the OTLP ZooKeeper have no probe, so they stop without an alert (wangzitian0/infra3#446). An app that stopped once is never marked recovered, so its next outage sends no alert (wangzitian0/infra3#433). No probe aims at the deploy console (wangzitian0/infra3#446)."
   MOD-05.foundations-watched:
     kind: promise
     module: MOD-05
@@ -186,7 +186,7 @@ nodes:
     module: MOD-08
     says: "The watchdog's status answer reads a heartbeat that never came or is too old, and every reading that came with it, as UNKNOWN."
     formula: "silent_heartbeat_reads_unknown and silent_monitor_readings_read_unknown"
-    not_yet: "The answer keeps the last reading of each VM that a dead monitor sent, OK and disk figure included: no issue yet (wangzitian0/infra3#444 is the evaluator's side only)."
+    not_yet: "The answer keeps the last reading of each VM that a dead monitor sent, OK and disk figure included (wangzitian0/infra3#444)."
   MOD-05.unread-host-unknown:
     kind: promise
     module: MOD-05
@@ -215,7 +215,7 @@ nodes:
     module: MOD-08
     says: "The availability record counts every silence long enough to miss a heartbeat limit as down time, and counts nothing as down while heartbeats arrive on time."
     formula: "every_silence_counts_as_down and not normal_wait_counts_as_down"
-    not_yet: "An outage is recorded from the check that notices it, so a silence of just under 8 minutes can pass unrecorded, and a heartbeat two seconds early at the turn of an hour is counted as missed: no issue yet."
+    not_yet: "An outage is recorded from the check that notices it, so a silence of just under 8 minutes can pass unrecorded, and a heartbeat two seconds early at the turn of an hour is counted as missed (wangzitian0/infra3#450)."
   MOD-05.alert-routing:
     kind: promise
     module: MOD-05
@@ -241,7 +241,7 @@ nodes:
     module: MOD-08
     says: "A backup mail that the mail service does not take, the test or one that stands in for the chat, raises an alert in the same check."
     formula: "failed_test_mail_is_alerted and failed_fallback_mail_is_alerted"
-    not_yet: "A refused or capped mail that stands in for the chat is only written to the watchdog's console, and a failing weekly test is retried every 5 minutes until it has used the day's cap of 100 mails: no issue yet."
+    not_yet: "A refused or capped mail that stands in for the chat is only written to the watchdog's console, and a failing weekly test is retried every 5 minutes until it has used the day's cap of 100 mails (wangzitian0/infra3#449)."
 
   R-021.machine-lost-loss:
     kind: claim
