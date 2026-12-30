@@ -767,11 +767,16 @@ def test_15_secrets_stateful_mounts_prevent_destroy_and_exhaustive_check(tmp_pat
     for role_key in (
         ("vault_approle_auth_backend_role", "prod_apps"),
         ("vault_approle_auth_backend_role", "staging_apps"),
+        ("vault_approle_auth_backend_role", "ci_monitoring"),
     ):
         lc = prod_res[role_key].get("lifecycle") or ()
         assert not any(isinstance(b, dict) and b.get("prevent_destroy") is True for b in lc), (
             f"{role_key} must not lock lifecycle.prevent_destroy = true"
         )
+    assert ("vault_policy", "ci_monitoring") in prod_res
+    assert _unquote_hcl_str(
+        prod_res[("vault_approle_auth_backend_role", "ci_monitoring")].get("token_type")
+    ) == "batch"
 
     # Negative check (a): removing prevent_destroy from vault_mount.kv fails R-021 [V-M2-02].
     def _clone_stacks(dst: Path) -> None:

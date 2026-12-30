@@ -432,28 +432,8 @@ resource "vault_policy" "prod_backups" {
     errs = extract_staging_secret_escalation_errors(tmp_path, facts=facts)
     assert any("disallowed_batch_for_each_item" in e for e in errs), errs
 
-    # Valid ci_monitoring repo-HCL passes; legacy policy = "sudo" in repo-HCL fails.
-    main_tf.write_text(
-        base_tf
-        + """
-resource "vault_policy" "ci_monitoring" {
-  for_each = toset(["staging", "production"])
-  name     = "infra3-ci-${each.key}-monitoring"
-  policy   = <<-EOT
-    path "kv/data/ci/${each.key}/monitoring" {
-      capabilities = ["read"]
-    }
-  EOT
-}
-resource "vault_approle_auth_backend_role" "ci_monitoring" {
-  for_each       = toset(["staging", "production"])
-  role_name      = "infra3-ci-${each.key}-monitoring"
-  token_policies = [vault_policy.ci_monitoring[each.key].name]
-  token_type     = "batch"
-}
-""",
-        encoding="utf-8",
-    )
+    # Valid ci_monitoring repo-HCL in main.tf passes; legacy policy = "sudo" in repo-HCL fails.
+    main_tf.write_text(base_tf, encoding="utf-8")
     assert extract_staging_secret_escalation_errors(tmp_path, facts=facts) == []
 
     bad_trigger_block = """resource "vault_policy" "snapshot_trigger" {
