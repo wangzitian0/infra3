@@ -299,3 +299,81 @@ def test_oss_parsers_hcl2_dotenv_and_yaml_edges(tmp_path: Path) -> None:
     assert any("broken.yml: invalid YAML" in e for e in berrs)
     assert any("broken.json: invalid JSON" in e for e in berrs)
     assert any("broken.toml: invalid TOML" in e for e in berrs)
+
+
+def test_issue305_circuit_breaker_probe_isolates_host_podman_journalctl_and_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import shutil
+    import subprocess
+    import sys
+
+    from formal.engine.paths import REPO_ROOT
+    from formal.model.extractors import breakers
+    from formal.model.probes.runtime_probes import probe_circuit_breaker_scripts
+
+    bin_dir = tmp_path / "host_bin"
+    bin_dir.mkdir()
+    podman_marker = tmp_path / "podman.ran"
+    journal_marker = tmp_path / "journalctl.ran"
+    docker_stub = bin_dir / "docker"
+    docker_stub.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    docker_stub.chmod(0o755)
+    podman_stub = bin_dir / "podman"
+    podman_stub.write_text(
+        f'#!/bin/sh\necho ran >> "{podman_marker}"\n'
+        'mkdir -p "$HOME/.config/cni"\n'
+        'echo marker > "$HOME/.config/cni/marker"\n'
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    podman_stub.chmod(0o755)
+    journal_stub = bin_dir / "journalctl"
+    journal_stub.write_text(
+        f'#!/bin/sh\necho ran >> "{journal_marker}"\nexit 0\n', encoding="utf-8"
+    )
+    journal_stub.chmod(0o755)
+
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    breakers._GUARD_PROBE_CACHE.clear()
+    res = probe_circuit_breaker_scripts(REPO_ROOT / "scripts" / "runtime_guards.sh")
+    assert all(res.values()), res
+    assert not podman_marker.exists(), "probe invoked host podman"
+    assert not journal_marker.exists(), "probe invoked host journalctl"
+
+    vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet())
+    assert vr.hard_errors == []
+    assert not podman_marker.exists(), "verify_repo invoked host podman"
+    assert not journal_marker.exists(), "verify_repo invoked host journalctl"
+
+    # Two `ledger` runs on a copied tree with HOME inside the tree produce identical output
+    # and leave zero .config/.local files behind.
+    tree = tmp_path / "repo_copy"
+    shutil.copytree(
+        REPO_ROOT,
+        tree,
+        symlinks=True,
+        ignore=shutil.ignore_patterns(
+            ".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache"
+        ),
+    )
+    env = {
+        **os.environ,
+        "HOME": str(tree),
+        "PYTHONPATH": str(tree),
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+    }
+    r1 = subprocess.run(
+        [sys.executable, "-m", "formal.engine", "ledger"],
+        cwd=tree, env=env, capture_output=True, text=True, check=True, timeout=60,
+    )
+    assert not (tree / ".config").exists(), ".config created inside tree"
+    assert not (tree / ".local").exists(), ".local created inside tree"
+    assert not podman_marker.exists(), "ledger run 1 invoked host podman"
+    assert not journal_marker.exists(), "ledger run 1 invoked host journalctl"
+    r2 = subprocess.run(
+        [sys.executable, "-m", "formal.engine", "ledger"],
+        cwd=tree, env=env, capture_output=True, text=True, check=True, timeout=60,
+    )
+    assert r1.stdout == r2.stdout

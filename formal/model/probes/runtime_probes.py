@@ -200,6 +200,8 @@ def probe_circuit_breaker_scripts(guard_sh: Path) -> dict[str, bool]:
     }
     with tempfile.TemporaryDirectory() as tmp:
         tdir = Path(tmp)
+        home_dir = tdir / "home"
+        (home_dir / ".run").mkdir(parents=True)
         bin_dir = tdir / "bin"
         bin_dir.mkdir()
         docker_log = tdir / "docker.log"
@@ -212,6 +214,10 @@ def probe_circuit_breaker_scripts(guard_sh: Path) -> dict[str, bool]:
             encoding="utf-8",
         )
         docker_stub.chmod(0o755)
+        for stub_name in ("podman", "journalctl"):
+            stub_path = bin_dir / stub_name
+            stub_path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            stub_path.chmod(0o755)
         systemctl_stub = bin_dir / "systemctl"
         systemctl_stub.write_text(
             "#!/bin/sh\n"
@@ -221,7 +227,14 @@ def probe_circuit_breaker_scripts(guard_sh: Path) -> dict[str, bool]:
             encoding="utf-8",
         )
         systemctl_stub.chmod(0o755)
-        stub_env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{_probe_path()}"}
+        stub_env = {
+            **os.environ,
+            "HOME": str(home_dir),
+            "XDG_CONFIG_HOME": str(home_dir / ".config"),
+            "XDG_DATA_HOME": str(home_dir / ".local" / "share"),
+            "XDG_RUNTIME_DIR": str(home_dir / ".run"),
+            "PATH": f"{bin_dir}{os.pathsep}{_probe_path()}",
+        }
 
         r_hi = subprocess.run(
             ["bash", str(guard_sh), "--check-storage", "--mock-pct", "90"],
@@ -248,7 +261,7 @@ def probe_circuit_breaker_scripts(guard_sh: Path) -> dict[str, bool]:
             "bash", str(guard_sh), "--mock-pct", "20", "--path", "/srv/test",
             "--require-mountpoint", "--mock-unmounted", "--no-backup",
             "--snapshot-out", str(mount_snap),
-        ])
+        ], env=stub_env)
         mount_ok = False
         if r_mnt.returncode == 0 and mount_snap.is_file():
             mdoc = json.loads(mount_snap.read_text(encoding="utf-8"))
@@ -271,7 +284,7 @@ def probe_circuit_breaker_scripts(guard_sh: Path) -> dict[str, bool]:
         r_snap = _run_cmd([
             "bash", str(guard_sh), "--mock-pct", "20", "--no-backup",
             "--snapshot-out", str(snap_file),
-        ])
+        ], env=stub_env)
         snap_ok = False
         if r_snap.returncode == 0 and snap_file.is_file():
             sdoc = json.loads(snap_file.read_text(encoding="utf-8"))
