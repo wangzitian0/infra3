@@ -14,10 +14,11 @@ locals {
     prod00 = var.prod00_server_id
   }
 
-  # 1-line-per-app onboarding registry (preserves literal compose path tokens for R-020).
+  # Derived automatically from names.json instances with a services/<app>/compose.yaml (R-012).
   app_compose_files = {
-    rustfs = "services/rustfs/compose.yaml"
-    canary = "services/canary/compose.yaml"
+    for pair, inst in local.names.instances :
+    inst.app => "services/${inst.app}/compose.yaml"
+    if inst.env == "production" && fileexists("${path.module}/../../../services/${inst.app}/compose.yaml")
   }
 
   active_apps = {

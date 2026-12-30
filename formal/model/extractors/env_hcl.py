@@ -13,6 +13,7 @@ from __future__ import annotations
 import posixpath
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 __all__ = ["UNKNOWN", "Evaluator", "File", "Obj", "Typed", "rule_name", "rules", "top_blocks"]
@@ -122,8 +123,10 @@ class Evaluator:
         locals_: dict[str, Any],
         documents: dict[str, Any],
         variables: Obj | None = None,
+        root: Path | None = None,
     ) -> None:
         self.documents = documents
+        self.root = root
         self.special: Callable[[str], Obj | None] = lambda _text: None
         local_obj = Obj({n: self.lazy(e, {}) for n, e in locals_.items()})
         module_obj = Obj({"module": lambda: stack})
@@ -229,6 +232,13 @@ class Evaluator:
             return merged
         if name == "file" and len(args) == 1 and isinstance(args[0], str):
             return File(posixpath.normpath(args[0]))
+        if name == "fileexists" and len(args) == 1 and isinstance(args[0], str):
+            if self.root is None:
+                return UNKNOWN
+            rel = posixpath.normpath(args[0])
+            if rel.startswith("..") or posixpath.isabs(rel):
+                return UNKNOWN
+            return (self.root / rel).is_file()
         if name == "jsondecode" and len(args) == 1 and isinstance(args[0], File):
             doc = self.documents.get(args[0].path)
             return UNKNOWN if doc is None else _convert(doc)
