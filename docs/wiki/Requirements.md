@@ -6,7 +6,7 @@ This page is deterministically generated from `formal/intent/confirmed.yaml`, `f
 
 ## Requirements
 
-Sentences: 98. Confirmed by a judged story: 0. Formulas miss a part: 31. Without a formula: 1. Linked by an agent only: 66.
+Sentences: 98. Confirmed by a judged story: 0. Formulas miss a part: 32. Without a formula: 1. Linked by an agent only: 65.
 Stories: 0 judged, 20 waiting.
 
 ### Stories waiting for the owner
@@ -65,8 +65,9 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-017` | `$INFRA_REPO` stays public with mandatory workflow approval for outsid… | the repository stays public and the limits are renewed every six months |  |
 | `R-019` | OpenBao and dependent services retry unsealing autonomously until netw… | no 1Password call while the WAN is down |  |
 | `R-020` | Every service deploys through one declarative `modules/stack` invocati… | every service deploys through the module: only stray Dokploy declarations are refused |  |
+| `R-021` | Rejecting cross-site WAN write coupling on diurnal-reproducible worklo… | the 48h loss bound that counts the alert and the run, the 72h return from the cold copy, and the 1h bound while the management plane survives (formal/intent/blueprint.yaml states them) |  |
 | `R-021` | Persistent VMs (`keep: true`) enforce dual deletion protection in both… | a disposable VM can be rebuilt from code |  |
-| `R-021` | Encrypted backups are written to an R2 account that only the owner con… | the backups are encrypted, reside in an owner-only R2 account under a lock neither machine tokens nor $AI_EMAIL can remove or shorten, and retain >= 65 days |  |
+| `R-021` | Encrypted backups are written to an R2 account that only the owner con… | the backups are encrypted, reside in an owner-only R2 account under a lock neither machine tokens nor $AI_EMAIL can remove or shorten, and retain >= 30 days; that hot copies are kept >= 3 days |  |
 | `R-021` | Backup volumes verify the mount point before writing keeping `200 GiB`… | that 200 GiB remains free empty headroom rather than total disk size (the formula compares configured host_backup_disk_gib against the derived minimum) |  |
 | `R-022` | Active dependency-DAG boundary nodes — foundational roots with no lowe… | something monitors the two rescue daemons: the formula only says that both run |  |
 | `R-022` | Every monitored signal evaluates strictly to `OK`, `FAULT`, or `UNKNOW… | the status view asks for sign-in |  |
@@ -549,9 +550,9 @@ Omission witness (without `R-021`): `alert_daily_backup_stale_hours=3`, `alert_w
 Priors: replication_topologies, component_capabilities, measured_baselines
 Sources: https://developers.cloudflare.com/r2/buckets/bucket-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
 
-1. Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_batch`, deriving prod RPO `<= 24h` and non-prod RPO `<= 168h`; staleness alerts satisfy `period + max_run < alert <= 2 * period`.
+1. Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_batch` with a cold (off-site) period `<= 24h` for prod and `<= 168h` for non-prod: if the physical machine is destroyed, at most `48h` of production data are lost and production is back from the cold copy within `72h`; if production data is damaged while the management plane survives, at most `1h` of data is lost; staleness alerts satisfy `period + max_run < alert <= 2 * period`.
 2. Persistent VMs (`keep: true`) enforce dual deletion protection in both OpenTofu (`prevent_destroy = true`) and Proxmox (`protection = true`), while disposable VMs (`keep: false`) remain rebuildable from code.
-3. Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock that neither machine tokens nor `$AI_EMAIL` can remove or shorten, with retention `>= 65` days and strictly exceeding automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`).
+3. Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock that neither machine tokens nor `$AI_EMAIL` can remove or shorten, with retention `>= 30` days and strictly exceeding automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`); hot copies are kept `>= 3` days.
 4. Backup volumes verify the mount point before writing keeping `200 GiB` of empty headroom, object stores and Docker drivers fall inside verified `component_capabilities` intervals, and missing native provider auth headers require `cloudflared access tcp` compensation.
 
 ### `R-022` Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain (`Confirmed`, P1, `V-M2-09`: open)

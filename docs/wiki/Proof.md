@@ -6,36 +6,40 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. What the sta
 |---|---|---|
 | milestone | 0 | 23 |
 | requirement | 0 | 23 |
-| claim | 0 | 0 |
-| promise | 0 | 0 |
-| rule | 0 | 0 |
-| assumption | 0 | 0 |
+| claim | 1 | 4 |
+| promise | 2 | 2 |
+| rule | 2 | 2 |
+| assumption | 2 | 2 |
 | value | 20 | 20 |
 
-## Waiting for the owner: 15 proposed lines
+## Waiting for the owner: 9 proposed lines
 
 | Line | Kind | Says | Formula | If approved |
 |---|---|---|---|---|
-| `every_backup_run_lands` | assumption | Every scheduled backup run reaches the off-site copy. | `every_backup_run_lands` | a premise |
-| `worm_lock_enabled` | assumption | The off-site bucket lock is on. | `worm_lock_enabled` | a premise |
-| `prod_loss` | rule | Production data lost is at most one backup interval plus the time a backup takes to land. | `implies(every_backup_run_lands, prod_hours_lost <= code_prod_backup_period_hours + code_prod_backup_max_run_hours)` | a premise |
-| `nonprod_loss` | rule | Non-production data lost is at most one backup interval plus the time a backup takes to land. | `implies(every_backup_run_lands, nonprod_hours_lost <= code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours)` | a premise |
-| `locked_copy` | rule | With the lock on, a copy survives any machine credential for its retention. | `implies(worm_lock_enabled, days_a_copy_survives >= worm_retention_days)` | a premise |
-| `MOD-08.prod-period` | promise | Production is backed up every 24 hours. | `code_prod_backup_period_hours == 24` | **derived** |
-| `MOD-08.prod-run` | promise | A production backup lands within 2 hours. | `0 < code_prod_backup_max_run_hours <= 2` | **derived** |
-| `MOD-08.nonprod-period` | promise | Non-production is backed up every 168 hours. | `code_nonprod_backup_period_hours == 168` | **derived** |
-| `MOD-08.nonprod-run` | promise | A non-production backup lands within 6 hours. | `0 < code_nonprod_backup_max_run_hours <= 6` | **derived** |
-| `MOD-08.stale-alerts` | promise | A stale production backup alerts after 48 hours, a non-production one after 192. | `alert_daily_backup_stale_hours == 48 and alert_weekly_backup_stale_hours == 192` | **derived** |
-| `MOD-08.retention` | promise | Locked copies are kept for at least 65 days. | `worm_retention_days >= 65` | **gap** what it stands on allows worm_retention_days = 30 |
-| `R-021.prod-loss` | claim | At most 24 hours of production data are lost. | `prod_hours_lost <= 24` | **gap** what it stands on allows prod_hours_lost = 26 |
-| `R-021.nonprod-loss` | claim | At most 168 hours of non-production data are lost. | `nonprod_hours_lost <= 168` | **gap** what it stands on allows nonprod_hours_lost = 174 |
+| `every_hot_copy_lands` | assumption | Every scheduled hot copy completes. | `every_hot_copy_lands` | a premise |
+| `hot_loss` | rule | Restoring from a hot copy loses at most one hot-copy interval. | `implies(every_hot_copy_lands, plane_alive_hours_of_data_lost <= hot_copy_period_hours)` | a premise |
+| `nonprod_loss` | rule | Non-production data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | `implies(stale_alert_repaired_by_next_run, nonprod_hours_lost <= alert_weekly_backup_stale_hours + code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours)` | a premise |
+| `MOD-08.hot-copy` | promise | A hot copy of production data is taken at least every hour and kept at least 3 days. | `0 < hot_copy_period_hours <= 1 and hot_copy_kept_days >= 3` | **gap** nothing it stands on speaks of hot_copy_kept_days, hot_copy_period_hours |
+| `MOD-08.nonprod-schedule` | promise | Non-production is backed up every 168 hours, a run lands within 6 hours, and a newest copy older than 192 hours raises an alert. | `code_nonprod_backup_period_hours == 168 and 0 < code_nonprod_backup_max_run_hours <= 6 and alert_weekly_backup_stale_hours == 192` | **derived** |
+| `R-021.hot-kept` | claim | Hot copies are kept for at least 3 days. | `hot_copy_kept_days >= 3` | **blocked** follows, but stands on MOD-08.hot-copy (gap) |
+| `R-021.plane-alive-restore` | claim | If production data is damaged while the management plane survives, production is back from a hot copy within 1 hour. | `plane_alive_hours_to_restore <= 1` | **gap** nothing it stands on speaks of plane_alive_hours_to_restore |
+| `R-021.nonprod-loss` | claim | At most 168 hours of non-production data are lost. | `nonprod_hours_lost <= 168` | **gap** what it stands on allows nonprod_hours_lost = 366 |
 | `R-021.stale-alert` | claim | A stale backup alerts after one run could have finished and within two periods. | `code_prod_backup_period_hours + code_prod_backup_max_run_hours < alert_daily_backup_stale_hours <= 2 * code_prod_backup_period_hours and code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours < alert_weekly_backup_stale_hours <= 2 * code_nonprod_backup_period_hours` | **derived** |
-| `R-021.locked-copy` | claim | No machine credential can remove a backup for 65 days. | `days_a_copy_survives >= 65` | **blocked** follows, but stands on MOD-08.retention (gap) |
 
 ## Approved lines
 
 | Line | Kind | Says | Formula | Now |
 |---|---|---|---|---|
+| `stale_alert_repaired_by_next_run` | assumption | When the stale-backup alert fires, the backup is repaired before the next scheduled run. | `stale_alert_repaired_by_next_run` | a premise |
+| `worm_lock_enabled` | assumption | The lock on the off-site bucket is on. | `worm_lock_enabled` | a premise |
+| `cold_loss` | rule | If the machine is destroyed, the data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | `implies(stale_alert_repaired_by_next_run, machine_lost_hours_of_data_lost <= alert_daily_backup_stale_hours + code_prod_backup_period_hours + code_prod_backup_max_run_hours)` | a premise |
+| `locked_copy` | rule | With the lock on, no machine credential can remove a cold copy before its retention ends. | `implies(worm_lock_enabled, days_a_cold_copy_survives >= worm_retention_days)` | a premise |
+| `MOD-08.cold-schedule` | promise | Production is backed up off-site every 24 hours, a run lands within 2 hours, and a newest copy older than 48 hours raises an alert. | `code_prod_backup_period_hours == 24 and 0 < code_prod_backup_max_run_hours <= 2 and alert_daily_backup_stale_hours == 48` | **derived** |
+| `MOD-08.cold-retention` | promise | Cold copies stay locked for at least 30 days. | `worm_retention_days >= 30` | **derived** |
+| `R-021.machine-lost-loss` | claim | If the physical machine is destroyed, at most 48 hours of production data are lost. | `machine_lost_hours_of_data_lost <= 48` | **gap** what it stands on allows machine_lost_hours_of_data_lost = 74 Known: A backup that fails silently alerts only after 48 hours and is then repaired by the next daily run, so 74 hours can go unsaved (#300 would alert on the failed run itself). |
+| `R-021.cold-kept` | claim | No machine credential can remove a cold copy for 30 days. | `days_a_cold_copy_survives >= 30` | **derived** |
+| `R-021.machine-lost-restore` | claim | If the physical machine is destroyed, production is back from the cold copy within 72 hours. | `machine_lost_hours_to_restore <= 72` | **gap** nothing it stands on speaks of machine_lost_hours_to_restore Known: No drill has measured the time from a destroyed machine to production (#382 is that drill), and no source of a replacement machine is stated. |
+| `R-021.plane-alive-loss` | claim | If production data is damaged while the management plane survives, at most 1 hour of data is lost. | `plane_alive_hours_of_data_lost <= 1` | **gap** nothing it stands on speaks of plane_alive_hours_of_data_lost Known: No hourly hot copy is designed (#361 plans the hot store); today the newest copy can be 26 hours old. |
 
 ## Each requirement
 
@@ -58,7 +62,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. What the sta
 | `R-018` | Single Production Pointer, Tagging, and Zero Production Touch on Merge to main | `V-M1-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-019` | Unattended Cold-Boot Self-Healing | `V-M2-10` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-020` | Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks | `V-M2-07` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
-| `R-021` | Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups | `V-M3-03` | **open** no part yet; not approved as stated in full | **open** 1 of 4 parts derived; not approved as stated in full | Kept VMs cannot be deleted by accident; disposable ones are rebuildable from code.; Only the owner controls the backup account, and retention exceeds verify plus restore time.; Mount check and 200 GiB headroom before writing; object store and driver capability limits. |
+| `R-021` | Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups | `V-M3-03` | **open** 1 of 4 parts derived; not approved as stated in full | **open** 2 of 8 parts derived; not approved as stated in full | Kept VMs cannot be deleted by accident; disposable ones are rebuildable from code.; Only the owner controls the backup account, and a cold copy stays locked longer than verifying it plus restoring from it.; Mount check and 200 GiB headroom before writing; object store and driver capability limits. |
 | `R-022` | Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain | `V-M2-09` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-023` | Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps | `V-M2-09` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-024` | Zero-Intrusion Internal VM Expansion and Single-Layer Control | `V-M2-02` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |

@@ -374,9 +374,9 @@ laws:
       - "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"
       - "https://github.com/rustfs/rustfs/releases"
     clauses:
-      - "Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_batch`, deriving prod RPO `<= 24h` and non-prod RPO `<= 168h`; staleness alerts satisfy `period + max_run < alert <= 2 * period`."
+      - "Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_batch` with a cold (off-site) period `<= 24h` for prod and `<= 168h` for non-prod: if the physical machine is destroyed, at most `48h` of production data are lost and production is back from the cold copy within `72h`; if production data is damaged while the management plane survives, at most `1h` of data is lost; staleness alerts satisfy `period + max_run < alert <= 2 * period`."
       - "Persistent VMs (`keep: true`) enforce dual deletion protection in both OpenTofu (`prevent_destroy = true`) and Proxmox (`protection = true`), while disposable VMs (`keep: false`) remain rebuildable from code."
-      - "Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock that neither machine tokens nor `$AI_EMAIL` can remove or shorten, with retention `>= 65` days and strictly exceeding automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`)."
+      - "Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock that neither machine tokens nor `$AI_EMAIL` can remove or shorten, with retention `>= 30` days and strictly exceeding automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`); hot copies are kept `>= 3` days."
       - "Backup volumes verify the mount point before writing keeping `200 GiB` of empty headroom, object stores and Docker drivers fall inside verified `component_capabilities` intervals, and missing native provider auth headers require `cloudflared access tcp` compensation."
 
   - id: R-022
