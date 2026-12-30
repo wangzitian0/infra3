@@ -29,3 +29,13 @@ Sources in use that something outside the graph checks: 11 of 21.
 | `nonprod_loss` | rule | Non-production data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | **nothing yet** |
 
 Sources that nothing stands on yet: 13.
+
+## Claims that follow from a source that nothing checks
+
+Claims that are derived, or would be when approved: 4. Those that follow only if a source that nothing checks is true: 3. The board calls them derived all the same.
+
+| Claim | Sources under it that nothing checks |
+|---|---|
+| `R-021.machine-lost-loss` | `alert_missing_cold_copy_hours`, `landed_cold_copy_restores`, `stale_cold_copy_replaced_within_19h` |
+| `R-021.cold-kept` | `worm_lock_enabled` |
+| `R-021.machine-lost-restore` | `cold_rebuild_within_24h`, `landed_cold_copy_restores`, `replacement_machine_within_48h` |

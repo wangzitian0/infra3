@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -18,8 +20,74 @@ __all__ = [
     "probe_watchdog_worker_d1",
 ]
 
+_THIS_FILE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+_CACHE_SCHEMA_VERSION = 1
 _PY_PROBE_CACHE: dict[tuple[str, ...], dict[str, Any]] = {}
 _D1_PROBE_CACHE: dict[tuple[str, ...], dict[str, Any]] = {}
+
+
+def _bin_identity(exe: str) -> tuple[str, int, int]:
+    real = os.path.realpath(exe)
+    try:
+        st = os.stat(real)
+        return (real, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (real, 0, 0)
+
+
+def _disk_cache_path(namespace: str, key_obj: Any) -> Path | None:
+    raw_dir = os.environ.get("INFRA3_PROBE_CACHE_DIR", "").strip()
+    if not raw_dir:
+        return None
+    payload = json.dumps(
+        {"v": _CACHE_SCHEMA_VERSION, "ns": namespace, "key": key_obj},
+        sort_keys=True,
+    ).encode("utf-8")
+    digest = hashlib.sha256(payload).hexdigest()
+    return Path(raw_dir) / f"{namespace}_{digest}.json"
+
+
+def _disk_cache_get(namespace: str, key_obj: Any) -> dict[str, Any] | None:
+    path = _disk_cache_path(namespace, key_obj)
+    if path is None or not path.is_file():
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        val = doc.get("value") if isinstance(doc, dict) else None
+        if (
+            isinstance(doc, dict)
+            and doc.get("v") == _CACHE_SCHEMA_VERSION
+            and doc.get("ns") == namespace
+            and isinstance(val, dict)
+            and val.get("ok") is True
+        ):
+            return val
+    except (OSError, json.JSONDecodeError, ValueError, KeyError, TypeError):
+        return None
+    return None
+
+
+def _disk_cache_put(namespace: str, key_obj: Any, value: dict[str, Any]) -> None:
+    if value.get("ok") is not True:
+        return
+    path = _disk_cache_path(namespace, key_obj)
+    if path is None:
+        return
+    tmp_name = ""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            "w", dir=path.parent, suffix=".tmp", delete=False, encoding="utf-8"
+        ) as fh:
+            tmp_name = fh.name
+            json.dump({"v": _CACHE_SCHEMA_VERSION, "ns": namespace, "value": value}, fh)
+            fh.flush()
+        os.replace(tmp_name, path)
+    except OSError:
+        if tmp_name:
+            # Best-effort cleanup of an uncommitted cache temp file.
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
 
 _PY_ISOLATED_HARNESS = r"""
 import json, pathlib, sys, tempfile, types
@@ -212,6 +280,11 @@ def probe_python_monitoring_modules(
     )
     if key in _PY_PROBE_CACHE:
         return _PY_PROBE_CACHE[key]
+    disk_key = (_THIS_FILE_SHA256, *key, _bin_identity(sys.executable))
+    cached = _disk_cache_get("monitoring_py", disk_key)
+    if cached is not None:
+        _PY_PROBE_CACHE[key] = cached
+        return cached
     try:
         job = {
             "alert_runner_src": alert_runner_py.read_text(encoding="utf-8"),
@@ -236,6 +309,7 @@ def probe_python_monitoring_modules(
         return {"ok": False, "error": f"monitoring python probe failed: {exc!r}"}
     out["ok"] = True
     _PY_PROBE_CACHE[key] = out
+    _disk_cache_put("monitoring_py", disk_key, out)
     return out
 
 
@@ -249,6 +323,11 @@ def probe_watchdog_worker_d1(
     key = (_file_digest(worker_js), str(max_age_sec), str(hb_interval_sec))
     if key in _D1_PROBE_CACHE:
         return _D1_PROBE_CACHE[key]
+    disk_key = (_THIS_FILE_SHA256, *key, _bin_identity(node_bin))
+    cached = _disk_cache_get("watchdog_d1", disk_key)
+    if cached is not None:
+        _D1_PROBE_CACHE[key] = cached
+        return cached
     url = json.dumps(worker_js.resolve().as_uri())
     harness = f"""
 import {{ DatabaseSync }} from "node:sqlite";
@@ -564,4 +643,5 @@ console.log(JSON.stringify({{
         return {"ok": False, "error": f"D1 worker behavioral probe failed: {exc!r}"}
     out["ok"] = True
     _D1_PROBE_CACHE[key] = out
+    _disk_cache_put("watchdog_d1", disk_key, out)
     return out

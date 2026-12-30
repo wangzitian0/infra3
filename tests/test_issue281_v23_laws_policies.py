@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -431,44 +432,27 @@ resource "vault_policy" "prod_backups" {
     errs = extract_staging_secret_escalation_errors(tmp_path, facts=facts)
     assert any("disallowed_batch_for_each_item" in e for e in errs), errs
 
-    # Valid ci_monitoring repo-HCL passes; legacy policy = "sudo" in repo-HCL fails.
-    main_tf.write_text(
-        base_tf
-        + """
-resource "vault_policy" "ci_monitoring" {
-  for_each = toset(["staging", "production"])
-  name     = "infra3-ci-${each.key}-monitoring"
-  policy   = <<-EOT
-    path "kv/data/ci/${each.key}/monitoring" {
-      capabilities = ["read"]
-    }
-  EOT
-}
-resource "vault_approle_auth_backend_role" "ci_monitoring" {
-  for_each       = toset(["staging", "production"])
-  role_name      = "infra3-ci-${each.key}-monitoring"
-  token_policies = [vault_policy.ci_monitoring[each.key].name]
-  token_type     = "batch"
-}
-""",
-        encoding="utf-8",
-    )
+    # Valid ci_monitoring repo-HCL in main.tf passes; legacy policy = "sudo" in repo-HCL fails.
+    main_tf.write_text(base_tf, encoding="utf-8")
     assert extract_staging_secret_escalation_errors(tmp_path, facts=facts) == []
 
-    main_tf.write_text(
-        base_tf
-        + """
-resource "vault_policy" "snapshot_trigger" {
+    bad_trigger_block = """resource "vault_policy" "snapshot_trigger" {
   name   = "infra3-snapshot-trigger"
   policy = <<-EOT
     path "*" {
       policy = "sudo"
     }
   EOT
-}
-""",
-        encoding="utf-8",
+}"""
+    mutated_tf, count = re.subn(
+        r'resource "vault_policy" "snapshot_trigger" \{.*?\n\}',
+        bad_trigger_block,
+        base_tf,
+        count=1,
+        flags=re.DOTALL,
     )
+    assert count == 1, "expected vault_policy.snapshot_trigger in stacks/15-secrets/prod/main.tf"
+    main_tf.write_text(mutated_tf, encoding="utf-8")
     assert any(
         "unexpected_path_directives" in e
         for e in extract_staging_secret_escalation_errors(tmp_path, facts=facts)

@@ -1920,3 +1920,62 @@ def test_r022_d1_three_table_breakage_cases(tmp_path: Path) -> None:
             assert any(
                 e.startswith("R-022 [V-M2-09]:") and want_tag in e for e in vr_bad.hard_errors
             ), (bname, cid, want_tag, vr_bad.hard_errors)
+
+
+def test_issue393_probe_poll_interval_and_opt_in_disk_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #393: low shutdown stall, opt-in disk cache, corrupt fallback, and invalidation."""
+    import time
+
+    from formal.model.probes import monitoring_probes, runtime_probes
+
+    repo_root = Path(__file__).resolve().parents[1]
+    unseal_sh = repo_root / "scripts" / "openbao_unseal.sh"
+    monkeypatch.delenv("INFRA3_PROBE_CACHE_DIR", raising=False)
+
+    # 1. With cache env unset, healthy probe completes fast and writes nothing.
+    t0 = time.perf_counter()
+    assert runtime_probes.probe_openbao_unseal_behavior(unseal_sh) == []
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 0.45, f"unseal probe took {elapsed:.3f}s (expected < 0.45s)"
+
+    # 2. With cache env set, healthy probes persist entries; failing mutations miss and don't save.
+    cdir = tmp_path / "pcache"
+    monkeypatch.setenv("INFRA3_PROBE_CACHE_DIR", str(cdir))
+    assert runtime_probes.probe_openbao_unseal_behavior(unseal_sh) == []
+    entries = list(cdir.glob("unseal_*.json"))
+    assert len(entries) == 1
+
+    # Corrupt cache file falls back cleanly to a cold run.
+    entries[0].write_text("{corrupt", encoding="utf-8")
+    assert runtime_probes.probe_openbao_unseal_behavior(unseal_sh) == []
+
+    # Mutated script misses cache, returns non-"cannot tell" error, and creates no new cache entry.
+    bad_unseal = tmp_path / "bad_unseal.sh"
+    bad_unseal.write_text(
+        unseal_sh.read_text(encoding="utf-8").replace(
+            'UNSEAL_MAX_ATTEMPTS="${UNSEAL_MAX_ATTEMPTS:-0}"',
+            'UNSEAL_MAX_ATTEMPTS="${UNSEAL_MAX_ATTEMPTS:-1}"',
+            1,
+        ),
+        encoding="utf-8",
+    )
+    bad_errs = runtime_probes.probe_openbao_unseal_behavior(bad_unseal)
+    assert bad_errs and not all(e.startswith(runtime_probes.PROBE_CANNOT_RUN) for e in bad_errs)
+    assert len(list(cdir.glob("unseal_*.json"))) == 1
+
+    # D1 worker probe cache key includes kwargs (max_age_sec / hb_interval_sec).
+    worker_js = repo_root / "services" / "watchdog" / "worker.js"
+    monitoring_probes._D1_PROBE_CACHE.clear()
+    r1 = monitoring_probes.probe_watchdog_worker_d1(worker_js, max_age_sec=180, hb_interval_sec=60)
+    r2 = monitoring_probes.probe_watchdog_worker_d1(worker_js, max_age_sec=240, hb_interval_sec=60)
+    assert r1["ok"] is True and r2["ok"] is True
+    assert len(list(cdir.glob("watchdog_d1_*.json"))) == 2
+
+    # Failing monitoring probe must never be persisted to disk cache.
+    bad_js = tmp_path / "bad_worker.js"
+    bad_js.write_text("export default { broken syntax", encoding="utf-8")
+    r_bad = monitoring_probes.probe_watchdog_worker_d1(bad_js)
+    assert r_bad["ok"] is False
+    assert len(list(cdir.glob("watchdog_d1_*.json"))) == 2

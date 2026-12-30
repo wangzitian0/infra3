@@ -344,3 +344,9 @@ def test_the_grounding_page_counts_a_value_that_a_test_follows(tmp_path: Path) -
     (tmp_path / "formal/pinned/live_facts.json").write_text('{"facts": {}}', encoding="utf-8")
     page = grounding.render(graph.judge(tree(tmp_path)), tmp_path)
     assert "checks: 2 of 4." in page and "| `run` | value | run is 2 | **nothing yet** |" in page
+    assert "| `R-900.loss` | `run`, `runs_land` |" in page
+    waiting = {"B.rule": {"kind": "rule", "says": "More.", "formula": "implies(seen, more <= 1)"}}
+    waiting |= {"seen": {"kind": "assumption", "says": "Someone looks."}}
+    waiting |= {"R-900.more": {"kind": "claim", "of": "R-900", "says": "1", "formula": "more <= 1"}}
+    later = grounding.render(graph.judge(tree(tmp_path, proposed=waiting)), tmp_path)
+    assert "| `R-900.more` | `seen` |" in later and "`B.rule`" not in later.split("## Claims")[1]

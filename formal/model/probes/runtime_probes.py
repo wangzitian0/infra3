@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -21,7 +22,80 @@ __all__ = [
     "probe_runtime_policy_facts",
 ]
 
+_THIS_FILE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+_CACHE_SCHEMA_VERSION = 1
 _POLICY_PROBE_CACHE: dict[tuple[str, ...], tuple[dict[str, int], dict[str, str], list[str]]] = {}
+_TOOLS_OK_CACHE: dict[tuple[Any, ...], bool] = {}
+
+
+def _tool_identity(names: tuple[str, ...], path_str: str) -> tuple[tuple[str, str, int, int], ...]:
+    """Return (name, realpath, mtime_ns, size) for each tool resolved on `path_str`."""
+    import shutil
+
+    out: list[tuple[str, str, int, int]] = []
+    for name in names:
+        found = shutil.which(name, path=path_str)
+        if not found:
+            out.append((name, "", 0, 0))
+            continue
+        real = os.path.realpath(found)
+        try:
+            st = os.stat(real)
+            out.append((name, real, st.st_mtime_ns, st.st_size))
+        except OSError:
+            out.append((name, real, 0, 0))
+    return tuple(out)
+
+
+def _disk_cache_path(namespace: str, key_obj: Any) -> Path | None:
+    raw_dir = os.environ.get("INFRA3_PROBE_CACHE_DIR", "").strip()
+    if not raw_dir:
+        return None
+    payload = json.dumps(
+        {"v": _CACHE_SCHEMA_VERSION, "ns": namespace, "key": key_obj},
+        sort_keys=True,
+    ).encode("utf-8")
+    digest = hashlib.sha256(payload).hexdigest()
+    return Path(raw_dir) / f"{namespace}_{digest}.json"
+
+
+def _disk_cache_get(namespace: str, key_obj: Any) -> tuple[bool, Any]:
+    path = _disk_cache_path(namespace, key_obj)
+    if path is None or not path.is_file():
+        return False, None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if (
+            isinstance(doc, dict)
+            and doc.get("v") == _CACHE_SCHEMA_VERSION
+            and doc.get("ns") == namespace
+            and "value" in doc
+        ):
+            return True, doc["value"]
+    except (OSError, json.JSONDecodeError, ValueError, KeyError, TypeError):
+        return False, None
+    return False, None
+
+
+def _disk_cache_put(namespace: str, key_obj: Any, value: Any) -> None:
+    path = _disk_cache_path(namespace, key_obj)
+    if path is None:
+        return
+    tmp_name = ""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            "w", dir=path.parent, suffix=".tmp", delete=False, encoding="utf-8"
+        ) as fh:
+            tmp_name = fh.name
+            json.dump({"v": _CACHE_SCHEMA_VERSION, "ns": namespace, "value": value}, fh)
+            fh.flush()
+        os.replace(tmp_name, path)
+    except OSError:
+        if tmp_name:
+            # Best-effort cleanup of an uncommitted cache temp file.
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
 
 
 def _make_unseal_probe_handler(state: dict[str, Any], op_log: Path) -> type[BaseHTTPRequestHandler]:
@@ -98,6 +172,10 @@ def _probe_path() -> str:
 
 def _tools_that_do_not_run(env: dict[str, str]) -> list[str]:
     """Run each tool that the unseal script needs, in the environment of the probe."""
+    path_str = env.get("PATH", "")
+    cache_key = (path_str, _tool_identity(("bash", "python3", "curl"), path_str))
+    if _TOOLS_OK_CACHE.get(cache_key):
+        return []
     failed: list[str] = []
     for name, args in (("bash", ["-c", ":"]), ("python3", ["-c", ""]), ("curl", ["--version"])):
         try:
@@ -110,17 +188,28 @@ def _tools_that_do_not_run(env: dict[str, str]) -> list[str]:
         if proc.returncode != 0:
             lines = (proc.stderr or proc.stdout).strip().splitlines()
             failed.append(f"{name} exited {proc.returncode}: {lines[0][:160] if lines else ''}")
+    if not failed:
+        _TOOLS_OK_CACHE[cache_key] = True
     return failed
 
 
 def probe_openbao_unseal_behavior(script_path: Path) -> list[str]:
     """Run scripts/openbao_unseal.sh against a loopback mock simulating 4 WAN outages."""
+    probe_path = _probe_path()
+    disk_key = (
+        _THIS_FILE_SHA256,
+        _file_digest(script_path),
+        _tool_identity(("bash", "python3", "curl"), probe_path),
+    )
+    hit, cached_val = _disk_cache_get("unseal", disk_key)
+    if hit and cached_val == []:
+        return []
     with tempfile.TemporaryDirectory() as tmp:
         tdir = Path(tmp)
         token_file = tdir / "op.token"
         token_file.write_text("test-op-token\n", encoding="utf-8")
         op_log = tdir / "op.log"
-        base_env = {"PATH": _probe_path(), "HOME": tmp}
+        base_env = {"PATH": probe_path, "HOME": tmp}
         broken = _tools_that_do_not_run(base_env)
         if broken:
             return [f"{PROBE_CANNOT_RUN}: the unseal probe could not run ({'; '.join(broken)})"]
@@ -133,7 +222,9 @@ def probe_openbao_unseal_behavior(script_path: Path) -> list[str]:
         state: dict[str, Any] = {"unsealed": False, "wan_calls": 0, "op_during_wan_down": 0}
         server = HTTPServer(("127.0.0.1", 0), _make_unseal_probe_handler(state, op_log))
         port = server.server_address[1]
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        )
         thread.start()
         try:
             env = {
@@ -173,6 +264,8 @@ def probe_openbao_unseal_behavior(script_path: Path) -> list[str]:
         errs.append(f"op_called_while_wan_down(count={state['op_during_wan_down']})")
     if total_op != 1:
         errs.append(f"unexpected_op_call_count(total_op={total_op})")
+    if not errs:
+        _disk_cache_put("unseal", disk_key, [])
     return errs
 
 
@@ -185,6 +278,15 @@ def _run_cmd(
 
 def probe_circuit_breaker_scripts(guard_sh: Path) -> dict[str, bool]:
     """Run runtime_guards.sh in an isolated temp dir (black-box I/O)."""
+    probe_path = _probe_path()
+    disk_key = (
+        _THIS_FILE_SHA256,
+        _file_digest(guard_sh),
+        _tool_identity(("bash",), probe_path),
+    )
+    hit, cached_val = _disk_cache_get("circuit_breaker", disk_key)
+    if hit and isinstance(cached_val, dict) and cached_val and all(cached_val.values()):
+        return {str(k): bool(v) for k, v in cached_val.items()}
     retired_keys = {"arp_conflicts", "open_breakers", "retry_errors"}
     required_keys = {
         "generated_at_unix",
@@ -289,12 +391,15 @@ def probe_circuit_breaker_scripts(guard_sh: Path) -> dict[str, bool]:
         if r_snap.returncode == 0 and snap_file.is_file():
             sdoc = json.loads(snap_file.read_text(encoding="utf-8"))
             snap_ok = required_keys <= set(sdoc) and not (retired_keys & set(sdoc))
-    return {
+    res = {
         "storage_prune_ok": storage_prune_ok,
         "mount_ok": mount_ok,
         "systemd_ok": systemd_ok,
         "snap_ok": snap_ok,
     }
+    if all(res.values()):
+        _disk_cache_put("circuit_breaker", disk_key, res)
+    return res
 
 
 def _file_digest(path: Path) -> str:
@@ -327,12 +432,21 @@ def probe_runtime_policy_facts(
     scripts = root / "scripts"
     backup_sh = scripts / "backup_and_verify.sh"
     guard_sh = scripts / "runtime_guards.sh"
-    key = (_file_digest(backup_sh), _file_digest(guard_sh))
-    if key == ("", ""):
+    digests = (_file_digest(backup_sh), _file_digest(guard_sh))
+    if digests == ("", ""):
         return {}, {}, []
+    probe_path = _probe_path()
+    key = (*digests, probe_path)
     if key in _POLICY_PROBE_CACHE:
         cached_vals, cached_srcs, cached_errs = _POLICY_PROBE_CACHE[key]
         return dict(cached_vals), dict(cached_srcs), list(cached_errs)
+    disk_key = (_THIS_FILE_SHA256, *digests, _tool_identity(("bash",), probe_path))
+    hit, cached_val = _disk_cache_get("policy_facts", disk_key)
+    if hit and isinstance(cached_val, list) and len(cached_val) == 2:
+        cvals, csrcs = cached_val
+        if isinstance(cvals, dict) and isinstance(csrcs, dict) and cvals:
+            _POLICY_PROBE_CACHE[key] = (dict(cvals), dict(csrcs), [])
+            return dict(cvals), dict(csrcs), []
 
     vals: dict[str, int] = {}
     srcs: dict[str, str] = {}
@@ -351,4 +465,6 @@ def probe_runtime_policy_facts(
         _parse_kv_policy_stdout(proc.stdout, rel, vals, srcs, errs)
 
     _POLICY_PROBE_CACHE[key] = (dict(vals), dict(srcs), list(errs))
+    if not errs and vals:
+        _disk_cache_put("policy_facts", disk_key, [vals, srcs])
     return vals, srcs, errs
