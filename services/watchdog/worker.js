@@ -294,6 +294,7 @@ async function handleHeartbeat(request, env) {
   const isLiveness = body?.liveness === true;
   const isV2 = Number(body?.schema) === 2;
   const incomingOk = isV2 ? (typeof body.ok === "boolean" ? body.ok : null) : null;
+  const incomingServiceOk = typeof body?.service_ok === "boolean" ? body.service_ok : incomingOk;
   const incomingRoutes = isV2 ? normalizeRoutes(body.failing_public_routes) : null;
   const detail = String(body?.detail || "").slice(0, 300);
   const rawDelivery = body?.last_delivery_ok_at;
@@ -320,7 +321,7 @@ async function handleHeartbeat(request, env) {
     const lastOkInt = effectiveOk === true ? 1 : effectiveOk === false ? 0 : null;
     const routesArr = isLiveness ? prev?.failing_public_routes || [] : incomingRoutes || [];
     const storedDetail = isLiveness ? String(prev?.detail || "").slice(0, 300) : detail;
-    const healthyInc = !isLiveness && isV2 && incomingOk === true ? 1 : 0;
+    const healthyInc = !isLiveness && isV2 && incomingServiceOk === true ? 1 : 0;
 
     await db.batch([
       db
@@ -816,6 +817,7 @@ async function runWatchdog(env, options) {
   const lastHealthy = { ...(cronMeta.last_healthy || {}) };
   const currentFailures = [];
   const suppressed = [];
+  let suppressedProdOutage = false;
 
   for (const t of targets) {
     const headers = accessHeaders(env, t);
@@ -830,6 +832,9 @@ async function runWatchdog(env, options) {
     if (failure) {
       if (isSuppressedByHeartbeat(t, prodHb, nowMs, lastHealthy[t.url], prodHbMaxAgeSec)) {
         suppressed.push(t.name);
+        if (t.environment === "production" && (t.severity || "P0") !== "P2") {
+          suppressedProdOutage = true;
+        }
         continue;
       }
       currentFailures.push({
@@ -925,12 +930,15 @@ async function runWatchdog(env, options) {
     };
   }
 
-  const isOutage = allCurrent.some(
-    (f) =>
-      isProduction(f.id) &&
-      (f.id === "production:platform-alerting-probes:heartbeat-stale" ||
-        !f.id.includes("heartbeat")),
-  );
+  const isOutage =
+    suppressedProdOutage ||
+    allCurrent.some(
+      (f) =>
+        f.severity !== "P2" &&
+        isProduction(f.id) &&
+        (f.id === "production:platform-alerting-probes:heartbeat-stale" ||
+          !f.id.includes("heartbeat")),
+    );
   const prevSet = new Set(Array.isArray(prevUrls) ? prevUrls : []);
   const renotifyMs = Number(env.WATCHDOG_RENOTIFY_SECONDS || 21600) * 1000;
   const activeAlerts = { ...(cronMeta.active_alerts || {}) };
