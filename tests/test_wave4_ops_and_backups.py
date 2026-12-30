@@ -100,6 +100,10 @@ sys.exit(0)
         encoding="utf-8",
     )
     stub.chmod(0o755)
+    journal_stub = bin_dir / "journalctl"
+    if not journal_stub.exists():
+        journal_stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        journal_stub.chmod(0o755)
     return bin_dir
 
 
@@ -2275,7 +2279,7 @@ def test_issue160_single_and_ubuntu102_oom_alerts_and_podman_guard(tmp_path: Pat
         check=True,
     )
     assert "SNAPSHOT_OK" in proc.stdout
-    assert json.loads(snap.read_text(encoding="utf-8"))["oom_count"] == 3
+    assert json.loads(snap.read_text(encoding="utf-8"))["oom_count"] == 1
 
     # Failing journalctl must emit null (UNKNOWN), never fake-green 0.
     (fake_bin / "journalctl").write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
@@ -2298,6 +2302,107 @@ def test_issue160_single_and_ubuntu102_oom_alerts_and_podman_guard(tmp_path: Pat
         check=True,
     )
     assert json.loads(snap_fail.read_text(encoding="utf-8"))["oom_count"] is None
+
+
+def test_issue307_oom_counted_once_after_docker_restart_and_on_podman(tmp_path: Path) -> None:
+    import services.otlp.alert_runner as ar
+
+    guard = SCRIPTS / "runtime_guards.sh"
+    one_kill_journal = (
+        "#!/usr/bin/env bash\n"
+        'echo "oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=docker,task=tail"\n'
+        'echo "Memory cgroup out of memory: Killed process 456 (tail) total-vm:40000kB"\n'
+    )
+    two_kills_journal = (
+        one_kill_journal
+        + 'echo "oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=docker,task=node"\n'
+        + 'echo "Memory cgroup out of memory: Killed process 789 (node) total-vm:90000kB"\n'
+    )
+
+    # 1. Docker host after container restart (OOMKilled reset to false): 1 kill -> oom_count=1.
+    d_state = tmp_path / "docker_state.json"
+    d_log = tmp_path / "docker.log"
+    d_state.write_text(
+        json.dumps(
+            {
+                "containers": {
+                    "c1": {
+                        "name": "oomprobe",
+                        "status": "running",
+                        "policy": "on-failure",
+                        "oom": False,
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    d_bin = _make_stub_docker(tmp_path, d_state, d_log)
+    (d_bin / "journalctl").write_text(one_kill_journal, encoding="utf-8")
+    (d_bin / "journalctl").chmod(0o755)
+    d_snap = tmp_path / "docker_snap.json"
+    d_env = {**os.environ, "PATH": f"{d_bin}:{os.environ['PATH']}"}
+    subprocess.run(
+        [
+            "bash", str(guard), "--no-backup", "--mock-pct", "20",
+            "--host-name", "ubuntu100", "--snapshot-out", str(d_snap),
+        ],
+        env=d_env, capture_output=True, text=True, check=True,
+    )
+    d_doc = json.loads(d_snap.read_text(encoding="utf-8"))
+    assert d_doc["oom_count"] == 1
+    faults = ar.evaluate_host_faults(
+        {"ubuntu100": d_doc},
+        ar.DEFAULT_THRESHOLDS,
+        now_ts=int(d_doc["generated_at_unix"]),
+        expected_hosts=("ubuntu100",),
+    )
+    assert any(f["id"] == "host:ubuntu100:oom" for f in faults)
+
+    # 2. Rootless podman with OOMKilled=true and 1 kill's kernel lines -> 1; 2 kills -> 2.
+    p_bin = tmp_path / "podman_case" / "bin"
+    p_bin.mkdir(parents=True)
+    for name, body in (
+        ("docker", "#!/usr/bin/env bash\nexit 1\n"),
+        ("podman", '#!/usr/bin/env bash\nif [ "$1" = "ps" ]; then echo c1; else echo true; fi\n'),
+        ("journalctl", one_kill_journal),
+    ):
+        fp = p_bin / name
+        fp.write_text(body, encoding="utf-8")
+        fp.chmod(0o755)
+    p_env = {**os.environ, "PATH": f"{p_bin}:{os.environ['PATH']}"}
+    p_snap1 = tmp_path / "podman_snap1.json"
+    subprocess.run(
+        [
+            "bash", str(guard), "--no-backup", "--mock-pct", "20",
+            "--host-name", "ubuntu102", "--snapshot-out", str(p_snap1),
+        ],
+        env=p_env, capture_output=True, text=True, check=True,
+    )
+    assert json.loads(p_snap1.read_text(encoding="utf-8"))["oom_count"] == 1
+
+    (p_bin / "journalctl").write_text(two_kills_journal, encoding="utf-8")
+    p_snap2 = tmp_path / "podman_snap2.json"
+    subprocess.run(
+        [
+            "bash", str(guard), "--no-backup", "--mock-pct", "20",
+            "--host-name", "ubuntu102", "--snapshot-out", str(p_snap2),
+        ],
+        env=p_env, capture_output=True, text=True, check=True,
+    )
+    assert json.loads(p_snap2.read_text(encoding="utf-8"))["oom_count"] == 2
+
+    # 3. Docker host with 2 kills' kernel lines and OOMKilled=false -> 2.
+    (d_bin / "journalctl").write_text(two_kills_journal, encoding="utf-8")
+    d_snap2 = tmp_path / "docker_snap2.json"
+    subprocess.run(
+        [
+            "bash", str(guard), "--no-backup", "--mock-pct", "20",
+            "--host-name", "ubuntu100", "--snapshot-out", str(d_snap2),
+        ],
+        env=d_env, capture_output=True, text=True, check=True,
+    )
+    assert json.loads(d_snap2.read_text(encoding="utf-8"))["oom_count"] == 2
 
 
 def test_issue160_staging_reset_cleans_top_level_and_guards_teardown_deadline(
