@@ -138,9 +138,10 @@ def test_m3_gates_fail_on_break_it_mutations(tmp_path: Path) -> None:
     laws = load_laws()
     ratchet = load_ratchet()
 
-    # V-M3-00 (R-011): inbound VPS -> prod00 m3_migration flow fails.
-    f_mig = copy.deepcopy(facts_base)
-    f_mig["flows"].append(
+    # Disjoint-law M3 gates verified together:
+    # V-M3-00 (R-011), V-M3-02 (R-015), V-M3-03 (R-026), and V-M3-05 (R-018).
+    f_m3 = copy.deepcopy(facts_base)
+    f_m3["flows"].append(
         {
             "from": "vps00",
             "to": "prod00",
@@ -149,12 +150,16 @@ def test_m3_gates_fail_on_break_it_mutations(tmp_path: Path) -> None:
             "enabled": False,
         }
     )
-    vr_mig = verify_repo(f_mig, laws, ratchet)
-    assert any(e.startswith("R-011 [V-M3-00]:") for e in vr_mig.hard_errors)
+    f_m3["apps"]["portal"]["access"] = "public"
+    f_m3["machines"]["data00"]["extra_disks"][0]["size_gib"] = 200
+    f_m3["public_routes"] = ["finance_report:production"]
+    vr_m3 = verify_repo(f_m3, laws, ratchet)
+    assert any(e.startswith("R-011 [V-M3-00]:") for e in vr_m3.hard_errors)
+    assert any(e.startswith("R-015 [V-M3-02]:") for e in vr_m3.hard_errors)
+    assert any(e.startswith("R-026 [V-M3-03]:") for e in vr_m3.hard_errors)
+    assert any(e.startswith("R-018 [V-M3-05]:") for e in vr_m3.hard_errors)
 
-    # V-M3-01 (R-012): loopback 127.0.0.1 passes; hardcoded private IP in compose fails.
-    vr_clean = verify_repo(facts_base, laws, ratchet)
-    assert any(msg.startswith("R-012 [V-M3-01]:") for msg in vr_clean.passed_checks)
+    # V-M3-01 (R-012): hardcoded private IP in compose fails (clean pass is in test_verify.py).
     _copy_minimal_repo(tmp_path)
     canary = tmp_path / "services" / "canary" / "compose.yaml"
     canary.write_text(
@@ -162,21 +167,3 @@ def test_m3_gates_fail_on_break_it_mutations(tmp_path: Path) -> None:
     )
     vr_ip = verify_repo(facts_base, laws, ratchet, root=tmp_path)
     assert any(e.startswith("R-012 [V-M3-01]:") for e in vr_ip.hard_errors)
-
-    # V-M3-02 (R-015): portal switched away from Cloudflare Access fails.
-    f_portal = copy.deepcopy(facts_base)
-    f_portal["apps"]["portal"]["access"] = "public"
-    vr_portal = verify_repo(f_portal, laws, ratchet)
-    assert any(e.startswith("R-015 [V-M3-02]:") for e in vr_portal.hard_errors)
-
-    # V-M3-03 (R-026): data00 dedicated rustfs disk shrunk below 300 GiB fails.
-    f_disk = copy.deepcopy(facts_base)
-    f_disk["machines"]["data00"]["extra_disks"][0]["size_gib"] = 200
-    vr_disk = verify_repo(f_disk, laws, ratchet)
-    assert any(e.startswith("R-026 [V-M3-03]:") for e in vr_disk.hard_errors)
-
-    # V-M3-05 (R-018): unpinned production route enabled in public_routes fails.
-    f_route = copy.deepcopy(facts_base)
-    f_route["public_routes"] = ["finance_report:production"]
-    vr_route = verify_repo(f_route, laws, ratchet)
-    assert any(e.startswith("R-018 [V-M3-05]:") for e in vr_route.hard_errors)

@@ -43,27 +43,26 @@ def _validate_flows(facts: dict) -> list[str]:
 
 
 @pytest.mark.proof
-def test_repo_validates_clean() -> None:
-    vr = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet())
-    assert vr.hard_errors == []
-
-
-@pytest.mark.proof
 def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
     # Net pool budget B_pool = 60 - 4 - 16 = 40 GB -> floor <= 26 GB, ceiling <= 53 GB.
     within_ceil = copy.deepcopy(load_facts(FACTS_PATH))
     within_ceil["machines"]["ubuntu100"]["ram_gb"] = 23  # pool_max = 53 <= 53
     assert _validate_capacity(within_ceil) == []
 
-    # 54 GB pool_max fails R-026 ceiling (> 53 GB).
-    over_ceil = copy.deepcopy(load_facts(FACTS_PATH))
-    over_ceil["machines"]["ubuntu100"]["ram_gb"] = 24  # pool_max = 54 > 53
-    assert any("max_ram_le_four_thirds" in e for e in _validate_capacity(over_ceil))
-
-    # 27 GB pool_min fails R-026 floor (> 26 GB).
-    over_floor = copy.deepcopy(load_facts(FACTS_PATH))
-    over_floor["machines"]["ubuntu100"]["min_ram_gb"] = 2  # pool_min = 27 > 26
-    assert any("min_ram_le_two_thirds" in e for e in _validate_capacity(over_floor))
+    # Orthogonal R-026 upper bounds: 54 GB ceil, 27 GB floor, vCPU 10 > 8, disk 1472 > 1385.5.
+    over_bounds = copy.deepcopy(load_facts(FACTS_PATH))
+    over_bounds["machines"]["ubuntu100"]["ram_gb"] = 24  # pool_max = 54 > 53
+    over_bounds["machines"]["ubuntu100"]["min_ram_gb"] = 2  # pool_min = 27 > 26
+    over_bounds["machines"]["prod00"]["cpu"] = 10
+    over_bounds["machines"]["prod00"]["disk_gib"] = 360  # 1272 + 200 = 1472 > 1385.5
+    over_errs = _validate_capacity(over_bounds)
+    for tag in (
+        "max_ram_le_four_thirds",
+        "min_ram_le_two_thirds",
+        "max_vm_vcpu_le_cluster",
+        "disk_within_thin_pool_limit",
+    ):
+        assert any(tag in e for e in over_errs), (tag, over_errs)
 
     # Non-multiple-of-3 net pool budget uses exact integer floor: B_pool=41 -> floor(82/3)=27.
     non_div3_ok = copy.deepcopy(load_facts(FACTS_PATH))
@@ -96,16 +95,6 @@ def test_capacity_catches_ram_floor_ceiling_vcpu_and_disk_overflow() -> None:
         e.startswith("R-026 ")
         for e in verify_repo(masked_max, load_laws(), load_ratchet()).hard_errors
     )
-
-    # vCPU > 8 fails R-026 cluster width.
-    over_vcpu = copy.deepcopy(load_facts(FACTS_PATH))
-    over_vcpu["machines"]["prod00"]["cpu"] = 10
-    assert any("max_vm_vcpu_le_cluster" in e for e in _validate_capacity(over_vcpu))
-
-    # Disk overflow counts the ops00 disk too (part of the 1272 GiB below).
-    facts2 = copy.deepcopy(load_facts(FACTS_PATH))
-    facts2["machines"]["prod00"]["disk_gib"] = 360  # 1272 + 200 = 1472 > 1385.5
-    assert any("disk_within_thin_pool_limit" in e for e in _validate_capacity(facts2))
 
 
 @pytest.mark.proof

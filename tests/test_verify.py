@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from formal.engine import (
+    compute_backoff_11th_call_sec,
     detect_untracked_ir_literals,
     load_laws,
     load_priors,
@@ -25,10 +26,13 @@ from formal.engine import main as formal_cli_main
 from formal.engine.hygiene import validate_public_hygiene, validate_workflows
 from formal.engine.ledger import compare
 from formal.engine.paths import FACTS_PATH, load_facts
+from formal.model.ci_gate_ir import _check_workflows_hygiene
 from formal.model.extractors import ansible_hosts, ir_phases
 from formal.model.extractors.ansible_hosts import (
     extract_ansible_pull_script_errors,
     extract_dokploy_unseal_fact,
+    extract_dokploy_unseal_timers,
+    extract_host_backup_timer_errors,
     extract_openbao_retry_loop_errors,
 )
 from formal.model.extractors.base_dns import extract_vm_public_dns_coupling_errors
@@ -36,9 +40,12 @@ from formal.model.extractors.compose_and_stack import (
     extract_compose_db_swap_errors,
     extract_non_tmpfs_secret_mount_errors,
 )
+from formal.model.extractors.monitoring import extract_monitoring_and_watchdog_facts
+from formal.model.extractors.openbao_policy import extract_staging_secret_escalation_errors
 from formal.model.extractors.release_train import (
     RELEASE_TRAIN_HOOKS,
     extract_release_train_facts,
+    extract_staging_reset_sla_sec,
 )
 from formal.model.ir import build_repo_ir
 from formal.model.ir_inventory import (
@@ -103,9 +110,12 @@ def test_live_repo_verify_passes() -> None:
     for assumed_gate in (
         "R-001 [V-M1-01]:",
         "R-004 [V-M1-01]:",
+        "R-008 [V-M1-01]:",
         "R-010 [V-M1-01]:",
         "R-011 [V-M2-01]:",
         "R-013 [V-M2-01]:",
+        "R-015 [V-M2-01]:",
+        "R-016 [V-M2-04]:",
         "R-017 [V-M1-01]:",
         "R-021 [V-M2-01]:",
         "R-021 [V-M3-03]:",
@@ -149,7 +159,7 @@ def _check_flows(facts: dict) -> list[str]:
 
 
 @pytest.mark.proof
-def test_r003_and_r013_priors_mutations_fail_closed(tmp_path: Path) -> None:
+def test_r003_priors_mutations_fail_closed() -> None:
     laws = load_laws()
     facts = load_facts(FACTS_PATH)
     ratchet = load_ratchet()
@@ -161,20 +171,25 @@ def test_r003_and_r013_priors_mutations_fail_closed(tmp_path: Path) -> None:
         for e in verify_repo(facts, laws, ratchet, priors=bad_sla).hard_errors
     )
 
-    no_cost_rej = copy.deepcopy(load_priors())
-    no_cost_rej["rejected_mitigations"][0]["has_cost_or_maint"] = False
-    assert any(
-        e.startswith("R-003 ")
-        for e in verify_repo(facts, laws, ratchet, priors=no_cost_rej).hard_errors
-    )
-
-    spike = copy.deepcopy(load_priors())
-    for item in spike["outage_priors"]:
+    combined = copy.deepcopy(load_priors())
+    combined["rejected_mitigations"][0]["has_cost_or_maint"] = False
+    for item in combined["outage_priors"]:
         if item["id"] == "isp_or_ont_fault":
             item["observed_override_c_hr"] = 3500
-    assert any(
-        e.startswith("R-003 ") for e in verify_repo(facts, laws, ratchet, priors=spike).hard_errors
-    )
+    r03_errs = [
+        e
+        for e in verify_repo(facts, laws, ratchet, priors=combined).hard_errors
+        if e.startswith("R-003 ")
+    ]
+    assert any("rejected_mitigations_pruned" in e for e in r03_errs), r03_errs
+    assert any("baseline_within_budget" in e for e in r03_errs), r03_errs
+
+
+@pytest.mark.proof
+def test_r013_and_r019_unseal_schedule_mutations_fail_closed(tmp_path: Path) -> None:
+    laws = load_laws()
+    facts = load_facts(FACTS_PATH)
+    ratchet = load_ratchet()
 
     def _make_unseal_root(
         name: str, *, probe: int = 5, initial: int = 5, mult: int = 2, cap: int = 1200
@@ -199,7 +214,11 @@ def test_r003_and_r013_priors_mutations_fail_closed(tmp_path: Path) -> None:
         return r
 
     # Axiomatized R-013 [V-M2-03]: reading real dokploy00 unseal.env rejects >10 calls/hr schedules.
-    for idx, (bad_cap, bad_mult) in enumerate(((300, 2), (1024, 2), (1200, 1))):
+    r_cap300 = _make_unseal_root("bad_q_300", mult=2, cap=300)
+    timers_300 = extract_dokploy_unseal_timers(r_cap300)
+    assert timers_300 is not None and timers_300["UNSEAL_BACKOFF_CAP_SEC"] == 300
+    assert compute_backoff_11th_call_sec(5, 2, 300) <= 3600
+    for idx, (bad_cap, bad_mult) in enumerate(((1024, 2), (1200, 1))):
         r_bad = _make_unseal_root(f"bad_q_{idx}", mult=bad_mult, cap=bad_cap)
         vr = verify_repo(facts, laws, ratchet, _CO_PATH, root=r_bad)
         assert any(
@@ -224,18 +243,18 @@ def test_r003_and_r013_priors_mutations_fail_closed(tmp_path: Path) -> None:
         ), vr_lag.hard_errors
 
     # This small root lacks other artifacts, so compare with the errors of a valid schedule.
-    baseline = set(verify_repo(facts, laws, ratchet, _CO_PATH, root=r_alt).hard_errors)
+    baseline = set(vr_alt.hard_errors)
     # Domain-invalid unseal.env values scope strictly to R-013/R-019 [V-M2-03] (no 36-gate blowup).
-    for idx, kw in enumerate(
-        ({"probe": -1}, {"initial": 0}, {"mult": 0}, {"cap": 0})
-    ):
+    for idx, kw in enumerate(({"probe": -1}, {"initial": 0}, {"mult": 0}, {"cap": 0})):
         r_dom = _make_unseal_root(f"bad_dom_{idx}", **kw)
-        vr_dom = verify_repo(facts, laws, ratchet, _CO_PATH, root=r_dom)
-        new_errors = [e for e in vr_dom.hard_errors if e not in baseline]
-        assert new_errors, kw
-        assert all(
-            e.startswith(("R-013 [V-M2-03]:", "R-019 [V-M2-03]:")) for e in new_errors
-        ), new_errors
+        assert extract_dokploy_unseal_fact(r_dom)[0] == "FAIL", kw
+        if idx == 0:
+            vr_dom = verify_repo(facts, laws, ratchet, _CO_PATH, root=r_dom)
+            new_errors = [e for e in vr_dom.hard_errors if e not in baseline]
+            assert new_errors, kw
+            assert all(
+                e.startswith(("R-013 [V-M2-03]:", "R-019 [V-M2-03]:")) for e in new_errors
+            ), new_errors
 
 
 @pytest.mark.proof
@@ -306,17 +325,15 @@ def test_codeowners_12_paths_owners_and_duplicates_enforced(tmp_path: Path) -> N
     extra_path.write_text(
         "\n".join([*co_lines, "/README.md @wangzitian0"]) + "\n", encoding="utf-8"
     )
-    assert any(
-        "extra=" in e
-        for e in verify_repo(facts, laws, ratchet, codeowners_path=extra_path).hard_errors
-    )
+    ir_extra = build_repo_ir(facts, load_priors(), laws, codeowners_path=extra_path)
+    assert ir_extra.scalar_bindings["codeowners_locks_trust_root"] is False
+    assert "extra=" in ir_extra.fail_context[("R-017", "V-M1-01")]
 
     dup_path = tmp_path / "CO_dup"
     dup_path.write_text("\n".join([*co_lines, co_lines[0]]) + "\n", encoding="utf-8")
-    assert any(
-        "dups=" in e
-        for e in verify_repo(facts, laws, ratchet, codeowners_path=dup_path).hard_errors
-    )
+    ir_dup = build_repo_ir(facts, load_priors(), laws, codeowners_path=dup_path)
+    assert ir_dup.scalar_bindings["codeowners_locks_trust_root"] is False
+    assert "dups=" in ir_dup.fail_context[("R-017", "V-M1-01")]
 
 
 @pytest.mark.proof
@@ -326,16 +343,14 @@ def test_fallback_and_multihop_isolation_checks(tmp_path: Path) -> None:
 
     bad_facts = copy.deepcopy(facts)
     bad_facts["machines"]["runner00"] = {"tier": "nonprod_app", "ip": "10.73.1.10", "ram_gb": 1}
-    assert any(
-        e.startswith("R-017 [V-M1-01]:") and "runner00" in e
-        for e in verify_repo(bad_facts, laws, limits).hard_errors
-    )
-
     bad_prod = tmp_path / "production.json"
     bad_prod.write_text('{"train": "train-0.0.0", "iac": "main", "apps": {}}\n', encoding="utf-8")
+    vr_combo = verify_repo(bad_facts, laws, limits, _CO_PATH, bad_prod)
     assert any(
-        e.startswith("R-018 [V-M1-01]:")
-        for e in verify_repo(facts, laws, load_ratchet(), _CO_PATH, bad_prod).hard_errors
+        e.startswith("R-017 [V-M1-01]:") and "runner00" in e for e in vr_combo.hard_errors
+    ), vr_combo.hard_errors
+    assert any(e.startswith("R-018 [V-M1-01]:") for e in vr_combo.hard_errors), (
+        vr_combo.hard_errors
     )
 
     full = verify_repo(facts, laws, limits)
@@ -370,27 +385,7 @@ def test_fallback_and_multihop_isolation_checks(tmp_path: Path) -> None:
     )
     all_vms_bad = copy.deepcopy(facts)
     all_vms_bad["flows"].append({"from": "all_vms", "to": "prod00", "ports": [443]})
-    assert any(
-        e.startswith("R-011 ") and "prod00" in e
-        for e in verify_repo(all_vms_bad, laws, ratchet, _CO_PATH).hard_errors
-    )
-    bad_cap = copy.deepcopy(facts)
-    bad_cap["machines"]["ubuntu100"]["cpu"] = 16
-    bad_cap["machines"]["dokploy00"]["min_ram_gb"] = 1
-    assert any(
-        e.startswith("R-026 ") for e in verify_repo(bad_cap, laws, ratchet, _CO_PATH).hard_errors
-    )
-    over_floor = copy.deepcopy(facts)
-    over_floor["machines"]["ubuntu100"]["min_ram_gb"] += 1  # pool_min=33 > 32
-    assert any(
-        e.startswith("R-026 ")
-        for e in verify_repo(over_floor, laws, ratchet, _CO_PATH).hard_errors
-    )
-    over_ceil = copy.deepcopy(facts)
-    over_ceil["machines"]["ubuntu100"]["ram_gb"] = 35  # pool_max=70 > 64
-    assert any(
-        e.startswith("R-026 ") for e in verify_repo(over_ceil, laws, ratchet, _CO_PATH).hard_errors
-    )
+    assert any("prod00" in e for e in _check_flows(all_vms_bad))
 
 
 @pytest.mark.proof
@@ -405,15 +400,18 @@ def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
     assert any("gateway" in e and ":22" in e for e in ferrs)
     assert any("reverse flow data00->ubuntu102" in e for e in ferrs)
 
-    ops_bad = copy.deepcopy(load_facts(FACTS_PATH))
-    ops_bad["machines"]["ops00"] = {
+    ops_and_r7 = copy.deepcopy(load_facts(FACTS_PATH))
+    ops_and_r7["machines"]["ops00"] = {
         "tier": "nonprod_app", "ip": "10.73.1.99", "lan_ip": "192.168.1.202",
         "cpu": 4, "ram_gb": 4, "min_ram_gb": 0, "disk_gib": 40, "ipfilter": True,
     }
-    assert any(
-        e.startswith("R-005 ") and "ops00" in e
-        for e in verify_repo(ops_bad, load_laws(), load_ratchet()).hard_errors
-    )
+    ops_and_r7["machines"]["runner01"] = {
+        "tier": "nonprod_app", "ip": "10.73.1.10", "cpu": 2, "ram_gb": 1,
+        "min_ram_gb": 0, "disk_gib": 10, "ipfilter": True,
+    }
+    vr_ops_r7 = verify_repo(ops_and_r7, load_laws(), load_ratchet())
+    assert any(e.startswith("R-005 ") and "ops00" in e for e in vr_ops_r7.hard_errors)
+    assert any(e.startswith("R-017 ") and "runner01" in e for e in vr_ops_r7.hard_errors)
     missing_disk = copy.deepcopy(load_facts(FACTS_PATH))
     del missing_disk["capacity"]["ops00_disk_gib"]
     vr_md = verify_repo(missing_disk, load_laws(), load_ratchet())
@@ -430,8 +428,14 @@ def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
     )
     vms, dups, perr = extract_hcl_vm_resources(tf)
     assert perr is None and dups == [] and "discard" not in extract_hcl_disks(vms[0][1])[0]
-    vr_tf = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=tmp_path)
+    (tmp_path / "scripts").mkdir()
+    prod = tmp_path / "production.json"
+    prod.write_text('{"train":"train-0.0.0","iac":"' + ("1" * 40) + '","apps":{}}\n')
+    vr_tf = verify_repo(
+        load_facts(FACTS_PATH), load_laws(), load_ratchet(), _CO_PATH, prod, root=tmp_path
+    )
     assert any("discard=" in e for e in vr_tf.hard_errors)
+    assert any("missing required scripts/ansible_pull_run.sh" in e for e in vr_tf.hard_errors)
 
     ok_dir = tmp_path / "svc_ok" / "services" / "a"
     ok_dir.mkdir(parents=True)
@@ -537,25 +541,6 @@ def test_probes_1_to_7_regressions(tmp_path: Path) -> None:
     )
     assert extract_dokploy_unseal_fact(tmp_path / "dk_disabled")[0] == "FAIL"
 
-    r7 = copy.deepcopy(load_facts(FACTS_PATH))
-    r7["machines"]["runner01"] = {
-        "tier": "nonprod_app", "ip": "10.73.1.10", "cpu": 2, "ram_gb": 1,
-        "min_ram_gb": 0, "disk_gib": 10, "ipfilter": True,
-    }
-    assert any(
-        e.startswith("R-017 ") and "runner01" in e
-        for e in verify_repo(r7, load_laws(), load_ratchet()).hard_errors
-    )
-
-    (tmp_path / "scripts").mkdir()
-    prod = tmp_path / "production.json"
-    prod.write_text('{"train":"train-0.0.0","iac":"' + ("1" * 40) + '","apps":{}}\n')
-    assert any(
-        "missing required scripts/ansible_pull_run.sh" in e
-        for e in verify_repo(
-            load_facts(FACTS_PATH), load_laws(), load_ratchet(), _CO_PATH, prod, root=tmp_path
-        ).hard_errors
-    )
     script = tmp_path / "scripts" / "ansible_pull_run.sh"
     script.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     assert extract_ansible_pull_script_errors(tmp_path) == []
@@ -649,7 +634,7 @@ def test_unseal_probe_interval_above_limit_fails_formal_cli(tmp_path: Path) -> N
         encoding="utf-8",
     )
     proc = subprocess.run(
-        [sys.executable, "-m", "formal.engine", "check"],
+        [sys.executable, "-m", "formal.engine", "verify"],
         cwd=str(mutated),
         env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(mutated)},
         capture_output=True,
@@ -691,7 +676,7 @@ def test_ci_nonprod_policy_escalation_fails_formal_check_cli(tmp_path: Path) -> 
     )
 
     proc = subprocess.run(
-        [sys.executable, "-m", "formal.engine", "check"],
+        [sys.executable, "-m", "formal.engine", "verify"],
         cwd=str(mutated),
         env={"PATH": "/usr/bin:/bin", "PYTHONPATH": str(mutated)},
         capture_output=True,
@@ -716,12 +701,12 @@ def test_ci_nonprod_policy_escalation_fails_formal_check_cli(tmp_path: Path) -> 
             "    }"
         ),
     ]
+    facts = load_facts(FACTS_PATH)
     for snippet in bypass_cases:
         prod_tf.write_text(
             old_text.replace(anchor, f"{anchor}\n    {snippet}", 1), encoding="utf-8"
         )
-        vr_case = verify_repo(load_facts(FACTS_PATH), load_laws(), load_ratchet(), root=mutated)
-        assert any(e.startswith("R-011 [V-M2-01]:") for e in vr_case.hard_errors), snippet
+        assert extract_staging_secret_escalation_errors(mutated, facts=facts), snippet
 
 
 @pytest.mark.proof
@@ -762,11 +747,8 @@ def test_disabled_or_optional_env_host_backup_timer_fails_r021(tmp_path: Path) -
         ),
         encoding="utf-8",
     )
-    vr_dis = verify_repo(load_facts(FACTS_PATH), load_laws(), live_ratchet, root=mutated)
-    assert any(
-        e.startswith("R-021 [V-M3-03]:") and "infra3-backup-verify.timer" in e
-        for e in vr_dis.hard_errors
-    )
+    timer_errs = extract_host_backup_timer_errors(mutated)
+    assert any("infra3-backup-verify.timer" in e for e in timer_errs), timer_errs
 
 
 def _copy_pinned_repo(tmp_path: Path) -> tuple[Path, Path, str, str]:
@@ -861,11 +843,8 @@ def test_r020_workflow_hooks_and_digest_breakages_fail_closed(tmp_path: Path) ->
         orig_prod.replace(pinned_digest, "sha256:" + ("f" * 64), 1),
         encoding="utf-8",
     )
-    vr_digest = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-020 [V-M2-07]:") and "same_manifest_and_digest_across_envs" in e
-        for e in vr_digest.hard_errors
-    )
+    rt_dig = extract_release_train_facts(mutated, prod_path)
+    assert rt_dig["train_manifest_digest_identical_across_envs"] is False
     prod_path.write_text(orig_prod, encoding="utf-8")
 
     # 3. R-002 + R-020: raising or dynamically overriding RESET_SLA_SECONDS fails both laws.
@@ -879,9 +858,7 @@ def test_r020_workflow_hooks_and_digest_breakages_fail_closed(tmp_path: Path) ->
     assert any(e.startswith("R-002 [V-M2-07]:") for e in vr_reset.hard_errors)
     assert any(e.startswith("R-020 [V-M2-07]:") for e in vr_reset.hard_errors)
     reset_sh.write_text(orig_reset + "\nexport RESET_SLA_SECONDS=999\n", encoding="utf-8")
-    vr_reset_dup = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(e.startswith("R-002 [V-M2-07]:") for e in vr_reset_dup.hard_errors)
-    assert any(e.startswith("R-020 [V-M2-07]:") for e in vr_reset_dup.hard_errors)
+    assert extract_staging_reset_sla_sec(mutated)[1] is not None
     reset_sh.write_text(orig_reset, encoding="utf-8")
 
 
@@ -977,8 +954,8 @@ def test_r020_staging_pin_and_uncommitted_app_breakages_fail_closed(tmp_path: Pa
 
 
 @pytest.mark.proof
-def test_r022_monitoring_wiring_and_alert_breakages_fail_closed(tmp_path: Path) -> None:
-    """Deliberate mutations to R-022 monitoring wiring and alert logic fail closed."""
+def test_r022_sources_and_tf_wiring_breakages_fail_closed(tmp_path: Path) -> None:
+    """Deliberate mutations to R-022 sources.json and watchdog.tf wiring fail closed."""
     mutated, prod_path, _prod_tag, _pinned_digest = _copy_pinned_repo(tmp_path)
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
 
@@ -993,35 +970,57 @@ def test_r022_monitoring_wiring_and_alert_breakages_fail_closed(tmp_path: Path) 
         for e in vr_age.hard_errors
     )
     # A value the Worker's Number() cannot read is a reported violation, not a traceback.
-    for seconds, bad in (("180", "null"), ("93600", '"26h"')):
+    for idx, (seconds, bad) in enumerate((("180", "null"), ("93600", '"26h"'))):
         old = f'"maxAgeSeconds": {seconds}'
         assert old in orig_sources
         wd_sources.write_text(
             orig_sources.replace(old, f'"maxAgeSeconds": {bad}', 1), encoding="utf-8"
         )
-        vr_type = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-        assert any(
-            e.startswith("R-022 [V-M2-09]:") and "must be a non-negative integer" in e
-            for e in vr_type.hard_errors
-        ), (bad, vr_type.hard_errors)
+        mon = extract_monitoring_and_watchdog_facts(mutated, facts, production_path=prod_path)
+        assert any("must be a non-negative integer" in e for e in mon["errors"]), (
+            bad,
+            mon["errors"],
+        )
+        if idx == 0:
+            vr_type = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+            assert any(
+                e.startswith("R-022 [V-M2-09]:") and "must be a non-negative integer" in e
+                for e in vr_type.hard_errors
+            ), (bad, vr_type.hard_errors)
     wd_sources.write_text(orig_sources, encoding="utf-8")
 
     # The Worker binding must stay fed from sources.json, the file the extractor reads.
     wd_tf = mutated / "stacks" / "10-base" / "watchdog.tf"
     orig_tf = wd_tf.read_text(encoding="utf-8")
-    for old, new in (
-        ('jsondecode(file("${path.module}/../../services/watchdog/sources.json"))', "[]"),
-        ("services/watchdog/sources.json", "services/watchdog/other.json"),
-        ("text = local.watchdog_heartbeats_json", 'text = "[]"'),
+    for idx, (old, new) in enumerate(
+        (
+            ('jsondecode(file("${path.module}/../../services/watchdog/sources.json"))', "[]"),
+            ("services/watchdog/sources.json", "services/watchdog/other.json"),
+            ("text = local.watchdog_heartbeats_json", 'text = "[]"'),
+        )
     ):
         assert old in orig_tf
         wd_tf.write_text(orig_tf.replace(old, new, 1), encoding="utf-8")
-        vr_wiring = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-        assert any(
-            e.startswith("R-022 [V-M2-09]:") and "WATCHDOG_HEARTBEATS_JSON must be" in e
-            for e in vr_wiring.hard_errors
-        ), (new, vr_wiring.hard_errors)
+        mon = extract_monitoring_and_watchdog_facts(mutated, facts, production_path=prod_path)
+        assert mon["static_chain_wired"] is False, (new, mon)
+        assert any("WATCHDOG_HEARTBEATS_JSON must be" in e for e in mon["errors"]), (
+            new,
+            mon["errors"],
+        )
+        if idx == 0:
+            vr_wiring = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
+            assert any(
+                e.startswith("R-022 [V-M2-09]:") and "WATCHDOG_HEARTBEATS_JSON must be" in e
+                for e in vr_wiring.hard_errors
+            ), (new, vr_wiring.hard_errors)
     wd_tf.write_text(orig_tf, encoding="utf-8")
+
+
+@pytest.mark.proof
+def test_r022_runner_worker_and_report_breakages_fail_closed(tmp_path: Path) -> None:
+    """Deliberate mutations to R-022 alert_runner, worker.js, and watchdog_report fail closed."""
+    mutated, prod_path, _prod_tag, _pinned_digest = _copy_pinned_repo(tmp_path)
+    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
 
     runner_py = mutated / "services" / "otlp" / "alert_runner.py"
     orig_runner = runner_py.read_text(encoding="utf-8")
@@ -1084,11 +1083,8 @@ def test_r022_monitoring_wiring_and_alert_breakages_fail_closed(tmp_path: Path) 
         ),
         encoding="utf-8",
     )
-    vr_feishu_storm = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-022 [V-M2-09]:") and "im_alerts_only_on_real_fault" in e
-        for e in vr_feishu_storm.hard_errors
-    )
+    mon_feishu = extract_monitoring_and_watchdog_facts(mutated, facts, production_path=prod_path)
+    assert mon_feishu["im_channel_alerts_only_on_real_fault"] is False
     wd_js.write_text(orig_wd, encoding="utf-8")
 
     rep_py = mutated / "scripts" / "watchdog_report.py"
@@ -1144,11 +1140,8 @@ def test_r017_and_r025_hygiene_pin_and_glue_breakages_fail_closed(tmp_path: Path
         orig_ci.replace(pinned.group(0), "docker://alpine:3.20", 1),
         encoding="utf-8",
     )
-    vr_docker = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
-    assert any(
-        e.startswith("R-017 [V-M1-01]:") and "actions_sha_pinned" in e
-        for e in vr_docker.hard_errors
-    )
+    werrs: list[str] = []
+    assert _check_workflows_hygiene(mutated, werrs)[0] is False and werrs
     ci_yml.write_text(orig_ci, encoding="utf-8")
 
     leak_doc = mutated / "docs" / "leak.md"

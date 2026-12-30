@@ -520,14 +520,26 @@ def test_ci_plan_gate_and_dependency_closure_breakages_fail_closed(tmp_path: Pat
     )
     tf_10.unlink()
 
-    # 2. Weakening iac_gate (dropping PLAN_RESULT check) fails R-017.
-    iac.write_text(orig_iac.replace('PLAN_RESULT" != "success"', 'PLAN_RESULT" = "never"'), "utf-8")
-    vr_gate = verify_repo(facts, laws, ratchet, root=tmp_path)
+    # 2. Disjoint-law breakages: weakening iac_gate (R-017) and dropping
+    # REQUIRE_PR_CHANGESET_MATCH from a production stack (R-018).
+    iac.write_text(
+        orig_iac.replace('PLAN_RESULT" != "success"', 'PLAN_RESULT" = "never"').replace(
+            'REQUIRE_PR_CHANGESET_MATCH="1"', "", 1
+        ),
+        "utf-8",
+    )
+    vr_gate_cs = verify_repo(facts, laws, ratchet, root=tmp_path)
     assert any(
         e.startswith("R-017 [V-M1-01]:")
         and "iac_gate missing fail-closed checks" in e
         and "pr_plan_gate_blocks_broken_plan" in e
-        for e in vr_gate.hard_errors
+        for e in vr_gate_cs.hard_errors
+    )
+    assert any(
+        e.startswith("R-018 [V-M1-01]:")
+        and "missing PR changeset check" in e
+        and "prod_train_tag_dual_approval" in e
+        for e in vr_gate_cs.hard_errors
     )
 
     # 3. Re-adding pull_request.paths filter fails R-017.
@@ -541,16 +553,6 @@ def test_ci_plan_gate_and_dependency_closure_breakages_fail_closed(tmp_path: Pat
         and "on.pull_request must not use paths filter" in e
         and "pr_plan_gate_blocks_broken_plan" in e
         for e in vr_paths.hard_errors
-    )
-
-    # 4. Dropping REQUIRE_PR_CHANGESET_MATCH from a production stack fails R-018.
-    iac.write_text(orig_iac.replace('REQUIRE_PR_CHANGESET_MATCH="1"', "", 1), "utf-8")
-    vr_cs = verify_repo(facts, laws, ratchet, root=tmp_path)
-    assert any(
-        e.startswith("R-018 [V-M1-01]:")
-        and "missing PR changeset check" in e
-        and "prod_train_tag_dual_approval" in e
-        for e in vr_cs.hard_errors
     )
 
 

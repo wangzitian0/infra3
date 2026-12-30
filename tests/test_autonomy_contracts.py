@@ -21,7 +21,10 @@ from formal.engine import (
     verify_repo,
 )
 from formal.engine.paths import REPO_ROOT
-from formal.model.extractors.compose_and_stack import load_r015_ratified_sdk_keys
+from formal.model.extractors.compose_and_stack import (
+    extract_module_stack_facts,
+    load_r015_ratified_sdk_keys,
+)
 from formal.model.extractors.env_deploy import _env_keys, _parse
 from formal.model.extractors.env_sdk import load_sdk_contract
 from formal.model.specs.rescue_net import zero_client_browser_rescue_ok
@@ -137,7 +140,8 @@ def test_non_cloudflare_https_idp_satisfies_zero_client_rescue_sat() -> None:
 def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> None:
     facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
 
-    # Live repo (with PR #51 stacks/10-base and modules/stack) passes all Batch 4 checks.
+    # Live repo (with PR #51 stacks/10-base and modules/stack) satisfies SDK key invariants.
+    # Full live verify_repo assertions live in tests/test_verify.py::test_live_repo_verify_passes.
     sdk, sdk_errs = load_sdk_contract(REPO_ROOT)
     assert sdk_errs == [] and sdk is not None
     ratified_keys, r015_errs = load_r015_ratified_sdk_keys()
@@ -150,33 +154,6 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
         _parse(REPO_ROOT / "modules" / "stack" / "variables.tf"), ("sdk_env",)
     )
     assert set(must_sdk_keys) <= declared_sdk_keys
-    vr_live = verify_repo(facts, laws, ratchet)
-    assert vr_live.hard_errors == []
-    for prefix in (
-        "R-008 [V-M2-05]:",
-        "R-009 [V-M2-01]:",
-        "R-015 [V-M2-07]:",
-        "R-016 [V-M2-07]:",
-    ):
-        assert any(msg.startswith(prefix) for msg in vr_live.passed_checks), f"missing {prefix}"
-    for assumed_prefix in (
-        "R-008 [V-M1-01]:",
-        "R-015 [V-M2-01]:",
-        "R-016 [V-M2-04]:",
-    ):
-        assert any(
-            msg.startswith(assumed_prefix) for msg in vr_live.assumed_checks
-        ), f"expected ASSUMED for {assumed_prefix}"
-        assert not any(msg.startswith(assumed_prefix) for msg in vr_live.passed_checks)
-
-    (tmp_path / "scripts").mkdir()
-    login_sh = tmp_path / "scripts" / "login.sh"
-    login_sh.write_text('export ENTRY_EMAIL="placeholder"\n')
-    assert any(
-        e.startswith("R-001 ") and "entry_email" in e
-        for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
-    )
-    login_sh.unlink()
 
     base_dir = tmp_path / "stacks" / "10-base"
     base_dir.mkdir(parents=True)
@@ -198,7 +175,10 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
         e.startswith("R-008 ") for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
     )
 
-    # Bypass spoof via name and non_identity spoof via exclude/name both MUST FAIL.
+    # Disjoint-law mutations (R-001, R-008, R-009, R-015) verified together in one solve.
+    (tmp_path / "scripts").mkdir()
+    login_sh = tmp_path / "scripts" / "login.sh"
+    login_sh.write_text('export ENTRY_EMAIL="placeholder"\n')
     ok_tf.write_text(
         'resource "cloudflare_zero_trust_access_application" "spoof_vnc" {\n'
         '  name = "^/api2/json/nodes/[^/]+/(qemu|lxc)/[0-9]+/vncwebsocket$"\n'
@@ -212,13 +192,6 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
         "exclude = concat([{ service_token = { token_id = var.id } }], []) }]\n"
         "}\n"
     )
-    r08_spoof = [
-        e for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
-        if e.startswith("R-008 ")
-    ]
-    assert any("unrestricted_bypass" in e for e in r08_spoof)
-    assert any("non_identity_without_service_token" in e for e in r08_spoof)
-
     bad_facts = copy.deepcopy(facts)
     bad_facts["flows"].append({"from": "prod00", "to": "vps00", "ports": [5432], "enabled": True})
     for fl in bad_facts["flows"]:
@@ -226,14 +199,6 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
             fl["enabled"] = True
             break
     bad_facts["shared"]["analytics"]["at"] = "vps00"
-    r09 = [
-        e for e in verify_repo(bad_facts, laws, ratchet, root=tmp_path).hard_errors
-        if e.startswith("R-009 ")
-    ]
-    assert any("prod00->vps00" in e for e in r09)
-    assert any("before R-028 ratification" in e for e in r09)
-    assert any("shared 'analytics'" in e for e in r09)
-
     svc_dir = tmp_path / "services" / "portal"
     svc_dir.mkdir(parents=True)
     (svc_dir / "compose.yaml").write_text(
@@ -242,17 +207,23 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
     mod_dir = tmp_path / "modules" / "stack"
     mod_dir.mkdir(parents=True)
     (mod_dir / "main.tf").write_text('locals { env = { PORT = "8000" } }\n')
-    vr15 = verify_repo(facts, laws, ratchet, root=tmp_path)
-    assert any(e.startswith("R-015 ") and "authentik" in e for e in vr15.hard_errors)
-    assert any(e.startswith("R-015 ") and "missing=" in e for e in vr15.hard_errors)
+    vr_combo = verify_repo(bad_facts, laws, ratchet, root=tmp_path)
+    assert any(e.startswith("R-001 ") and "entry_email" in e for e in vr_combo.hard_errors)
+    r08_spoof = [e for e in vr_combo.hard_errors if e.startswith("R-008 ")]
+    assert any("unrestricted_bypass" in e for e in r08_spoof)
+    assert any("non_identity_without_service_token" in e for e in r08_spoof)
+    r09 = [e for e in vr_combo.hard_errors if e.startswith("R-009 ")]
+    assert any("prod00->vps00" in e for e in r09)
+    assert any("before R-028 ratification" in e for e in r09)
+    assert any("shared 'analytics'" in e for e in r09)
+    assert any(e.startswith("R-015 ") and "authentik" in e for e in vr_combo.hard_errors)
+    assert any(e.startswith("R-015 ") and "missing=" in e for e in vr_combo.hard_errors)
+    login_sh.unlink()
 
     (svc_dir / "compose.yaml").write_text("services:\n  web:\n    image: nginx\n")
     env_no_port = "\n".join(f'  {t} = "x"' for t in must_sdk_keys if t != "PORT")
     (mod_dir / "main.tf").write_text(f"locals {{\n{env_no_port}\n}}\n")
-    assert any(
-        e.startswith("R-015 ") and "['PORT']" in e
-        for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
-    )
+    assert extract_module_stack_facts(tmp_path)["sdk_missing"] == ["PORT"]
 
     # Dropping a ratified R-015 key (S3_ENDPOINT) from variables.tf must fail R-015 even if
     # rendered_env matches variables.tf.
@@ -269,10 +240,10 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
     (mod_dir / "main.tf").write_text(
         f'provider "dokploy" {{}}\nlocals {{\n  rendered_env = {{\n{env_no_s3}\n  }}\n}}\n'
     )
+    mod_no_s3 = extract_module_stack_facts(tmp_path)
     assert any(
-        e.startswith("R-015 ") and "omits required SDK keys" in e and "S3_ENDPOINT" in e
-        for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
-    )
+        "omits required SDK keys" in e and "S3_ENDPOINT" in e for e in mod_no_s3["sdk_errs"]
+    ), mod_no_s3
 
     # A key declared in variables.tf sdk_env but omitted from rendered_env must fail R-015.
     (mod_dir / "variables.tf").write_text(
@@ -288,19 +259,15 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
     (mod_dir / "main.tf").write_text(
         f'provider "dokploy" {{}}\nlocals {{\n  rendered_env = {{\n{env_all}\n  }}\n}}\n'
     )
-    assert any(
-        e.startswith("R-015 ") and "S3_REGION" in e
-        for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
-    )
+    mod_no_region = extract_module_stack_facts(tmp_path)
+    assert "S3_REGION" in mod_no_region["sdk_missing"], mod_no_region
     (mod_dir / "variables.tf").unlink()
 
     # Partial root with production.json lacking apps.canary must still enforce R-015 keys.
     (tmp_path / "production.json").write_text('{"apps": {}}\n')
     (mod_dir / "main.tf").write_text('provider "dokploy" {}\nlocals { rendered_env = {} }\n')
-    assert any(
-        e.startswith("R-015 ") and "missing=" in e
-        for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
-    )
+    mod_partial = extract_module_stack_facts(tmp_path)
+    assert mod_partial["sdk_missing"], mod_partial
     (tmp_path / "production.json").unlink()
 
     # Invalid HCL in modules/stack returns FAIL (never uncaught exception).
