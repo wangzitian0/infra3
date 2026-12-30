@@ -174,7 +174,7 @@ export RCLONE_CONFIG_S3_SECRET_ACCESS_KEY="$RUSTFS_EXPORT_READONLY_SK"
 export RCLONE_CONFIG_S3_NO_CHECK_BUCKET="true"
 export RCLONE_CONFIG_S3_FORCE_PATH_STYLE="true"
 
-buckets_raw="$(rclone lsd :s3:)"
+buckets_raw="$(rclone lsd S3:)"
 mapfile -t buckets < <(printf '%s\n' "$buckets_raw" | awk 'NF > 0 { print $NF }' | sort -u)
 
 buckets_json='{}'
@@ -189,7 +189,7 @@ for bucket in "${buckets[@]}"; do
   fi
 
   listing_file="$payload/listings/${bucket}.json"
-  rclone lsjson -R --hash --files-only ":s3:${bucket}" > "$listing_file"
+  rclone lsjson -R --hash --files-only "S3:${bucket}" > "$listing_file"
   if ! jq -e 'type == "array"' "$listing_file" >/dev/null 2>&1; then
     echo "ERROR: invalid lsjson output for bucket ${bucket}" >&2
     exit 1
@@ -208,7 +208,7 @@ for bucket in "${buckets[@]}"; do
   fi
 
   mkdir -p "$payload/buckets/${bucket}"
-  rclone copy --immutable ":s3:${bucket}" "$payload/buckets/${bucket}" >/dev/null
+  rclone copy --immutable "S3:${bucket}" "$payload/buckets/${bucket}" >/dev/null
 
   buckets_json="$(jq -c \
     --arg b "$bucket" \
