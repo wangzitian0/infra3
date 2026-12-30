@@ -111,20 +111,9 @@ runs:
         done
 
         access=(-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET")
-        token="$BAO_TOKEN"
-        if [ -z "$token" ]; then
-          [ -n "$BAO_ROLE_ID" ] && [ -n "$BAO_SECRET_ID" ] || fail "no OpenBao credential for $ENVIRONMENT"
-          token="$(jq -n '{role_id: env.BAO_ROLE_ID, secret_id: env.BAO_SECRET_ID}' \
-            | curl -fsS --max-time 30 "${access[@]}" --data @- "$bao/v1/auth/approle/login" \
-            | jq -er .auth.client_token)" || fail "OpenBao AppRole login failed"
-          echo "::add-mask::$token"
-        fi
-        key="$(curl -fsS --max-time 30 "${access[@]}" -H "X-Vault-Token: $token" \
-          "$bao/v1/kv/data/ci/$ENVIRONMENT/monitoring" | jq -er .data.data.signoz_api_key)" \
-          || fail "no monitoring read key at kv/ci/$ENVIRONMENT/monitoring (field signoz_api_key)"
-        echo "::add-mask::$key"
 
-        # The deployment returns before the new container serves: wait for the released build.
+        # The deployment returns before the new container serves: wait for the released build
+        # before reading the monitoring key so a missing key still reports health/version status.
         # Production also names the pinned commit, so a redeploy of the same image is told apart.
         expected="$version ${image#*@}"
         [ "$ENVIRONMENT" != production ] || expected="$expected $pin"
@@ -139,6 +128,20 @@ runs:
           [ "$SECONDS" -lt "$deadline" ] || fail "$app does not serve $expected"
           sleep 10
         done
+        echo "PASS: $app serves $expected"
+
+        token="$BAO_TOKEN"
+        if [ -z "$token" ]; then
+          [ -n "$BAO_ROLE_ID" ] && [ -n "$BAO_SECRET_ID" ] || fail "no OpenBao credential for $ENVIRONMENT"
+          token="$(jq -n '{role_id: env.BAO_ROLE_ID, secret_id: env.BAO_SECRET_ID}' \
+            | curl -fsS --max-time 30 "${access[@]}" --data @- "$bao/v1/auth/approle/login" \
+            | jq -er .auth.client_token)" || fail "OpenBao AppRole login failed"
+          echo "::add-mask::$token"
+        fi
+        key="$(curl -fsS --max-time 30 "${access[@]}" -H "X-Vault-Token: $token" \
+          "$bao/v1/kv/data/ci/$ENVIRONMENT/monitoring" | jq -er .data.data.signoz_api_key)" \
+          || fail "cannot tell: no monitoring read key at kv/ci/$ENVIRONMENT/monitoring (field signoz_api_key)"
+        echo "::add-mask::$key"
 
         cd "$code"
         # exec replaces this shell, so the probe and the journey inherit no OpenBao credential.
