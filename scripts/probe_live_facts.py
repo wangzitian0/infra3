@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import subprocess
 import sys
@@ -139,6 +140,43 @@ def write_env_keys(today: str, root: Path = ROOT, out: Path = ENV_KEYS_OUT) -> d
     return env_key_names
 
 
+def _load_existing_live_facts(path: Path) -> dict[str, Any] | None:
+    """Load an existing live_facts JSON file, failing loudly if it is corrupt."""
+    if not path.is_file():
+        return None
+    raw = path.read_text("utf-8")
+    try:
+        doc = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Corrupt JSON in {path}: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise ValueError(f"Expected JSON object in {path}, got {type(doc).__name__}")
+    if "facts" in doc and not isinstance(doc["facts"], dict):
+        raise ValueError(
+            f"Expected 'facts' object in {path}, got {type(doc['facts']).__name__}"
+        )
+    return doc
+
+
+def merge_live_facts(
+    existing_doc: dict[str, Any] | None,
+    new_readings: dict[str, tuple[Any, str]],
+    observed_on: str,
+) -> dict[str, Any]:
+    """Merge newly probed readings into an existing live_facts document without dropping others."""
+    raw_facts = existing_doc.get("facts") if isinstance(existing_doc, dict) else None
+    merged_facts: dict[str, Any] = (
+        copy.deepcopy(raw_facts) if isinstance(raw_facts, dict) else {}
+    )
+    for name, (value, source) in new_readings.items():
+        merged_facts[name] = {
+            "value": value,
+            "observed_on": observed_on,
+            "source": source,
+        }
+    return {"schema_version": 1, "facts": merged_facts}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode_grp = parser.add_mutually_exclusive_group()
@@ -150,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
         write_env_keys(today)
     if args.env_keys_only:
         return 0
+    existing_doc = _load_existing_live_facts(OUT)
     env = f"{REPO}/environments/production"
     rulesets = [gh(f"{REPO}/rulesets/{rs['id']}") for rs in gh(f"{REPO}/rulesets")]
     readings = {
@@ -172,13 +211,10 @@ def main(argv: list[str] | None = None) -> int:
             "GitHub API: rulesets required_status_checks (ci, iac_gate)",
         ),
     }
-    facts = {
-        name: {"value": value, "observed_on": today, "source": source}
-        for name, (value, source) in readings.items()
-    }
-    OUT.write_text(json.dumps({"schema_version": 1, "facts": facts}, indent=2) + "\n", "utf-8")
-    for name, fact in facts.items():
-        print(f"{name} = {fact['value']}")
+    merged = merge_live_facts(existing_doc, readings, today)
+    OUT.write_text(json.dumps(merged, indent=2) + "\n", "utf-8")
+    for name in readings:
+        print(f"{name} = {merged['facts'][name]['value']}")
     return 0
 
 
