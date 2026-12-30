@@ -2672,7 +2672,7 @@ def test_issue160_staging_reset_cleans_top_level_and_guards_teardown_deadline(
     date_file.write_text("0", encoding="utf-8")
     env_late = {
         **env_ok,
-        "FAKE_NOW_AFTER_START": "1170",  # 10s left <= 15s teardown reserve
+        "FAKE_NOW_AFTER_START": "1290",  # 10s left <= 15s teardown reserve
     }
     res_late = subprocess.run(
         ["bash", str(script)], env=env_late, capture_output=True, text=True, check=False
@@ -2687,7 +2687,7 @@ def test_issue160_staging_reset_cleans_top_level_and_guards_teardown_deadline(
     env_wipe_late = {
         **env_ok,
         "FAKE_NOW_BEFORE_WIPE": "1",
-        "FAKE_NOW_AFTER_START": "1160",  # 20s left <= 30s wipe reserve
+        "FAKE_NOW_AFTER_START": "1280",  # 20s left <= 30s wipe reserve
     }
     res_wipe = subprocess.run(
         ["bash", str(script)], env=env_wipe_late, capture_output=True, text=True, check=False

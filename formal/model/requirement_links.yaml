@@ -40,8 +40,8 @@ links:
     - sentence: "2e5f0b9afec0bc94"
       clauses:
         - bot_memory_versioned
-      missing: "no formula reads a revert: the one here reads that the memory's Git repository refuses a force push and that its objects are written under new keys and locked"
-      note: "the formula asks for one way of keeping history; the sentence leaves the means open"
+      missing: "no formula reads a history or a revert: the one here is an unverified assumption about unique object keys and a bucket lock on the bot's R2 bucket (#60)"
+      note: "that assumption is one way of keeping history; the sentence leaves the means open"
     # 3. A rollback of ubuntu102 completes within 300 seconds.
     - sentence: "96b9d3ed509f215f"
       clauses:
@@ -51,7 +51,7 @@ links:
     - sentence: "ee57a4c042a0dcb4"
       clauses:
         - staging_reset_le_derived
-      missing: "that a reset over its limit reports failure"
+      missing: "that a reset over its limit reports failure, and any measured restore time"
   R-003:
     # 1. Annual allowed downtime is capped at 43.80 hours (99.50% availability out of ...
     - sentence: "82b68eb4cc5538e1"
@@ -149,6 +149,7 @@ links:
     - sentence: "3518a4618f38c289"
       clauses:
         - zero_inbound_wan_ports
+      missing: "a scan and IPv6: the formula reads a count of port forwards that is assumed to be `0`, outside IaC"
     # 2. $HOST_NODE_NAME must disable accepting public IPv6 Router Advertisements ...
     - sentence: "c6d6c60778786d3d"
       clauses:

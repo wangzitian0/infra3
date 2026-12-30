@@ -6,7 +6,7 @@ This page is deterministically generated from `formal/intent/confirmed.yaml`, `f
 
 ## Requirements
 
-Sentences: 98. Confirmed by a judged story: 0. Formulas miss a part: 35. Without a formula: 1. Linked by an agent only: 62.
+Sentences: 98. Confirmed by a judged story: 0. Formulas miss a part: 36. Without a formula: 1. Linked by an agent only: 61.
 Stories: 0 judged, 20 waiting.
 
 ### Stories waiting for the owner
@@ -46,9 +46,9 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-001` | `$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of … | custody of Cloudflare, R2, Tailscale, Drive and ops00: the sensor reads code-owner paths only |  |
 | `R-001` | `$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$… | no access to the host node, the staging vault or ops00 beyond its shared browser |  |
 | `R-002` | `ubuntu102` can be rolled back to a clean state; the rollback touches … | that a rollback leaves `ubuntu102` in a clean state and touches only its own disk (the one formula is an unverified boolean assumption that the memory kept outside survives) |  |
-| `R-002` | The digital worker's memory kept outside that disk has a history that … | no formula reads a revert: the one here reads that the memory's Git repository refuses a force push and that its objects are written under new keys and locked | the formula asks for one way of keeping history; the sentence leaves the means open |
+| `R-002` | The digital worker's memory kept outside that disk has a history that … | no formula reads a history or a revert: the one here is an unverified assumption about unique object keys and a bucket lock on the bot's R2 bucket (#60) | that assumption is one way of keeping history; the sentence leaves the means open |
 | `R-002` | A rollback of `ubuntu102` completes within `300` seconds.… | the `300`-second bound: the formula still compares the rollback with the derived `3s * 3 = 9s`, and no fact gives a measured rollback time |  |
-| `R-002` | `staging-reset` restores `ubuntu100` within `300` seconds or reports f… | that a reset over its limit reports failure |  |
+| `R-002` | `staging-reset` restores `ubuntu100` within `300` seconds or reports f… | that a reset over its limit reports failure, and any measured restore time |  |
 | `R-003` | Annual allowed downtime is capped at `43.80` hours (`99.50%` availabil… | the monthly availability ledger that records overrides |  |
 | `R-003` | Any availability measure with recurring cost or maintenance overhead t… | a costly measure with another benefit than less downtime is not rejected |  |
 | `R-004` | `$HOST_NODE_NAME` runs two host-direct outbound rescue channels bypass… | both channels exist while the gateway is up, the five Access apps and who reaches what |  |
@@ -56,6 +56,7 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-004` | Rescue connectors enforce local `access.required: true` with `audTag` … | PermitOpen, the Tailscale host flags, and root SSH itself: its sensor reads LAN reservations |  |
 | `R-005` | Owner intent: the rest of the network and firewall, and each new conta… | the whole sentence | Owner intent about what IaC takes over. No formula judges it yet. |
 | `R-008` | Corporate workstations without VPN access reach designated internal co… | the named surfaces sit behind Access: only the bypass pattern is bounded |  |
+| `R-010` | A scan from the public internet finds no open port on the home network… | a scan and IPv6: the formula reads a count of port forwards that is assumed to be `0`, outside IaC |  |
 | `R-011` | `staging` and `.bot` vault, R2, and Access tokens hold zero read, writ… | the bot tokens reach neither Dokploy nor the OpenBao production paths |  |
 | `R-012` | `facts.yaml` is the sole human-edited inventory for machines, subnets,… | address constants in code, playbooks and port tables: only compose files are read |  |
 | `R-012` | `lib/names.py` provides the global bijective name codec `encode(app, e… | adding a standard app edits only facts.yaml, its service directory and 1Password |  |
