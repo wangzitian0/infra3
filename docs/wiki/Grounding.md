@@ -2,7 +2,7 @@
 
 Written by `python3 formal/model/grounding.py --write`. Do not edit. This page reads code: it shows that a test or a reading names a source, not that the check is a good one. The verdicts are on the [proof board](Proof.md).
 
-Sources in use that something outside the graph checks: 57 of 70.
+Sources in use that something outside the graph checks: 61 of 74.
 
 | Source | Kind | Says | Checked by |
 |---|---|---|---|
@@ -22,6 +22,8 @@ Sources in use that something outside the graph checks: 57 of 70.
 | `incomplete_report_is_alerted` | value | incomplete_report_is_alerted is True | tests/test_design_values.py |
 | `stopped_shared_service_is_alerted` | value | stopped_shared_service_is_alerted is True | tests/test_design_values.py |
 | `every_app_outage_is_alerted` | value | every_app_outage_is_alerted is False | tests/test_design_values.py |
+| `stopped_deploy_console_is_alerted` | value | stopped_deploy_console_is_alerted is False | tests/test_design_values.py |
+| `silent_physical_host_is_alerted` | value | silent_physical_host_is_alerted is False | tests/test_design_values.py |
 | `unread_host_reading_reads_unknown` | value | unread_host_reading_reads_unknown is False | tests/test_design_values.py |
 | `nonproduction_alerts_stay_off_the_production_chat` | value | nonproduction_alerts_stay_off_the_production_chat is False | tests/test_design_values.py |
 | `alert_warn_pct` | value | alert_warn_pct is 75 | tests/test_design_values.py |
@@ -51,6 +53,8 @@ Sources in use that something outside the graph checks: 57 of 70.
 | `silent_heartbeat_reads_unknown` | value | silent_heartbeat_reads_unknown is True | tests/test_design_values.py |
 | `status_view_needs_sign_in` | value | status_view_needs_sign_in is True | tests/test_design_values.py |
 | `active_fault_shows_on_the_status_view` | value | active_fault_shows_on_the_status_view is False | tests/test_design_values.py |
+| `status_view_shows_every_reading` | value | status_view_shows_every_reading is False | tests/test_design_values.py |
+| `monitor_that_dies_after_a_failure_is_alerted` | value | monitor_that_dies_after_a_failure_is_alerted is False | tests/test_design_values.py |
 | `silent_time_counts_as_down` | value | silent_time_counts_as_down is True | tests/test_design_values.py |
 | `normal_wait_counts_as_down` | value | normal_wait_counts_as_down is False | tests/test_design_values.py |
 | `backup_mail_test_period_days` | value | backup_mail_test_period_days is 7 | tests/test_design_values.py |
@@ -81,7 +85,7 @@ Sources that nothing stands on yet: 13.
 
 ## Claims that follow from a source that nothing checks
 
-Claims that are derived, or would be when approved: 11. Those that follow only if a source that nothing checks is true: 4. The board calls them derived all the same.
+Claims that are derived, or would be when approved: 12. Those that follow only if a source that nothing checks is true: 4. The board calls them derived all the same.
 
 | Claim | Sources under it that nothing checks |
 |---|---|

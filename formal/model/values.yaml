@@ -16,6 +16,8 @@ units:
     incomplete_report_is_alerted: true
     stopped_shared_service_is_alerted: true
     every_app_outage_is_alerted: false
+    stopped_deploy_console_is_alerted: false
+    silent_physical_host_is_alerted: false
     unread_host_reading_reads_unknown: false
     nonproduction_alerts_stay_off_the_production_chat: false
   MOD-08.homer:
@@ -47,6 +49,8 @@ units:
     silent_heartbeat_reads_unknown: true
     status_view_needs_sign_in: true
     active_fault_shows_on_the_status_view: false
+    status_view_shows_every_reading: false
+    monitor_that_dies_after_a_failure_is_alerted: false
     silent_time_counts_as_down: true
     normal_wait_counts_as_down: false
     backup_mail_test_period_days: 7

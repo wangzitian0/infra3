@@ -464,11 +464,17 @@ def outside_watchdog(script: str) -> Any:
 import worker from {json.dumps((ROOT / "services/watchdog/worker.js").as_uri())};
 import {{ createD1Shim }} from {json.dumps((ROOT / "tests/helpers/d1_shim.mjs").as_uri())};
 
-const monitor = {json.dumps(monitor)}, HOOK = "https://hook.invalid/";
+const monitor = {json.dumps(monitor)}, ALERTS = "production-chat";
 let clock = Date.UTC(2030, 0, 1, 0, 0, 1), shim, env, down, pushed, mailed, mailStatus;
 Date.now = () => clock;
 globalThis.fetch = async (url, init) => {{
-  if (String(url) === HOOK) pushed.push(JSON.parse(init.body).content.text);
+  if (String(url).endsWith("/tenant_access_token/internal")) {{
+    return new Response('{{"code":0,"tenant_access_token":"t"}}');
+  }}
+  if (String(url).includes("/open-apis/im/v1/messages")) {{
+    const sent = JSON.parse(init.body);
+    if (sent.receive_id === ALERTS) pushed.push(sent.content);
+  }}
   if (String(url) === "https://api.resend.com/emails") {{
     mailed.push(clock);
     return new Response("{{}}", {{ status: mailStatus }});
@@ -478,7 +484,8 @@ globalThis.fetch = async (url, init) => {{
 const fresh = (extra = {{}}) => {{
   shim = createD1Shim(), down = new Set(), pushed = [], mailed = [], mailStatus = 200;
   env = {{ WATCHDOG_DB: shim.d1, HEARTBEAT_TOKEN: "hb", WATCHDOG_STATUS_TOKEN: "st",
-    WATCHDOG_HEARTBEATS_JSON: JSON.stringify([monitor]), ALERT_WEBHOOK_URL: HOOK,
+    WATCHDOG_HEARTBEATS_JSON: JSON.stringify([monitor]), ALERT_DELIVERY_MODE: "feishu_app",
+    FEISHU_APP_ID: "a", FEISHU_APP_SECRET: "b", FEISHU_CHAT_ID: ALERTS,
     WATCHDOG_RETRY_MS: "0", ...extra }};
 }};
 const call = (path, init) => worker.fetch(new Request("https://w.invalid" + path, init), env);
@@ -508,13 +515,13 @@ fresh();
 
 
 def daily_report(
-    monkeypatch: pytest.MonkeyPatch, watchdog_answers: bool
+    monkeypatch: pytest.MonkeyPatch, watchdog_answers: bool, last_check_age_sec: int = 10
 ) -> tuple[int, list[tuple[str, str, Any]]]:
     """One daily report run on a fake network: its exit code and every request it made."""
     report = private_module("scripts/watchdog_report.py", "watchdog_report_under_design")
     requests: list[tuple[str, str, Any]] = []
     beat = {"age_sec": 10, "ok": True, "tri_state": "OK"}
-    status = {"ok": True, "tri_state": "OK", "age_sec": 10, "outages": []}
+    status = {"ok": True, "tri_state": "OK", "age_sec": last_check_age_sec, "outages": []}
     status["heartbeats"] = {"production:platform-alerting-probes": beat}
 
     def reply(url: str, *, method: str = "GET", body: Any = None, **_: object) -> tuple[int, Any]:
@@ -538,6 +545,7 @@ def daily_report(
         "feishu_app_secret": "b",
         "feishu_reports_chat_id": "reports",
         "feishu_chat_id": "alerts",
+        "governance": {},
     }
     monkeypatch.delenv("WATCHDOG_TRIGGER_JSON", raising=False)
     monkeypatch.setenv("WATCHDOG_REPORT_CONFIG_JSON", json.dumps(config))
@@ -573,11 +581,26 @@ def test_a_stopped_shared_service_or_pinned_app_is_alerted(
     assert set(shared) == set(probes)
     told = []
     for name in [*itertools.chain(*probes.values()), "rustfs", "portal", "gateway-dns"]:
-        down.add(name)
-        told.append(f": {name}" in checks(3))
-        down.clear()
-        checks(2)
+        for _ in range(2):
+            down.add(name)
+            told.append(f": {name}" in checks(3))
+            down.clear()
+            checks(2)
     assert all(told) is design_value("stopped_shared_service_is_alerted")
+
+    # The deploy console stops. No probe aims at it, and its VM's report only lists what runs.
+    down.update(spec["name"] for spec in specs if "dokploy" in json.dumps(spec, default=str))
+    reports["dokploy00"]["running_containers"] = []
+    assert ("dokploy" in checks(3)) is design_value("stopped_deploy_console_is_alerted")
+    down.clear()
+    checks(2)
+
+    # The physical host sends nothing. A silent VM is missed, so the same checks would tell.
+    silent_vm = reports.pop("data00")
+    assert "host/data00" in checks(3)
+    reports["data00"] = silent_vm
+    checks(2)
+    assert ("pve" in checks(3)) is design_value("silent_physical_host_is_alerted")
 
     monkeypatch.setenv("EXPECTED_PROD_APP_CONTAINERS", "an-app")
 
@@ -595,7 +618,14 @@ def test_a_stopped_shared_service_or_pinned_app_is_alerted(
     environment = compose["services"]["alert-bridge"]["environment"]
     assert environment["EXPECTED_PROD_APP_CONTAINERS"] == "${EXPECTED_PROD_APP_CONTAINERS:-}"
     with (ROOT / "stacks/20-platform/main.tf").open(encoding="utf-8") as file:
-        [module] = [m for m in hcl2.load(file)["module"] if '"platform"' in m]
+        stack = hcl2.load(file)
+    [names] = [
+        json.dumps(block["expected_prod_app_containers"])
+        for block in stack["locals"]
+        if "expected_prod_app_containers" in block
+    ]
+    assert "local.prod_pin.apps" in names and "local.names.instances" in names
+    [module] = [m for m in stack["module"] if '"platform"' in m]
     wired = json.dumps(module['"platform"'])
     assert '"EXPECTED_PROD_APP_CONTAINERS": "${local.expected_prod_app_containers}"' in wired
 
@@ -608,16 +638,22 @@ const told = {};
 for (const name of ["home", "prod", "staging"]) {
   fresh({ WATCHDOG_TARGETS: "https://home.invalid/", WATCHDOG_TARGETS_JSON: JSON.stringify(
     [route("prod", "production", "P0"), route("staging", "staging", "P2")]) });
-  await beat();
-  down.add(`https://${name}.invalid/`);
-  await cron();
-  told[name] = pushed.some((text) => text.includes(`${name}.invalid`));
+  const stops = [];
+  for (let stop = 0; stop < 2; stop++) {
+    await beat(); await cron(); pushed.length = 0;
+    down.add(`https://${name}.invalid/`);
+    clock += 300000; await beat(); await cron();
+    stops.push(pushed.some((text) => text.includes(`${name}.invalid`)));
+    down.clear();
+    clock += 300000; await beat(); await cron();
+  }
+  told[name] = stops;
 }
 console.log(JSON.stringify(told));
 """)
-    assert told["home"] is design_value("stopped_home_is_alerted")
-    assert told["prod"] is design_value("stopped_production_route_is_alerted")
-    assert (not told["staging"]) is design_value("watchdog_pushes_only_production_faults")
+    assert all(told["home"]) is design_value("stopped_home_is_alerted")
+    assert all(told["prod"]) is design_value("stopped_production_route_is_alerted")
+    assert (not any(told["staging"])) is design_value("watchdog_pushes_only_production_faults")
     # The home target is the name that the tunnel on the gateway answers by itself.
     with (ROOT / "stacks/10-base/locals.tf").open(encoding="utf-8") as file:
         [routes] = [
@@ -663,7 +699,7 @@ def test_every_module_but_the_physical_host_sends_the_monitoring_a_signal(
     # The evaluator reads no report from a machine that is no VM of the pool.
     read = set(runner.DEFAULT_EXPECTED_HOSTS + runner.DEFAULT_OPTIONAL_HOSTS)
     signals = {
-        "MOD-01": "governance_config" in cards,
+        "MOD-01": "gh_main_ruleset" in cards,
         # The home answering from outside is the gateway's tunnel, no reading of the host.
         "MOD-02": bool(read - set(machines)),
         "MOD-03": "gateway00" in told and "gateway-dns" in probes,
@@ -681,9 +717,24 @@ def test_every_module_but_the_physical_host_sends_the_monitoring_a_signal(
 def test_a_silent_watchdog_is_reported_and_reports_keep_to_their_chat(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    code, requests = daily_report(monkeypatch, watchdog_answers=False)
-    issues = [url for method, url, _ in requests if method == "POST" and url.endswith("/issues")]
-    assert (code != 0 and bool(issues)) is design_value("stopped_watchdog_is_reported")
+    def issue_lines(**watchdog: Any) -> set[str]:
+        _, requests = daily_report(monkeypatch, **watchdog)
+        return {
+            line
+            for method, url, body in requests
+            if method == "POST" and url.endswith("/issues")
+            for line in body["body"].splitlines()
+            if line.startswith("- ")
+        }
+
+    workflow = (ROOT / ".github/workflows/watchdog.yml").read_text(encoding="utf-8")
+    scheduled = "schedule" in yaml.load(workflow, Loader=yaml.BaseLoader)["on"]
+    healthy = issue_lines(watchdog_answers=True)
+    # Gone altogether, and still answering a day after its last check.
+    gone = issue_lines(watchdog_answers=False) - healthy
+    stopped = issue_lines(watchdog_answers=True, last_check_age_sec=86400) - healthy
+    told = scheduled and bool(gone) and bool(stopped)
+    assert told is design_value("stopped_watchdog_is_reported")
     _, requests = daily_report(monkeypatch, watchdog_answers=True)
     chats = [body["receive_id"] for _, url, body in requests if "/im/v1/messages" in url]
     assert chats
@@ -718,10 +769,13 @@ def test_what_the_status_view_shows_and_what_reads_unknown(
     stale_at = int(time.time()) - design_value("host_report_stale_after_sec") - 60
     silent = {name: report for name, report in everyone.items() if name != "prod00"}
     old = everyone | {"prod00": healthy_report("prod00") | {"generated_at_unix": stale_at}}
-    partial = everyone | {"prod00": healthy_report("prod00") | {"disk_pct": None}}
     assert prod_reads(everyone) == "OK"
-    unread = [prod_reads(reports) for reports in (silent, old, partial)]
-    assert (unread == ["UNKNOWN"] * 3) is design_value("unread_host_reading_reads_unknown")
+    unread = [prod_reads(reports) for reports in (silent, old)]
+    for host, report in everyone.items():
+        for reading in ("disk_pct", "oom_count", "unhealthy_containers"):
+            partial = everyone | {host: report | {reading: None}}
+            unread.append(payload(partial)["summary"]["hosts"][host]["status"])
+    assert (set(unread) == {"UNKNOWN"}) is design_value("unread_host_reading_reads_unknown")
 
     faulty = payload(everyone | {"prod00": healthy_report("prod00") | {"disk_pct": 99}}, 3)
     assert any("host/prod00" in title for _, title in sent)
@@ -735,7 +789,7 @@ await cron(); const never = await mine();
 await beat(); clock += (monitor.maxAgeSeconds + 1) * 1000; await cron(); const old = await mine();
 clock = {int(time.time() * 1000)}; fresh();
 await beat({json.dumps(faulty)}); await cron();
-console.log(JSON.stringify({{ unsigned, never, old, faulty: (await view()).tri_state }}));
+console.log(JSON.stringify({{ unsigned, never, old, faulty: await view() }}));
 """)
     # The beat itself reads UNKNOWN. The view as a whole turns FAULT once the alert for it is out.
     unknown = all(
@@ -743,7 +797,29 @@ console.log(JSON.stringify({{ unsigned, never, old, faulty: (await view()).tri_s
     )
     assert unknown is design_value("silent_heartbeat_reads_unknown")
     assert (seen["unsigned"] == 401) is design_value("status_view_needs_sign_in")
-    assert (seen["faulty"] == "FAULT") is design_value("active_fault_shows_on_the_status_view")
+    faulty_view = seen["faulty"]
+    monitor = faulty_view["heartbeats"]["production:platform-alerting-probes"]
+    named = "prod00" in json.dumps(faulty_view["active_alerts"])
+    named = named or monitor["summary"]["hosts"]["prod00"]["status"] == "FAULT"
+    listed = faulty_view["tri_state"] == "FAULT" and named
+    assert listed is design_value("active_fault_shows_on_the_status_view")
+    monitored = [spec["name"] for spec in probe_specs()] + list(home_machines())
+    every = all(f'"{name}"' in json.dumps(faulty_view) for name in monitored)
+    assert every is design_value("status_view_shows_every_reading")
+
+
+def test_a_monitor_that_dies_after_reporting_a_failure_is_alerted() -> None:
+    seen = outside_watchdog("""
+const failing = { schema: 2, environment: "production", name: monitor.name, ok: false,
+  service_ok: false, failing_public_routes: [] };
+await beat(failing); await cron(); clock += 60000; await beat(failing); await cron();
+const unhealthy = pushed.some((text) => text.includes("pipeline_unhealthy"));
+pushed = [];
+clock += 300000; await cron(); clock += 300000; await cron();
+console.log(JSON.stringify({ unhealthy, dead: pushed.some((t) => t.includes("heartbeat_stale")) }));
+""")
+    assert seen["unhealthy"]
+    assert seen["dead"] is design_value("monitor_that_dies_after_a_failure_is_alerted")
 
 
 def test_the_availability_record_counts_silence_and_not_the_normal_wait() -> None:
@@ -769,7 +845,19 @@ console.log(JSON.stringify({ normal, silent }));
 
 def test_where_a_non_production_alert_goes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     runner = alert_evaluator(monkeypatch, tmp_path)
-    sent = cards_sent(runner, monkeypatch)
+    chats: list[str] = []
+
+    def feishu(url: str, *, body: bytes, **_: object) -> tuple[int, str]:
+        if "/im/v1/messages" in url:
+            chats.append(json.loads(body)["receive_id"])
+        return 200, json.dumps({"code": 0, "tenant_access_token": "t"})
+
+    monkeypatch.setattr(runner, "_http_req", feishu)
+    monkeypatch.setenv("ALERT_DELIVERY_MODE", "feishu_app")
+    monkeypatch.setenv("FEISHU_APP_ID", "a")
+    monkeypatch.setenv("FEISHU_APP_SECRET", "b")
+    monkeypatch.setenv("FEISHU_PUSH_CHAT_ID", "production-chat")
+    monkeypatch.setenv("FEISHU_STAGING_CHAT_ID", "non-production-chat")
     machines = home_machines()
     nonprod = [n for n, m in machines.items() if m["tier"] in ("nonprod_app", "bot_sandbox")]
     assert nonprod
@@ -778,7 +866,7 @@ def test_where_a_non_production_alert_goes(monkeypatch: pytest.MonkeyPatch, tmp_
     monkeypatch.setattr(runner, "fetch_host_snapshots", lambda *a, **k: reports)
     for _ in range(3):
         runner.run_cycle(state_file=tmp_path / "state", ledger_file=tmp_path / "ledger")
-    assert len(sent) == len(nonprod)
+    assert len(chats) == len(nonprod)
     monkeypatch.setattr(runner, "STATE_FILE", tmp_path / "webhook-state")
     monkeypatch.setenv("SIGNOZ_WEBHOOK_TOKEN", "t")
     for environment in ("staging", "preview"):
@@ -790,8 +878,8 @@ def test_where_a_non_production_alert_goes(monkeypatch: pytest.MonkeyPatch, tmp_
         request.rfile = io.BytesIO(body)
         request._reply = lambda code, reply: None
         request.do_POST()
-    assert len(sent) == len(nonprod) + 2
-    apart = {chat for chat, _ in sent} == {"staging"}
+    assert len(chats) == len(nonprod) + 2
+    apart = set(chats) == {"non-production-chat"}
     assert apart is design_value("nonproduction_alerts_stay_off_the_production_chat")
 
 
