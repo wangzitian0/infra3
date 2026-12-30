@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 GUARD_SCRIPT = ROOT / "scripts" / "runtime_guards.sh"
 
@@ -226,6 +228,7 @@ def _run_cycle_with_snapshot(
     name: str,
     snap_override: dict[str, Any],
     preseed_item: str,
+    preseed: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     alert_runner = _load_alert_runner()
     now = int(time.time())
@@ -299,7 +302,8 @@ def _run_cycle_with_snapshot(
         json.dumps(
             {
                 "items": {
-                    preseed_item: {
+                    preseed_item: preseed
+                    or {
                         "fails": alert_runner.FAILURE_THRESHOLD - 1,
                         "passes": 0,
                         "active": False,
@@ -366,3 +370,34 @@ def test_run_cycle_backup_faults_page_p1_without_polluting_sla(
     assert day_other == {"total": 1, "healthy": 0}
     assert len(cards_other) == 1
     assert "systemd:foo.service" in cards_other[0]["card"]["elements"][0]["text"]["content"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "field"),
+    [
+        ("disk", "disk_pct"),
+        ("oom", "oom_count"),
+        ("containers", "unhealthy_containers"),
+        ("backup", "failed_backup_units"),
+    ],
+)
+def test_a_field_that_was_not_read_does_not_recover_its_alert(
+    tmp_path: Path, monkeypatch, kind: str, field: str
+) -> None:
+    item = f"host:prod00:{kind}"
+    one_pass_left = _load_alert_runner().RECOVERY_THRESHOLD - 1
+    active = {"fails": 3, "passes": one_pass_left, "active": True, "since": 900, "paged": True}
+    for name, snap, still_active in (("unread", {field: None}, True), ("read", {}, False)):
+        heartbeat, _, _ = _run_cycle_with_snapshot(
+            tmp_path,
+            monkeypatch,
+            name=name,
+            snap_override=snap,
+            preseed_item=item,
+            preseed=dict(active),
+        )
+        state = json.loads((tmp_path / f"{name}_state.json").read_text(encoding="utf-8"))
+        assert state["items"][item]["active"] is still_active, snap
+        unread_disk = field == "disk_pct" and name == "unread"
+        disk = heartbeat["summary"]["hosts"]["prod00"]["disk"]
+        assert disk == (None if unread_disk else 40)

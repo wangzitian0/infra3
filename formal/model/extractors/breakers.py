@@ -139,7 +139,7 @@ def _playbook_imports_ok(root: Path, hosts: tuple[str, ...], errs: list[str]) ->
     return all_ok
 
 
-def _parse_runtime_guards_unit(guard_yml: Path, errs: list[str]) -> tuple[str, str]:
+def _parse_guard_unit(guard_yml: Path, unit: str, errs: list[str]) -> tuple[str, str]:
     yerrs: list[str] = []
     doc = strict_yaml_load(guard_yml.read_text(encoding="utf-8"), "runtime_guards.yml", yerrs)
     errs.extend(yerrs)
@@ -153,12 +153,12 @@ def _parse_runtime_guards_unit(guard_yml: Path, errs: list[str]) -> tuple[str, s
             continue
         dest = copy_spec.get("dest")
         content = str(copy_spec.get("content") or "")
-        if dest == "/etc/systemd/system/infra3-runtime-guards.service":
+        if dest == f"/etc/systemd/system/{unit}.service":
             for raw in content.splitlines():
                 line = raw.strip()
                 if line.startswith("ExecStart="):
                     exec_start = line.split("=", 1)[1].strip()
-        elif dest == "/etc/systemd/system/infra3-runtime-guards.timer":
+        elif dest == f"/etc/systemd/system/{unit}.timer":
             timer_content = content
     return exec_start, timer_content
 
@@ -244,7 +244,9 @@ def extract_circuit_breaker_facts(
         errs.append(
             "not all managed hosts import base ../common/tasks.yml and ../common/runtime_guards.yml"
         )
-    exec_start, timer_content = _parse_runtime_guards_unit(guard_yml, errs)
+    # The cleanup and the health report run as two units, so each check reads its own.
+    exec_start, timer_content = _parse_guard_unit(guard_yml, "infra3-storage-guard", errs)
+    report_start, _ = _parse_guard_unit(guard_yml, "infra3-runtime-guards", errs)
     exec_tokens = set(exec_start.split())
 
     probe_key = (hashlib.sha256(guard_sh.read_bytes()).hexdigest(), runtime_probes._probe_path())
@@ -288,7 +290,7 @@ def extract_circuit_breaker_facts(
     fault_checks = py.get("fault_checks") or {}
     container_liveness_ok = (
         not bad_restart
-        and "--check-systemd" in exec_tokens
+        and "--check-systemd" in report_start.split()
         and playbooks_ok
         and probe["systemd_ok"]
         and probe["snap_ok"]
@@ -303,7 +305,7 @@ def extract_circuit_breaker_facts(
 
     arp_sysctl_ok = (
         playbooks_ok
-        and "--check-arp" not in exec_tokens
+        and "--check-arp" not in {*exec_tokens, *report_start.split()}
         and _check_arp_sysctl_task(tasks_yml, errs)
     )
     if not arp_sysctl_ok:

@@ -66,25 +66,32 @@ if [ "$do_policy" = "1" ]; then
     "$STORAGE_HALT_PCT" "$MAX_DAILY_INGEST_GROWTH_PCT"
 fi
 
+# A report's reads share one time budget; a cut-off read is reported as not measured, never as
+# healthy (wangzitian0/infra3#425). The cleanup alone, without --snapshot-out, is not bounded.
+READ_BUDGET_SEC=10
+read_deadline=$((SECONDS + READ_BUDGET_SEC))
+bounded() {
+  [ -n "$snapshot_out" ] || { "$@"; return; }
+  local left=$((read_deadline - SECONDS))
+  [ "$left" -ge 1 ] || return 124
+  timeout --kill-after=1 "$left" "$@"
+}
+
 measure_disk_pct() {
-  local override="${1:-}"
-  if [ -n "$override" ]; then
-    printf '%s\n' "$override"
+  if [ -n "${1:-}" ]; then
+    printf '%s\n' "$1"
     return
   fi
-  local root_pct target_pct
-  root_pct="$(df -P / | awk 'NR==2 {gsub(/%/, "", $5); print $5}')"
-  target_pct="$(df -P "$check_path" | awk 'NR==2 {gsub(/%/, "", $5); print $5}')"
-  if [ "$target_pct" -gt "$root_pct" ]; then
-    printf '%s\n' "$target_pct"
-  else
-    printf '%s\n' "$root_pct"
-  fi
+  bounded df -P / "$check_path" |
+    awk 'NR > 1 {sub(/%/, "", $5); if ($5 + 0 > max) max = $5 + 0} END {if (NR < 2) exit 1; print max + 0}'
 }
 
 pct=0
 if [ "$do_storage" = "1" ] || [ -n "$snapshot_out" ]; then
-  pct="$(measure_disk_pct "$mock_pct")"
+  if ! pct="$(measure_disk_pct "$mock_pct")"; then
+    [ -n "$snapshot_out" ] || exit 1
+    pct=""
+  fi
 fi
 
 if [ "$do_storage" = "1" ]; then
@@ -96,6 +103,7 @@ if [ "$do_storage" = "1" ]; then
         elif [ -z "$mock_pct" ]; then
           pct="$(measure_disk_pct)"
         fi
+        read_deadline=$((SECONDS + READ_BUDGET_SEC))
         echo "STATUS=PRUNE pct=${pct} threshold=${STORAGE_HALT_PCT}"
         if [ "$pct" -ge "$STORAGE_HALT_PCT" ]; then
           echo "ALERT=DISK_OVER_THRESHOLD pct=${pct} threshold=${STORAGE_HALT_PCT}" >&2
@@ -118,12 +126,14 @@ if [ -n "$snapshot_out" ]; then
   running_raw=""
   runtime_oom=0
   runtime_ok=0
-  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  containers_unread=0
+  units_unread=0
+  if command -v docker >/dev/null 2>&1 && bounded docker info >/dev/null 2>&1; then
     runtime_ok=1
-    if ids="$(docker ps -a --format '{{.ID}}' 2>/dev/null)"; then
+    if ids="$(bounded docker ps -a --format '{{.ID}}' 2>/dev/null)"; then
       if [ -n "$ids" ]; then
         mapfile -t id_arr <<< "$ids"
-        if insp="$(docker inspect --format '{{.State.OOMKilled}}' "${id_arr[@]}" 2>/dev/null)"; then
+        if insp="$(bounded docker inspect --format '{{.State.OOMKilled}}' "${id_arr[@]}" 2>/dev/null)"; then
           runtime_oom="$(printf '%s\n' "$insp" | grep -c '^true$' || true)"
         else
           runtime_ok=0
@@ -132,8 +142,13 @@ if [ -n "$snapshot_out" ]; then
     else
       runtime_ok=0
     fi
-    unhealthy_raw="$(docker ps -a --format '{{.Names}}\t{{.State}}\t{{.Status}}' | awk -F'\t' '$2 == "restarting" || $3 ~ /\(unhealthy\)/ {print $1}' | sort -u || true)"
-    running_raw="$(docker ps --format '{{.Names}}' | sort -u || true)"
+    if states="$(bounded docker ps -a --format '{{.Names}}\t{{.State}}\t{{.Status}}' 2>/dev/null)" &&
+      names="$(bounded docker ps --format '{{.Names}}' 2>/dev/null)"; then
+      unhealthy_raw="$(printf '%s\n' "$states" | awk -F'\t' '$2 == "restarting" || $3 ~ /\(unhealthy\)/ {print $1}' | sort -u)"
+      running_raw="$(printf '%s\n' "$names" | sort -u)"
+    else
+      containers_unread=1
+    fi
   elif command -v podman >/dev/null 2>&1; then
     runtime_ok=1
     podman_cmd=(podman)
@@ -143,22 +158,26 @@ if [ -n "$snapshot_out" ]; then
         podman_cmd=(runuser -u zitian -- env "XDG_RUNTIME_DIR=/run/user/${z_uid}" podman)
       fi
     fi
-    if ids="$("${podman_cmd[@]}" ps -a --format '{{.ID}}' 2>/dev/null)"; then
+    if ids="$(bounded "${podman_cmd[@]}" ps -a --format '{{.ID}}' 2>/dev/null)"; then
       if [ -n "$ids" ]; then
         mapfile -t id_arr <<< "$ids"
-        if insp="$("${podman_cmd[@]}" inspect --format '{{.State.OOMKilled}}' -- "${id_arr[@]}" 2>/dev/null)"; then
+        if insp="$(bounded "${podman_cmd[@]}" inspect --format '{{.State.OOMKilled}}' -- "${id_arr[@]}" 2>/dev/null)"; then
           runtime_oom="$(printf '%s\n' "$insp" | grep -c '^true$' || true)"
         else
           runtime_ok=0
+          containers_unread=1
         fi
       fi
     else
       runtime_ok=0
+      containers_unread=1
     fi
+  elif command -v docker >/dev/null 2>&1; then
+    containers_unread=1
   fi
   if [ "$runtime_ok" = "1" ]; then
     if command -v journalctl >/dev/null 2>&1; then
-      if klogs="$(journalctl -k --since "-1 hour" --no-pager 2>/dev/null)"; then
+      if klogs="$(bounded journalctl -k --since "-1 hour" --no-pager 2>/dev/null)"; then
         oom_summary="$(printf '%s\n' "$klogs" | grep -c 'oom-kill:' || true)"
         oom_killed="$(printf '%s\n' "$klogs" | grep -ci 'out of memory: Killed process' || true)"
         kernel_oom=$(( oom_summary >= oom_killed ? oom_summary : oom_killed ))
@@ -169,12 +188,17 @@ if [ -n "$snapshot_out" ]; then
     fi
   fi
   if [ "$require_mountpoint" = "1" ]; then
-    if [ "$mock_unmounted" = "1" ] || ! mountpoint -q "$check_path" 2>/dev/null; then
+    if [ "$mock_unmounted" = "1" ] || ! bounded mountpoint -q "$check_path" 2>/dev/null; then
       unhealthy_raw="${unhealthy_raw:+$unhealthy_raw$'\n'}mount:${check_path}:unmounted"
     fi
   fi
   if [ "$check_systemd" = "1" ] && command -v systemctl >/dev/null 2>&1; then
-    failed_svcs="$(systemctl --failed --plain --no-legend 2>/dev/null | awk '$1 ~ /\.service$/ {print "systemd:" $1}' || true)"
+    failed_svcs=""
+    if failed_list="$(bounded systemctl --failed --plain --no-legend 2>/dev/null)"; then
+      failed_svcs="$(printf '%s\n' "$failed_list" | awk '$1 ~ /\.service$/ {print "systemd:" $1}')"
+    else
+      units_unread=1
+    fi
     if [ -n "$failed_svcs" ]; then
       while IFS= read -r svc; do
         [ -z "$svc" ] && continue
@@ -187,7 +211,7 @@ if [ -n "$snapshot_out" ]; then
     fi
   fi
   mkdir -p "$(dirname "$snapshot_out")"
-  python3 - "$snapshot_out" "$pct" "$oom_count" "$backup_status_file" "$weekly_backup" "$no_backup" "$host_name" "$unhealthy_raw" "$running_raw" "$otlp_url" "$failed_backup_raw" <<'PY'
+  python3 - "$snapshot_out" "$pct" "$oom_count" "$backup_status_file" "$weekly_backup" "$no_backup" "$host_name" "$unhealthy_raw" "$running_raw" "$otlp_url" "$failed_backup_raw" "$containers_unread" "$units_unread" <<'PY'
 import json
 import os
 import sys
@@ -195,7 +219,7 @@ import time
 from pathlib import Path
 
 out_path = Path(sys.argv[1])
-disk_pct = int(sys.argv[2])
+disk_pct: int | None = int(sys.argv[2]) if sys.argv[2].strip().isdigit() else None
 oom_raw = sys.argv[3].strip()
 oom_count: int | None = int(oom_raw) if oom_raw.isdigit() else None
 bkp_path = Path(sys.argv[4])
@@ -206,6 +230,8 @@ unhealthy = [line.strip() for line in sys.argv[8].splitlines() if line.strip()]
 running = [line.strip() for line in sys.argv[9].splitlines() if line.strip()]
 otlp_url = sys.argv[10].strip()
 failed_backup_units = [line.strip() for line in sys.argv[11].splitlines() if line.strip()]
+containers_unread = sys.argv[12] == "1"
+units_unread = sys.argv[13] == "1"
 
 now = int(time.time())
 backup_age_h: int | None = None
@@ -226,9 +252,9 @@ payload = {
     "oom_count": oom_count,
     "daily_backup_age_hours": None if (skip_backup or is_weekly) else backup_age_h,
     "weekly_backup_age_hours": backup_age_h if (is_weekly and not skip_backup) else None,
-    "unhealthy_containers": unhealthy,
-    "failed_backup_units": failed_backup_units,
-    "running_containers": running,
+    "unhealthy_containers": None if (containers_unread or units_unread) else unhealthy,
+    "failed_backup_units": None if units_unread else failed_backup_units,
+    "running_containers": None if containers_unread else running,
     "cf_rescue_ok": None,
     "ts_rescue_ok": None,
 }
@@ -238,33 +264,13 @@ tmp.write_text(body_text + "\n", encoding="utf-8")
 os.replace(tmp, out_path)
 
 if otlp_url:
-    otlp_path = Path(f"{out_path}.otlp.json")
-    now_ns = str(now * 1_000_000_000)
-    otlp_payload = {
-        "resourceLogs": [
-            {
-                "resource": {
-                    "attributes": [
-                        {"key": "service.name", "value": {"stringValue": "infra3-host-guard"}},
-                        {"key": "host.name", "value": {"stringValue": host_name}},
-                    ]
-                },
-                "scopeLogs": [
-                    {
-                        "scope": {"name": "infra3.runtime_guards"},
-                        "logRecords": [
-                            {
-                                "timeUnixNano": now_ns,
-                                "severityText": "INFO",
-                                "body": {"stringValue": body_text},
-                            }
-                        ],
-                    }
-                ],
-            }
-        ]
-    }
-    otlp_path.write_text(json.dumps(otlp_payload), encoding="utf-8")
+    def attr(key: str, value: str) -> dict:
+        return {"key": key, "value": {"stringValue": value}}
+    record = {"timeUnixNano": str(now * 1_000_000_000), "severityText": "INFO", "body": {"stringValue": body_text}}
+    resource = {"attributes": [attr("service.name", "infra3-host-guard"), attr("host.name", host_name)]}
+    scope = {"scope": {"name": "infra3.runtime_guards"}, "logRecords": [record]}
+    envelope = {"resourceLogs": [{"resource": resource, "scopeLogs": [scope]}]}
+    Path(f"{out_path}.otlp.json").write_text(json.dumps(envelope), encoding="utf-8")
 PY
   if [ -n "$otlp_url" ]; then
     otlp_payload_file="${snapshot_out}.otlp.json"

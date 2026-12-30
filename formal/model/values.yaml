@@ -20,8 +20,10 @@ units:
     storage_halt_pct: 85
     max_daily_ingest_growth_pct: 5
     pool_vms_without_health_reporter: 0
-    host_report_period_sec: 60
-    host_report_timer_slack_sec: 60
+    host_report_period_sec: 30
+    host_report_timer_slack_sec: 5
+    host_report_run_max_sec: 25
+    report_leaves_when_a_read_hangs: true
   MOD-08.watchdog:
     monitor_heartbeat_stale_after_sec: 180
     watchdog_check_period_sec: 300
