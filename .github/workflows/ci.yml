@@ -119,7 +119,8 @@ jobs:
         run: |
           set -euo pipefail
           .venv/bin/pytest -q -n auto --dist worksteal --durations=15 -m "proof" \
-            --splits 4 --group "$GROUP" --durations-path tests/proof_durations.json
+            --splits 4 --group "$GROUP" --splitting-algorithm least_duration \
+            --durations-path tests/proof_durations.json
 
   ci:
     name: ci
