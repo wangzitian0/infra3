@@ -658,6 +658,16 @@ def test_daily_run_guards_freshness_and_live_restore(
         dump = {"name": "envdump00", "host": "envdump00", "user": "u", "ssh_key": "/dev/null"}
         remote = ["git", "-C", str(repo), "remote", "set-url", "origin"]
         subprocess.run([*remote, str(tmp_path / "nowhere")], check=True)
+
+        def owner_object(*cmd: str) -> None:
+            with tempfile.TemporaryDirectory() as td:
+                ak, sk = rustfs_env["root_ak"], rustfs_env["root_sk"]
+                aenv = _rc_env(Path(td), "admin", ak, sk, port)
+                subprocess.run([rc, *cmd], env=aenv, check=True, capture_output=True)
+
+        # an off-site object that cannot be used, in a group no config requires
+        (tmp_path / "nothing").write_bytes(b"")
+        owner_object("cp", str(tmp_path / "nothing"), f"admin/{ob}/1password/export.1pux")
         ra = run_d(
             {
                 **base,
@@ -676,7 +686,9 @@ def test_daily_run_guards_freshness_and_live_restore(
             "source_not_age:envdump00",
             "missing_source:envdump00",
             "git_pull_failed",
+            "owner_bad_object:1password",
         } <= ra_errors
+        owner_object("object", "remove", f"admin/{ob}/1password/export.1pux")
         subprocess.run([*remote, str(origin)], check=True)
         [partial] = (drive_root / "root361" / "keep").glob("package-*.tar.age")
         incomplete = shutil.copy(partial, tmp_path / "incomplete.tar.age")
@@ -936,10 +948,11 @@ def test_daily_run_guards_freshness_and_live_restore(
                 text=True,
             )
             assert late.strip() in heads
+            # a report written to /dev/null does not turn a complete restore into a failure
             dated = rst(
                 tmp_path / "dated",
                 "dated_",
-                tmp_path / "dated.json",
+                Path("/dev/null"),
                 src=("--ssh-src", "root@hot-store", "--date", hot_rep["copy_date"][:10]),
                 buckets="dated-",
             )
@@ -954,7 +967,10 @@ def test_daily_run_guards_freshness_and_live_restore(
             )
             assert part.returncode != 0 and "incomplete" in part.stderr, part.stderr
             part_rep = json.loads((tmp_path / "part.json").read_text(encoding="utf-8"))
-            assert part_rep["ok"] is False and "missing_source:ghost00" in part_rep["missing"]
+            assert part_rep["ok"] is False
+            assert {"missing_source:ghost00", "owner_bad_object:1password"} <= set(
+                part_rep["missing"]
+            )
             assert (tmp_path / "part" / "package-manifest.json").is_file()
             # an existing bucket is refused even when it is empty
             with tempfile.TemporaryDirectory() as td:

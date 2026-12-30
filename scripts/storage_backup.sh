@@ -159,7 +159,7 @@ cmd_store() {
       add_entry "$nm" "ssh/$nm.tar.age" "$out" "$nm/$ts.tar.age" "$iso"
       jq -nc --arg n "$nm" --argjson b "$sz" '{($n):{bytes:$b}}' >> "$TD/src.jsonl"
     else
-      jq -r --arg n "$nm" --argjson rc "$rc_ssh" --argjson z "$(stat -c '%s' "$out")" 'if $rc != 0 then "ssh_rc_\($rc):\($n)" elif $z > 0 then "source_not_age:\($n)" elif (.sources[$n].bytes // 0) > 0 then "source_dropped_to_zero:\($n)" else "source_empty:\($n)" end' <<<"$st_json" >> "$TD/err.txt"
+      jq -r --arg n "$nm" --argjson rc "$rc_ssh" --argjson z "$(stat -c '%s' "$out" 2>/dev/null || echo 0)" 'if $rc != 0 then "ssh_rc_\($rc):\($n)" elif $z > 0 then "source_not_age:\($n)" elif (.sources[$n].bytes // 0) > 0 then "source_dropped_to_zero:\($n)" else "source_empty:\($n)" end' <<<"$st_json" >> "$TD/err.txt"
       rm -f "$out"
       IFS=$'\t' read -r rkey mod < <(rclone lsjson --files-only "LOCAL:$lb/$nm/" 2>/dev/null | jq -r 'sort_by([.ModTime,.Path])|last|select(.)|[.Path,.ModTime]|@tsv') || true
       if [ -n "${rkey:-}" ] && rclone copyto "LOCAL:$lb/$nm/$rkey" "$out" >/dev/null 2>&1 && [ -s "$out" ]; then
@@ -167,7 +167,7 @@ cmd_store() {
       fi
     fi
   done < <( ((free_b >= min_free)) && jq -r '(.sources // [])[] | [.name, .ssh_key, (.user + "@" + .host)] | @tsv' "$CFG")
-  [ -z "$repo" ] || git -C "$repo" pull -q --ff-only >/dev/null 2>&1 || err "git_pull_failed"
+  [ -z "$repo" ] || timeout 120 git -C "$repo" pull -q --ff-only >/dev/null 2>&1 || err "git_pull_failed"
   if [ -n "$repo" ] && [ -d "$repo/stacks" ]; then
     grep -rl --include='*.tf' --exclude='*.example' -E '^[[:space:]]*backend[[:space:]]+"s3"[[:space:]]*\{' "$repo/stacks" 2>/dev/null | sed -e "s|^$repo/|tfstate/|" -e 's|/[^/]*$||' | sort -u > "$TD/tf.txt" || true
   fi
@@ -195,7 +195,7 @@ cmd_store() {
   fi
   if [ ! -s "$TD/entries.jsonl" ]; then
     err "empty_backup_collected_nothing"
-  elif jq -s --arg c "$iso" --rawfile er "$TD/err.txt" '{created_utc:$c,sources:map(.man),missing:($er|split("\n")|map(select(startswith("missing_source:") or startswith("git_"))))}' "$TD/entries.jsonl" > "$stg/package-manifest.json" && tar -cf "$TD/pkg.tar" -C "$stg" . && age -r "${C[age_pubkey]}" -o "$TD/package-$ts.tar.age" "$TD/pkg.tar" >/dev/null 2>&1; then
+  elif jq -s --arg c "$iso" --rawfile er "$TD/err.txt" '{created_utc:$c,sources:map(.man),missing:($er|split("\n")|map(select(startswith("missing_source:") or startswith("git_") or startswith("owner_"))))}' "$TD/entries.jsonl" > "$stg/package-manifest.json" && tar -cf "$TD/pkg.tar" -C "$stg" . && age -r "${C[age_pubkey]}" -o "$TD/package-$ts.tar.age" "$TD/pkg.tar" >/dev/null 2>&1; then
     if grep -q '^\[gdrive\]' "$TD/rclone.conf"; then
       rclone_put "$TD/package-$ts.tar.age" "gdrive:keep/package-$ts.tar.age"
     else
@@ -310,7 +310,7 @@ with sqlite3.connect(sys.argv[1]) as c:
   done < <(jq -r '.sources[] | [.source, .sha256, (.copy_utc // ""), .path] | @tsv' "$tgt/package-manifest.json")
   mkdir -p "$(dirname "$rep")"
   jq -s --slurpfile m "$tgt/package-manifest.json" --arg h "$(sha256sum "$pkg" | awk '{print $1}')" '($m[0].missing // []) as $mi | {ok:($mi == []),missing:$mi,copy_date:($m[0].created_utc // ""),sha256:$h,counts:{sources:length,verified:length},sources:.}' "$TD/ver.jsonl" | tee "$rep"
-  jq -e '.ok' "$rep" >/dev/null || { CLEAN_TGT=""; die "restored what was there, but this package is incomplete: see .missing in the report"; }
+  jq -e '(.missing // []) == []' "$tgt/package-manifest.json" >/dev/null || { CLEAN_TGT=""; die "restored what was there, but this package is incomplete: see .missing in the report"; }
 }
 
 cmd="${1:-}"
