@@ -250,7 +250,7 @@ def probe_circuit_breaker_scripts(guard_sh: Path) -> dict[str, bool]:
         storage_prune_ok = (
             r_hi.returncode == 0
             and "STATUS=PRUNE " in r_hi.stdout
-            and "image prune -f --filter until=72h" in hi_log
+            and "image prune -a -f --filter until=72h" in hi_log
             and r_lo.returncode == 0
             and "STATUS=OK " in r_lo.stdout
             and "prune" not in lo_log

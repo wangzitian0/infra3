@@ -9,6 +9,7 @@ MAX_DAILY_INGEST_GROWTH_PCT=5
 usage() {
   cat <<'EOF'
 Usage: runtime_guards.sh [--check-storage] [--path <dir>] [--mock-pct <int>]
+                         [--mock-pct-after <int>]
                          [--snapshot-out <file>] [--backup-status-file <file>]
                          [--otlp-url <url>] [--weekly-backup] [--no-backup]
                          [--require-mountpoint] [--mock-unmounted] [--check-systemd]
@@ -25,6 +26,7 @@ mock_unmounted=0
 check_systemd=0
 check_path="/"
 mock_pct=""
+mock_pct_after=""
 snapshot_out=""
 backup_status_file="/var/lib/infra3/backup-status.json"
 otlp_url=""
@@ -40,6 +42,7 @@ while [ "$#" -gt 0 ]; do
     --check-storage) do_storage=1; shift ;;
     --path) check_path="$2"; shift 2 ;;
     --mock-pct) mock_pct="$2"; shift 2 ;;
+    --mock-pct-after) mock_pct_after="$2"; shift 2 ;;
     --snapshot-out) snapshot_out="$2"; shift 2 ;;
     --backup-status-file) backup_status_file="$2"; shift 2 ;;
     --otlp-url) otlp_url="$2"; shift 2 ;;
@@ -63,25 +66,40 @@ if [ "$do_policy" = "1" ]; then
     "$STORAGE_HALT_PCT" "$MAX_DAILY_INGEST_GROWTH_PCT"
 fi
 
+measure_disk_pct() {
+  local override="${1:-}"
+  if [ -n "$override" ]; then
+    printf '%s\n' "$override"
+    return
+  fi
+  local root_pct target_pct
+  root_pct="$(df -P / | awk 'NR==2 {gsub(/%/, "", $5); print $5}')"
+  target_pct="$(df -P "$check_path" | awk 'NR==2 {gsub(/%/, "", $5); print $5}')"
+  if [ "$target_pct" -gt "$root_pct" ]; then
+    printf '%s\n' "$target_pct"
+  else
+    printf '%s\n' "$root_pct"
+  fi
+}
+
 pct=0
 if [ "$do_storage" = "1" ] || [ -n "$snapshot_out" ]; then
-  if [ -n "$mock_pct" ]; then
-    pct="$mock_pct"
-  else
-    root_pct="$(df -P / | awk 'NR==2 {gsub(/%/, "", $5); print $5}')"
-    target_pct="$(df -P "$check_path" | awk 'NR==2 {gsub(/%/, "", $5); print $5}')"
-    pct="$root_pct"
-    if [ "$target_pct" -gt "$pct" ]; then
-      pct="$target_pct"
-    fi
-  fi
+  pct="$(measure_disk_pct "$mock_pct")"
 fi
 
 if [ "$do_storage" = "1" ]; then
   if [ "$pct" -ge "$STORAGE_HALT_PCT" ]; then
     if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-      if docker image prune -f --filter "until=72h" >/dev/null; then
+      if docker image prune -a -f --filter "until=72h" >/dev/null; then
+        if [ -n "$mock_pct_after" ]; then
+          pct="$mock_pct_after"
+        elif [ -z "$mock_pct" ]; then
+          pct="$(measure_disk_pct)"
+        fi
         echo "STATUS=PRUNE pct=${pct} threshold=${STORAGE_HALT_PCT}"
+        if [ "$pct" -ge "$STORAGE_HALT_PCT" ]; then
+          echo "ALERT=DISK_OVER_THRESHOLD pct=${pct} threshold=${STORAGE_HALT_PCT}" >&2
+        fi
       else
         echo "STATUS=PRUNE_FAILED pct=${pct} threshold=${STORAGE_HALT_PCT}"
       fi
