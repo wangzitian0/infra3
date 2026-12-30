@@ -35,7 +35,7 @@ DEFAULT_OPTIONAL_HOSTS = ("ubuntu102",)
 OPTIONAL_HOSTS = DEFAULT_OPTIONAL_HOSTS
 DEFAULT_EXPECTED_PROD_APP_CONTAINERS: tuple[str, ...] = ()
 NO_BACKUP_HOSTS = frozenset({"gateway00"})
-NO_DOCKER_HOSTS = frozenset({"gateway00", "ubuntu102"})
+NO_DOCKER_HOSTS = frozenset({"gateway00"})
 STAGING_HOSTS = frozenset({"ubuntu100", "ubuntu102"})
 
 
@@ -527,7 +527,7 @@ def evaluate_host_faults(
                     ),
                 }
             )
-        if _is_strict_int(oom_count) and oom_count >= 2:
+        if _is_strict_int(oom_count) and oom_count >= 1:
             faults.append(
                 {
                     "id": f"host:{host}:oom",

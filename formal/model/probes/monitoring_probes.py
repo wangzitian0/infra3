@@ -70,6 +70,14 @@ missing_ok = (
                  ("pve_host",), ()))
     and bool(chk({"ubuntu102": {k: v for k, v in snap("ubuntu102").items() if k != "disk_pct"}},
                  (), ("ubuntu102",)))
+    and any(
+        f.get("id") == "host:ubuntu102:incomplete"
+        for f in chk(
+            {"ubuntu102": {k: v for k, v in snap("ubuntu102").items() if k != "oom_count"}},
+            (),
+            ("ubuntu102",),
+        )
+    )
 )
 hf = lambda h, fid, **kw: any(f.get("id") == fid for f in chk({**base, h: snap(h, **kw)}))
 fault_checks = {
@@ -81,7 +89,11 @@ fault_checks = {
                     disk_pct=int(alerts["STORAGE_WARN_PCT"])),
     "u102_unit": hf("ubuntu102", "host:ubuntu102:containers",
                     unhealthy_containers=["systemd:infra3-bot-otlp-heartbeat.service"]),
-    "oom": hf("prod00", "host:prod00:oom", oom_count=2),
+    "oom": (
+        hf("prod00", "host:prod00:oom", oom_count=1)
+        and hf("ubuntu102", "host:ubuntu102:oom", oom_count=1)
+        and not hf("prod00", "host:prod00:oom", oom_count=0)
+    ),
     "app_down": hf("prod00", "app:canary-app:down", running_containers=[]),
 }
 
