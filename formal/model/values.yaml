@@ -1,4 +1,6 @@
-# Design values that the older model does not know (it accepts only its own symbols in
-# design.yaml). Same shape as `units` there; a value lives in one of the two files. Agents choose
-# these. When the older model is retired, design.yaml folds into this file.
+# Design values added since the proof graph: every new value goes here, whatever the older
+# model knows, and a test in tests/test_design_values.py shows that the code follows it.
+# design.yaml gets no new entry (the older model reads it). Same shape as `units` there; a value
+# lives in one of the two files.
+# When the older model is retired, design.yaml folds into this file.
 units: {}

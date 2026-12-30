@@ -22,3 +22,11 @@ Sources in use that something outside the graph checks: 9 of 14.
 | `nonprod_loss` | rule | Non-production data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | **nothing yet** |
 
 Sources that nothing stands on yet: 13.
+
+## Claims that follow from a source that nothing checks
+
+Claims that are derived, or would be when approved: 2. Those that follow only if a source that nothing checks is true: 1. The board calls them derived all the same.
+
+| Claim | Sources under it that nothing checks |
+|---|---|
+| `R-021.cold-kept` | `worm_lock_enabled` |
