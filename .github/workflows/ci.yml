@@ -24,13 +24,23 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          cache-python: true
+
       # Before any install or repository code. A throwaway environment outside the checkout holds
       # the checker's three libraries, so nothing in the repository can be imported into it.
       - name: Check the proof graph
         run: |
           set -euo pipefail
-          python3 -I -m venv "$RUNNER_TEMP/graph"
-          "$RUNNER_TEMP/graph/bin/pip" install --quiet z3-solver==5.5.0 pyyaml==6.0.5 yamllint==1.38.0
+          uv venv --python 3.12 "$RUNNER_TEMP/graph"
+          uv pip install --python "$RUNNER_TEMP/graph/bin/python" --quiet z3-solver==5.5.0 pyyaml==6.0.5 yamllint==1.38.0
+          if "$RUNNER_TEMP/graph/bin/python" -I -c "import formal" 2>/dev/null; then
+            echo "FAIL: graph venv is not isolated from repository" >&2
+            exit 1
+          fi
           "$RUNNER_TEMP/graph/bin/python" -I formal/engine/graph.py --check
 
       - uses: ./.github/actions/setup-ci
@@ -77,7 +87,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          cache-python: true
+
       - uses: ./.github/actions/setup-ci
+        with:
+          profile: proof
 
       - name: Run heavy formal verifier and design mutation suites
         run: |

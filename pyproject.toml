@@ -20,6 +20,20 @@ formal = [
   "yamllint>=1.35",
   "z3-solver>=4.13.0",
 ]
+proof = [
+  "actionlint-py>=1.7",
+  "networkx>=3.3",
+  "packaging>=24.0",
+  "pydantic>=2.8",
+  "pytest>=8.0",
+  "pytest-xdist>=3.6",
+  "python-dotenv>=1.0",
+  "python-hcl2>=8.0",
+  "ruamel.yaml>=0.18",
+  "yamllint>=1.35",
+  "z3-solver>=4.13.0",
+  "zizmor>=1.0",
+]
 dev = [
   "actionlint-py>=1.7",
   "ansible-core>=2.16",
