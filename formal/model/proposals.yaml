@@ -13,7 +13,7 @@ proposals:
       - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
     clauses:
       - "Ratification trigger: any VM sustains `> 85%` peak memory utilization for `7` consecutive days, `$HOST_NODE_NAME` memory stays chronically constrained, or native macOS automation is required."
-      - "Replaces virtual `ops00` in-place at `$OPS_LAN_IP` with dedicated physical Mac mini hardware (`ops00_host_ram_footprint_gb == 0`), freeing `>= 8 GB` on `$HOST_NODE_NAME` while keeping `$HOME_LAN_CIDR` addressing unchanged."
+      - "Replaces virtual `ops00` in-place at `$OPS_LAN_IP` with dedicated physical Mac mini hardware (`ops00_host_ram_footprint_gb == 0`), freeing `>= 16 GB` on `$HOST_NODE_NAME` while keeping `$HOME_LAN_CIDR` addressing unchanged."
       - "Preserves both `R-004` out-of-band rescue channels (`<= 3` Tailscale nodes) and `R-005` strict exclusion of `$OPS_LAN_IP` from OpenTofu and Ansible pool credentials."
 
   - id: R-028

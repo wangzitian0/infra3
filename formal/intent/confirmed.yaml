@@ -29,7 +29,7 @@ laws:
     sources:
       - "https://pve.proxmox.com/pve-docs/qm.1.html"
     clauses:
-      - "`ubuntu102` LVM-thin golden snapshot rollback stays within `measured_p50_sec * jitter_multiplier` (`3s * 3 = 9s <= 15s` sync wait ceiling) without discarding externalized memory."
+      - "`ubuntu102` LVM-thin golden snapshot rollback stays within `measured_p50_sec * jitter_multiplier` (`3s * 3 = 9s <= 10s`) without discarding externalized memory."
       - "Externalized agent memory (an independent Git repository with force push refused, and `$R2_BOT_BUCKET` written under a new object key each time and kept under a `65`-day bucket lock) supports reversible history rollback independent of `ubuntu102` local disk state."
       - "`staging-reset` restores `ubuntu100` within `measured_p50_sec * jitter_multiplier` (`60s * 3 = 180s`)."
 

@@ -135,7 +135,7 @@ def r027_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     return [
         ("V-M4-02", "ops00_physical_workstation", w.ops00_is_physical_workstation),
         ("V-M4-02", "ops00_zero_host_ram_footprint", w.ops00_host_ram_footprint_gb == 0),
-        ("V-M4-02", "ops00_frees_at_least_8gb", w.ops00_freed_host_ram_gb >= 8),
+        ("V-M4-02", "ops00_frees_at_least_16gb", w.ops00_freed_host_ram_gb >= 16),
         ("V-M4-02", "ops00_outside_iac_preserved", z3.Not(w.rescue_managed_by_iac)),
         ("V-M4-02", "ops00_ts_budget_preserved", w.ts_node_count <= w.ts_max_nodes),
     ]

@@ -82,6 +82,7 @@ vendor_and_platform_priors:
     unseal_backoff_initial_sec: 5
     unseal_backoff_multiplier: 2
     unseal_backoff_cap_sec: 1200
+    post_wan_recovery_ceiling_sec: 15
     source_url: "https://developer.1password.com/docs/service-accounts/rate-limits/"
   tailscale_free_plan:
     max_rescue_mgmt_nodes: 3
@@ -207,7 +208,7 @@ measured_baselines:
       measured_p50_sec: 3
       observed_override_sec: null
       jitter_multiplier: 3
-      sync_wait_ceiling_sec: 15
+      sync_wait_ceiling_sec: 10
       source_url: "https://pve.proxmox.com/pve-docs/qm.1.html"
       basis: "LVM-thin metadata pointer swap + guest resume measured at ~3s."
     staging_clean_seed_reset:
