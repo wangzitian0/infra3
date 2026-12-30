@@ -432,13 +432,15 @@ def probe_runtime_policy_facts(
     scripts = root / "scripts"
     backup_sh = scripts / "backup_and_verify.sh"
     guard_sh = scripts / "runtime_guards.sh"
-    key = (_file_digest(backup_sh), _file_digest(guard_sh))
-    if key == ("", ""):
+    digests = (_file_digest(backup_sh), _file_digest(guard_sh))
+    if digests == ("", ""):
         return {}, {}, []
+    probe_path = _probe_path()
+    key = (*digests, probe_path)
     if key in _POLICY_PROBE_CACHE:
         cached_vals, cached_srcs, cached_errs = _POLICY_PROBE_CACHE[key]
         return dict(cached_vals), dict(cached_srcs), list(cached_errs)
-    disk_key = (_THIS_FILE_SHA256, *key, _tool_identity(("bash",), _probe_path()))
+    disk_key = (_THIS_FILE_SHA256, *digests, _tool_identity(("bash",), probe_path))
     hit, cached_val = _disk_cache_get("policy_facts", disk_key)
     if hit and isinstance(cached_val, list) and len(cached_val) == 2:
         cvals, csrcs = cached_val
