@@ -100,7 +100,8 @@ Setup config (a `0600` JSON file; values come from 1Password; delete the file af
 | `drive_root_folder_id`, `drive_token_json` | Google Drive destination |
 | `age_pubkey` | recipient of the daily package; no private key goes on the machine |
 | `sources` | list of `{name, host, user, ssh_key}` |
-| `repo_path` | repository clone; its declared state backends are required in every package |
+| `repo_path` | repository clone with an upstream branch; every run pulls it, bundles it and requires its declared state backends in the package |
+| `data_dir` | hot store directory, outside Docker (default `/srv/storage`) |
 | `watchdog_url`, `heartbeat_token` | heartbeat; not registered in the watchdog yet (`#300`) |
 
 ```bash
@@ -121,7 +122,7 @@ bash scripts/storage_backup.sh restore --ssh-src root@<storage machine> --identi
   --pg-container <scratch postgres> --s3-restore-endpoint <scratch S3> --s3-restore-ak <key> --s3-restore-sk <secret>
 ```
 
-A downloaded Drive or bucket package restores with `--package <file>` in place of `--ssh-src`. Old copies are not pruned yet: when the hot bucket reaches its quota the daily run reports `disk_guard_refused` and writes only off-site.
+A downloaded Drive or bucket package restores with `--package <file>` in place of `--ssh-src`. A package that lacks a source restores what it holds, reports `ok: false` with the names in `missing`, and exits non-zero; pick another day with `--date`. Redis dumps are unpacked under the target directory, not loaded. Old copies are not pruned yet: when the hot bucket reaches its quota the daily run reports `disk_guard_refused` and writes only off-site.
 
 ## 5. Rebuild from zero order
 
