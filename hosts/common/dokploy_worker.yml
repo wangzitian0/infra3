@@ -66,50 +66,6 @@
     - dokploy_deploy_pub.stat.exists
     - (dokploy_deploy_pub_raw.content | b64decode).strip() != ""
 
-- name: Write worker-safe Traefik static configuration (no Swarm provider or ACME)
-  ansible.builtin.copy:
-    dest: /etc/dokploy/traefik/traefik.yml
-    owner: zitian
-    group: zitian
-    mode: "0644"
-    content: |
-      global:
-        sendAnonymousUsage: false
-      providers:
-        docker:
-          endpoint: "tcp://dokploy-socket-proxy:2375"
-          exposedByDefault: false
-          watch: true
-          network: dokploy-network
-        file:
-          directory: /etc/dokploy/traefik/dynamic
-          watch: true
-      entryPoints:
-        web:
-          address: :80
-        websecure:
-          address: :443
-          http3:
-            advertisedPort: 443
-          http:
-            tls: {}
-  notify: Restart dokploy-traefik
-
-- name: Seed default Traefik dynamic middlewares without overwriting updates
-  ansible.builtin.copy:
-    dest: /etc/dokploy/traefik/dynamic/middlewares.yml
-    owner: zitian
-    group: zitian
-    mode: "0644"
-    force: false
-    content: |
-      http:
-        middlewares:
-          redirect-to-https:
-            redirectScheme:
-              scheme: https
-              permanent: true
-
 - name: Ensure readonly dokploy-socket-proxy runs on dedicated internal bridge network
   ansible.builtin.shell: |
     set -euo pipefail
@@ -161,6 +117,17 @@
       docker start dokploy-socket-proxy >/dev/null
       changed=1
     fi
+    # Traefik is pointed at this proxy next: stop here unless it answers.
+    answer=""
+    for _ in $(seq 1 15); do
+      answer="$(docker exec dokploy-socket-proxy wget -qO- -T 3 http://127.0.0.1:2375/_ping 2>/dev/null || true)"
+      [ "$answer" = "OK" ] && break
+      sleep 1
+    done
+    if [ "$answer" != "OK" ]; then
+      echo "dokploy-socket-proxy does not answer _ping" >&2
+      exit 1
+    fi
     if [ "$changed" -eq 1 ]; then
       echo "changed"
     fi
@@ -169,6 +136,50 @@
   register: dokploy_socket_proxy_state
   changed_when: "'changed' in dokploy_socket_proxy_state.stdout"
   notify: Restart dokploy-traefik
+
+- name: Write worker-safe Traefik static configuration (no Swarm provider or ACME)
+  ansible.builtin.copy:
+    dest: /etc/dokploy/traefik/traefik.yml
+    owner: zitian
+    group: zitian
+    mode: "0644"
+    content: |
+      global:
+        sendAnonymousUsage: false
+      providers:
+        docker:
+          endpoint: "tcp://dokploy-socket-proxy:2375"
+          exposedByDefault: false
+          watch: true
+          network: dokploy-network
+        file:
+          directory: /etc/dokploy/traefik/dynamic
+          watch: true
+      entryPoints:
+        web:
+          address: :80
+        websecure:
+          address: :443
+          http3:
+            advertisedPort: 443
+          http:
+            tls: {}
+  notify: Restart dokploy-traefik
+
+- name: Seed default Traefik dynamic middlewares without overwriting updates
+  ansible.builtin.copy:
+    dest: /etc/dokploy/traefik/dynamic/middlewares.yml
+    owner: zitian
+    group: zitian
+    mode: "0644"
+    force: false
+    content: |
+      http:
+        middlewares:
+          redirect-to-https:
+            redirectScheme:
+              scheme: https
+              permanent: true
 
 - name: Ensure standalone dokploy-traefik container is running via socket proxy
   ansible.builtin.shell: |

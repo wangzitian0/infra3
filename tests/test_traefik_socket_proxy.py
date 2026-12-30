@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,7 +60,9 @@ def test_socket_proxy_task_is_pinned_readonly_and_isolated() -> None:
     tasks = _load_tasks()
     proxy_idx = _find_task_index(tasks, "dokploy-socket-proxy")
     traefik_idx = _find_task_index(tasks, "Ensure standalone dokploy-traefik container")
-    assert proxy_idx < traefik_idx
+    config_idx = _find_task_index(tasks, "Write worker-safe Traefik static configuration")
+    # The config names the proxy and force_handlers restarts Traefik after a failed play (#371).
+    assert proxy_idx < config_idx < traefik_idx
 
     script = tasks[proxy_idx]["ansible.builtin.shell"]
     assert f'proxy_img="{EXPECTED_PROXY_IMAGE}"' in script
@@ -114,3 +117,33 @@ def test_traefik_task_drops_docker_sock_and_joins_both_networks() -> None:
 
     rendered = _render_ansible_braces(script)
     subprocess.run(["bash", "-n"], input=rendered, text=True, check=True)
+
+
+@pytest.mark.parametrize(
+    ("ping", "run_exit", "passes"), [("OK", 0, True), ("", 0, False), ("OK", 1, False)]
+)
+def test_socket_proxy_task_fails_unless_the_proxy_answers(
+    tmp_path: Path, ping: str, run_exit: int, passes: bool
+) -> None:
+    tasks = _load_tasks()
+    script = tasks[_find_task_index(tasks, "dokploy-socket-proxy")]["ansible.builtin.shell"]
+    fakes = {
+        "docker": (
+            'case "$1" in network) exit 0;; container) exit 1;; '
+            f'run) exit {run_exit};; exec) printf %s "{ping}";; esac'
+        ),
+        "sleep": "exit 0",
+    }
+    for name, body in fakes.items():
+        (tmp_path / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        (tmp_path / name).chmod(0o755)
+
+    done = subprocess.run(
+        ["bash", "-c", _render_ansible_braces(script)],
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert (done.returncode == 0) is passes, done.stderr
