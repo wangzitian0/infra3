@@ -55,9 +55,9 @@ The owner judges sentences, not formulas, and reads the batch in their language 
 6. What the batch leaves out.
 7. How to answer: approving the pull request approves all lines; a change is a row number and the new wording or number.
 
-Before you send it, an independent read-only reviewer checks the head commit: every claim against the requirement's wording and number, every value against the code, the message against the board, and whether a line or a test that held before is weakened. Its verdict goes in the pull request.
+Before you send it, an independent read-only reviewer checks the head commit: every claim against the requirement's wording and number, every value against the code, the message against the board, and whether a line or a test that held before is weakened. It states whether the check gets stricter, equal or looser (`AGENTS.md`, "Merge gate"), and its verdict goes in the pull request.
 
-The pull request moves the batch's lines from the proposed file into `formal/intent/blueprint.yaml`, unchanged, and names the turn's issue. The owner's approval of that pull request is the approval: the file needs their review, and an agent does not merge it. Never list a requirement under `complete`: only the owner says that its claims state all of it.
+The pull request moves the batch's lines from the proposed file into `formal/intent/blueprint.yaml`, unchanged, and names the turn's issue. The owner's approval of that pull request is the approval (`AGENTS.md`, production path 3): it merges only at the head commit that they approved. Never list a requirement under `complete`: only the owner says that its claims state all of it.
 
 A line with a gap carries the `not_yet` you propose; without it the check fails. Its text is the reason and the issue that would close it: search first, and open one with the repository's issue form when there is none. Where only the owner's rewording of the requirement can close it, the text says that. A defect that you found in the code gets its own issue, with the evidence. A blocked line carries no `not_yet`: the board names what blocks it.
 

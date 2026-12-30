@@ -62,8 +62,9 @@ def render(proof: dict[str, Any], root: Path) -> str:
     by_id = {row["id"]: row for row in rows}
 
     def verdict(row: dict[str, Any]) -> dict[str, Any]:
-        """What stands today; for a proposed line, what approving it would give."""
-        return (row.get("if_approved") or row) if row["state"] == "proposed" else row
+        """What stands today if the line is derived; otherwise what approving the proposals
+        would give."""
+        return row if row["state"] == "derived" else row.get("if_approved") or row
 
     def unread(row: dict[str, Any]) -> list[str]:
         """The sources under a line that nothing checks, through every line it stands on.
