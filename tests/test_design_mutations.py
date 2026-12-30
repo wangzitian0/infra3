@@ -112,17 +112,17 @@ def app_health_depends_on_telemetry(tree: Path) -> None:
 
 
 def inbound_ports_may_now_be_five(tree: Path) -> None:
-    _law(tree, "R-010", "R-011", "must equal `0`", "may be up to `5`")
+    _law(tree, "R-010", "R-011", "finds no open port", "finds up to `5` open ports")
 
 
 def requirement_sentence_deleted(tree: Path) -> None:
     path = tree / LAWS
     text = path.read_text(encoding="utf-8")
-    first, last = text.find("- id: R-010\n"), text.find("- id: R-011\n")
+    first, last = text.find("- id: R-002\n"), text.find("- id: R-003\n")
     lines = text[first:last].split("\n")
-    hit = next((i for i, line in enumerate(lines) if "TCP 25" in line), None)
+    hit = next((i for i, line in enumerate(lines) if "`staging-reset` restores" in line), None)
     if first < 0 or last < 0 or hit is None:
-        raise NotApplied(f"{LAWS}: R-010 has no TCP 25 sentence")
+        raise NotApplied(f"{LAWS}: R-002 has no staging-reset sentence")
     del lines[hit]
     path.write_text(text[:first] + "\n".join(lines) + text[last:], encoding="utf-8")
 

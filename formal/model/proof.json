@@ -30,7 +30,7 @@
 {"at": "V-M2-01", "id": "R-005", "kind": "requirement", "of": "V-M2-01", "says": "Rescue Base Excluded from IaC and Manual Auto-Rollback Lock", "state": "open", "why": "no part yet; not approved as stated in full"},
 {"at": "V-M1-01", "id": "R-008", "kind": "requirement", "of": "V-M1-01", "says": "Zero-Client Browser Rescue, Mobile Terminal, and VPN-Free Corporate Access", "state": "open", "why": "no part yet; not approved as stated in full"},
 {"at": "V-M3-06", "id": "R-009", "kind": "requirement", "of": "V-M3-06", "says": "Single-Center Home Autonomy and Decoupled External VPS", "state": "open", "why": "no part yet; not approved as stated in full"},
-{"at": "V-M1-01", "id": "R-010", "kind": "requirement", "of": "V-M1-01", "says": "Zero Inbound WAN Exposure, No Public IPv6 RA, and Outbound SMTP Block", "state": "open", "why": "no part yet; not approved as stated in full"},
+{"at": "V-M1-01", "id": "R-010", "kind": "requirement", "of": "V-M1-01", "says": "Zero Inbound WAN Exposure", "state": "open", "why": "no part yet; not approved as stated in full"},
 {"at": "V-M2-01", "id": "R-011", "kind": "requirement", "of": "V-M2-01", "says": "Cross-Subnet, Cross-Role, and Credential Isolation", "state": "open", "why": "no part yet; not approved as stated in full"},
 {"at": "V-M1-01", "id": "R-012", "kind": "requirement", "of": "V-M1-01", "says": "Single Source of Truth, Private Internal DNS, and Bijective Naming", "state": "open", "why": "no part yet; not approved as stated in full"},
 {"at": "V-M2-03", "id": "R-013", "kind": "requirement", "of": "V-M2-03", "says": "Four-Vault Secret SSOT, tmpfs Injection, and 1Password Backoff Quota Guard", "state": "open", "why": "no part yet; not approved as stated in full"},

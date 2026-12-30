@@ -6,7 +6,7 @@ This page is deterministically generated from `formal/intent/confirmed.yaml`, `f
 
 ## Requirements
 
-Sentences: 98. Confirmed by a judged story: 0. Formulas miss a part: 32. Without a formula: 1. Linked by an agent only: 65.
+Sentences: 96. Confirmed by a judged story: 0. Formulas miss a part: 34. Without a formula: 1. Linked by an agent only: 61.
 Stories: 0 judged, 20 waiting.
 
 ### Stories waiting for the owner
@@ -45,7 +45,9 @@ What the formulas of a sentence leave out, or ask beyond it.
 | --- | --- | --- | --- |
 | `R-001` | `$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of … | custody of Cloudflare, R2, Tailscale, Drive and ops00: the sensor reads code-owner paths only |  |
 | `R-001` | `$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$… | no access to the host node, the staging vault or ops00 beyond its shared browser |  |
-| `R-002` | Externalized agent memory (an independent Git repository with force pu… | force-push refusal on the Git repository, unique immutable R2 object keys, and the 65-day bucket lock duration (only the two unverified boolean assumptions are checked) |  |
+| `R-002` | `ubuntu102` can be rolled back to a clean state; the rollback touches … | that a rollback leaves `ubuntu102` in a clean state and touches only its own disk (the one formula is an unverified boolean assumption that the memory kept outside survives) |  |
+| `R-002` | A rollback of `ubuntu102` completes within `300` seconds.… | the `300`-second bound: the formula still compares the rollback with the derived `3s * 3 = 9s` |  |
+| `R-002` | `staging-reset` restores `ubuntu100` within `300` seconds or reports f… | the `300`-second bound (the formula still compares the script's own limit with the derived `60s * 3 = 180s`), and that a reset over its limit reports failure |  |
 | `R-003` | Annual allowed downtime is capped at `43.80` hours (`99.50%` availabil… | the monthly availability ledger that records overrides |  |
 | `R-003` | Any availability measure with recurring cost or maintenance overhead t… | a costly measure with another benefit than less downtime is not rejected |  |
 | `R-004` | `$HOST_NODE_NAME` runs two host-direct outbound rescue channels bypass… | both channels exist while the gateway is up, the five Access apps and who reaches what |  |
@@ -53,6 +55,7 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-004` | Rescue connectors enforce local `access.required: true` with `audTag` … | PermitOpen, the Tailscale host flags, and root SSH itself: its sensor reads LAN reservations |  |
 | `R-005` | Owner intent: the rest of the network and firewall, and each new conta… | the whole sentence | Owner intent about what IaC takes over. No formula judges it yet. |
 | `R-008` | Corporate workstations without VPN access reach designated internal co… | the named surfaces sit behind Access: only the bypass pattern is bounded |  |
+| `R-010` | A scan from the public internet finds no open port on the home network… | what a scan from outside finds: the formula counts the port mappings on the home router, and over IPv6 a port can be open without a mapping |  |
 | `R-011` | `staging` and `.bot` vault, R2, and Access tokens hold zero read, writ… | the bot tokens reach neither Dokploy nor the OpenBao production paths |  |
 | `R-012` | `facts.yaml` is the sole human-edited inventory for machines, subnets,… | address constants in code, playbooks and port tables: only compose files are read |  |
 | `R-012` | `lib/names.py` provides the global bijective name codec `encode(app, e… | adding a standard app edits only facts.yaml, its service directory and 1Password |  |
@@ -71,8 +74,7 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-021` | Backup volumes verify the mount point before writing keeping `200 GiB`… | that 200 GiB remains free empty headroom rather than total disk size (the formula compares configured host_backup_disk_gib against the derived minimum) |  |
 | `R-022` | Active dependency-DAG boundary nodes — foundational roots with no lowe… | something monitors the two rescue daemons: the formula only says that both run |  |
 | `R-022` | Every monitored signal evaluates strictly to `OK`, `FAULT`, or `UNKNOW… | the status view asks for sign-in |  |
-| `R-023` | Alert storage warning precedes the host auto-prune ceiling with growth… | that the deployed guard unit verifies mountpoints (the probe passes its own flags) |  |
-| `R-023` | Long-running services declare Docker restart policies, per-host runtim… | continuous export by the deployed unit; finding unhealthy or OOM-killed containers (the probe's docker stub lists none); PVE `ipfilter`/`macfilter` (R-011) |  |
+| `R-023` | Every pool VM sends a health report every minute, and a report that is… | the one-minute interval, and the alert when a report is missing for `5` minutes or incomplete (the formula reads that every managed host installs the guard, and that the guard writes a report with every field when the probe runs it with its own flags) | The formula also asks for a restart policy on every long-running service and for fault checks on disk, failed units and OOM kills, which no sentence states (wangzitian0/infra3#419). |
 | `R-024` | Tailscale remains strictly restricted to the declared rescue/managemen… | no workload VM runs Tailscale: the node count is derived from the inventory, not measured |  |
 | `R-025` | Platform orchestration reuses open-source tools, managed cloud primiti… | open-source tools and managed services are reused |  |
 | `R-026` | No VM may enable dynamic memory overcommit simultaneously at both the … |  | Asks more: container overcommit is refused even without a balloon. |
@@ -86,13 +88,19 @@ Each one needs a sentence, or has to go.
 | Formula | Note |
 | --- | --- |
 | `R-001/no_fourth_entry_account` | Only the deprecated R-006 states that there is no fourth entry account. |
+| `R-002/bot_memory_versioned` | The owner dropped the sentence on the Git memory repository and the bucket lock as a means (wangzitian0/infra3#419); no sentence asks that the memory kept outside the disk keeps its history. |
 | `R-008/no_fourth_entry_account` | Only the deprecated R-006 states that there is no fourth entry account. |
+| `R-010/no_public_ipv6_ra` | The owner dropped the `accept_ra = 0` sentence as a means (wangzitian0/infra3#419); the need it serves is the scan sentence of R-010. |
+| `R-010/pool_outbound_tcp25_blocked` | The owner dropped the outbound `TCP 25` sentence (wangzitian0/infra3#419); no sentence asks to block outbound mail. |
 | `R-011/no_reverse_prod_to_nonprod` | No sentence says production or data hosts may not open a path to non-production. |
 | `R-011/no_inbound_to_bot_sandbox` | No sentence says nothing may open a connection into the bot sandbox. |
 | `R-011/vps_canary_allowlist` | No sentence sets an allow list for flows from the canary VPS into the home network. |
 | `R-011/m3_migration_ssh_one_way` | Only the title of step V-M3-00 says the migration SSH runs one way. |
 | `R-017/no_retired_runner` | Only the deprecated R-007 and AGENTS.md say the in-home runner is retired. |
 | `R-021/worm_retention_gt_weekly_alert` | No sentence compares lock retention with the weekly stale alert. |
+| `R-023/storage_halt_le_thin_max` | The storage sentence no longer compares the cleanup line with `thin_pool_max_pct` (wangzitian0/infra3#419). |
+| `R-023/host_storage_guard_active` | The owner dropped image pruning and the mountpoint check from the storage sentence as means (wangzitian0/infra3#419). The formula also reads the one-minute timer of the guard. |
+| `R-023/host_kernel_arp_isolation` | The owner dropped the ARP settings from the wording as a means (wangzitian0/infra3#419). |
 | `R-026/prod_s3_dedicated_disk_isolated` | No sentence asks for a dedicated production object storage disk of 300 GiB. |
 
 ## Module design
@@ -326,9 +334,9 @@ Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_me
 Priors: measured_baselines
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
-1. `ubuntu102` LVM-thin golden snapshot rollback stays within `measured_p50_sec * jitter_multiplier` (`3s * 3 = 9s <= 10s`) without discarding externalized memory.
-2. Externalized agent memory (an independent Git repository with force push refused, and `$R2_BOT_BUCKET` written under a new object key each time and kept under a `65`-day bucket lock) supports reversible history rollback independent of `ubuntu102` local disk state.
-3. `staging-reset` restores `ubuntu100` within `measured_p50_sec * jitter_multiplier` (`60s * 3 = 180s`).
+1. `ubuntu102` can be rolled back to a clean state; the rollback touches only its own disk, and the digital worker's memory kept outside that disk is unaffected.
+2. A rollback of `ubuntu102` completes within `300` seconds.
+3. `staging-reset` restores `ubuntu100` within `300` seconds or reports failure.
 
 ### `R-003` Downtime Budget, Empirical Priors, and Anti-Overengineering Floor (`Confirmed`, P0, `V-M2-09`: open)
 
@@ -406,16 +414,14 @@ Sources: https://controlplane.com/blog/post/cloud-outage-tracker
 3. No enabled firewall flow connects home workload, data, gateway, or sandbox VMs to `external_vps` machines for steady-state runtime traffic (deployment control and gated M3 migration flows remain explicit).
 4. Cross-site VPS federation and canary interfaces stay modular and disabled by default in `facts.yaml` until `R-028` is ratified.
 
-### `R-010` Zero Inbound WAN Exposure, No Public IPv6 RA, and Outbound SMTP Block (`Confirmed`, P0, `V-M1-01`: assumed)
+### `R-010` Zero Inbound WAN Exposure (`Confirmed`, P0, `V-M1-01`: assumed)
 
 Depends on: R-004 · Enforced by: MOD-03
 Verification: predicate `r010_wan_boundary` · Repo check: unified Z3 spec
 Omission witness (without `R-010`): `host_accepts_public_ipv6_ra=False`, `inbound_wan_port_count=1`, `pool_outbound_tcp25_allowed=False`
 Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
-1. Inbound public port mappings on `$ONT_LAN_IP` must equal `0` across both IPv4 and IPv6, leaving zero externally scannable open ports.
-2. `$HOST_NODE_NAME` must disable accepting public IPv6 Router Advertisements (`accept_ra = 0`).
-3. All pool VMs inside `$INTERNAL_LAN_CIDR` must block outbound `TCP 25` connections to the public internet.
+1. A scan from the public internet finds no open port on the home network, over IPv4 or IPv6.
 
 ### `R-011` Cross-Subnet, Cross-Role, and Credential Isolation (`Confirmed`, P0, `V-M2-01`: assumed)
 
@@ -578,9 +584,9 @@ Omission witness (without `R-023`): `alert_storage_warn_pct=1`, `code_storage_ha
 Priors: measured_baselines, proxmox_memory_and_lvm_thin
 Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html, https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
-1. Alert storage warning precedes the host auto-prune ceiling with growth lead time (`alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= storage_halt_pct <= thin_pool_max_pct`), and per-host storage guards prune stale Docker images and verify required mountpoints.
-2. Long-running services declare Docker restart policies, per-host runtime guards export failed systemd units, unhealthy containers, and OOM-kill counts continuously, and managed hosts enforce multi-interface kernel ARP isolation (`net.ipv4.conf.all.arp_ignore = 1`, `net.ipv4.conf.all.arp_announce = 2`) alongside PVE `ipfilter`/`macfilter` (`R-011`).
-3. Digital-worker (`ubuntu102`) tasks enforce hard upstream API/LLM spend quotas configured in vendor consoles.
+1. A disk warning precedes the automatic cleanup line by the planned reaction time at the planned daily growth (`alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= storage_halt_pct`).
+2. Every pool VM sends a health report every minute, and a report that is missing for `5` minutes or is incomplete raises an alert.
+3. The digital worker (`ubuntu102`) cannot spend past a hard limit that its vendors enforce.
 
 ### `R-024` Zero-Intrusion Internal VM Expansion and Single-Layer Control (`Confirmed`, P1, `V-M2-02`: assumed)
 
