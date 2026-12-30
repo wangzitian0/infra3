@@ -236,7 +236,7 @@ def test_scheduled_run_matching_expected_pg_store_succeeds(tmp_path: Path) -> No
 
 
 def test_all_store_types_normalization_and_restore_verify(tmp_path: Path) -> None:
-    """Verify pg, redis, openbao, data (trailing slash normalized), and s3 specs end-to-end."""
+    """Verify pg, redis, data (trailing slash normalized), and s3 specs end-to-end."""
     bin_dir = tmp_path / "bin"
     _make_stub_docker(bin_dir, pg_containers=["app1-postgres"], redis_bytes=b"REDIS0009data")
     _make_stub_rclone(bin_dir)
@@ -245,14 +245,10 @@ def test_all_store_types_normalization_and_restore_verify(tmp_path: Path) -> Non
     data_dir.mkdir()
     (data_dir / "payload.txt").write_text("hello", encoding="utf-8")
 
-    bao_dir = tmp_path / "openbao"
-    bao_dir.mkdir()
-    (bao_dir / "CURRENT").write_text("MANIFEST-000001\n", encoding="utf-8")
-
     dest = tmp_path / "dest"
     env = _base_env(bin_dir)
 
-    expected_csv = f"pg:app1-postgres,redis:cache1 openbao,data:{data_dir}/,s3"
+    expected_csv = f"pg:app1-postgres,redis:cache1,data:{data_dir}/,s3"
     r_bkp = subprocess.run(
         [
             "bash",
@@ -263,8 +259,6 @@ def test_all_store_types_normalization_and_restore_verify(tmp_path: Path) -> Non
             "--auto-discover-pg",
             "--redis-container",
             "cache1",
-            "--openbao-data-dir",
-            str(bao_dir),
             "--data-dir",
             f"{data_dir}/",
             "--s3-source",
@@ -284,7 +278,6 @@ def test_all_store_types_normalization_and_restore_verify(tmp_path: Path) -> Non
     assert manifest["collected_stores"] == [
         "pg:app1-postgres",
         "redis:cache1",
-        "openbao",
         f"data:{data_dir}",
         "s3:s3:my-bucket",
     ]
@@ -297,7 +290,7 @@ def test_all_store_types_normalization_and_restore_verify(tmp_path: Path) -> Non
             "--archive",
             archive,
             "--expect-store",
-            f"pg:app1-postgres redis:cache1 openbao data:{data_dir} s3:s3:my-bucket",
+            f"pg:app1-postgres redis:cache1 data:{data_dir} s3:s3:my-bucket",
         ],
         env=env,
         capture_output=True,
@@ -394,11 +387,6 @@ def test_restore_verify_rejects_missing_forged_and_empty_stores(tmp_path: Path) 
         ("forged-pg", "pg:ghost-postgres", {"collected_stores": ["pg:ghost-postgres"]}),
         ("forged-redis", "redis:ghost", {"collected_stores": ["redis:ghost"]}),
         (
-            "forged-openbao",
-            "openbao",
-            {"collected_stores": ["openbao"], "has_openbao": False},
-        ),
-        (
             "forged-data",
             f"data:{tmp_path / 'absent'}",
             {"collected_stores": [f"data:{tmp_path / 'absent'}"]},
@@ -464,7 +452,7 @@ def test_restore_verify_rejects_missing_forged_and_empty_stores(tmp_path: Path) 
     assert r_legacy_fail.returncode != 0
 
 
-@pytest.mark.parametrize("bad_spec", ["foo:bar", "pg:", "redis:", "data:", "s3:"])
+@pytest.mark.parametrize("bad_spec", ["foo:bar", "openbao", "pg:", "redis:", "data:", "s3:"])
 def test_unknown_or_empty_expect_store_spec_exits_2(tmp_path: Path, bad_spec: str) -> None:
     """Unknown spec prefixes or empty targets exit 2 on both backup and restore-verify."""
     env = {**os.environ, "BACKUP_PASSPHRASE": PASSPHRASE}
@@ -504,6 +492,28 @@ def test_unknown_or_empty_expect_store_spec_exits_2(tmp_path: Path, bad_spec: st
         check=False,
     )
     assert r_ver.returncode == 2
+
+
+def test_openbao_data_dir_flag_rejected_after_raft_retirement(tmp_path: Path) -> None:
+    """#296 retired --openbao-data-dir from backup_and_verify.sh; passing it must exit 2."""
+    env = {**os.environ, "BACKUP_PASSPHRASE": PASSPHRASE}
+    res = subprocess.run(
+        [
+            "bash",
+            str(BACKUP_SH),
+            "backup",
+            "--dest",
+            str(tmp_path / "dest"),
+            "--openbao-data-dir",
+            str(tmp_path / "old-openbao"),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 2
+    assert "unknown option" in res.stderr
 
 
 def test_show_policy_unchanged() -> None:
