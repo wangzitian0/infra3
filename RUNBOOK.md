@@ -82,6 +82,47 @@ Rebuildability exclusion (`#363`): `op-postgres` (deployed as `analytics-postgre
 
 Check: on the puller host, `ssh infra3-export@<host> id` exits `2` with `0` stdout bytes, and `ssh infra3-export@<host> export` streams a non-empty `age`-encrypted archive whose decrypted `manifest.json` matches the expected host and stores.
 
+### 4.3 Storage machine (`#361`)
+
+`scripts/storage_backup.sh` sets the machine up, runs the daily package and restores. Installing on a machine that serves production is a production change: the owner approves it and is present.
+
+Needed on the machine: `curl`, `jq`, `rclone`, `age`, `zstd`, `git`; the RustFS `1.1.0` server and `rc` client binaries with their `sha256`; a clone of this repository (`repo_path`); one SSH key per export user.
+
+Setup config (a `0600` JSON file; values come from 1Password; delete the file after `setup`):
+
+| Keys | Meaning |
+| --- | --- |
+| `rustfs_binary_src`, `rustfs_sha256`, `rc_binary_src`, `rc_sha256` | binaries to install; an unpinned binary is refused |
+| `root_access_key`, `root_secret_key` | store root; written to the service environment file only |
+| `local_bucket`, `local_endpoint` | hot bucket and `http://127.0.0.1:<rustfs_port>` |
+| `local_access_key`, `local_secret_key`, `operator_access_key`, `operator_secret_key` | writer and operator keys that `setup` creates |
+| `owner_r2_bucket`, `owner_r2_endpoint`, `owner_r2_access_key`, `owner_r2_secret_key` | off-site bucket and its object token |
+| `drive_root_folder_id`, `drive_token_json` | Google Drive destination |
+| `age_pubkey` | recipient of the daily package; no private key goes on the machine |
+| `sources` | list of `{name, host, user, ssh_key}` |
+| `repo_path` | repository clone; its declared state backends are required in every package |
+| `watchdog_url`, `heartbeat_token` | heartbeat; not registered in the watchdog yet (`#300`) |
+
+```bash
+sudo bash scripts/storage_backup.sh setup --config /root/storage-setup.json
+```
+
+The store listens on `127.0.0.1` only, and its web console is off. To restore from the hot store, the restore machine's key runs only the export command, in `root`'s `authorized_keys`:
+
+```text
+command="/usr/local/sbin/storage_backup.sh export --config /etc/infra3/storage-backup.json",restrict ssh-ed25519 <public key>
+```
+
+Restore runs on the operator's machine, which holds the `age` private key, into an empty directory, a new Postgres database per dump and new buckets. `--date YYYY-MM-DD` picks a day; the newest is the default:
+
+```bash
+bash scripts/storage_backup.sh restore --ssh-src root@<storage machine> --identity <age key file> \
+  --target-dir <empty directory> --report <report.json> \
+  --pg-container <scratch postgres> --s3-restore-endpoint <scratch S3> --s3-restore-ak <key> --s3-restore-sk <secret>
+```
+
+A downloaded Drive or bucket package restores with `--package <file>` in place of `--ssh-src`. Old copies are not pruned yet: when the hot bucket reaches its quota the daily run reports `disk_guard_refused` and writes only off-site.
+
 ## 5. Rebuild from zero order
 
 1. Install PVE host and configure L1 rescue access (1Password runbook).

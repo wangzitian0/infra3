@@ -261,6 +261,14 @@ elif cmd == "check":
         if q.is_file()
     }}
     sys.exit(0 if rc == 0 and {{r["Path"]: r["Size"] for r in rows}} == want else 1)
+elif cmd == "cat":
+    n, p = rest[-1].split(":", 1)
+    with tempfile.TemporaryDirectory() as td:
+        got = Path(td) / "obj"
+        cp = [RC, "cp", f"{{n}}/{{p.lstrip('/')}}", str(got)]
+        if subprocess.run(cp, env=s3env(td, n), capture_output=True).returncode != 0:
+            sys.exit(1)
+        sys.stdout.buffer.write(got.read_bytes())
 else:
     sys.exit(f"unsupported rclone cmd: {{cmd}}")
 """,
@@ -353,6 +361,8 @@ def test_setup_policy_idempotency_and_rustfs_delete_refusal(
         "operator_secret_key": osk,
         "rustfs_binary_src": str(rustfs_env["rustfs_bin"]),
         "rc_binary_src": str(rustfs_env["rc_bin"]),
+        "rustfs_sha256": hashlib.sha256(rustfs_env["rustfs_bin"].read_bytes()).hexdigest(),
+        "rc_sha256": hashlib.sha256(rustfs_env["rc_bin"].read_bytes()).hexdigest(),
         "install_path": str(inst / "rustfs"),
         "rc_bin": str(inst / "rc"),
         "script_install_path": str(inst / "storage_backup.sh"),
@@ -363,6 +373,15 @@ def test_setup_policy_idempotency_and_rustfs_delete_refusal(
     }
     cfg_p = tmp_path / "setup.json"
     cfg_p.write_text(json.dumps(cfg), encoding="utf-8")
+    unpinned = {k: v for k, v in cfg.items() if k != "rustfs_sha256"}
+    (tmp_path / "unpinned.json").write_text(json.dumps(unpinned), encoding="utf-8")
+    refused = subprocess.run(
+        ["bash", str(SCRIPT), "setup", "--config", str(tmp_path / "unpinned.json")],
+        capture_output=True,
+        text=True,
+    )
+    assert refused.returncode != 0 and "sha256 mismatch" in refused.stderr
+    assert not (inst / "rustfs").exists()
     r1 = json.loads(
         subprocess.check_output(["bash", str(SCRIPT), "setup", "--config", str(cfg_p)], text=True)
     )
@@ -377,6 +396,8 @@ def test_setup_policy_idempotency_and_rustfs_delete_refusal(
         ):
             assert token in units[u]
     assert "IOSchedulingClass=idle" in units["infra3-storage-backup.service"]
+    # the store's web console listens on every interface unless it is turned off
+    assert "RUSTFS_CONSOLE_ENABLE=false" in (inst / "rustfs.env").read_text(encoding="utf-8")
     assert r1["changed"] is True
     r2 = json.loads(
         subprocess.check_output(["bash", str(SCRIPT), "setup", "--config", str(cfg_p)], text=True)
@@ -513,14 +534,24 @@ def test_daily_run_guards_freshness_and_live_restore(
         {
             "postgres/todo-postgres/postgres.sql": pg_sql,
             "postgres/todo-postgres/postgres_counts.txt": b"items:2\n",
+            "postgres/second-db/postgres.sql": (
+                b"CREATE TABLE notes (id integer);\nINSERT INTO notes VALUES (7);\n"
+            ),
+            "postgres/second-db/postgres_counts.txt": b"notes:1\n",
         },
         prod_b,
     )
     enc({"buckets/appfiles/docs/marker.txt": marker}, data_b)
+    ssh_log, cf = tmp_path / "ssh.log", tmp_path / "daily.json"
     _write_exec(
         bin_dir / "ssh",
         "#!/usr/bin/env bash\n"
+        # the real client forwards stdin to the remote command unless -n is given
+        '[[ " $* " == *" -n "* ]] || cat >/dev/null\n'
+        f'echo "$*" >> {ssh_log}\n'
         'case "$*" in\n'
+        f'  *hot-store*) SSH_ORIGINAL_COMMAND="${{!#}}" '
+        f"exec bash {SCRIPT} export --config {cf} ;;\n"
         f"  *prod00*) cat {prod_b} ;;\n"
         f"  *data00*) cat {data_b} ;;\n"
         "  *) exit 255 ;;\n"
@@ -544,7 +575,7 @@ def test_daily_run_guards_freshness_and_live_restore(
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", hbp), _H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        sf, cf, t0 = tmp_path / "state.json", tmp_path / "daily.json", datetime.now(UTC)
+        sf, t0 = tmp_path / "state.json", datetime.now(UTC)
         base = {
             "age_pubkey": pub,
             "data_dir": str(tmp_path),
@@ -575,17 +606,32 @@ def test_daily_run_guards_freshness_and_live_restore(
             return subprocess.run(
                 ["bash", str(SCRIPT), "daily-run", "--config", str(cf)],
                 env=env,
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
             )
 
-        ra = run_d({**base, "now_utc": (t0 - timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")})
+        ghost = {"name": "ghost00", "host": "ghost00", "user": "u", "ssh_key": "/dev/null"}
+        ra = run_d(
+            {
+                **base,
+                "sources": [*base["sources"], ghost],
+                "now_utc": (t0 - timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            }
+        )
         assert ra and ra.returncode == 1 and hbs[-1]["ok"] is False
+        ra_errors = set(json.loads(ra.stdout)["errors"])
         assert {
-            "missing_owner_source:tfstate/stacks/10-base",
-            "missing_owner_source:d1-ledger",
-            "missing_owner_source:openbao",
-        } <= set(json.loads(ra.stdout)["errors"])
+            "missing_source:tfstate/stacks/10-base",
+            "missing_source:d1-ledger",
+            "missing_source:openbao",
+            "ssh_rc_255:ghost00",
+            "missing_source:ghost00",
+        } <= ra_errors
+        # every configured source is pulled, not only the first one
+        assert {"prod00", "data00"} <= set(json.loads(ra.stdout)["ages"])
+        assert not {"missing_source:prod00", "missing_source:data00"} & ra_errors
+        ssh_log.write_text("", encoding="utf-8")
         rb = run_d(
             {
                 **base,
@@ -595,6 +641,9 @@ def test_daily_run_guards_freshness_and_live_restore(
             }
         )
         assert rb and rb.returncode == 1 and "disk_guard_refused" in json.loads(rb.stdout)["errors"]
+        # below the free-space floor nothing is pulled onto the disk
+        assert ssh_log.read_text(encoding="utf-8") == ""
+        assert "missing_source:prod00" in json.loads(rb.stdout)["errors"]
         with tempfile.TemporaryDirectory() as td:
             aenv = _rc_env(Path(td), "admin", rustfs_env["root_ak"], rustfs_env["root_sk"], port)
             dg_items = (
@@ -730,14 +779,19 @@ def test_daily_run_guards_freshness_and_live_restore(
             else:
                 raise AssertionError("postgres not ready")
 
-            def rst(t: Path, db: str, r: Path) -> subprocess.CompletedProcess[str]:
+            def rst(
+                t: Path,
+                db: str,
+                r: Path,
+                src: tuple[str, str] = ("--package", str(pkg)),
+                buckets: str = "restored-",
+            ) -> subprocess.CompletedProcess[str]:
                 return subprocess.run(
                     [
                         "bash",
                         str(SCRIPT),
                         "restore",
-                        "--package",
-                        str(pkg),
+                        *src,
                         "--identity",
                         str(ident),
                         "--target-dir",
@@ -748,7 +802,7 @@ def test_daily_run_guards_freshness_and_live_restore(
                         pg_cid,
                         "--pg-user",
                         "postgres",
-                        "--pg-db",
+                        "--pg-db-prefix",
                         db,
                         "--s3-restore-endpoint",
                         rustfs_env["endpoint"],
@@ -757,22 +811,24 @@ def test_daily_run_guards_freshness_and_live_restore(
                         "--s3-restore-sk",
                         rustfs_env["root_sk"],
                         "--s3-restore-bucket-prefix",
-                        "restored-",
+                        buckets,
                     ],
                     env=env,
+                    stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
                 )
 
             rep_f = tmp_path / "report.json"
-            rr = rst(tmp_path / "restored", "restore_test", rep_f)
+            rr = rst(tmp_path / "restored", "r1_", rep_f)
             assert rr.returncode == 0, rr.stderr
             rt = rep_f.read_text(encoding="utf-8")
             assert "marker-282" not in rt and "data00-marker-file-payload-361" not in rt
             by = {e["source"]: e for e in json.loads(rt)["sources"]}
-            assert by["prod00"]["db_row_counts"] == {"todo-postgres": {"items": 2}} and by[
-                "data00"
-            ]["bucket_object_counts"] == {"appfiles": 1}
+            assert by["prod00"]["db_row_counts"] == {
+                "todo-postgres": {"items": 2},
+                "second-db": {"notes": 1},
+            } and by["data00"]["bucket_object_counts"] == {"appfiles": 1}
             assert (
                 by["openbao"]["raft_index"] == 7
                 and by["tfstate/stacks/10-base"]["tfstate_encrypted"] is True
@@ -788,7 +844,7 @@ def test_daily_run_guards_freshness_and_live_restore(
                     "-U",
                     "postgres",
                     "-d",
-                    "restore_test",
+                    "r1_prod00_todo-postgres",
                     "-Atc",
                     "SELECT note FROM items WHERE id=1;",
                 ],
@@ -807,14 +863,37 @@ def test_daily_run_guards_freshness_and_live_restore(
             assert (
                 hashlib.sha256(got.read_bytes()).hexdigest() == hashlib.sha256(marker).hexdigest()
             )
-            dup_pg = rst(tmp_path / "dup-pg", "restore_test", tmp_path / "r2.json")
-            assert dup_pg.returncode != 0
-            subprocess.run(
-                ["docker", "exec", pg_cid, "createdb", "-U", "postgres", "restore_test_2"],
-                check=True,
+            dup_pg = rst(tmp_path / "dup-pg", "r1_", tmp_path / "r2.json", buckets="r2-")
+            assert dup_pg.returncode != 0 and "cannot create a new database" in dup_pg.stderr
+            dup_s3 = rst(tmp_path / "dup-s3", "r3_", tmp_path / "r3.json")
+            assert dup_s3.returncode != 0 and "non-empty bucket" in dup_s3.stderr
+            # one command restores from the locked hot store
+            hot = rst(
+                tmp_path / "hot",
+                "hot_",
+                tmp_path / "hot.json",
+                src=("--ssh-src", "root@hot-store"),
+                buckets="hot-",
             )
-            dup_s3 = rst(tmp_path / "dup-s3", "restore_test_2", tmp_path / "r3.json")
-            assert dup_s3.returncode != 0
+            assert hot.returncode == 0, hot.stderr
+            hot_rep = json.loads((tmp_path / "hot.json").read_text(encoding="utf-8"))
+            assert hot_rep["counts"]["sources"] == hot_rep["counts"]["verified"] == len(by)
+            for bad in ("export 1999-01-01", "export latest; id", "sh"):
+                denied = subprocess.run(
+                    ["bash", str(SCRIPT), "export", "--config", str(cf)],
+                    env={**env, "SSH_ORIGINAL_COMMAND": bad},
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                )
+                assert denied.returncode != 0 and denied.stdout == b"", bad
+            # restoring nothing is a failure: a raw hot-store object, or an empty manifest
+            empty = tmp_path / "empty.tar.age"
+            enc({"package-manifest.json": b'{"sources": []}'}, empty)
+            for i, wrong in enumerate((prod_b, empty)):
+                out = tmp_path / f"wrong{i}"
+                res = rst(out, "w_", tmp_path / f"w{i}.json", src=("--package", str(wrong)))
+                assert res.returncode != 0 and not out.exists(), res.stdout
+                assert not (tmp_path / f"w{i}.json").exists()
         finally:
             subprocess.run(["docker", "rm", "-f", pg_cid], capture_output=True)
     finally:
