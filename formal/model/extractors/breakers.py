@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,41 @@ _REQUIRED_ARP_SYSCTLS = {
     "net.ipv4.conf.all.arp_ignore": "1",
     "net.ipv4.conf.all.arp_announce": "2",
 }
+_PRUNE_SCAN_DIRS = ("hosts", "scripts", "services", "stacks", "modules", ".github")
+_PRUNE_SCAN_SUFFIXES = frozenset({".sh", ".yml", ".yaml", ".tf"})
+_PRUNE_CMD_RE = re.compile(r"\b(?:docker|podman)(?:\s+[a-z-]+)*\s+prune\b")
+_SKIP_DIR_PARTS = frozenset({".git", ".venv", ".terraform", "__pycache__", ".pytest_cache"})
+
+
+def _find_unauthorized_prune_commands(root: Path) -> list[str]:
+    """Reject docker/podman prune outside runtime_guards.sh or missing image+until=72h filter."""
+    violations: list[str] = []
+    for sub in _PRUNE_SCAN_DIRS:
+        base = root / sub
+        if not base.is_dir():
+            continue
+        for p in sorted(base.rglob("*")):
+            if not p.is_file() or p.suffix not in _PRUNE_SCAN_SUFFIXES:
+                continue
+            rel = p.relative_to(root).as_posix()
+            if any(part in _SKIP_DIR_PARTS for part in p.relative_to(root).parts):
+                continue
+            txt = p.read_text(encoding="utf-8", errors="ignore")
+            for lineno, raw in enumerate(txt.splitlines(), 1):
+                stripped = raw.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                if not _PRUNE_CMD_RE.search(stripped):
+                    continue
+                if rel != "scripts/runtime_guards.sh":
+                    violations.append(f"{rel}:{lineno}:unauthorized_prune")
+                elif (
+                    "docker image prune" not in stripped
+                    or "--filter" not in stripped
+                    or "until=72h" not in stripped
+                ):
+                    violations.append(f"{rel}:{lineno}:unfiltered_prune")
+    return violations
 
 
 def _guard_hosts(root: Path, facts: dict[str, Any] | None = None) -> tuple[str, ...]:
@@ -215,9 +251,13 @@ def extract_circuit_breaker_facts(
     if probe_key not in _GUARD_PROBE_CACHE:
         _GUARD_PROBE_CACHE[probe_key] = dict(probe_circuit_breaker_scripts(guard_sh))
     probe = dict(_GUARD_PROBE_CACHE[probe_key])
+    bad_prunes = _find_unauthorized_prune_commands(root)
+    if bad_prunes:
+        errs.append(f"unauthorized or unfiltered prune commands: {bad_prunes}")
     storage_guard_ok = (
         probe["storage_prune_ok"]
         and probe["mount_ok"]
+        and not bad_prunes
         and "--check-storage" in exec_tokens
         and "OnUnitActiveSec=1min" in timer_content
         and playbooks_ok
