@@ -375,12 +375,6 @@ def r022_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
 def r023_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     return [
         ("V-M2-09", "storage_halt_le_thin_max", w.code_storage_halt_pct <= w.thin_pool_max_pct),
-        (
-            "V-M2-09",
-            "storage_warn_lead_time",
-            w.alert_storage_warn_pct + w.max_daily_ingest_growth_pct * w.operator_reaction_days
-            <= w.code_storage_halt_pct,
-        ),
         ("V-M2-09", "host_storage_guard_active", w.host_storage_guard_active),
         (
             "V-M2-09",

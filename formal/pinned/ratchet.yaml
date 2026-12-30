@@ -218,7 +218,6 @@ pinned_clauses:
     schedule_table_governs_ephemeral_reports: "cce29d49270a1189"
   R-023:
     storage_halt_le_thin_max: "f5035bc88929cf02"
-    storage_warn_lead_time: "02cdb2e39dfef670"
     host_storage_guard_active: "24325c3fcb7dd43e"
     container_autostart_and_liveness: "9cc389d5283034f3"
     host_kernel_arp_isolation: "0912bc7ff6df9f0b"

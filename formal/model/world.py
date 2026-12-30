@@ -280,9 +280,6 @@ class World:
     deploy_uses_cf_tcp_tunnel_forwarder: z3.BoolRef
     deploy_zero_trust_authenticated: z3.BoolRef
     code_storage_halt_pct: z3.ArithRef
-    alert_storage_warn_pct: z3.ArithRef
-    max_daily_ingest_growth_pct: z3.ArithRef
-    operator_reaction_days: z3.ArithRef
     host_storage_guard_active: z3.BoolRef
     container_autostart_and_liveness_guard: z3.BoolRef
     host_kernel_arp_isolation_configured: z3.BoolRef

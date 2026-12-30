@@ -382,9 +382,6 @@ def operations_and_causal_axioms(
         w.worm_retention_days >= 0,
         w.host_backup_disk_gib >= 0,
         w.code_storage_halt_pct >= 1,
-        w.alert_storage_warn_pct >= 1,
-        w.max_daily_ingest_growth_pct >= 1,
-        w.operator_reaction_days >= 1,
         z3.Implies(
             z3.And(w.reject_wan_write_coupling, w.prod_data_reproducible_in_diurnal_cycle),
             z3.Not(w.prod_uses_sync_replication),

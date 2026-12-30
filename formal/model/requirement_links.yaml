@@ -475,8 +475,7 @@ links:
   R-023:
     # 1. A disk warning precedes the automatic cleanup line by the planned reaction time ...
     - sentence: "67e3bb95ed641700"
-      clauses:
-        - storage_warn_lead_time
+      note: "Stated by the approved claim R-023.warn-before-cleanup (formal/intent/blueprint.yaml); no formula here (wangzitian0/infra3#435)."
     # 2. Every pool VM sends a health report every minute, and `3` reports missing in ...
     - sentence: "c0eaa0004645724b"
       clauses:
