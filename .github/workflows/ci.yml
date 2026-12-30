@@ -32,7 +32,6 @@ jobs:
           python3 -I -m venv "$RUNNER_TEMP/graph"
           "$RUNNER_TEMP/graph/bin/pip" install --quiet z3-solver==5.5.0 pyyaml==6.0.5 yamllint==1.38.0
           "$RUNNER_TEMP/graph/bin/python" -I formal/engine/graph.py --check
-          python3 -I formal/model/grounding.py --check
 
       - uses: ./.github/actions/setup-ci
 

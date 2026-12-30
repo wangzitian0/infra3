@@ -84,7 +84,7 @@ def formula(text: str, kinds: dict[str, str]) -> z3.BoolRef:
 
     def number(node: ast.expr) -> Any:
         match node:
-            case ast.Constant(value=int() | float() as value) if not isinstance(value, bool):
+            case ast.Constant(value=value) if type(value) in (int, float):
                 return z3.RealVal(str(Fraction(str(value))))
             case ast.UnaryOp(op=ast.USub(), operand=inner):
                 return -number(inner)
@@ -391,11 +391,14 @@ def board(result: dict[str, Any]) -> str:
 
     stated = [row for row in rows if kinds[row["kind"]]["by"] == "owner" and "formula" in row]
     waiting = [row for row in stated if row["state"] == "proposed"]
+    intro = (
+        "Written by `python -I formal/engine/graph.py --write`. Do not edit. What the states mean: "
+        "`formal/intent/GOAL.md`. What checks the sources: [Grounding](Grounding.md)."
+    )
     lines = [
         "# Proof board",
         "",
-        "Written by `python -I formal/engine/graph.py --write`. Do not edit. What the states mean: "
-        "`formal/intent/GOAL.md`. What checks the sources: [Grounding](Grounding.md).",
+        intro,
         "",
         *table(
             ["Kind", "Hold", "Of"], [[k, str(good), str(of)] for k, good, of in tallies(result)]

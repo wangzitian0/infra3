@@ -59,15 +59,18 @@ def render(proof: dict[str, Any], root: Path) -> str:
         owner_said = row["kind"] == "rule" and row["state"] != "proposed"
         return "the owner's approval" if owner_said else NOTHING
 
+    intro = (
+        "Written by `python3 formal/model/grounding.py --write`. Do not edit. This page reads "
+        "code: it shows that a test or a reading names a source, not that the check is a good "
+        "one. The verdicts are on the [proof board](Proof.md)."
+    )
+    count = sum(grounding(row) != NOTHING for row in in_use)
     lines = [
         "# What checks the sources",
         "",
-        "Written by `python3 formal/model/grounding.py --write`. Do not edit. This page reads "
-        "code: it shows that a test or a reading names a source, not that the check is a good "
-        "one. The verdicts are on the [proof board](Proof.md).",
+        intro,
         "",
-        f"Sources in use that something outside the graph checks: "
-        f"{sum(grounding(row) != NOTHING for row in in_use)} of {len(in_use)}.",
+        f"Sources in use that something outside the graph checks: {count} of {len(in_use)}.",
         "",
         "| Source | Kind | Says | Checked by |",
         "|---|---|---|---|",
