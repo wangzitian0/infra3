@@ -22,6 +22,16 @@ fi
 start_ts="$(date +%s)"
 deadline=$((start_ts + RESET_SLA_SECONDS))
 
+check_deadline() {
+  local min_rem="$1"
+  local phase="$2"
+  local rem=$((deadline - $(date +%s)))
+  if [ "$rem" -le "$min_rem" ]; then
+    echo "ERROR: staging reset exceeded ${RESET_SLA_SECONDS}s budget before ${phase} (remaining=${rem}s)" >&2
+    exit 1
+  fi
+}
+
 rustfs_dirs=()
 app_dirs=()
 while IFS= read -r code_dir; do
@@ -41,16 +51,20 @@ if [ "$(( ${#rustfs_dirs[@]} + ${#app_dirs[@]} ))" -eq 0 ]; then
   exit 1
 fi
 
+check_deadline 15 "tearing down stacks"
 echo "==> Tearing down staging app and object-store Compose projects"
 for code_dir in "${app_dirs[@]}" "${rustfs_dirs[@]}"; do
   [ -n "$code_dir" ] || continue
+  check_deadline 15 "tearing down ${code_dir}"
   (cd "$code_dir" && sudo docker compose down -v --remove-orphans >/dev/null)
 done
 
+check_deadline 10 "clearing staging bind-mounted state"
 echo "==> Clearing /srv/infra3-staging and /srv/rustfs-staging bind-mounted state"
 if [ -d /srv/infra3-staging ]; then
   for app_root in /srv/infra3-staging/*; do
     [ -d "$app_root" ] || continue
+    sudo find "$app_root" -mindepth 1 -maxdepth 1 ! -type d -exec rm -f {} +
     for sub in "$app_root"/*; do
       [ -d "$sub" ] || continue
       sudo find "$sub" -mindepth 1 -maxdepth 1 -exec rm -rf {} +

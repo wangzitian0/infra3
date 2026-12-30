@@ -301,7 +301,7 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
     # Each fault condition maps to its expected alert ID.
     cases = [
         ("host:prod00:disk", {"disk_pct": alerts_cfg["STORAGE_WARN_PCT"]}),
-        ("host:prod00:oom", {"oom_count": 2}),
+        ("host:prod00:oom", {"oom_count": 1}),
         ("host:prod00:backup", {"daily_backup_age_hours": 49}),
         ("host:prod00:backup", {"weekly_backup_age_hours": 193}),
         ("host:prod00:containers", {"unhealthy_containers": ["bad-c"]}),
@@ -913,7 +913,7 @@ def test_central_alert_runner_deps_hosts_and_heartbeat(tmp_path: Path) -> None:
             "ubuntu102": {
                 "generated_at_unix": now - 5,
                 "disk_pct": 20,
-                "oom_count": None,
+                "oom_count": 0,
                 "daily_backup_age_hours": None,
                 "weekly_backup_age_hours": None,
                 "unhealthy_containers": ["systemd:infra3-bot-otlp-heartbeat.service"],
@@ -2201,3 +2201,161 @@ console.log(JSON.stringify({{
         capture_output=True, text=True, check=True,
     )
     assert json.loads(proc.stdout.strip()) == {"resend": 1, "weeklySent": True, "exp7d": 60}
+
+
+def test_issue160_single_and_ubuntu102_oom_alerts_and_podman_guard(tmp_path: Path) -> None:
+    import services.otlp.alert_runner as ar
+
+    now = 1_700_000_000
+    assert "ubuntu102" not in ar.NO_DOCKER_HOSTS
+    base_u102 = {
+        "generated_at_unix": now - 5,
+        "disk_pct": 20,
+        "oom_count": 0,
+        "daily_backup_age_hours": None,
+        "weekly_backup_age_hours": None,
+        "unhealthy_containers": [],
+    }
+    single_oom = ar.evaluate_host_faults(
+        {"ubuntu102": {**base_u102, "oom_count": 1}},
+        ar.DEFAULT_THRESHOLDS,
+        now_ts=now,
+        expected_hosts=(),
+        optional_hosts=("ubuntu102",),
+    )
+    assert any(f["id"] == "host:ubuntu102:oom" and f["env"] == "staging" for f in single_oom)
+
+    missing_oom = ar.evaluate_host_faults(
+        {"ubuntu102": {**base_u102, "oom_count": None}},
+        ar.DEFAULT_THRESHOLDS,
+        now_ts=now,
+        expected_hosts=(),
+        optional_hosts=("ubuntu102",),
+    )
+    assert any(
+        f["id"] == "host:ubuntu102:incomplete" and f["status"] == "UNKNOWN" for f in missing_oom
+    )
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    for name, body in (
+        ("docker", "#!/usr/bin/env bash\nexit 1\n"),
+        (
+            "podman",
+            "#!/usr/bin/env bash\n"
+            'if [ "$1" = "ps" ]; then echo c1; else echo true; fi\n',
+        ),
+        (
+            "journalctl",
+            "#!/usr/bin/env bash\n"
+            'echo "Out of memory: Killed process 123 (chrome)"\n'
+            'echo "oom-kill:constraint=CONSTRAINT_MEMCG"\n',
+        ),
+    ):
+        p = fake_bin / name
+        p.write_text(body, encoding="utf-8")
+        p.chmod(0o755)
+    snap = tmp_path / "snap.json"
+    env = {**os.environ, "PATH": f"{fake_bin}:{os.environ['PATH']}"}
+    proc = subprocess.run(
+        [
+            "bash",
+            str(ROOT / "scripts" / "runtime_guards.sh"),
+            "--no-backup",
+            "--mock-pct",
+            "20",
+            "--host-name",
+            "ubuntu102",
+            "--snapshot-out",
+            str(snap),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "SNAPSHOT_OK" in proc.stdout
+    assert json.loads(snap.read_text(encoding="utf-8"))["oom_count"] == 3
+
+
+def test_issue160_staging_reset_cleans_top_level_and_guards_teardown_deadline(
+    tmp_path: Path,
+) -> None:
+    src = (ROOT / "scripts" / "staging_reset.sh").read_text(encoding="utf-8")
+    assert "check_deadline 15" in src
+    assert "check_deadline 10" in src
+    assert '! -type d -exec rm -f {} +' in src
+
+    srv_dir = tmp_path / "srv" / "infra3-staging" / "canary"
+    sub_dir = srv_dir / "pg"
+    sub_dir.mkdir(parents=True)
+    top_file = srv_dir / "app.db"
+    nested_file = sub_dir / "PG_VERSION"
+    top_file.write_text("stale", encoding="utf-8")
+    nested_file.write_text("16", encoding="utf-8")
+
+    code_dir = tmp_path / "etc" / "dokploy" / "compose" / "canary" / "code"
+    code_dir.mkdir(parents=True)
+    (code_dir / "compose.yaml").write_text("services:\n  app:\n    image: x\n", encoding="utf-8")
+
+    patched = (
+        src.replace("/etc/dokploy/compose", str(tmp_path / "etc" / "dokploy" / "compose"))
+        .replace("/srv/infra3-staging", str(tmp_path / "srv" / "infra3-staging"))
+        .replace("/srv/rustfs-staging", str(tmp_path / "srv" / "rustfs-staging"))
+    )
+    script = tmp_path / "staging_reset_test.sh"
+    script.write_text(patched, encoding="utf-8")
+    script.chmod(0o755)
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    marker = tmp_path / "compose.log"
+    for name, body in (
+        ("hostname", "#!/usr/bin/env bash\necho ubuntu100\n"),
+        ("sudo", '#!/usr/bin/env bash\nexec "$@"\n'),
+        (
+            "docker",
+            f'#!/usr/bin/env bash\necho "$*" >> "{marker}"\n'
+            'if [ "${FAKE_SLOW_DOWN:-0}" = "1" ] && [ "$2" = "down" ]; then exit 0; fi\n',
+        ),
+        (
+            "date",
+            '#!/usr/bin/env bash\n'
+            'cfile="${FAKE_DATE_FILE}"\n'
+            'n=$(cat "$cfile" 2>/dev/null || echo 0)\n'
+            'echo $((n + 1)) > "$cfile"\n'
+            'if [ "$n" -eq 0 ]; then echo 1000; '
+            'else echo "${FAKE_NOW_AFTER_START:-1010}"; fi\n',
+        ),
+    ):
+        p = fake_bin / name
+        p.write_text(body, encoding="utf-8")
+        p.chmod(0o755)
+
+    date_file = tmp_path / "date_count"
+    env_ok = {
+        **os.environ,
+        "PATH": f"{fake_bin}:{os.environ['PATH']}",
+        "FAKE_DATE_FILE": str(date_file),
+        "FAKE_NOW_AFTER_START": "1010",
+    }
+    subprocess.run(["bash", str(script)], env=env_ok, capture_output=True, text=True, check=True)
+    assert not top_file.exists()
+    assert not nested_file.exists()
+
+    # Restore files and verify exhausted budget aborts BEFORE tearing down or wiping state.
+    top_file.write_text("keep-me", encoding="utf-8")
+    nested_file.write_text("16", encoding="utf-8")
+    marker.write_text("", encoding="utf-8")
+    date_file.write_text("0", encoding="utf-8")
+    env_late = {
+        **env_ok,
+        "FAKE_NOW_AFTER_START": "1170",  # 10s left <= 15s teardown reserve
+    }
+    res_late = subprocess.run(
+        ["bash", str(script)], env=env_late, capture_output=True, text=True, check=False
+    )
+    assert res_late.returncode == 1
+    assert "tearing down" in res_late.stderr
+    assert marker.read_text(encoding="utf-8") == ""
+    assert top_file.exists() and nested_file.exists()

@@ -101,6 +101,13 @@ if [ -n "$snapshot_out" ]; then
     oom_count="$(docker ps -a --format '{{.ID}}' | xargs -r docker inspect --format '{{.State.OOMKilled}}' | grep -c '^true$' || true)"
     unhealthy_raw="$(docker ps -a --format '{{.Names}}\t{{.State}}\t{{.Status}}' | awk -F'\t' '$2 == "restarting" || $3 ~ /\(unhealthy\)/ {print $1}' | sort -u || true)"
     running_raw="$(docker ps --format '{{.Names}}' | sort -u || true)"
+  elif command -v podman >/dev/null 2>&1; then
+    podman_oom="$(podman ps -a --format '{{.ID}}' 2>/dev/null | xargs -r podman inspect --format '{{.State.OOMKilled}}' 2>/dev/null | grep -c '^true$' || true)"
+    kernel_oom=0
+    if command -v journalctl >/dev/null 2>&1; then
+      kernel_oom="$(journalctl -k --since "-1 hour" --no-pager 2>/dev/null | grep -cE 'Out of memory:|oom-kill:' || true)"
+    fi
+    oom_count=$(( ${podman_oom:-0} + ${kernel_oom:-0} ))
   fi
   if [ "$require_mountpoint" = "1" ]; then
     if [ "$mock_unmounted" = "1" ] || ! mountpoint -q "$check_path" 2>/dev/null; then
