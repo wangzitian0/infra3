@@ -850,7 +850,7 @@ def test_owner_r2_daily_upload_ignores_etag_and_roundtrips_encrypted_state(
     assert tr_res["ok"] is True
     assert len(seen_calls) == 2
     assert "copyto" in seen_calls[0][0] and "--immutable" in seen_calls[0][0]
-    assert seen_calls[0][0][-1].startswith(":s3:owner-archive/tfstate/stacks/10-base/")
+    assert seen_calls[0][0][-1].startswith("OWNER:owner-archive/tfstate/stacks/10-base/")
     assert seen_calls[0][1] is not None
     assert seen_calls[0][1]["RCLONE_CONFIG_OWNER_ACCESS_KEY_ID"] == "ak-dummy"
 
