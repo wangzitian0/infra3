@@ -362,6 +362,7 @@ units:
     owned_paths:
       - scripts/backup_and_verify.sh
       - scripts/probe_live_facts.py
+      - scripts/storage_backup.sh
     provides:
       - worm_backup_assurance
       - live_governance_readings

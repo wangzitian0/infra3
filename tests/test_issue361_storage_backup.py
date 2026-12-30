@@ -1,0 +1,826 @@
+"""Live RustFS 1.1.0 and Postgres 16 tests for scripts/storage_backup.sh (#361 Slice 1)."""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import http.server
+import io
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import pytest
+
+from tests.test_design_values import design_value
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "storage_backup.sh"
+RUSTFS_IMAGE = (
+    "rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620"
+)
+PG_IMAGE = "postgres:16-alpine"
+
+
+def _write_exec(path: Path, body: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def _rc_env(cfg_dir: Path, alias: str, ak: str, sk: str, port: int) -> dict[str, str]:
+    url = f"http://{quote(ak, '')}:{quote(sk, '')}@127.0.0.1:{port}"
+    return {**os.environ, "RC_CONFIG_DIR": str(cfg_dir), f"RC_HOST_{alias}": url}
+
+
+def _sigv4_force_delete(port: int, bucket: str, ak: str, sk: str) -> int:
+    code = subprocess.check_output(
+        [
+            "curl",
+            "-s",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            "--aws-sigv4",
+            "aws:amz:us-east-1:s3",
+            "--user",
+            f"{ak}:{sk}",
+            "-X",
+            "DELETE",
+            "-H",
+            "x-minio-force-delete: true",
+            f"http://127.0.0.1:{port}/{bucket}",
+        ],
+        text=True,
+    )
+    return int(code.strip())
+
+
+def _tar_bytes(files: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        for name, data in sorted(files.items()):
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _make_age_shims(bin_dir: Path) -> None:
+    if shutil.which("age") and shutil.which("age-keygen"):
+        return
+    _write_exec(
+        bin_dir / "age-keygen",
+        """#!/usr/bin/env bash
+set -euo pipefail
+out=""
+[ "${1:-}" != "-o" ] || out="$2"
+priv="$(openssl rand -hex 16)"
+pub="age1test$(printf '%s' "$priv" | sha256sum | cut -c1-32)"
+txt="# public key: ${pub}"$'\\n'"AGE-SECRET-KEY-TEST-${priv}"$'\\n'
+if [ -n "$out" ]; then
+  umask 077
+  printf '%s' "$txt" > "$out"
+else
+  printf '%s' "$txt"
+fi
+printf 'Public key: %s\\n' "$pub" >&2
+""",
+    )
+    _write_exec(
+        bin_dir / "age",
+        """#!/usr/bin/env bash
+set -euo pipefail
+dec=0; r=""; id=""; out=""; in_f=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -d) dec=1 ;; -r) r="$2"; shift ;; -i) id="$2"; shift ;; -o) out="$2"; shift ;; *) in_f="$1" ;;
+  esac
+  shift
+done
+if [ "$dec" -eq 0 ]; then
+  [[ "$r" == age1* ]] || exit 1
+  K="$r"
+  args=(enc -aes-256-cbc -pbkdf2 -salt -pass env:K)
+else
+  priv="$(sed -n 's/^AGE-SECRET-KEY-TEST-//p' "$id")"
+  [ -n "$priv" ] || exit 1
+  K="age1test$(printf '%s' "$priv" | sha256sum | cut -c1-32)"
+  args=(enc -d -aes-256-cbc -pbkdf2 -pass env:K)
+fi
+[ -z "$in_f" ] || args+=(-in "$in_f")
+[ -z "$out" ] || args+=(-out "$out")
+exec env K="$K" openssl "${args[@]}"
+""",
+    )
+
+
+def _make_rclone_shim(bin_dir: Path, rc_bin: Path, drive_root: Path) -> None:
+    real = shutil.which("rclone") or ""
+    _write_exec(
+        bin_dir / "rclone",
+        f"""#!{sys.executable}
+import configparser, json, os, shutil, subprocess, sys, tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import quote, urlparse
+
+REAL, RC, DRIVE = {real!r}, {str(rc_bin)!r}, Path({str(drive_root)!r})
+args = sys.argv[1:]
+if (
+    REAL
+    and os.environ.get("FORCE_RC_SHIM") != "1"
+    and not any(a.startswith("gdrive:") for a in args)
+):
+    os.execv(REAL, [REAL, *args])
+cfg = configparser.ConfigParser()
+if os.environ.get("RCLONE_CONFIG"):
+    cfg.read(os.environ["RCLONE_CONFIG"])
+
+def s3env(td, name):
+    s, u = cfg[name], urlparse(cfg[name]["endpoint"])
+    cred = f"{{quote(s['access_key_id'], '')}}:{{quote(s['secret_access_key'], '')}}"
+    return {{**os.environ, "RC_CONFIG_DIR": td, f"RC_HOST_{{name}}": f"{{u.scheme}}://{{cred}}@{{u.netloc}}"}}
+
+def rc_ls(name, path, rec):
+    bkt, _, key = path.partition("/")
+    key = key.strip("/")
+    with tempfile.TemporaryDirectory() as td:
+        cmd = [RC, "ls", "--recursive", "--json", f"{{name}}/{{bkt}}"]
+        p = subprocess.run(cmd, env=s3env(td, name), capture_output=True, text=True)
+        if p.returncode != 0:
+            return p.returncode, []
+        body = json.loads(p.stdout) if p.stdout.strip().startswith("{{") else {{}}
+        out, pfx = [], (f"{{key}}/" if key else "")
+        for it in body.get("items") or []:
+            rk = "" if it.get("is_dir") else str(it.get("key", ""))
+            if not rk:
+                continue
+            if not key:
+                rel = rk
+            elif rk == key:
+                rel = Path(rk).name
+            else:
+                rel = rk[len(pfx):] if rk.startswith(pfx) else ""
+            if not rel or (not rec and "/" in rel):
+                continue
+            sz = int(it.get("size_bytes", 0))
+            out.append({{"Path": rel, "Size": sz, "ModTime": str(it.get("last_modified", ""))}})
+        return 0, out
+
+def put_s3(name, path, src, imm):
+    if imm:
+        rc, rows = rc_ls(name, path, False)
+        _, _, sk = path.partition("/")
+        hit = [r for r in rows if r["Path"] in (Path(path).name, sk)]
+        if rc == 0 and hit:
+            return hit[0]["Size"] == Path(src).stat().st_size
+    with tempfile.TemporaryDirectory() as td:
+        cmd = [RC, "cp", str(src), f"{{name}}/{{path}}"]
+        return subprocess.run(cmd, env=s3env(td, name), capture_output=True).returncode == 0
+
+cmd, rest = args[0], [a for a in args[1:] if a != "--immutable"]
+imm = "--immutable" in args[1:]
+if cmd == "mkdir":
+    n, p = rest[0].split(":", 1)
+    with tempfile.TemporaryDirectory() as td:
+        mk = [RC, "bucket", "create", "--ignore-existing", f"{{n}}/{{p.strip('/')}}"]
+        sys.exit(subprocess.run(mk, env=s3env(td, n), capture_output=True).returncode)
+if cmd == "size":
+    n, p = rest[-1].split(":", 1)
+    rc, rows = rc_ls(n, p.lstrip("/"), True)
+    if rc != 0:
+        sys.exit(rc)
+    print(json.dumps({{"count": len(rows), "bytes": sum(r["Size"] for r in rows)}}))
+elif cmd == "lsjson":
+    n, p = rest[-1].split(":", 1)
+    if cfg[n]["type"] == "s3":
+        rc, rows = rc_ls(n, p.lstrip("/"), "-R" in rest)
+        if rc != 0:
+            sys.exit(rc)
+        print(json.dumps(rows))
+    else:
+        base = DRIVE / cfg[n].get("root_folder_id", "") / p.lstrip("/")
+        if base.is_file():
+            ps = [base]
+        elif base.is_dir():
+            it = base.rglob("*") if "-R" in rest else base.iterdir()
+            ps = sorted(q for q in it if q.is_file())
+        else:
+            ps = []
+        rows = []
+        for q in ps:
+            rel = q.name if base.is_file() else q.relative_to(base).as_posix()
+            mt = datetime.fromtimestamp(q.stat().st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            rows.append({{"Path": rel, "Size": q.stat().st_size, "ModTime": mt}})
+        print(json.dumps(rows))
+elif cmd == "copyto":
+    src, dst = rest[0], rest[1]
+    if ":" in dst:
+        n, p = dst.split(":", 1)
+        p = p.lstrip("/")
+        if cfg[n]["type"] == "s3":
+            sys.exit(0 if put_s3(n, p, src, imm) else 1)
+        else:
+            t = DRIVE / cfg[n].get("root_folder_id", "") / p
+            t.parent.mkdir(parents=True, exist_ok=True)
+            if imm and t.exists():
+                sys.exit(0 if t.stat().st_size == Path(src).stat().st_size else 1)
+            shutil.copy2(src, t)
+    else:
+        n, p = src.split(":", 1)
+        with tempfile.TemporaryDirectory() as td:
+            cp = [RC, "cp", f"{{n}}/{{p.lstrip('/')}}", dst]
+            sys.exit(subprocess.run(cp, env=s3env(td, n), capture_output=True).returncode)
+elif cmd == "copy":
+    src, dst = Path(rest[0]), rest[1]
+    n, p = dst.split(":", 1)
+    for f in sorted(q for q in src.rglob("*") if q.is_file()):
+        if not put_s3(n, f"{{p.strip('/')}}/{{f.relative_to(src).as_posix()}}", f, imm):
+            sys.exit(1)
+elif cmd == "check":
+    src, dst = Path(rest[-2]), rest[-1]
+    n, p = dst.split(":", 1)
+    rc, rows = rc_ls(n, p.lstrip("/"), True)
+    want = {{
+        q.relative_to(src).as_posix(): q.stat().st_size
+        for q in src.rglob("*")
+        if q.is_file()
+    }}
+    sys.exit(0 if rc == 0 and {{r["Path"]: r["Size"] for r in rows}} == want else 1)
+else:
+    sys.exit(f"unsupported rclone cmd: {{cmd}}")
+""",
+    )
+
+
+@pytest.fixture(scope="module")
+def rustfs_env(tmp_path_factory: pytest.TempPathFactory) -> Any:
+    if not shutil.which("docker"):
+        pytest.fail("docker is required for live RustFS 1.1.0 tests")
+    ak, sk = "rootadmin", "rootsecret12345"
+    cid = subprocess.check_output(
+        [
+            "docker",
+            "run",
+            "-d",
+            "--rm",
+            "-p",
+            "127.0.0.1::9000",
+            "-e",
+            f"RUSTFS_ACCESS_KEY={ak}",
+            "-e",
+            f"RUSTFS_SECRET_KEY={sk}",
+            RUSTFS_IMAGE,
+            "/data",
+        ],
+        text=True,
+    ).strip()
+    work = tmp_path_factory.mktemp("rustfs_bins")
+    try:
+        port = int(
+            subprocess.check_output(["docker", "port", cid, "9000/tcp"], text=True)
+            .strip()
+            .splitlines()[0]
+            .rsplit(":", 1)[1]
+        )
+        subprocess.run(
+            [
+                "curl",
+                "-fsS",
+                "--retry",
+                "30",
+                "--retry-delay",
+                "1",
+                "--retry-all-errors",
+                f"http://127.0.0.1:{port}/health/ready",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        rc_bin, rfs_bin = work / "rc", work / "rustfs"
+        subprocess.run(["docker", "cp", f"{cid}:/usr/bin/rc", str(rc_bin)], check=True)
+        subprocess.run(["docker", "cp", f"{cid}:/usr/bin/rustfs", str(rfs_bin)], check=True)
+        yield {
+            "port": port,
+            "endpoint": f"http://127.0.0.1:{port}",
+            "root_ak": ak,
+            "root_sk": sk,
+            "rc_bin": rc_bin,
+            "rustfs_bin": rfs_bin,
+        }
+    finally:
+        subprocess.run(["docker", "rm", "-f", cid], capture_output=True)
+
+
+def test_setup_policy_idempotency_and_rustfs_delete_refusal(
+    tmp_path: Path, rustfs_env: dict[str, Any]
+) -> None:
+    pol = dict(
+        ln.split("=")
+        for ln in subprocess.check_output(["bash", str(SCRIPT), "show-policy"], text=True).split()
+    )
+    assert int(pol["STALE_HOURS"]) == design_value("alert_missing_cold_copy_hours") == 27
+    bkt, port, inst = "infra3-hot-lock-test", rustfs_env["port"], tmp_path / "install"
+    wak, wsk, oak, osk = "writerak361", "writersk361secret", "operatorak361", "operatorsk361secret"
+    cfg = {
+        "rustfs_version": "1.1.0",
+        "rustfs_port": port,
+        "bind_host": "127.0.0.1",
+        "data_dir": str(tmp_path / "data"),
+        "local_bucket": bkt,
+        "lock_days": 3,
+        "quota_bytes": 1024**3,
+        "enable_systemd": False,
+        "root_access_key": rustfs_env["root_ak"],
+        "root_secret_key": rustfs_env["root_sk"],
+        "local_access_key": wak,
+        "local_secret_key": wsk,
+        "operator_access_key": oak,
+        "operator_secret_key": osk,
+        "rustfs_binary_src": str(rustfs_env["rustfs_bin"]),
+        "rc_binary_src": str(rustfs_env["rc_bin"]),
+        "install_path": str(inst / "rustfs"),
+        "rc_bin": str(inst / "rc"),
+        "script_install_path": str(inst / "storage_backup.sh"),
+        "env_file": str(inst / "rustfs.env"),
+        "job_config_path": str(inst / "storage-backup.json"),
+        "policy_dir": str(inst / "policies"),
+        "unit_dir": str(inst / "units"),
+    }
+    cfg_p = tmp_path / "setup.json"
+    cfg_p.write_text(json.dumps(cfg), encoding="utf-8")
+    units = json.loads(
+        subprocess.check_output(
+            ["bash", str(SCRIPT), "setup", "--dry-run", "--config", str(cfg_p)], text=True
+        )
+    )["units"]
+    for u in ("rustfs-storage.service", "infra3-storage-backup.service"):
+        for token in (
+            "MemoryMax=512M",
+            "MemorySwapMax=0",
+            "CPUWeight=",
+            "IOWeight=",
+            "OOMScoreAdjust=500",
+        ):
+            assert token in units[u]
+    assert "IOSchedulingClass=idle" in units["infra3-storage-backup.service"]
+    r1 = json.loads(
+        subprocess.check_output(["bash", str(SCRIPT), "setup", "--config", str(cfg_p)], text=True)
+    )
+    assert r1["changed"] is True
+    r2 = json.loads(
+        subprocess.check_output(["bash", str(SCRIPT), "setup", "--config", str(cfg_p)], text=True)
+    )
+    assert r2["changed"] is False
+    assert ((inst / "storage_backup.sh").stat().st_mode & 0o777) == 0o700
+    assert ((inst / "storage-backup.json").stat().st_mode & 0o777) == 0o600
+    jdoc = json.loads((inst / "storage-backup.json").read_text(encoding="utf-8"))
+    assert "root_access_key" not in jdoc and "root_secret_key" not in jdoc
+    rc, sample = str(inst / "rc"), tmp_path / "obj.txt"
+    sample.write_text("immutable-361\n", encoding="utf-8")
+    with tempfile.TemporaryDirectory() as td:
+        wenv = _rc_env(Path(td), "writer", wak, wsk, port)
+        oenv = _rc_env(Path(td), "operator", oak, osk, port)
+        aenv = _rc_env(Path(td), "admin", rustfs_env["root_ak"], rustfs_env["root_sk"], port)
+        subprocess.run([rc, "cp", str(sample), f"writer/{bkt}/k1.txt"], env=wenv, check=True)
+        items = [
+            it
+            for it in (
+                json.loads(
+                    subprocess.check_output(
+                        [rc, "ls", "--versions", "--json", f"operator/{bkt}"], env=oenv, text=True
+                    )
+                ).get("items")
+                or []
+            )
+            if it.get("key") == "k1.txt"
+        ]
+        vid = str(items[0]["version_id"])
+        assert vid
+        for env_u, cmds in (
+            (
+                wenv,
+                [
+                    ["object", "remove", f"writer/{bkt}/k1.txt"],
+                    ["object", "remove", "--version-id", vid, f"writer/{bkt}/k1.txt"],
+                    ["object", "remove", "--versions", "--bypass", f"writer/{bkt}/k1.txt"],
+                    ["object", "remove", "--purge", f"writer/{bkt}/k1.txt"],
+                    ["bucket", "remove", f"writer/{bkt}"],
+                    ["bucket", "remove", "--force", f"writer/{bkt}"],
+                    ["bucket", "lock", "clear", f"writer/{bkt}"],
+                    [
+                        "bucket",
+                        "lock",
+                        "set",
+                        "--mode",
+                        "governance",
+                        "--days",
+                        "1",
+                        f"writer/{bkt}",
+                    ],
+                ],
+            ),
+            (
+                oenv,
+                [
+                    ["bucket", "remove", f"operator/{bkt}"],
+                    ["bucket", "remove", "--force", f"operator/{bkt}"],
+                ],
+            ),
+        ):
+            for c in cmds:
+                res = subprocess.run([rc, *c], env=env_u, capture_output=True)
+                assert res.returncode != 0, c
+        op_del = _sigv4_force_delete(port, bkt, oak, osk)
+        root_del = _sigv4_force_delete(port, bkt, rustfs_env["root_ak"], rustfs_env["root_sk"])
+        assert op_del >= 400
+        assert root_del >= 400
+        listed = json.loads(
+            subprocess.check_output([rc, "ls", "--json", f"admin/{bkt}"], env=aenv, text=True)
+        )["items"]
+        assert any(it.get("key") == "k1.txt" for it in listed)
+
+
+def test_daily_run_guards_freshness_and_live_restore(
+    tmp_path: Path, rustfs_env: dict[str, Any]
+) -> None:
+    port, rc, lb, ob = (
+        rustfs_env["port"],
+        str(rustfs_env["rc_bin"]),
+        "e2e-local-361",
+        "e2e-owner-361",
+    )
+    bin_dir, drive_root = tmp_path / "bin", tmp_path / "gdrive"
+    bin_dir.mkdir()
+    drive_root.mkdir()
+    _make_age_shims(bin_dir)
+    _make_rclone_shim(bin_dir, rustfs_env["rc_bin"], drive_root)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    ident = tmp_path / "age.key"
+    subprocess.run(["age-keygen", "-o", str(ident)], env=env, check=True, capture_output=True)
+    pub = next(
+        ln.split(":", 1)[1].strip()
+        for ln in ident.read_text(encoding="utf-8").splitlines()
+        if "public key:" in ln
+    )
+    with tempfile.TemporaryDirectory() as td:
+        aenv = _rc_env(Path(td), "admin", rustfs_env["root_ak"], rustfs_env["root_sk"], port)
+        for b in (lb, ob, "e2e-diskguard-361"):
+            subprocess.run(
+                [rc, "bucket", "create", "--ignore-existing", f"admin/{b}"], env=aenv, check=True
+            )
+    repo = tmp_path / "repo"
+    (repo / "stacks" / "10-base").mkdir(parents=True)
+    (repo / "stacks" / "10-base" / "backend.tf").write_text(
+        'terraform {\n  backend "s3" {}\n}\n', encoding="utf-8"
+    )
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    for args in (
+        ("config", "user.email", "test@localhost"),
+        ("config", "user.name", "Test"),
+        ("add", "."),
+        ("commit", "-qm", "init"),
+    ):
+        subprocess.run(["git", "-C", str(repo), *args], check=True)
+
+    def enc(files: dict[str, bytes], out: Path) -> None:
+        zst = subprocess.run(
+            ["zstd", "-q", "-c"], input=_tar_bytes(files), capture_output=True, check=True
+        ).stdout
+        out.write_bytes(
+            subprocess.run(
+                ["age", "-r", pub], input=zst, env=env, capture_output=True, check=True
+            ).stdout
+        )
+
+    pg_sql = (
+        b"CREATE TABLE items (id integer PRIMARY KEY, note text NOT NULL);\n"
+        b"INSERT INTO items VALUES (1, 'marker-282'), (2, 'second-row');\n"
+    )
+    marker = b"data00-marker-file-payload-361\n"
+    prod_b, data_b = tmp_path / "prod00.tar.age", tmp_path / "data00.tar.age"
+    enc(
+        {
+            "postgres/todo-postgres/postgres.sql": pg_sql,
+            "postgres/todo-postgres/postgres_counts.txt": b"items:2\n",
+        },
+        prod_b,
+    )
+    enc({"buckets/appfiles/docs/marker.txt": marker}, data_b)
+    _write_exec(
+        bin_dir / "ssh",
+        "#!/usr/bin/env bash\n"
+        'case "$*" in\n'
+        f"  *prod00*) cat {prod_b} ;;\n"
+        f"  *data00*) cat {data_b} ;;\n"
+        "  *) exit 255 ;;\n"
+        "esac\n",
+    )
+    hbs: list[dict[str, Any]] = []
+
+    class _H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            hbs.append(json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0")))))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"ok":true}')
+
+        def log_message(self, *_: Any) -> None:
+            pass
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        hbp = s.getsockname()[1]
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", hbp), _H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        sf, cf, t0 = tmp_path / "state.json", tmp_path / "daily.json", datetime.now(UTC)
+        base = {
+            "age_pubkey": pub,
+            "data_dir": str(tmp_path),
+            "local_endpoint": rustfs_env["endpoint"],
+            "local_access_key": rustfs_env["root_ak"],
+            "local_secret_key": rustfs_env["root_sk"],
+            "local_bucket": lb,
+            "owner_r2_endpoint": rustfs_env["endpoint"],
+            "owner_r2_access_key": rustfs_env["root_ak"],
+            "owner_r2_secret_key": rustfs_env["root_sk"],
+            "owner_r2_bucket": ob,
+            "drive_root_folder_id": "root361",
+            "drive_token_json": {"access_token": "tok"},
+            "repo_path": str(repo),
+            "state_file": str(sf),
+            "watchdog_url": f"http://127.0.0.1:{hbp}",
+            "heartbeat_token": "hb-361",
+            "quota_bytes": 1024**3,
+            "min_free_bytes": 1024,
+            "sources": [
+                {"name": "prod00", "host": "prod00", "user": "u", "ssh_key": "/dev/null"},
+                {"name": "data00", "host": "data00", "user": "u", "ssh_key": "/dev/null"},
+            ],
+        }
+
+        def run_d(d: dict[str, Any]) -> subprocess.CompletedProcess[str]:
+            cf.write_text(json.dumps(d), encoding="utf-8")
+            return subprocess.run(
+                ["bash", str(SCRIPT), "daily-run", "--config", str(cf)],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+
+        ra = run_d({**base, "now_utc": (t0 - timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")})
+        assert ra and ra.returncode == 1 and hbs[-1]["ok"] is False
+        assert {
+            "missing_owner_source:tfstate/stacks/10-base",
+            "missing_owner_source:d1-ledger",
+            "missing_owner_source:openbao",
+        } <= set(json.loads(ra.stdout)["errors"])
+        rb = run_d(
+            {
+                **base,
+                "local_bucket": "e2e-diskguard-361",
+                "min_free_bytes": 10**18,
+                "now_utc": (t0 - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            }
+        )
+        assert rb and rb.returncode == 1 and "disk_guard_refused" in json.loads(rb.stdout)["errors"]
+        with tempfile.TemporaryDirectory() as td:
+            aenv = _rc_env(Path(td), "admin", rustfs_env["root_ak"], rustfs_env["root_sk"], port)
+            dg_items = (
+                json.loads(
+                    subprocess.check_output(
+                        [rc, "ls", "--recursive", "--json", "admin/e2e-diskguard-361"],
+                        env=aenv,
+                        text=True,
+                    )
+                ).get("items")
+                or []
+            )
+            assert dg_items == []
+            tf_f, d1_f, bao_f = tmp_path / "tf", tmp_path / "d1", tmp_path / "bao"
+            tf_f.write_bytes(
+                json.dumps({"encrypted_data": "YWJjZA==", "meta": {"k": "v"}}).encode()
+            )
+            d1_sql = (
+                b"CREATE TABLE sla_hourly(id INT); INSERT INTO sla_hourly VALUES(1);"
+                b" CREATE TABLE schedules(n TEXT); INSERT INTO schedules VALUES('d');"
+            )
+            d1_f.write_bytes(gzip.compress(d1_sql, mtime=0))
+            mb = json.dumps({"index": 7}).encode()
+            st = _tar_bytes(
+                {
+                    "meta.json": mb,
+                    "SHA256SUMS": f"{hashlib.sha256(mb).hexdigest()}  meta.json\n".encode(),
+                    "SHA256SUMS.sealed": b"sig\n",
+                }
+            )
+            bao_f.write_bytes(
+                subprocess.run(
+                    ["age", "-r", pub], input=st, env=env, capture_output=True, check=True
+                ).stdout
+            )
+            for f, k in (
+                (tf_f, "tfstate/stacks/10-base/20261230T000000Z-a.tfstate"),
+                (d1_f, "d1-ledger/20261230T000000Z-sla.sql.gz"),
+                (bao_f, "openbao/20261230T000000Z.snap.age"),
+            ):
+                subprocess.run([rc, "cp", str(f), f"admin/{ob}/{k}"], env=aenv, check=True)
+        sf.unlink(missing_ok=True)
+        rc1 = run_d({**base, "now_utc": t0.strftime("%Y-%m-%dT%H:%M:%SZ")})
+        assert (
+            rc1
+            and rc1.returncode == 0
+            and json.loads(rc1.stdout)["alerts"] == []
+            and hbs[-1]["ok"] is True
+        )
+        sd, old = (
+            json.loads(sf.read_text(encoding="utf-8")),
+            (t0 - timedelta(hours=28)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        )
+        sd["packaged"]["openbao"]["copy_utc"] = sd["packaged"]["tfstate/stacks/10-base"][
+            "copy_utc"
+        ] = old
+        sf.write_text(json.dumps(sd), encoding="utf-8")
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run(
+                [
+                    rc,
+                    "cp",
+                    str(tmp_path / "tf"),
+                    f"admin/{ob}/tfstate/stacks/10-base/20261231T040000Z-b.tfstate",
+                ],
+                env=_rc_env(Path(td), "admin", rustfs_env["root_ak"], rustfs_env["root_sk"], port),
+                check=True,
+            )
+        rc2 = run_d(
+            {
+                **base,
+                "now_utc": (datetime.now(UTC) + timedelta(seconds=5)).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"
+                ),
+            }
+        )
+        assert rc2 and rc2.returncode == 0 and hbs[-1]["ok"] is False
+        als = json.loads(rc2.stdout)["alerts"]
+        assert not any("tfstate/stacks/10-base" in a for a in als) and any(
+            a.startswith("stale_source:openbao:28") for a in als
+        ), als
+        pkg = tmp_path / "dl.tar.age"
+        with tempfile.TemporaryDirectory() as td:
+            aenv = _rc_env(Path(td), "admin", rustfs_env["root_ak"], rustfs_env["root_sk"], port)
+            pk = sorted(
+                it["key"]
+                for it in json.loads(
+                    subprocess.check_output(
+                        [rc, "ls", "--recursive", "--json", f"admin/{ob}/keep"], env=aenv, text=True
+                    )
+                )["items"]
+            )[-1]
+            subprocess.run([rc, "cp", f"admin/{ob}/{pk}", str(pkg)], env=aenv, check=True)
+        pg_cid = subprocess.check_output(
+            [
+                "docker",
+                "run",
+                "-d",
+                "--rm",
+                "--memory=256m",
+                "-e",
+                "POSTGRES_HOST_AUTH_METHOD=trust",
+                "-e",
+                "POSTGRES_USER=postgres",
+                "-e",
+                "POSTGRES_DB=restore_test",
+                PG_IMAGE,
+            ],
+            text=True,
+        ).strip()
+        try:
+            for _ in range(40):
+                if (
+                    subprocess.run(
+                        [
+                            "docker",
+                            "exec",
+                            pg_cid,
+                            "pg_isready",
+                            "-h",
+                            "127.0.0.1",
+                            "-U",
+                            "postgres",
+                            "-d",
+                            "restore_test",
+                        ],
+                        capture_output=True,
+                    ).returncode
+                    == 0
+                ):
+                    break
+                time.sleep(0.25)
+            else:
+                raise AssertionError("postgres not ready")
+
+            def rst(t: Path, db: str, r: Path) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [
+                        "bash",
+                        str(SCRIPT),
+                        "restore",
+                        "--package",
+                        str(pkg),
+                        "--identity",
+                        str(ident),
+                        "--target-dir",
+                        str(t),
+                        "--report",
+                        str(r),
+                        "--pg-container",
+                        pg_cid,
+                        "--pg-user",
+                        "postgres",
+                        "--pg-db",
+                        db,
+                        "--s3-restore-endpoint",
+                        rustfs_env["endpoint"],
+                        "--s3-restore-ak",
+                        rustfs_env["root_ak"],
+                        "--s3-restore-sk",
+                        rustfs_env["root_sk"],
+                        "--s3-restore-bucket-prefix",
+                        "restored-",
+                    ],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+
+            rep_f = tmp_path / "report.json"
+            rr = rst(tmp_path / "restored", "restore_test", rep_f)
+            assert rr.returncode == 0, rr.stderr
+            rt = rep_f.read_text(encoding="utf-8")
+            assert "marker-282" not in rt and "data00-marker-file-payload-361" not in rt
+            by = {e["source"]: e for e in json.loads(rt)["sources"]}
+            assert by["prod00"]["db_row_counts"] == {"todo-postgres": {"items": 2}} and by[
+                "data00"
+            ]["bucket_object_counts"] == {"appfiles": 1}
+            assert (
+                by["openbao"]["raft_index"] == 7
+                and by["tfstate/stacks/10-base"]["tfstate_encrypted"] is True
+                and by["d1-ledger"]["d1_rows"] == {"sla_hourly": 1, "schedules": 1}
+                and by["git-bundle"]["git_bundle_verified"] is True
+            )
+            got_note = subprocess.check_output(
+                [
+                    "docker",
+                    "exec",
+                    pg_cid,
+                    "psql",
+                    "-U",
+                    "postgres",
+                    "-d",
+                    "restore_test",
+                    "-Atc",
+                    "SELECT note FROM items WHERE id=1;",
+                ],
+                text=True,
+            ).strip()
+            assert got_note == "marker-282"
+            got = tmp_path / "got.txt"
+            with tempfile.TemporaryDirectory() as td:
+                subprocess.run(
+                    [rc, "cp", "admin/restored-appfiles/docs/marker.txt", str(got)],
+                    env=_rc_env(
+                        Path(td), "admin", rustfs_env["root_ak"], rustfs_env["root_sk"], port
+                    ),
+                    check=True,
+                )
+            assert (
+                hashlib.sha256(got.read_bytes()).hexdigest() == hashlib.sha256(marker).hexdigest()
+            )
+            dup_pg = rst(tmp_path / "dup-pg", "restore_test", tmp_path / "r2.json")
+            assert dup_pg.returncode != 0
+            subprocess.run(
+                ["docker", "exec", pg_cid, "createdb", "-U", "postgres", "restore_test_2"],
+                check=True,
+            )
+            dup_s3 = rst(tmp_path / "dup-s3", "restore_test_2", tmp_path / "r3.json")
+            assert dup_s3.returncode != 0
+        finally:
+            subprocess.run(["docker", "rm", "-f", pg_cid], capture_output=True)
+    finally:
+        srv.shutdown()
+        srv.server_close()

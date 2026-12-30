@@ -2,7 +2,7 @@
 
 Written by `python3 formal/model/grounding.py --write`. Do not edit. This page reads code: it shows that a test or a reading names a source, not that the check is a good one. The verdicts are on the [proof board](Proof.md).
 
-Sources in use that something outside the graph checks: 30 of 43.
+Sources in use that something outside the graph checks: 31 of 43.
 
 | Source | Kind | Says | Checked by |
 |---|---|---|---|
@@ -13,7 +13,7 @@ Sources in use that something outside the graph checks: 30 of 43.
 | `code_prod_backup_max_run_hours` | value | code_prod_backup_max_run_hours is 2 | tests/test_design_values.py |
 | `code_nonprod_backup_period_hours` | value | code_nonprod_backup_period_hours is 168 | tests/test_design_values.py |
 | `code_nonprod_backup_max_run_hours` | value | code_nonprod_backup_max_run_hours is 6 | tests/test_design_values.py |
-| `alert_missing_cold_copy_hours` | value | alert_missing_cold_copy_hours is 27 | **nothing yet** |
+| `alert_missing_cold_copy_hours` | value | alert_missing_cold_copy_hours is 27 | tests/test_issue361_storage_backup.py |
 | `host_report_stale_after_sec` | value | host_report_stale_after_sec is 300 | tests/test_design_values.py |
 | `alert_check_period_sec` | value | alert_check_period_sec is 60 | tests/test_design_values.py |
 | `alert_checks_before_send` | value | alert_checks_before_send is 3 | tests/test_design_values.py |
@@ -58,7 +58,7 @@ Claims that are derived, or would be when approved: 6. Those that follow only if
 
 | Claim | Sources under it that nothing checks |
 |---|---|
-| `R-021.machine-lost-loss` | `alert_missing_cold_copy_hours`, `landed_cold_copy_restores`, `stale_cold_copy_replaced_within_19h` |
+| `R-021.machine-lost-loss` | `landed_cold_copy_restores`, `stale_cold_copy_replaced_within_19h` |
 | `R-021.cold-kept` | `worm_lock_enabled` |
 | `R-021.machine-lost-restore` | `cold_rebuild_within_24h`, `landed_cold_copy_restores`, `replacement_machine_within_48h` |
 | `R-023.worker-spend-capped` | `worker_spend_stops_at_a_hard_limit` |
