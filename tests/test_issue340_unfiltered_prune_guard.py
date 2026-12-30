@@ -5,10 +5,13 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+from formal.engine import load_laws, load_priors
+from formal.engine.paths import load_facts
 from formal.model.extractors.breakers import (
     _find_unauthorized_prune_commands,
     extract_circuit_breaker_facts,
 )
+from formal.model.ir import build_repo_ir
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -49,6 +52,8 @@ def test_issue340_extra_maintenance_script_fails_r023_check(tmp_path: Path) -> N
     assert res["present"] is True
     assert res["storage_guard_ok"] is False
     assert any("hosts/prod00/extra_maintenance.sh:2:unauthorized_prune" in e for e in res["errors"])
+    ir = build_repo_ir(load_facts(), load_priors(), load_laws(), root=case)
+    assert ir.scalar_bindings.get("host_storage_guard_active") is False
 
 
 def test_issue340_playbook_workflow_and_unfiltered_guard_fail(tmp_path: Path) -> None:

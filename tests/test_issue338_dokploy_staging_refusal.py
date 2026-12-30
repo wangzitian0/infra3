@@ -5,7 +5,10 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+from formal.engine import load_laws, load_priors
+from formal.engine.paths import load_facts
 from formal.model.extractors.prod_dokploy_isolation import extract_prod_dokploy_refusal_errors
+from formal.model.ir import build_repo_ir
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -40,6 +43,11 @@ def test_issue338_allow_ci_staging_true_on_dokploy_prod_fails_r011_check(tmp_pat
     )
     errs = extract_prod_dokploy_refusal_errors(case)
     assert any("dokploy_prod" in e and "allow_ci_staging_not_false" in e for e in errs), errs
+    ir = build_repo_ir(load_facts(), load_priors(), load_laws(), root=case)
+    assert any(
+        "dokploy_prod" in e and "allow_ci_staging_not_false" in e
+        for e in ir.extraction_errors.get(("R-011", "V-M2-01"), [])
+    ), ir.extraction_errors
 
 
 def test_issue338_removing_refusal_probe_or_prod_host_fails(tmp_path: Path) -> None:

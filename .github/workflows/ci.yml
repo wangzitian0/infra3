@@ -55,7 +55,8 @@ jobs:
           for pb in hosts/*/playbook.yml; do
             .venv/bin/ansible-playbook -i localhost, --syntax-check "$pb"
           done
-          .venv/bin/pytest -q -n auto --dist worksteal --durations=15 -m "not proof"
+          .venv/bin/pytest -q -n auto --dist worksteal --durations=15 \
+            --ignore=tests/test_design_mutations.py --ignore=tests/test_verify.py
 
   proof:
     name: proof
@@ -69,10 +70,11 @@ jobs:
 
       - uses: ./.github/actions/setup-ci
 
-      - name: Run formal mutation and trust-root proofs
+      - name: Run heavy formal verifier and design mutation suites
         run: |
           set -euo pipefail
-          .venv/bin/pytest -q -n auto --dist worksteal --durations=15 -m "proof"
+          .venv/bin/pytest -q -n auto --dist worksteal --durations=15 \
+            tests/test_design_mutations.py tests/test_verify.py
 
   ci:
     name: ci

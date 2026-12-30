@@ -332,12 +332,11 @@ def _prove_inputs_match(tree: Path, template: Path) -> bool:
             return False
         if src.is_file() and src.read_bytes() != tpl.read_bytes():
             return False
-    for tpl_py in sorted((template / "formal" / "model").rglob("*.py")):
-        rel = tpl_py.relative_to(template)
-        cur_py = tree / rel
-        if not cur_py.is_file() or cur_py.read_bytes() != tpl_py.read_bytes():
-            return False
-    return True
+    tpl_pys = {p.relative_to(template): p for p in (template / "formal" / "model").rglob("*.py")}
+    tree_pys = {p.relative_to(tree): p for p in (tree / "formal" / "model").rglob("*.py")}
+    if set(tpl_pys) != set(tree_pys):
+        return False
+    return all(tree_pys[rel].read_bytes() == tpl_py.read_bytes() for rel, tpl_py in tpl_pys.items())
 
 
 def _check(tree: Path, template: Path, ledger_out: Path) -> subprocess.CompletedProcess[str]:

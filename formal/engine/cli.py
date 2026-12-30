@@ -217,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_check.add_argument(
         "--check-wiki",
+        dest="sub_check_wiki",
         action="store_true",
         help="Verify docs/wiki/Requirements.md reusing this run's proof result.",
     )
@@ -278,20 +279,19 @@ def main(argv: list[str] | None = None) -> int:
         getattr(args, "deploy", False), ledger_out=getattr(args, "ledger_out", None)
     )
     rc_w = 0
-    if args.cmd == "check" and args.check_wiki:
+    want_wiki = bool(args.check_wiki or getattr(args, "sub_check_wiki", False))
+    if args.cmd == "check" and want_wiki:
         rc_w = _cmd_render_wiki(check_only=True, proof=pr) if rc_p == 0 else 1
     rc_r = 0
     if args.cmd == "check" and (args.ratchet or args.ratchet_base):
-        refs = list(args.ratchet_base)
-        if args.ratchet and not refs:
-            refs = [None]
+        refs: list[str | None] = ([None] if args.ratchet else []) + list(args.ratchet_base)
         seen_shas: set[str] = set()
         for raw_ref in refs:
-            if raw_ref is not None:
-                resolved = _resolve_rev(raw_ref)
-                if resolved in seen_shas:
-                    continue
-                seen_shas.add(resolved)
+            eff_ref = raw_ref if raw_ref is not None else merge_base()
+            resolved = _resolve_rev(eff_ref)
+            if resolved in seen_shas:
+                continue
+            seen_shas.add(resolved)
             if _run_ratchet(raw_ref, head_obligations=vr.obligations) != 0:
                 rc_r = 1
     return 0 if rc_p == 0 and rc_v == 0 and rc_w == 0 and rc_r == 0 else 1

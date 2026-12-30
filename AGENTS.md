@@ -35,7 +35,7 @@ All non-production changes (feature and scaffolding code, `facts.yaml`, unlocked
 
 ## Merge gate
 
-- Every PR must pass the `ci` check on the current `head SHA` (`ruff check .`, `python3 -m formal.engine.hygiene`, `python3 -m lib.names --check`, single-pass `python3 -m formal.engine check --check-wiki --ratchet-base ...`, `bash -n scripts/*.sh`, `shellcheck`, `ansible-playbook --syntax-check`, `pytest -q -m "not proof"`, and parallel `proof` shard `pytest -q -m "proof"`). Tests marked `proof` re-run the whole verifier on mutated trees and run alongside `fast` in `ci` on every pull request and `main` push.
+- Every PR must pass the `ci` check on the current `head SHA` (`ruff check .`, `python3 -m formal.engine.hygiene`, `python3 -m lib.names --check`, single-pass `python3 -m formal.engine check --check-wiki --ratchet-base ...`, `bash -n scripts/*.sh`, `shellcheck`, `ansible-playbook --syntax-check`, and full `pytest` balanced across two parallel shards on every pull request and `main` push: `fast` ignores `tests/test_design_mutations.py` and `tests/test_verify.py`, while `proof` runs those two files).
 - Resolve review findings weighted by literal `severity: <level>` tags (`>= 1.0` blocks merge; use `ws-pr-gate --merge`).
 - Gate, workflow, and rule edits require an independent read-only audit of the head SHA stating whether the gate is `stricter`, `equal`, or `looser`. Outside `Production reservation` (`Self-guard`) and ratified `formal/intent/confirmed.yaml` contracts, retiring wrong-layer static text checks is an intentional non-blocking convergence when contract coverage holds.
 

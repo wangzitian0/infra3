@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib
 import sys
 from dataclasses import dataclass, field
@@ -149,18 +150,16 @@ def detect_untracked_ir_literals(
     if not targets:
         return ["literal-binding scan found no Python files to check"]
     key = tuple(
-        (str(p.resolve()), st.st_mtime_ns, st.st_size)
-        for p in targets
-        if (st := p.stat()) is not None
+        (str(p.resolve()), hashlib.sha256(p.read_bytes()).hexdigest()) for p in targets
     )
     return list(_detect_untracked_ir_literals_cached(key))
 
 
 @lru_cache(maxsize=16)
 def _detect_untracked_ir_literals_cached(
-    key: tuple[tuple[str, int, int], ...],
+    key: tuple[tuple[str, str], ...],
 ) -> tuple[str, ...]:
-    targets = tuple(Path(path_str) for path_str, _mtime_ns, _size in key)
+    targets = tuple(Path(path_str) for path_str, _digest in key)
     errs: list[str] = []
     for p in targets:
         assigns: dict[str, list[tuple[str, int, Any]]] = {}
