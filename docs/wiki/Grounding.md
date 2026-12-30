@@ -2,7 +2,7 @@
 
 Written by `python3 formal/model/grounding.py --write`. Do not edit. This page reads code: it shows that a test or a reading names a source, not that the check is a good one. The verdicts are on the [proof board](Proof.md).
 
-Sources in use that something outside the graph checks: 30 of 42.
+Sources in use that something outside the graph checks: 30 of 43.
 
 | Source | Kind | Says | Checked by |
 |---|---|---|---|
@@ -37,7 +37,8 @@ Sources in use that something outside the graph checks: 30 of 42.
 | `stale_cold_copy_replaced_within_19h` | assumption | When the alert for a missing or stale off-site copy fires, a retry or a person reruns the backup and a good copy lands within 19 hours; the next daily run alone is too late. | **nothing yet** |
 | `landed_cold_copy_restores` | assumption | A copy that landed off site can be restored. | **nothing yet** |
 | `worker_spend_stops_at_a_hard_limit` | assumption | The digital worker cannot spend past a hard limit that its vendors enforce. | **nothing yet** |
-| `alert_path_runs_on_time` | assumption | While a pool VM is silent, the report store answers, the evaluator and the outside watchdog run their checks on schedule, and the alert channel accepts the message at the first try. | **nothing yet** |
+| `evaluator_alerts_on_time` | assumption | While a pool VM is silent and the VM that runs the evaluator is up, the report store answers, the evaluator runs its checks on schedule, and its alert channel accepts the message at the first try. | **nothing yet** |
+| `watchdog_alerts_on_time` | assumption | While the VM that runs the evaluator is down, the watchdog outside the house runs its checks on schedule, and its alert channel accepts the message at the first try. | **nothing yet** |
 | `cold_loss` | rule | If the machine is destroyed, the data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | the owner's approval |
 | `locked_copy` | rule | With the lock on, no machine credential can remove a cold copy before its retention ends. | the owner's approval |
 | `cold_restore` | rule | Coming back from the cold copy takes at most 48 hours until the rebuild starts plus 24 hours to rebuild and load, if the landed copy restores. | the owner's approval |

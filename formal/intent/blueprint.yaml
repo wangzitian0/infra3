@@ -31,9 +31,12 @@ nodes:
   worker_spend_stops_at_a_hard_limit:
     kind: assumption
     says: "The digital worker cannot spend past a hard limit that its vendors enforce."
-  alert_path_runs_on_time:
+  evaluator_alerts_on_time:
     kind: assumption
-    says: "While a pool VM is silent, the report store answers, the evaluator and the outside watchdog run their checks on schedule, and the alert channel accepts the message at the first try."
+    says: "While a pool VM is silent and the VM that runs the evaluator is up, the report store answers, the evaluator runs its checks on schedule, and its alert channel accepts the message at the first try."
+  watchdog_alerts_on_time:
+    kind: assumption
+    says: "While the VM that runs the evaluator is down, the watchdog outside the house runs its checks on schedule, and its alert channel accepts the message at the first try."
 
   cold_loss:
     kind: rule
@@ -69,14 +72,14 @@ nodes:
     kind: rule
     says: "A pool VM other than the sandbox that stops reporting is alerted at most the stale-report line plus the evaluator's checks before it sends after its last report."
     formula: >-
-      implies(alert_path_runs_on_time and silent_server_is_alerted,
+      implies(evaluator_alerts_on_time and silent_server_is_alerted,
       server_silence_to_alert_sec
       <= host_report_stale_after_sec + alert_check_period_sec * alert_checks_before_send)
   silent_monitor_alert_delay:
     kind: rule
     says: "When the VM that runs the evaluator stops, the watchdog outside the house alerts at most one report interval, the stale-heartbeat line and one watchdog interval after that VM's last report."
     formula: >-
-      implies(alert_path_runs_on_time and silent_monitor_is_alerted,
+      implies(watchdog_alerts_on_time and silent_monitor_is_alerted,
       monitor_silence_to_alert_sec
       <= host_report_period_sec + host_report_timer_slack_sec
       + monitor_heartbeat_stale_after_sec + watchdog_check_period_sec)
