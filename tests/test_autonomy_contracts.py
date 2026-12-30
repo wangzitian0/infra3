@@ -21,6 +21,7 @@ from formal.engine import (
     verify_repo,
 )
 from formal.engine.paths import REPO_ROOT
+from formal.model.extractors.compose_and_stack import load_r015_ratified_sdk_keys
 from formal.model.extractors.env_deploy import _env_keys, _parse
 from formal.model.extractors.env_sdk import load_sdk_contract
 from formal.model.specs.rescue_net import zero_client_browser_rescue_ok
@@ -139,8 +140,11 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
     # Live repo (with PR #51 stacks/10-base and modules/stack) passes all Batch 4 checks.
     sdk, sdk_errs = load_sdk_contract(REPO_ROOT)
     assert sdk_errs == [] and sdk is not None
+    ratified_keys, r015_errs = load_r015_ratified_sdk_keys()
+    assert r015_errs == []
     must_sdk_keys = sorted(
-        n for n, f in sdk.fields.items() if f["required"] or f["group"] == "runtime_identity"
+        ratified_keys
+        | {n for n, f in sdk.fields.items() if f["required"] or f["group"] == "runtime_identity"}
     )
     declared_sdk_keys, _ = _env_keys(
         _parse(REPO_ROOT / "modules" / "stack" / "variables.tf"), ("sdk_env",)
@@ -250,14 +254,33 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
         for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
     )
 
-    # An extra key declared in variables.tf sdk_env but omitted from rendered_env must fail R-015.
+    # Dropping a ratified R-015 key (S3_ENDPOINT) from variables.tf must fail R-015 even if
+    # rendered_env matches variables.tf.
     (mod_dir / "variables.tf").write_text(
         'variable "compose_stacks" {\n'
         "  type = map(object({\n"
         "    sdk_env = optional(object({\n"
-        "      PORT = optional(string)\n"
-        "      S3_REGION = optional(string)\n"
-        "    }))\n"
+        + "\n".join(f"      {t} = optional(string)" for t in must_sdk_keys if t != "S3_ENDPOINT")
+        + "\n    }))\n"
+        "  }))\n"
+        "}\n"
+    )
+    env_no_s3 = "\n".join(f'  {t} = "x"' for t in must_sdk_keys if t != "S3_ENDPOINT")
+    (mod_dir / "main.tf").write_text(
+        f'provider "dokploy" {{}}\nlocals {{\n  rendered_env = {{\n{env_no_s3}\n  }}\n}}\n'
+    )
+    assert any(
+        e.startswith("R-015 ") and "omits required SDK keys" in e and "S3_ENDPOINT" in e
+        for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
+    )
+
+    # A key declared in variables.tf sdk_env but omitted from rendered_env must fail R-015.
+    (mod_dir / "variables.tf").write_text(
+        'variable "compose_stacks" {\n'
+        "  type = map(object({\n"
+        "    sdk_env = optional(object({\n"
+        + "\n".join(f"      {t} = optional(string)" for t in (*must_sdk_keys, "S3_REGION"))
+        + "\n    }))\n"
         "  }))\n"
         "}\n"
     )
@@ -270,6 +293,15 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
         for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
     )
     (mod_dir / "variables.tf").unlink()
+
+    # Partial root with production.json lacking apps.canary must still enforce R-015 keys.
+    (tmp_path / "production.json").write_text('{"apps": {}}\n')
+    (mod_dir / "main.tf").write_text('provider "dokploy" {}\nlocals { rendered_env = {} }\n')
+    assert any(
+        e.startswith("R-015 ") and "missing=" in e
+        for e in verify_repo(facts, laws, ratchet, root=tmp_path).hard_errors
+    )
+    (tmp_path / "production.json").unlink()
 
     # Invalid HCL in modules/stack returns FAIL (never uncaught exception).
     (mod_dir / "main.tf").write_text("locals { broken = [\n")
