@@ -40,7 +40,7 @@ if need_tool "tofu" "$(command -v tofu 2>/dev/null || true)"; then
   HAVE_TOFU=1
   bash .github/actions/iac/run_iac_stack.sh fmt-check
 fi
-ANSIBLE_PB="$([ -x .venv/bin/ansible-playbook ] && echo .venv/bin/ansible-playbook || command -v ansible-playbook 2>/dev/null || true)"
+ANSIBLE_PB="${ANSIBLE_PLAYBOOK:-$([ -x .venv/bin/ansible-playbook ] && echo .venv/bin/ansible-playbook || command -v ansible-playbook 2>/dev/null || true)}"
 if need_tool "ansible-playbook" "$ANSIBLE_PB"; then
   for pb in hosts/*/playbook.yml; do "$ANSIBLE_PB" -i localhost, --syntax-check "$pb"; done
 fi
