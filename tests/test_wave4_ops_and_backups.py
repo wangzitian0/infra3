@@ -1276,9 +1276,13 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
         "governance": {
             "cf_watchdog_ro_token": "tok_test_ro",
             "cf_account_id": "acct_test",
+            "owner_cf_watchdog_ro_token": "tok_owner_ro",
+            "owner_cf_account_id": "acct_owner",
             "r2_state_prod_bucket": "b-state-prod",
             "r2_state_nonprod_bucket": "b-state-nonprod",
             "r2_backups_bucket": "b-backups",
+            "r2_backups_s3_bucket": "b-backups-s3",
+            "r2_backups_meta_bucket": "b-backups-meta",
             "r2_bot_bucket": "b-bot",
             "min_access_apps": 5,
         }
@@ -1307,7 +1311,7 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
         env_secrets: dict[str, list[str]] | None = None,
     ):
         def fake_http(url, method="GET", headers=None, body=None, timeout=15.0):
-            del method, headers, body, timeout
+            del method, body, timeout
             if url.endswith("/rulesets"):
                 return 200, [{"id": 1, "enforcement": "active"}]
             if url.endswith("/rulesets/1"):
@@ -1353,60 +1357,65 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
                         "rules": [
                             {
                                 "enabled": lock_on,
-                                "condition": {"maxAgeSeconds": 2592000},
+                                "condition": {"maxAgeSeconds": 65 * 86400},
                             }
                         ]
                     },
                 }
+            if "/objects?" in url:
+                for pfx in ("expire-97d%2Fopenbao%2F", "keep%2Ftfstate%2F", "keep%2Fd1-ledger%2F"):
+                    if f"prefix={pfx}" in url:
+                        return cf_status, {
+                            "success": cf_status == 200,
+                            "result": [
+                                {
+                                    "key": f"{pfx.replace('%2F', '/')}latest.bin",
+                                    "size": 512,
+                                    "last_modified": datetime.now(UTC).strftime(
+                                        "%Y-%m-%dT%H:%M:%SZ"
+                                    ),
+                                }
+                            ],
+                        }
+                return cf_status, {"success": cf_status == 200, "result": []}
             if "/user/tokens?" in url:
+                is_owner = (headers or {}).get("Authorization") == "Bearer tok_owner_ro"
+                tok_specs = (
+                    (
+                        ("infra3-owner-prod00-w", "b-backups"),
+                        ("infra3-owner-data00-w", "b-backups-s3"),
+                        ("infra3-owner-dokploy00-w", "b-backups-meta"),
+                        ("infra3-owner-watchdog-w", "b-backups-meta"),
+                    )
+                    if is_owner
+                    else (
+                        ("infra3-r2-state-nonprod", "b-state-nonprod"),
+                        ("infra3-bot-memory-rw", "b-bot"),
+                    )
+                )
                 return cf_status, {
                     "success": cf_status == 200,
                     "result": [
                         {
-                            "name": "infra3-r2-state-nonprod",
+                            "name": name,
                             "status": "active",
                             "policies": [
                                 {
-                                    "resources": {
-                                        "com.cloudflare.edge.r2.bucket.b-state-nonprod": "*"
-                                    },
+                                    "resources": {f"com.cloudflare.edge.r2.bucket.{bucket}": "*"},
                                     "permission_groups": [
                                         {"name": "Workers R2 Storage Bucket Item Write"}
                                     ],
                                 }
                             ],
-                        },
-                        {
-                            "name": "infra3-bot-memory-rw",
-                            "status": "active",
-                            "policies": [
-                                {
-                                    "resources": {"com.cloudflare.edge.r2.bucket.b-bot": "*"},
-                                    "permission_groups": [
-                                        {"name": "Workers R2 Storage Bucket Item Write"}
-                                    ],
-                                }
-                            ],
-                        },
-                        {
-                            "name": "infra3-backups-runtime-rw",
-                            "status": "active",
-                            "policies": [
-                                {
-                                    "resources": {"com.cloudflare.edge.r2.bucket.b-backups": "*"},
-                                    "permission_groups": [
-                                        {"name": "Workers R2 Storage Bucket Item Write"}
-                                    ],
-                                }
-                            ],
-                        },
+                        }
+                        for name, bucket in tok_specs
                     ],
                 }
             return 404, {}
 
         return fake_http
 
-    # 1. All healthy -> green card with 7/7 OK chapter.
+    # 1. All healthy -> green card with 11/11 OK chapter.
     monkeypatch.setattr(wr, "_http_json", make_fake())
     glines, gprobs = wr.assess_governance(gov_cfg, repo="wangzitian0/infra3", gh_token="t")
     assert gprobs == []
@@ -1414,7 +1423,7 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
     assert card_ok["header"]["template"] == "green"
     body_ok = card_ok["elements"][0]["text"]["content"]
     assert "**Governance & Permissions:**" in body_ok
-    assert "7/7 OK" in body_ok
+    assert "11/11 OK" in body_ok
 
     # 2. Cloudflare HTTP 403 -> cannot tell -> red card + sanitized closed enum code.
     monkeypatch.setattr(wr, "_http_json", make_fake(cf_status=403))
@@ -1533,9 +1542,13 @@ def test_issue308_governance_missing_bypass_actors_and_report_check_names(
         "governance": {
             "cf_watchdog_ro_token": "tok_secret_ro",
             "cf_account_id": "acct_private",
+            "owner_cf_watchdog_ro_token": "tok_owner_ro",
+            "owner_cf_account_id": "acct_owner_private",
             "r2_state_prod_bucket": "b-state-prod",
             "r2_state_nonprod_bucket": "b-state-nonprod",
             "r2_backups_bucket": "b-backups-secret",
+            "r2_backups_s3_bucket": "b-backups-secret-s3",
+            "r2_backups_meta_bucket": "b-backups-secret-meta",
             "r2_bot_bucket": "b-bot",
             "min_access_apps": 5,
         },
@@ -1553,7 +1566,7 @@ def test_issue308_governance_missing_bypass_actors_and_report_check_names(
 
     # Ruleset without `bypass_actors` key must report cannot_tell, never missing_bypass.
     def fake_no_bypass_field(url, method="GET", headers=None, body=None, timeout=15.0):
-        del method, headers, body, timeout
+        del method, body, timeout
         if url.endswith("/rulesets"):
             return 200, [{"id": 1, "enforcement": "active"}]
         if url.endswith("/rulesets/1"):
@@ -1577,9 +1590,41 @@ def test_issue308_governance_missing_bypass_actors_and_report_check_names(
         if "/lock" in url:
             return 200, {
                 "success": True,
-                "result": {"rules": [{"enabled": True, "condition": {"maxAgeSeconds": 2592000}}]},
+                "result": {
+                    "rules": [{"enabled": True, "condition": {"maxAgeSeconds": 65 * 86400}}]
+                },
             }
+        if "/objects?" in url:
+            for pfx in ("expire-97d%2Fopenbao%2F", "keep%2Ftfstate%2F", "keep%2Fd1-ledger%2F"):
+                if f"prefix={pfx}" in url:
+                    return 200, {
+                        "success": True,
+                        "result": [
+                            {
+                                "key": f"{pfx.replace('%2F', '/')}latest.bin",
+                                "size": 512,
+                                "last_modified": datetime.now(UTC).strftime(
+                                    "%Y-%m-%dT%H:%M:%SZ"
+                                ),
+                            }
+                        ],
+                    }
+            return 200, {"success": True, "result": []}
         if "/user/tokens?" in url:
+            is_owner = (headers or {}).get("Authorization") == "Bearer tok_owner_ro"
+            tok_specs = (
+                (
+                    ("infra3-owner-prod00-w", "b-backups-secret"),
+                    ("infra3-owner-data00-w", "b-backups-secret-s3"),
+                    ("infra3-owner-dokploy00-w", "b-backups-secret-meta"),
+                    ("infra3-owner-watchdog-w", "b-backups-secret-meta"),
+                )
+                if is_owner
+                else (
+                    ("infra3-r2-state-nonprod", "b-state-nonprod"),
+                    ("infra3-bot-memory-rw", "b-bot"),
+                )
+            )
             return 200, {
                 "success": True,
                 "result": [
@@ -1595,11 +1640,7 @@ def test_issue308_governance_missing_bypass_actors_and_report_check_names(
                             }
                         ],
                     }
-                    for name, bucket in (
-                        ("infra3-r2-state-nonprod", "b-state-nonprod"),
-                        ("infra3-bot-memory-rw", "b-bot"),
-                        ("infra3-backups-runtime-rw", "b-backups-secret"),
-                    )
+                    for name, bucket in tok_specs
                 ],
             }
         return 404, {}
@@ -1616,7 +1657,7 @@ def test_issue308_governance_missing_bypass_actors_and_report_check_names(
     posted_bodies: list[str] = []
 
     def fake_report_http(url, method="GET", headers=None, body=None, timeout=15.0):
-        del headers, timeout
+        del timeout
         if url.endswith("/status"):
             return 200, fresh_status
         if url.endswith("/outages"):
@@ -1630,7 +1671,7 @@ def test_issue308_governance_missing_bypass_actors_and_report_check_names(
             return 201, {"number": 99}
         if "/b-backups-secret/lock" in url:
             return 200, {"success": True, "result": {"rules": []}}
-        return fake_no_bypass_field(url, method=method, body=body)
+        return fake_no_bypass_field(url, method=method, headers=headers, body=body)
 
     monkeypatch.setattr(wr, "_http_json", fake_report_http)
     monkeypatch.setattr(wr, "send_feishu_report", lambda _c, _card: None)
@@ -1875,7 +1916,7 @@ def test_watchdog_report_multi_type_requests_and_wildcard_token_rejection(
 
     def make_tok_http(res_keys_map: dict[str, dict[str, str]]):
         def fake_http(url, method="GET", headers=None, body=None, timeout=15.0):
-            del method, headers, body, timeout
+            del method, body, timeout
             if "/user/tokens?" in url:
                 return 200, {
                     "success": True,
@@ -1900,28 +1941,54 @@ def test_watchdog_report_multi_type_requests_and_wildcard_token_rejection(
 
         return fake_http
 
-    # Real Cloudflare `<32-hex>_default_<bucket>` resource keys pass strictly.
+    # Real Cloudflare `<32-hex>_default_<bucket>` resource keys pass strictly (dual-account 6/6).
+    owner_hex = "fedcba9876543210fedcba9876543210"
+    ai_tok_http = make_tok_http(
+        {
+            "infra3-r2-state-nonprod": {
+                f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_b-nonprod": "*"
+            },
+            "infra3-bot-memory-rw": {
+                f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_b-bot": "*"
+            },
+        }
+    )
+    owner_tok_http = make_tok_http(
+        {
+            "infra3-owner-prod00-w": {
+                f"com.cloudflare.edge.r2.bucket.{owner_hex}_default_b-bkp": "*"
+            },
+            "infra3-owner-data00-w": {
+                f"com.cloudflare.edge.r2.bucket.{owner_hex}_default_b-bkp-s3": "*"
+            },
+            "infra3-owner-dokploy00-w": {
+                f"com.cloudflare.edge.r2.bucket.{owner_hex}_default_b-bkp-meta": "*"
+            },
+            "infra3-owner-watchdog-w": {
+                f"com.cloudflare.edge.r2.bucket.{owner_hex}_default_b-bkp-meta": "*"
+            },
+        }
+    )
     monkeypatch.setattr(
         wr,
         "_http_json",
-        make_tok_http(
-            {
-                "infra3-r2-state-nonprod": {
-                    f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_b-nonprod": "*"
-                },
-                "infra3-bot-memory-rw": {
-                    f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_b-bot": "*"
-                },
-                "infra3-backups-runtime-rw": {
-                    f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_b-bkp": "*"
-                },
-            }
+        lambda url, headers=None, **kw: (
+            owner_tok_http(url, headers=headers, **kw)
+            if (headers or {}).get("Authorization") == "Bearer owner"
+            else ai_tok_http(url, headers=headers, **kw)
         ),
     )
-    assert wr._check_cf_token_isolation("b-prod", "b-nonprod", "b-bkp", "b-bot", {}) == (
+    assert wr._check_cf_token_isolation(
+        "b-prod",
+        "b-nonprod",
+        "b-bkp",
+        "b-bot",
+        {"Authorization": "Bearer ai"},
+        owner_hdrs={"Authorization": "Bearer owner"},
+    ) == (
         "cf_r2_token_isolation",
         True,
-        "3/3 scoped",
+        "6/6 scoped",
     )
 
     # Wildcard `*` and `com.cloudflare.edge.r2.bucket.*` must fail closed.
@@ -1934,9 +2001,6 @@ def test_watchdog_report_multi_type_requests_and_wildcard_token_rejection(
                     "infra3-r2-state-nonprod": {bad_key: "*"},
                     "infra3-bot-memory-rw": {
                         f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_b-bot": "*"
-                    },
-                    "infra3-backups-runtime-rw": {
-                        f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_b-bkp": "*"
                     },
                 }
             ),
