@@ -74,7 +74,7 @@
                 "gateway_lan_ip": gw["lan_ip"],
                 "lan_cidr": facts["networks"]["lan"]["cidr"],
                 "vm_internal_cidr": facts["networks"]["vm_internal"]["cidr"],
-                "upstream_dns": [".".join(["1", "1", "1", "1"]), ".".join(["1", "0", "0", "1"])],
+                "upstream_dns": [".".join(str(o) for o in octets) for octets in facts["networks"]["upstream_dns_octets"]],
                 "dns_records": [{"host": h, "ip": i} for h, i in dedup],
             }))
           - "{{ playbook_dir }}"

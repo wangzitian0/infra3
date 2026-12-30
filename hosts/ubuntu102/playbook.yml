@@ -4,8 +4,9 @@
   become: true
   force_handlers: true
   vars:
+    infra3_facts: "{{ lookup('file', playbook_dir ~ '/../../facts.yaml') | from_yaml }}"
     dev_user: zitian
-    swap_size_mb: 4096
+    swap_size_mb: "{{ (infra3_facts.machines.ubuntu102.swap_gib | int) * 1024 }}"
   handlers:
     - name: Restart journald
       ansible.builtin.systemd:
@@ -59,16 +60,19 @@
         path: /swapfile
       register: swapfile_stat
 
-    - name: Allocate 4 GiB swapfile for browser and Podman spikes (R-026)
+    - name: Allocate or resize {{ swap_size_mb }} MiB swapfile for browser and Podman spikes (R-026)
       ansible.builtin.shell: |
         set -euo pipefail
+        if swapon --show=NAME --noheadings | grep -qx '/swapfile'; then
+          swapoff /swapfile
+        fi
+        rm -f /swapfile
         fallocate -l {{ swap_size_mb }}M /swapfile || dd if=/dev/zero of=/swapfile bs=1M count={{ swap_size_mb }}
         chmod 0600 /swapfile
         mkswap /swapfile
       args:
         executable: /bin/bash
-        creates: /swapfile
-      when: not swapfile_stat.stat.exists
+      when: not swapfile_stat.stat.exists or (swapfile_stat.stat.size | int) != (swap_size_mb | int) * 1048576
 
     - name: Ensure /swapfile is listed in /etc/fstab
       ansible.builtin.lineinfile:
