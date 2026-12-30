@@ -178,7 +178,7 @@ def bind_r022_monitoring_ir(ir: Any, mon: dict[str, Any]) -> None:
             ir.scalar_bindings[key] = mon[key]
     else:
         ir.fail_context[("R-022", "V-M2-09")] = (
-            "baseline KV watchdog awaits Slice 2 Cloudflare D1 3-table migration"
+            "10-base watchdog state backend is not Cloudflare D1"
         )
 
 

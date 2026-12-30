@@ -43,7 +43,6 @@ _CLOUD_EDGE_RESOURCE_TYPES = frozenset(
     }
 )
 _DESTRUCTIVE_ACTIONS = frozenset({"delete", "forget"})
-_BASELINE_KV_FAIL_MSG = "baseline KV watchdog awaits Slice 2 Cloudflare D1 3-table migration"
 
 
 def route_gaps(
@@ -138,10 +137,6 @@ def extract_10_base_plan_ir(
     b["access_bypass_outside_vnc_ws"] = bool(bad_access)
     b["keep_vms_dual_delete_protected"] = not bad_locks
     b["dokploy_provider_outside_stack_module"] = dokploy_outside
-    has_wd_kv = any(
-        r["type"] == "cloudflare_workers_kv_namespace" and r["name"] == "watchdog"
-        for r in active
-    )
     uses_d1 = any(r["type"] == "cloudflare_d1_database" for r in active)
     wd_script = next(
         (
@@ -212,7 +207,7 @@ def extract_10_base_plan_ir(
     sched_hb_min_write_sec = hb["sched_hb_min_write_sec"]
     sched_hb_changes = hb["sched_hb_changes"]
 
-    complete = (has_wd_kv or uses_d1) and has_wd_script and cron_sec > 0
+    complete = uses_d1 and has_wd_script and cron_sec > 0
     wd_plan_ok = complete and not (hb_errs or route_errs)
     if wd_plan_ok:
         plan_detect_sec, plan_daily_writes, plan_daily_invocations = derive_watchdog_budget(
@@ -270,8 +265,6 @@ def extract_10_base_plan_ir(
             max_subrequests_per_run=plan_max_subrequests,
         )
     if uses_d1:
-        if ir.fail_context.get(("R-022", "V-M2-09")) == _BASELINE_KV_FAIL_MSG:
-            ir.fail_context.pop(("R-022", "V-M2-09"), None)
         b["monitor_uses_d1_backend"] = uses_d1 and has_d1_binding
         b["monitor_kv_bound_to_worker"] = has_kv_binding
         b["watchdog_cron_interval_sec"] = cron_sec
@@ -302,31 +295,6 @@ def extract_10_base_plan_ir(
             ir.assume("email_heartbeat_failure_surfaces_fault", True, plan_reason)
             ir.assume("email_daily_send_cap", 100, plan_reason)
             ir.assume("schedule_table_tracks_report_cadences", True, plan_reason)
-    elif has_wd_kv:
-        # Transitional pre-Slice-2 KV 10-base plan: keep verify_stack_plan non-blocking
-        # until Slice 2 migrates stacks/10-base/watchdog.tf to Cloudflare D1.
-        kv_reason = "transitional KV 10-base plan awaits Slice 2 D1 3-table migration"
-        ir.assume("monitor_uses_d1_backend", True, kv_reason)
-        ir.assume("monitor_kv_bound_to_worker", False, kv_reason)
-        ir.assume("d1_three_table_schema_complete", True, kv_reason)
-        ir.assume("watchdog_cron_interval_sec", max(cron_sec, 300), kv_reason)
-        ir.assume("watchdog_hb_interval_sec", 60, kv_reason)
-        ir.assume("watchdog_hb_miss_multiplier", 3, kv_reason)
-        ir.assume("watchdog_hb_stale_sec", 180, kv_reason)
-        ir.assume("sla_bucket_width_sec", 3600, kv_reason)
-        ir.assume("monitored_sla_source_count", hb_source_count, kv_reason)
-        ir.assume("sla_dark_hour_expected", 60, kv_reason)
-        ir.assume("sla_dark_hour_received", 0, kv_reason)
-        ir.assume("sla_dark_hour_healthy", 0, kv_reason)
-        ir.assume("sla_bad_hb_healthy_count", 0, kv_reason)
-        ir.assume("sla_burst_expected", 60, kv_reason)
-        ir.assume("sla_burst_received", 60, kv_reason)
-        ir.assume("sla_burst_healthy", 60, kv_reason)
-        ir.assume("d1_sla_hourly_row_bytes", 46, kv_reason)
-        ir.assume("email_heartbeat_period_sec", 604800, kv_reason)
-        ir.assume("email_heartbeat_failure_surfaces_fault", True, kv_reason)
-        ir.assume("email_daily_send_cap", 100, kv_reason)
-        ir.assume("schedule_table_tracks_report_cadences", True, kv_reason)
     seed_plan_module_facts(ir, "stacks/10-base", active, encap_errs)
     if not wd_plan_ok:
         ir.fail_context[("R-022", "V-M2-09")] = (
