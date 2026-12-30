@@ -746,6 +746,12 @@ def test_what_the_status_view_shows_and_what_reads_unknown(
             unread.append(payload(partial)["summary"]["hosts"][host]["status"])
     assert (set(unread) == {"UNKNOWN"}) is design_value("unread_host_reading_reads_unknown")
 
+    facts = yaml.safe_load((ROOT / "facts.yaml").read_text(encoding="utf-8"))
+    targets = [
+        {"name": key, "environment": key.rsplit(":", 1)[-1], "url": f"https://r{i}.invalid/"}
+        for i, key in enumerate(facts["public_routes"])
+    ]
+    routes = json.dumps({"WATCHDOG_TARGETS_JSON": json.dumps(targets)})
     sound = payload(everyone)
     faulty = payload(everyone | {"prod00": healthy_report("prod00") | {"disk_pct": 99}}, 3)
     assert any("host/prod00" in title for _, title in sent)
@@ -759,7 +765,7 @@ await cron(); const never = await mine();
 await beat({json.dumps(sound)}); clock += (monitor.maxAgeSeconds + 1) * 1000; await cron();
 const old = await mine();
 const kept = (await view()).heartbeats["production:" + monitor.name].summary?.hosts ?? {{}};
-clock = {int(time.time() * 1000)}; fresh();
+clock = {int(time.time() * 1000)}; fresh({routes});
 await beat({json.dumps(faulty)}); await cron();
 console.log(JSON.stringify({{ unsigned, never, old, kept, faulty: await view() }}));
 """)
@@ -777,7 +783,6 @@ console.log(JSON.stringify({{ unsigned, never, old, kept, faulty: await view() }
     named = named or monitor["summary"]["hosts"]["prod00"]["status"] == "FAULT"
     listed = faulty_view["tri_state"] == "FAULT" and named
     assert listed is design_value("active_fault_shows_on_the_status_view")
-    facts = yaml.safe_load((ROOT / "facts.yaml").read_text(encoding="utf-8"))
     monitored = {spec["name"] for spec in probe_specs()} | set(home_machines())
     monitored |= set(facts["public_routes"]) | {"weekly_email_heartbeat"}
     every = monitored <= readings(faulty_view)
