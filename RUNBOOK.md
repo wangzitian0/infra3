@@ -45,7 +45,9 @@ When rebuilding stateless VMs or recovering from cold storage, inject only machi
 
 ## 4. Host files for backups
 
-Create this file by hand **before** a release first brings the timers to the host. Owner `root`, mode `0600`, values from 1Password. Without it the service fails.
+### 4.1 Interim restic timers (`#240`)
+
+The `#240` `infra3-backup-verify.{service,timer}` units remain active on `prod00`, `data00`, `dokploy00`, and `ubuntu100` until the first `#361` pull-based package restore passes. Create this file by hand **before** a release first brings the timers to the host. Owner `root`, mode `0600`, values from 1Password. Without it the service fails.
 
 `/etc/infra3/backup.env` on `prod00`, `data00`, `dokploy00` (and `ubuntu100`):
 
@@ -61,6 +63,24 @@ Create this file by hand **before** a release first brings the timers to the hos
 Alerts are delivered centrally by the `alert-bridge` sidecar inside `services/otlp/compose.yaml` on `data00` using OpenBao `tmpfs` secrets (no plaintext `/etc/infra3/alert.env` on hosts).
 
 Check: `systemctl start infra3-backup-verify` succeeds, and `/var/lib/infra3/backup-status.json` holds the current time.
+
+### 4.2 Pull-based ciphertext exports (`#361`, `#363`)
+
+`prod00` and `data00` expose a hardened pull-only SSH export surface via the dedicated `infra3-export` system user (not a member of `docker`). `/etc/ssh/sshd_config.d/60-infra3-export.conf` enforces `ForceCommand /usr/bin/sudo -n /usr/local/sbin/infra3-stream-export` with `PermitTTY no`, `AllowTcpForwarding no`, `AllowAgentForwarding no`, `X11Forwarding no`, and `PermitTunnel no`. `/etc/sudoers.d/infra3-export` permits only `/usr/local/sbin/infra3-stream-export ""` (zero CLI arguments) and keeps `SSH_ORIGINAL_COMMAND` solely so the script rejects any non-empty value other than `"export"` with exit code `2` and zero stdout bytes.
+
+Provision these files per source host from 1Password:
+
+- `/etc/ssh/authorized_keys.d/infra3-export` (`root:infra3-export`, `0640`): puller SSH public key only.
+- `/etc/infra3/export.env` (`root:root`, `0600`):
+  - `BACKUP_AGE_PUBKEY`: public `age1...` recipient key only. Storing `AGE-SECRET-KEY` in the config file or environment fails closed immediately.
+  - On `data00` only: `EXPORT_S3_ENDPOINT` (default `http://127.0.0.1:9000`), `RUSTFS_EXPORT_READONLY_AK`, and `RUSTFS_EXPORT_READONLY_SK` (read-only RustFS user; optional `RUSTFS_EXPORT_BOOTSTRAP=1`, `RUSTFS_ADMIN_AK`, and `RUSTFS_ADMIN_SK` trigger idempotent `mc` user/policy setup when `mc` is installed).
+- `/var/lib/infra3/export-last-counts.json` (managed automatically): monotonic row/object count state; a previously non-empty database or bucket dropping to zero fails closed with zero stdout bytes.
+
+On `prod00`, `infra3-stream-export` discovers running Postgres and Redis containers, runs an ephemeral `512 MiB` Postgres restore row-count match check, writes `manifest.json`, and streams `tar | zstd -q -c | age -r "$BACKUP_AGE_PUBKEY"` strictly to stdout. On `data00`, it verifies `/srv/rustfs` is mounted, lists and copies all RustFS buckets with `rclone`, records `rebuildable_excluded` in `manifest.json`, and fails closed on any unlisted running DB/store container (`#282`).
+
+Rebuildability exclusion (`#363`): `op-postgres` (deployed as `analytics-postgres` on `data00`) is declared rebuildable and excluded from backups because it holds only OpenPanel 15d analytics metadata cache. `stacks/20-platform` re-converges OpenPanel cleanly on cold rebuild.
+
+Check: on the puller host, `ssh infra3-export@<host> id` exits `2` with `0` stdout bytes, and `ssh infra3-export@<host> export` streams a non-empty `age`-encrypted archive whose decrypted `manifest.json` matches the expected host and stores.
 
 ## 5. Rebuild from zero order
 
