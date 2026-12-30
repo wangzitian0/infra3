@@ -306,6 +306,28 @@ def test_the_evaluator_checks_on_the_designed_cadence(
     assert not overridden, overridden
 
 
+def test_a_storage_machine_that_stops_reporting_is_alerted_at_the_cold_copy_limit() -> None:
+    heartbeats = json.loads((ROOT / "services/watchdog/sources.json").read_text(encoding="utf-8"))
+    [store] = [h for h in heartbeats if h["name"] == "storage-backup"]
+    limit = design_value("alert_missing_cold_copy_hours") * 3600
+    assert (store["maxAgeSeconds"], store["severity"]) == (limit, "P1")
+    early, late = outside_watchdog(f"""
+const told = [];
+for (const silent of [{limit - 1}, {limit + 1}]) {{
+  fresh({{ WATCHDOG_HEARTBEATS_JSON: {json.dumps(json.dumps(heartbeats))},
+    STORAGE_BACKUP_HEARTBEAT_TOKEN: "own" }});
+  await call("/heartbeat", {{ method: "POST",
+    headers: {{ Authorization: "Bearer own", "Content-Type": "application/json" }},
+    body: JSON.stringify({{ schema: 2, environment: "production", name: "storage-backup",
+      ok: true, service_ok: true, failing_public_routes: [] }}) }});
+  clock += silent * 1000; await cron(); told.push(pushed);
+}}
+console.log(JSON.stringify(told));
+""")
+    assert not any("storage-backup` (P1): heartbeat_stale" in text for text in early)
+    assert any("storage-backup` (P1): heartbeat_stale" in text for text in late)
+
+
 def test_the_outside_watchdog_alerts_when_the_monitoring_host_goes_silent() -> None:
     heartbeats = json.loads((ROOT / "services/watchdog/sources.json").read_text(encoding="utf-8"))
     [monitor] = [h for h in heartbeats if h["name"] == "platform-alerting-probes"]
@@ -842,7 +864,8 @@ def test_the_monitor_reads_without_writing_and_alerts_without_the_store(
 CANNOT_DEPLOY = """
     CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET CF_ACCESS_STAGING_CLIENT_ID
     CF_ACCESS_STAGING_CLIENT_SECRET FEISHU_API_BASE FEISHU_APP_ID FEISHU_APP_SECRET FEISHU_CHAT_ID
-    HEARTBEAT_TOKEN WATCHDOG_STATUS_TOKEN WATCHDOG_AUTH_TOKEN RESEND_API_KEY ALERT_EMAIL_TO
+    HEARTBEAT_TOKEN STORAGE_BACKUP_HEARTBEAT_TOKEN WATCHDOG_STATUS_TOKEN WATCHDOG_AUTH_TOKEN
+    RESEND_API_KEY ALERT_EMAIL_TO
     ALERT_EMAIL_FROM GITHUB_TOKEN WATCHDOG_REPORT_CONFIG_JSON PORT INTERNAL_DOMAIN
     EXPECTED_PROD_APP_CONTAINERS ALERTING_ENV_FILE ALERTS_CONFIG_FILE ALERT_STATE_DIR
 """.split()

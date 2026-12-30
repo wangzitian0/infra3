@@ -270,8 +270,12 @@ async function writeCronMeta(db, lastSentSec, meta) {
 }
 
 async function handleHeartbeat(request, env) {
-  if (!requireBearer(request, env.HEARTBEAT_TOKEN)) {
-    return jsonResp(401, { error: "unauthorized" });
+  // The storage machine reports with its own secret: it cannot report for another source, and the
+  // shared token never goes onto it.
+  const tokenOf = (source) =>
+    source === "storage-backup" ? env.STORAGE_BACKUP_HEARTBEAT_TOKEN : env.HEARTBEAT_TOKEN;
+  if (!["storage-backup", ""].some((source) => requireBearer(request, tokenOf(source)))) {
+    return jsonResp(401, { error: "unauthorized" }); // before the body is read
   }
   let body;
   try {
@@ -281,6 +285,9 @@ async function handleHeartbeat(request, env) {
   }
   const environment = String(body?.environment || "").trim();
   const name = String(body?.name || "").trim();
+  if (!requireBearer(request, tokenOf(name))) {
+    return jsonResp(401, { error: "unauthorized" });
+  }
   const hbDef = parseHeartbeats(env).find((h) => h.environment === environment && h.name === name);
   if (!hbDef) {
     return jsonResp(404, { error: "unknown_heartbeat" });

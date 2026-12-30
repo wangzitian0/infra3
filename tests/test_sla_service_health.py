@@ -548,3 +548,70 @@ console.log(JSON.stringify({{ p2Unsuppressed, p2Suppressed, p0Suppressed }}));
         "p2Suppressed": {"outageCount": 0, "imCalls": 0, "suppressed": ["portal"]},
         "p0Suppressed": {"outageCount": 1, "imCalls": 0, "suppressed": ["api"]},
     }
+
+
+def test_the_storage_machine_is_written_with_its_own_token_only() -> None:
+    node_bin = shutil.which("node")
+    assert node_bin is not None, "node runtime required for Watchdog Worker behavioral test"
+    worker_url = (ROOT / "services" / "watchdog" / "worker.js").as_uri()
+    shim_url = (ROOT / "tests" / "helpers" / "d1_shim.mjs").as_uri()
+    harness = f"""
+import worker from {json.dumps(worker_url)};
+import {{ createD1Shim }} from {json.dumps(shim_url)};
+
+const source = (name) => ({{ environment: "production", name }});
+const run = async (secrets) => {{
+  const shim = createD1Shim();
+  const env = {{
+    WATCHDOG_HEARTBEATS_JSON: JSON.stringify(
+      [source("platform-alerting-probes"), source("storage-backup")],
+    ),
+    WATCHDOG_DB: shim.d1,
+    ...secrets,
+  }};
+  const post = async (token, name, raw) => (await worker.fetch(
+    new Request("https://w.example/heartbeat", {{
+      method: "POST",
+      headers: token ? {{ Authorization: `Bearer ${{token}}` }} : {{}},
+      body: raw ?? JSON.stringify({{ schema: 2, ok: true, environment: "production", name }}),
+    }}), env)).status;
+  const got = {{
+    storeWithShared: await post("shared", "storage-backup"),
+    probesWithOwn: await post("mine", "platform-alerting-probes"),
+    unknownWithOwn: await post("mine", "nobody"),
+    unknownWithShared: await post("shared", "nobody"),
+    noToken: await post("", "storage-backup"),
+    badJsonNoToken: await post("", "storage-backup", "{{"),
+    badJsonShared: await post("shared", "storage-backup", "{{"),
+    storeWithOwn: await post("mine", "storage-backup"),
+  }};
+  const table = shim.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'heartbeats'").get();
+  got.rows = table
+    ? shim.db.prepare("SELECT source FROM heartbeats").all().map((r) => r.source)
+    : [];
+  return got;
+}};
+console.log(JSON.stringify([
+  await run({{ HEARTBEAT_TOKEN: "shared", STORAGE_BACKUP_HEARTBEAT_TOKEN: "mine" }}),
+  await run({{ HEARTBEAT_TOKEN: "shared", STORAGE_BACKUP_HEARTBEAT_TOKEN: "" }}),
+]));
+"""
+    proc = subprocess.run(
+        [node_bin, "--input-type=module", "-e", harness],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    bound, unbound = json.loads(proc.stdout.strip().splitlines()[-1])
+    refused = {
+        "storeWithShared": 401,
+        "probesWithOwn": 401,
+        "unknownWithOwn": 401,
+        "unknownWithShared": 404,
+        "noToken": 401,
+        "badJsonNoToken": 401,
+        "badJsonShared": 400,
+    }
+    assert bound == {**refused, "storeWithOwn": 200, "rows": ["production:storage-backup"]}
+    # no secret bound: nothing can write the source, the shared token included
+    assert unbound == {**refused, "storeWithOwn": 401, "rows": []}

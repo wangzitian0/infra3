@@ -102,7 +102,7 @@ Setup config (a `0600` JSON file; values come from 1Password; delete the file af
 | `sources` | list of `{name, host, user, ssh_key}` |
 | `repo_path` | repository clone with an upstream branch; every run pulls it, bundles it and requires its declared state backends in the package |
 | `data_dir` | hot store directory, outside Docker (default `/srv/storage`) |
-| `watchdog_url`, `heartbeat_token` | heartbeat; not registered in the watchdog yet (`#300`) |
+| `watchdog_url`, `heartbeat_token` | `storage-backup` heartbeat (registered in `services/watchdog/sources.json`, dedicated `storage_backup_heartbeat_token`, `#361`) |
 
 ```bash
 sudo bash scripts/storage_backup.sh setup --config /root/storage-setup.json
