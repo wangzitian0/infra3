@@ -38,6 +38,7 @@ from formal.model.extractors.monitoring import (
     bind_r022_monitoring_ir,
     extract_monitoring_and_watchdog_facts,
 )
+from formal.model.extractors.prod_dokploy_isolation import extract_prod_dokploy_refusal_errors
 from formal.model.extractors.release_train import (
     RELEASE_TASKS,
     extract_release_train_facts,
@@ -125,6 +126,9 @@ def bind_operations_and_lifecycle_ir(
         ir.fail_context[("R-013", "V-M2-01")] = (
             f"1password/connect={connect_hits} secret_mounts={secret_mount_errs}"
         )
+    dokploy_refusal_errs = extract_prod_dokploy_refusal_errors(root)
+    for err in dokploy_refusal_errs:
+        record_ir_error(ir, "R-011", "V-M2-01", f"staging secret/control escalation: {err}")
     ir.fail_context.setdefault(("R-013", "V-M2-03"), "R-013 backoff quota breach")
     dk_status, dk_detail = extract_dokploy_unseal_fact(root)
     dk_timers = extract_dokploy_unseal_timers(root) if dk_status == "PASS" else None
