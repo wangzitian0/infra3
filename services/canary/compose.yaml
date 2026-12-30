@@ -204,6 +204,10 @@ services:
       # Since 4.19.4 the SDK holds no vendor URL: with an empty value the zai library takes the
       # general endpoint, which answers 429 code 1113 to this key. The secret file may override it.
       LLM_BASE_URL: "${LLM_BASE_URL:-https://api.z.ai/api/coding/paas/v4}"
+      # The SDK also needs the provider and the model once a key exists. Neither is a secret, so
+      # an environment needs only the key (#376). The secret file may override them.
+      LLM_PROVIDER: "${LLM_PROVIDER:-zai}"
+      LLM_SMALL_MODEL: "${LLM_SMALL_MODEL:-glm-5.3-flash}"
       OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:?OTEL_EXPORTER_OTLP_ENDPOINT is required}"
       OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-infra3-canary-todo}"
       OPENPANEL_API_URL: "${OPENPANEL_API_URL:-}"
