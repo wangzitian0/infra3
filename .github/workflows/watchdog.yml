@@ -77,9 +77,8 @@ jobs:
           uv venv --python 3.12 .venv
           uv pip install --python .venv/bin/python -e "."
 
-      - name: Install rclone for archive requests
-        if: (github.event_name == 'workflow_dispatch' && inputs.request_type == 'archive') || (github.event_name == 'repository_dispatch' && github.event.client_payload.request_type == 'archive')
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rclone
+      - name: Install rclone
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends rclone
 
       - name: Run out-of-band watchdog audit and deliver report
         env:

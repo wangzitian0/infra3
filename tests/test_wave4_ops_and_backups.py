@@ -1419,15 +1419,20 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
 
         return fake_http
 
-    # 1. All healthy -> green card with 11/11 OK chapter.
+    # 1. All healthy -> green card with 6/6 OK chapter.
     monkeypatch.setattr(wr, "_http_json", make_fake())
+    monkeypatch.setattr(
+        wr,
+        "_check_gdrive_cold_freshness",
+        lambda *_a, **_kw: ("gdrive_cold_backup_freshness", True, "3/3 fresh"),
+    )
     glines, gprobs = wr.assess_governance(gov_cfg, repo="wangzitian0/infra3", gh_token="t")
     assert gprobs == []
     card_ok = wr.build_report_card("daily", base_status, base_ledger, gprobs, "ok", glines)
     assert card_ok["header"]["template"] == "green"
     body_ok = card_ok["elements"][0]["text"]["content"]
     assert "**Governance & Permissions:**" in body_ok
-    assert "11/11 OK" in body_ok
+    assert "6/6 OK" in body_ok
 
     # 2. Cloudflare HTTP 403 -> cannot tell -> red card + sanitized closed enum code.
     monkeypatch.setattr(wr, "_http_json", make_fake(cf_status=403))
@@ -1438,16 +1443,23 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
     assert safe_403 == ["governance_probe_unreachable_or_denied"]
     assert all("b-backups" not in c and "tok_test_ro" not in c for c in safe_403)
 
-    # 3. Missing iac_gate, missing owner bypass & disabled WORM lock -> drift -> red card.
+    # 3. Missing iac_gate, missing owner bypass & stale Drive subfolder -> drift -> red card.
     monkeypatch.setattr(
         wr, "_http_json", make_fake(checks=("ci",), bypass_on=False, lock_on=False)
+    )
+    monkeypatch.setattr(
+        wr,
+        "_check_gdrive_cold_freshness",
+        lambda *_a, **_kw: ("gdrive_cold_backup_freshness", False, "stale:cloud/:72.0h"),
     )
     _, gprobs_drift = wr.assess_governance(gov_cfg, repo="wangzitian0/infra3", gh_token="t")
     assert any(p.startswith("governance_drift(gh_main_ruleset:") for p in gprobs_drift)
     assert any(
         p.startswith("governance_drift(gh_owner_bypass:missing_bypass") for p in gprobs_drift
     )
-    assert any(p.startswith("governance_drift(cf_r2_backups_worm:") for p in gprobs_drift)
+    assert any(
+        p.startswith("governance_drift(gdrive_cold_backup_freshness:") for p in gprobs_drift
+    )
     assert wr.sanitize_public_problems(gprobs_drift) == ["governance_policy_drift"]
 
     # 3b. With gh_admin_ro_token, rulesets use admin token and env secrets are audited.
@@ -1466,6 +1478,11 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
         return base_adm_fake(url, method=method, headers=headers, body=body, timeout=timeout)
 
     monkeypatch.setattr(wr, "_http_json", tracking_adm_http)
+    monkeypatch.setattr(
+        wr,
+        "_check_gdrive_cold_freshness",
+        lambda *_a, **_kw: ("gdrive_cold_backup_freshness", True, "3/3 fresh"),
+    )
     _, gprobs_adm_ok = wr.assess_governance(adm_cfg, repo="wangzitian0/infra3", gh_token="t")
     assert gprobs_adm_ok == []
     assert seen_rs_auth and all(h == "Bearer tok_adm" for h in seen_rs_auth)
@@ -1678,13 +1695,18 @@ def test_issue308_governance_missing_bypass_actors_and_report_check_names(
         return fake_no_bypass_field(url, method=method, headers=headers, body=body)
 
     monkeypatch.setattr(wr, "_http_json", fake_report_http)
+    monkeypatch.setattr(
+        wr,
+        "_check_gdrive_cold_freshness",
+        lambda *_a, **_kw: ("gdrive_cold_backup_freshness", False, "stale:cloud/:72.0h"),
+    )
     monkeypatch.setattr(wr, "send_feishu_report", lambda _c, _card: None)
     monkeypatch.setenv("WATCHDOG_REPORT_CONFIG_JSON", json.dumps(gov_cfg))
     monkeypatch.setenv("GITHUB_REPOSITORY", "wangzitian0/infra3")
     monkeypatch.setenv("GITHUB_TOKEN", "tok_gh_secret")
     assert wr.main(["--request-type", "report", "--mode", "daily"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert "cf_r2_backups_worm" in out["failed_checks"]
+    assert "gdrive_cold_backup_freshness" in out["failed_checks"]
     assert "gh_owner_bypass" in out["failed_checks"]
     assert set(out["codes"]) == {
         "governance_probe_unreachable_or_denied",
@@ -1695,7 +1717,7 @@ def test_issue308_governance_missing_bypass_actors_and_report_check_names(
     assert "`governance_probe_unreachable_or_denied`" in issue_body
     assert "`governance_policy_drift`" in issue_body
     assert "`gh_owner_bypass`" in issue_body
-    assert "`cf_r2_backups_worm`" in issue_body
+    assert "`gdrive_cold_backup_freshness`" in issue_body
     for forbidden in ("b-backups-secret", "tok_secret_ro", "tok_gh_secret", "acct_private"):
         assert forbidden not in issue_body
 
@@ -1945,8 +1967,7 @@ def test_watchdog_report_multi_type_requests_and_wildcard_token_rejection(
 
         return fake_http
 
-    # Real Cloudflare `<32-hex>_default_<bucket>` resource keys pass strictly (dual-account 6/6).
-    owner_hex = "fedcba9876543210fedcba9876543210"
+    # Real Cloudflare `<32-hex>_default_<bucket>` resource keys pass strictly (.ai 2/2).
     ai_tok_http = make_tok_http(
         {
             "infra3-r2-state-nonprod": {
@@ -1957,42 +1978,16 @@ def test_watchdog_report_multi_type_requests_and_wildcard_token_rejection(
             },
         }
     )
-    owner_tok_http = make_tok_http(
-        {
-            "infra3-owner-prod00-w": {
-                f"com.cloudflare.edge.r2.bucket.{owner_hex}_default_b-bkp": "*"
-            },
-            "infra3-owner-data00-w": {
-                f"com.cloudflare.edge.r2.bucket.{owner_hex}_default_b-bkp-s3": "*"
-            },
-            "infra3-owner-dokploy00-w": {
-                f"com.cloudflare.edge.r2.bucket.{owner_hex}_default_b-bkp-meta": "*"
-            },
-            "infra3-owner-watchdog-w": {
-                f"com.cloudflare.edge.r2.bucket.{owner_hex}_default_b-bkp-meta": "*"
-            },
-        }
-    )
-    monkeypatch.setattr(
-        wr,
-        "_http_json",
-        lambda url, headers=None, **kw: (
-            owner_tok_http(url, headers=headers, **kw)
-            if (headers or {}).get("Authorization") == "Bearer owner"
-            else ai_tok_http(url, headers=headers, **kw)
-        ),
-    )
+    monkeypatch.setattr(wr, "_http_json", ai_tok_http)
     assert wr._check_cf_token_isolation(
         "b-prod",
         "b-nonprod",
-        "b-bkp",
         "b-bot",
         {"Authorization": "Bearer ai"},
-        owner_hdrs={"Authorization": "Bearer owner"},
     ) == (
         "cf_r2_token_isolation",
         True,
-        "6/6 scoped",
+        "2/2 scoped",
     )
 
     # Wildcard `*` and `com.cloudflare.edge.r2.bucket.*` must fail closed.
@@ -2009,9 +2004,7 @@ def test_watchdog_report_multi_type_requests_and_wildcard_token_rejection(
                 }
             ),
         )
-        _lbl, ok, detail = wr._check_cf_token_isolation(
-            "b-prod", "b-nonprod", "b-bkp", "b-bot", {}
-        )
+        _lbl, ok, detail = wr._check_cf_token_isolation("b-prod", "b-nonprod", "b-bot", {})
         assert ok is False
         assert "wildcard_or_unscoped:infra3-r2-state-nonprod" in detail
 
