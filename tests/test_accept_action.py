@@ -208,7 +208,11 @@ def test_production_takes_code_host_and_image_from_what_was_approved(tmp_path) -
 @pytest.mark.parametrize(
     ("environment", "extra", "reason"),
     [
-        ("staging", {"STUB_NO_KEY": "1", "BAO_TOKEN": "t"}, "no monitoring read key"),
+        (
+            "staging",
+            {"STUB_NO_KEY": "1", "BAO_TOKEN": "t"},
+            "cannot tell: no monitoring read key",
+        ),
         ("staging", {"STUB_DIGEST": "sha256:old", "BAO_TOKEN": "t"}, "does not serve v2"),
         (
             "production",
@@ -224,6 +228,33 @@ def test_it_fails_before_the_probe_runs(tmp_path, environment, extra, reason) ->
     assert done.returncode != 0
     assert reason in done.stderr
     assert not (tmp_path / "probe.env").exists()
+
+
+def test_health_is_verified_before_reading_the_monitoring_key(tmp_path) -> None:
+    repo, pin = repository(tmp_path, PROBE)
+
+    bad_dir = tmp_path / "bad_health"
+    bad_dir.mkdir()
+    done_bad = run_step(
+        bad_dir, repo, "production", BAO_TOKEN="t",
+        STUB_NO_KEY="1", STUB_DIGEST="sha256:old", STUB_SHA=pin,
+    )  # fmt: skip
+    assert done_bad.returncode != 0
+    assert "does not serve" in done_bad.stderr
+    assert "/v1/kv/data/ci/" not in read(bad_dir, "urls")
+
+    ok_dir = tmp_path / "ok_health"
+    ok_dir.mkdir()
+    done_ok = run_step(
+        ok_dir, repo, "production", BAO_TOKEN="t",
+        STUB_NO_KEY="1", STUB_DIGEST="sha256:approved", STUB_SHA=pin,
+    )  # fmt: skip
+    assert done_ok.returncode != 0
+    assert f"PASS: https://production.canary.example.test serves v2 sha256:approved {pin}" in (
+        done_ok.stdout
+    )
+    assert "cannot tell: no monitoring read key at kv/ci/production/monitoring" in done_ok.stderr
+    assert not (ok_dir / "probe.env").exists()
 
 
 @pytest.mark.parametrize("host", ["bao.", "staging.canary."])

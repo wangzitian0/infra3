@@ -414,10 +414,7 @@ def test_repo_hcl_each_key_and_static_for_each_bounds(tmp_path: Path) -> None:
     base_tf = (REPO_ROOT / "stacks" / "15-secrets" / "prod" / "main.tf").read_text(
         encoding="utf-8"
     )
-    main_tf.write_text(
-        base_tf
-        + """
-resource "vault_policy" "prod_backups" {
+    bad_prod_backups_block = """resource "vault_policy" "prod_backups" {
   for_each = toset(["ubuntu100"])
   name     = "infra3-backup-production-${each.key}"
   policy   = <<-EOT
@@ -425,10 +422,16 @@ resource "vault_policy" "prod_backups" {
       capabilities = ["read"]
     }
   EOT
-}
-""",
-        encoding="utf-8",
+}"""
+    mutated_bkp_tf, bkp_count = re.subn(
+        r'resource "vault_policy" "prod_backups" \{.*?\n\}',
+        bad_prod_backups_block,
+        base_tf,
+        count=1,
+        flags=re.DOTALL,
     )
+    assert bkp_count == 1, "expected vault_policy.prod_backups in stacks/15-secrets/prod/main.tf"
+    main_tf.write_text(mutated_bkp_tf, encoding="utf-8")
     errs = extract_staging_secret_escalation_errors(tmp_path, facts=facts)
     assert any("disallowed_batch_for_each_item" in e for e in errs), errs
 
@@ -700,7 +703,7 @@ def test_formal_urls_and_individual_prose_hygiene() -> None:
         for entry in entries
     }
     for law, digest in (
-        ("R-002", "25dfff73ec200d4f"),
+        ("R-002", "4e8a3943319a9eaf"),
         ("R-013", "c761b25535c4f550"),
         ("R-016", "ea5c1023f3bc7f4a"),
         ("R-021", "92dab8f51f99f00f"),

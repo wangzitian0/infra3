@@ -3,4 +3,7 @@
 # design.yaml gets no new entry (the older model reads it). Same shape as `units` there; a value
 # lives in one of the two files.
 # When the older model is retired, design.yaml folds into this file.
-units: {}
+units:
+  MOD-08:
+    # No code follows this value yet; issue #300 brings the alert and its test.
+    alert_missing_cold_copy_hours: 27

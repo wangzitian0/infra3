@@ -215,3 +215,27 @@ resource "vault_approle_auth_backend_role" "ci_monitoring" {
   token_ttl      = 1800
   token_max_ttl  = 3600
 }
+
+# Scoped read-only batch AppRole for dokploy00 snapshot env rendering (#296, #299).
+# Keeps vault_policy.openbao_snapshot strictly denied on kv/data/*.
+resource "vault_policy" "prod_backups" {
+  for_each = toset(["dokploy00"])
+
+  name   = "infra3-backup-production-${each.key}"
+  policy = <<-EOT
+    path "${vault_mount.kv.path}/data/backup/production/${each.key}" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+resource "vault_approle_auth_backend_role" "prod_backups" {
+  for_each = toset(["dokploy00"])
+
+  backend        = vault_auth_backend.approle.path
+  role_name      = "infra3-backup-production-${each.key}"
+  token_policies = [vault_policy.prod_backups[each.key].name]
+  token_type     = "batch"
+  token_ttl      = 900
+  token_max_ttl  = 3600
+}

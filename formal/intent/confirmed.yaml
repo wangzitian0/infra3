@@ -29,9 +29,9 @@ laws:
     sources:
       - "https://pve.proxmox.com/pve-docs/qm.1.html"
     clauses:
-      - "`ubuntu102` LVM-thin golden snapshot rollback stays within `measured_p50_sec * jitter_multiplier` (`3s * 3 = 9s <= 10s`) without discarding externalized memory."
-      - "Externalized agent memory (an independent Git repository with force push refused, and `$R2_BOT_BUCKET` written under a new object key each time and kept under a `65`-day bucket lock) supports reversible history rollback independent of `ubuntu102` local disk state."
-      - "`staging-reset` restores `ubuntu100` within `measured_p50_sec * jitter_multiplier` (`60s * 3 = 180s`)."
+      - "`ubuntu102` can be rolled back to a clean state; the rollback touches only its own disk, and the digital worker's memory kept outside that disk is unaffected."
+      - "A rollback of `ubuntu102` completes within `300` seconds."
+      - "`staging-reset` restores `ubuntu100` within `300` seconds or reports failure."
 
   - id: R-003
     title: Downtime Budget, Empirical Priors, and Anti-Overengineering Floor
@@ -153,7 +153,7 @@ laws:
       - "Cross-site VPS federation and canary interfaces stay modular and disabled by default in `facts.yaml` until `R-028` is ratified."
 
   - id: R-010
-    title: Zero Inbound WAN Exposure, No Public IPv6 RA, and Outbound SMTP Block
+    title: Zero Inbound WAN Exposure and No Public IPv6 RA
     status: Confirmed
     priority: P0
     depends_on: [R-004]
@@ -165,7 +165,6 @@ laws:
     clauses:
       - "Inbound public port mappings on `$ONT_LAN_IP` must equal `0` across both IPv4 and IPv6, leaving zero externally scannable open ports."
       - "`$HOST_NODE_NAME` must disable accepting public IPv6 Router Advertisements (`accept_ra = 0`)."
-      - "All pool VMs inside `$INTERNAL_LAN_CIDR` must block outbound `TCP 25` connections to the public internet."
 
   - id: R-011
     title: Cross-Subnet, Cross-Role, and Credential Isolation
@@ -418,9 +417,9 @@ laws:
       - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
       - "https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt"
     clauses:
-      - "Alert storage warning precedes the host auto-prune ceiling with growth lead time (`alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= storage_halt_pct <= thin_pool_max_pct`), and per-host storage guards prune stale Docker images and verify required mountpoints."
-      - "Long-running services declare Docker restart policies, per-host runtime guards export failed systemd units, unhealthy containers, and OOM-kill counts continuously, and managed hosts enforce multi-interface kernel ARP isolation (`net.ipv4.conf.all.arp_ignore = 1`, `net.ipv4.conf.all.arp_announce = 2`) alongside PVE `ipfilter`/`macfilter` (`R-011`)."
-      - "Digital-worker (`ubuntu102`) tasks enforce hard upstream API/LLM spend quotas configured in vendor consoles."
+      - "A disk warning precedes the automatic cleanup line by the planned reaction time at the planned daily growth (`alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= storage_halt_pct`)."
+      - "Every pool VM sends a health report every minute, and a report that is missing for `5` minutes or is incomplete raises an alert."
+      - "The digital worker (`ubuntu102`) cannot spend past a hard limit that its vendors enforce."
 
   - id: R-024
     title: Zero-Intrusion Internal VM Expansion and Single-Layer Control

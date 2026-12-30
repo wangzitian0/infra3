@@ -403,7 +403,7 @@ def archive_tfstate_and_d1(
         with tempfile.TemporaryDirectory() as td:
             (src := Path(td) / "payload.bin").write_bytes(body)
             os.chmod(src, 0o600)
-            uri = f":s3:{owner_bkt}/{key.lstrip('/')}" if use_r2 else f"gdrive:{key.lstrip('/')}"
+            uri = f"OWNER:{owner_bkt}/{key.lstrip('/')}" if use_r2 else f"gdrive:{key.lstrip('/')}"
             cargs = [] if use_r2 else ["--config", str(_write_rclone_drive_conf(
                 Path(td), root_folder_id=root_id, scope="drive.file", token_json=tok_json))]
             env = _rclone_env("OWNER", o_ep, o_ak, o_sk) if use_r2 else None
@@ -423,11 +423,11 @@ def archive_tfstate_and_d1(
             return 0, b"", "missing_rclone" if not rb else ""
         env = _rclone_env("SRC", s_ep, s_ak, s_sk)
         try:
-            cat = subprocess.run([rb, "cat", f":s3:{bkt}/{key}"], env=env,
+            cat = subprocess.run([rb, "cat", f"SRC:{bkt}/{key}"], env=env,
                                  capture_output=True, timeout=60)
             if cat.returncode != 0:
                 return 502, b"", f"rclone_rc_{cat.returncode}"
-            rc, rows = _run_rclone_lsjson([rb, "lsjson", "--hash", f":s3:{bkt}/{key}"], env)
+            rc, rows = _run_rclone_lsjson([rb, "lsjson", "--hash", f"SRC:{bkt}/{key}"], env)
         except subprocess.TimeoutExpired:
             return 0, b"", "rclone_timeout"
         h = (rows[0].get("Hashes") or {}) if rc == 0 and rows and isinstance(rows[0], dict) else {}
@@ -660,7 +660,7 @@ def check_owner_bucket_sources(gov: dict[str, Any], *, now_utc: datetime | None 
         ages.update({str(k).strip().strip("/"): int(v) for k, v in ov.items()})
     env = _rclone_env("OWNER", o_ep, o_ak, o_sk) if list_fn is None else None
     ls = list_fn or (lambda s: _run_rclone_lsjson(
-        [rb or "rclone", "lsjson", "-R", "--files-only", f":s3:{owner_bkt}/{s}"], env))
+        [rb or "rclone", "lsjson", "-R", "--files-only", f"OWNER:{owner_bkt}/{s}"], env))
     return _check_prefix_freshness("owner_r2_archive_freshness", ages, ls, now, "missing")
 
 def _check_cf_governance(gov: dict[str, Any], *,
@@ -839,7 +839,7 @@ def main(argv: list[str] | None = None) -> int:
         "choices": REPORT_MODES}), ("--target", {}), ("--request-json", {}),
         ("--status-file", {"type": Path}), ("--outages-file", {"type": Path})):
         p.add_argument(f, default=None, **kw)
-    for f in ("--force-notify", "--dry-run", "--bootstrap-skip-if-unconfigured"):
+    for f in ("--force-notify", "--dry-run", "--bootstrap-skip-if-unconfigured", "--also-archive"):
         p.add_argument(f, action="store_true")
     p.add_argument("--priors", type=Path, default=REPO_ROOT / "formal/pinned/priors.yaml")
     args = p.parse_args(argv)
@@ -878,6 +878,8 @@ def main(argv: list[str] | None = None) -> int:
                                       offline=offline, require_config=not offline)
         return _emit(build_governance_card(gl, probs, promotion_note()), probs,
                      sanitized_problems=sanitize_public_problems(probs))
+    arch_probs = (archive_tfstate_and_d1(cfg)["problems"]
+                  if rt == "report" and args.also_archive and not args.dry_run else [])
     base_url = str(cfg.get("worker_base_url") or "").rstrip("/")
     st_tok = str(cfg.get("status_token") or "").strip()
     if offline:
@@ -888,7 +890,7 @@ def main(argv: list[str] | None = None) -> int:
         s_c, status = _http_json(f"{base_url}/status", headers=hdr)
         o_c, o_d = _http_json(f"{base_url}/outages", headers=hdr)
         if s_c != 200 or o_c != 200:
-            probs = [f"worker_api_error status_http={s_c} outages_http={o_c}"]
+            probs = [f"worker_api_error status_http={s_c} outages_http={o_c}", *arch_probs]
             if rt == "report" and not args.dry_run:
                 sync_fallback_issue(probs, repo=repo, token=gh_tok)
             print("ERROR: " + probs[0], file=sys.stderr)
@@ -903,7 +905,7 @@ def main(argv: list[str] | None = None) -> int:
         return _emit(build_report_card("on-demand", status, ledger, probs, promotion_note()),
                      probs, ledger=ledger)
     gov_lines, gov_probs = assess_governance(cfg, repo=repo, gh_token=gh_tok, offline=offline)
-    problems = [*assess_watchdog_health(status), *gov_probs]
+    problems = [*assess_watchdog_health(status), *gov_probs, *arch_probs]
     card = build_report_card(mode, status, ledger, problems, promotion_note(), gov_lines)
     if args.dry_run:
         print(json.dumps({"problems": problems, "ledger": ledger, "card": card}, indent=2))
@@ -927,14 +929,14 @@ def main(argv: list[str] | None = None) -> int:
             sc, sb = _http_json(f"{base_url}/status", headers={"Authorization": f"Bearer {st_tok}"})
             status = sb if 200 <= sc < 300 and isinstance(sb, dict) else status
         problems = [*assess_watchdog_health(status, ignore_alert_ids=frozenset({
-            "production:ops-checks-scheduler:heartbeat-stale"})), *gov_probs]
+            "production:ops-checks-scheduler:heartbeat-stale"})), *gov_probs, *arch_probs]
     sync_fallback_issue(problems, repo=repo, token=gh_tok)
     print(json.dumps({"request_type": "report", "mode": mode, "ok": not problems,
                       "codes": sanitize_public_problems(problems),
                       "failed_checks": extract_public_check_names(problems)}, indent=2))
     if delivery_err:
         print(f"ERROR: {delivery_err}", file=sys.stderr)
-    return 1 if delivery_err else 0
+    return 1 if (delivery_err or arch_probs) else 0
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))
