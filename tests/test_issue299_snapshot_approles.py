@@ -233,3 +233,23 @@ def test_mutation_kv_data_read_fails_closed(
     root = _write_mutated_stack(tmp_path, mutated)
     errs = extract_staging_secret_escalation_errors(root, facts=_facts())
     assert any(f":{policy_lbl}:{err_token}" in e for e in errs), (policy_lbl, errs)
+
+
+def test_live_15_secrets_declares_dokploy00_prod_backups_batch_role() -> None:
+    rows, dups, perr = extract_hcl_resources(
+        _SECRETS_MAIN_TF, frozenset({"vault_policy", "vault_approle_auth_backend_role"})
+    )
+    assert perr is None
+    assert dups == []
+    by_key = {(rt, str(hcl_unquote(lbl))): body for rt, lbl, body in rows}
+    pol = by_key.get(("vault_policy", "prod_backups"))
+    role = by_key.get(("vault_approle_auth_backend_role", "prod_backups"))
+    assert pol is not None
+    assert role is not None
+    assert 'toset(["dokploy00"])' in str(pol["for_each"])
+    assert "infra3-backup-production-${each.key}" == hcl_unquote(pol["name"])
+    assert "data/backup/production/${each.key}" in str(pol["policy"])
+    assert hcl_unquote(role["token_type"]) == "batch"
+    assert [hcl_unquote(p) for p in role["token_policies"]] == [
+        "${vault_policy.prod_backups[each.key].name}"
+    ]

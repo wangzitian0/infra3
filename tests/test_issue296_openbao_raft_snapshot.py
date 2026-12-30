@@ -438,3 +438,15 @@ def test_run_refuses_private_age_key_and_drive_creds(
     )
     assert res.returncode == 1
     assert "forbidden" in res.stderr
+
+
+def test_snapshot_agent_has_no_kv_data_and_backup_env_agent_is_scoped() -> None:
+    pb = PLAYBOOK.read_text(encoding="utf-8")
+    snap_idx = pb.index("dest: /etc/openbao/snapshot-agent.hcl")
+    env_idx = pb.index("dest: /etc/openbao/backup-env-agent.hcl")
+    trig_idx = pb.index("dest: /etc/openbao/trigger-agent.hcl")
+    snap_block = pb[snap_idx:env_idx]
+    env_block = pb[env_idx:trig_idx]
+    assert "kv/data/" not in snap_block
+    assert 'secret "kv/data/backup/production/dokploy00"' in env_block
+    assert "ExecStartPre=/usr/bin/bao agent -config=/etc/openbao/backup-env-agent.hcl" in pb

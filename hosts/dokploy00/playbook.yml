@@ -430,11 +430,35 @@
             }
           }
 
+    - name: Write OpenBao snapshot env agent configuration
+      ansible.builtin.copy:
+        dest: /etc/openbao/backup-env-agent.hcl
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          exit_after_auth = true
+
+          vault {
+            address = "http://127.0.0.1:{{ bao_port }}"
+          }
+
+          auto_auth {
+            method "approle" {
+              mount_path = "auth/approle"
+              config = {
+                role_id_file_path                   = "/etc/openbao/approle/backup-env-role_id"
+                secret_id_file_path                 = "/etc/openbao/approle/backup-env-secret_id"
+                remove_secret_id_file_after_reading = false
+              }
+            }
+          }
+
           template {
             destination = "/run/infra3/openbao-snapshot.env"
             perms       = 0600
             contents    = <<-EOT
-            {% raw %}{{- with secret "kv/data/infra3/production/openbao-snapshot" -}}
+            {% raw %}{{- with secret "kv/data/backup/production/dokploy00" -}}
             {{- range $k, $v := .Data.data }}
             {{ $k }}='{{ printf "%v" $v | replaceAll "'" "'\"'\"'" }}'
             {{- end -}}
@@ -508,6 +532,7 @@
           TimeoutStartSec=2h
           ExecStartPre=/usr/bin/bao agent -config=/etc/openbao/trigger-agent.hcl -exit-after-auth
           ExecStartPre=/usr/bin/bao agent -config=/etc/openbao/snapshot-agent.hcl -exit-after-auth
+          ExecStartPre=/usr/bin/bao agent -config=/etc/openbao/backup-env-agent.hcl -exit-after-auth
           ExecStart=/usr/bin/flock -n /run/infra3/openbao-snapshot.lock /usr/local/sbin/infra3-openbao-snapshot run
       notify: Reload systemd daemon
 
