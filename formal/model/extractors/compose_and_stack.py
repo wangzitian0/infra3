@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from formal.engine.laws import load_confirmed_laws
 from formal.engine.paths import REPO_ROOT
 from formal.engine.priors import version_in_capability_interval
 from formal.model.extractors.common import iter_repo_text_files
@@ -31,6 +32,25 @@ _DB_IMAGE_TOKENS = (
     "mysql",
     "mariadb",
 )
+_R015_SET_RE = re.compile(r"renders the `\d+`-key set \(([^)]+)\)")
+
+
+def load_r015_ratified_sdk_keys() -> tuple[frozenset[str], list[str]]:
+    """Parse the ratified R-015 SDK key set directly from formal/intent/confirmed.yaml."""
+    law = next((entry for entry in load_confirmed_laws() if entry.get("id") == "R-015"), None)
+    if law is None or not law.get("clauses"):
+        return frozenset(), ["missing R-015 clause 0 in formal/intent/confirmed.yaml"]
+    m = _R015_SET_RE.search(str(law["clauses"][0]))
+    if m is None:
+        return frozenset(), ["R-015 clause 0 missing ratified SDK key set parenthetical"]
+    listed = re.findall(r"`([A-Z0-9_]+)`", m.group(1))
+    expected_n = (law.get("params") or {}).get("sdk_contract_env_var_count")
+    if len(listed) != expected_n:
+        return (
+            frozenset(),
+            [f"R-015 clause 0 lists {len(listed)} keys, expected {expected_n}"],
+        )
+    return frozenset(listed), []
 
 
 def _has_dokploy_ast(tf_path: Path) -> tuple[bool, str | None]:
@@ -97,15 +117,21 @@ def extract_module_stack_facts(root: Path) -> dict[str, Any]:
         if "rendered_env" in merged_locals
         else tokens
     )
-    has_sdk_source = (
-        (root / "services" / "canary").is_dir()
-        or (root / "production.json").is_file()
-        or (root / "formal" / "pinned" / "env_sdk_pin.yaml").is_file()
-    )
+    has_sdk_source = (root / "services" / "canary").is_dir() or (
+        root / "formal" / "pinned" / "env_sdk_pin.yaml"
+    ).is_file()
     sdk, sdk_load_errs = load_sdk_contract(root if has_sdk_source else REPO_ROOT)
+    if sdk is None and not sdk_load_errs:
+        sdk, sdk_load_errs = load_sdk_contract(REPO_ROOT)
+    if sdk is None and not sdk_load_errs:
+        sdk_load_errs = ["vendored SDK contract unavailable"]
     parse_errs.extend(sdk_load_errs)
+    ratified, r015_errs = load_r015_ratified_sdk_keys()
+    parse_errs.extend(r015_errs)
     known = (set(sdk.fields) | set(sdk.shared_sensitive)) if sdk is not None else set()
-    must = (
+    if sdk is not None and (unlisted := sorted(ratified - known)):
+        parse_errs.append(f"R-015 ratified SDK keys missing from vendored schema: {unlisted}")
+    must = set(ratified) | (
         {
             n
             for n, f in sdk.fields.items()
@@ -125,6 +151,10 @@ def extract_module_stack_facts(root: Path) -> dict[str, Any]:
             if sdk is not None and (unknown := sorted(declared - known)):
                 parse_errs.append(
                     f"variables.tf sdk_env declares unknown SDK keys: {unknown}"
+                )
+            if omitted := sorted(must - declared):
+                parse_errs.append(
+                    f"variables.tf sdk_env omits required SDK keys: {omitted}"
                 )
             required_tokens |= declared
     missing = [
