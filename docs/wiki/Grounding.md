@@ -2,7 +2,7 @@
 
 Written by `python3 formal/model/grounding.py --write`. Do not edit. This page reads code: it shows that a test or a reading names a source, not that the check is a good one. The verdicts are on the [proof board](Proof.md).
 
-Sources in use that something outside the graph checks: 7 of 12.
+Sources in use that something outside the graph checks: 9 of 14.
 
 | Source | Kind | Says | Checked by |
 |---|---|---|---|
@@ -13,10 +13,12 @@ Sources in use that something outside the graph checks: 7 of 12.
 | `code_prod_backup_max_run_hours` | value | code_prod_backup_max_run_hours is 2 | tests/test_design_values.py |
 | `code_nonprod_backup_period_hours` | value | code_nonprod_backup_period_hours is 168 | tests/test_design_values.py |
 | `code_nonprod_backup_max_run_hours` | value | code_nonprod_backup_max_run_hours is 6 | tests/test_design_values.py |
-| `every_backup_run_lands` | assumption | Every scheduled backup run reaches the off-site copy. | **nothing yet** |
-| `worm_lock_enabled` | assumption | The off-site bucket lock is on. | **nothing yet** |
-| `prod_loss` | rule | Production data lost is at most one backup interval plus the time a backup takes to land. | **nothing yet** |
+| `every_backup_run_lands` | assumption | Every scheduled backup run reaches the cold (off-site) copy. | **nothing yet** |
+| `worm_lock_enabled` | assumption | The lock on the off-site bucket is on. | **nothing yet** |
+| `cold_loss` | rule | Restoring from the cold copy loses at most one backup interval plus the time a backup takes to land. | the owner's approval |
+| `locked_copy` | rule | With the lock on, no machine credential can remove a cold copy before its retention ends. | the owner's approval |
+| `every_hot_copy_lands` | assumption | Every scheduled hot copy completes. | **nothing yet** |
+| `hot_loss` | rule | Restoring from a hot copy loses at most one hot-copy interval. | **nothing yet** |
 | `nonprod_loss` | rule | Non-production data lost is at most one backup interval plus the time a backup takes to land. | **nothing yet** |
-| `locked_copy` | rule | With the lock on, a copy survives any machine credential for its retention. | **nothing yet** |
 
 Sources that nothing stands on yet: 13.

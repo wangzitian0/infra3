@@ -9,7 +9,58 @@
 #     module: MOD-xx        (a promise: the module that makes it)
 #     of: R-xxx             (a claim: the requirement it is a sentence of)
 #     not_yet: why          (it is known not to hold yet; without this, a gap fails the check)
-nodes: {}
+nodes:
+  every_backup_run_lands:
+    kind: assumption
+    says: "Every scheduled backup run reaches the cold (off-site) copy."
+  worm_lock_enabled:
+    kind: assumption
+    says: "The lock on the off-site bucket is on."
+
+  cold_loss:
+    kind: rule
+    says: "Restoring from the cold copy loses at most one backup interval plus the time a backup takes to land."
+    formula: >-
+      implies(every_backup_run_lands,
+      machine_lost_hours_of_data_lost <= code_prod_backup_period_hours + code_prod_backup_max_run_hours)
+  locked_copy:
+    kind: rule
+    says: "With the lock on, no machine credential can remove a cold copy before its retention ends."
+    formula: "implies(worm_lock_enabled, days_a_cold_copy_survives >= worm_retention_days)"
+
+  MOD-08.cold-schedule:
+    kind: promise
+    module: MOD-08
+    says: "Production is backed up off-site every 24 hours, and a run lands within 2 hours."
+    formula: "code_prod_backup_period_hours == 24 and 0 < code_prod_backup_max_run_hours <= 2"
+  MOD-08.cold-retention:
+    kind: promise
+    module: MOD-08
+    says: "Cold copies stay locked for at least 30 days."
+    formula: "worm_retention_days >= 30"
+
+  R-021.machine-lost-loss:
+    kind: claim
+    of: R-021
+    says: "If the physical machine is destroyed, at most 26 hours of production data are lost."
+    formula: "machine_lost_hours_of_data_lost <= 26"
+  R-021.cold-kept:
+    kind: claim
+    of: R-021
+    says: "No machine credential can remove a cold copy for 30 days."
+    formula: "days_a_cold_copy_survives >= 30"
+  R-021.machine-lost-restore:
+    kind: claim
+    of: R-021
+    says: "If the physical machine is destroyed, production is back from the cold copy within 72 hours."
+    formula: "machine_lost_hours_to_restore <= 72"
+    not_yet: "No drill has measured the time from a destroyed machine to production (#382 is that drill), and no source of a replacement machine is stated."
+  R-021.plane-alive-loss:
+    kind: claim
+    of: R-021
+    says: "If production data is damaged while the management plane survives, at most 1 hour of data is lost."
+    formula: "plane_alive_hours_of_data_lost <= 1"
+    not_yet: "No hourly hot copy is designed (#361 plans the hot store); today the newest copy can be 26 hours old."
 
 # The requirements whose every sentence a claim states. Until the owner lists one here it stays
 # open, however many of its claims are derived.

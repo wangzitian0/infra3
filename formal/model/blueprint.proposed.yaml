@@ -2,66 +2,47 @@
 # them with what approving each would give. Format: formal/intent/blueprint.yaml.
 # (Proposed requirements are a different thing: formal/model/proposals.yaml.)
 nodes:
-  every_backup_run_lands:
+  every_hot_copy_lands:
     kind: assumption
-    says: "Every scheduled backup run reaches the off-site copy."
-  worm_lock_enabled:
-    kind: assumption
-    says: "The off-site bucket lock is on."
+    says: "Every scheduled hot copy completes."
 
-  prod_loss:
+  hot_loss:
     kind: rule
-    says: "Production data lost is at most one backup interval plus the time a backup takes to land."
-    formula: >-
-      implies(every_backup_run_lands,
-      prod_hours_lost <= code_prod_backup_period_hours + code_prod_backup_max_run_hours)
+    says: "Restoring from a hot copy loses at most one hot-copy interval."
+    formula: "implies(every_hot_copy_lands, plane_alive_hours_of_data_lost <= hot_copy_period_hours)"
   nonprod_loss:
     kind: rule
     says: "Non-production data lost is at most one backup interval plus the time a backup takes to land."
     formula: >-
       implies(every_backup_run_lands,
       nonprod_hours_lost <= code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours)
-  locked_copy:
-    kind: rule
-    says: "With the lock on, a copy survives any machine credential for its retention."
-    formula: "implies(worm_lock_enabled, days_a_copy_survives >= worm_retention_days)"
 
-  MOD-08.prod-period:
+  MOD-08.hot-copy:
     kind: promise
     module: MOD-08
-    says: "Production is backed up every 24 hours."
-    formula: "code_prod_backup_period_hours == 24"
-  MOD-08.prod-run:
+    says: "A hot copy of production data is taken at least every hour and kept at least 3 days."
+    formula: "0 < hot_copy_period_hours <= 1 and hot_copy_kept_days >= 3"
+  MOD-08.nonprod-schedule:
     kind: promise
     module: MOD-08
-    says: "A production backup lands within 2 hours."
-    formula: "0 < code_prod_backup_max_run_hours <= 2"
-  MOD-08.nonprod-period:
-    kind: promise
-    module: MOD-08
-    says: "Non-production is backed up every 168 hours."
-    formula: "code_nonprod_backup_period_hours == 168"
-  MOD-08.nonprod-run:
-    kind: promise
-    module: MOD-08
-    says: "A non-production backup lands within 6 hours."
-    formula: "0 < code_nonprod_backup_max_run_hours <= 6"
+    says: "Non-production is backed up every 168 hours, and a run lands within 6 hours."
+    formula: "code_nonprod_backup_period_hours == 168 and 0 < code_nonprod_backup_max_run_hours <= 6"
   MOD-08.stale-alerts:
     kind: promise
     module: MOD-08
     says: "A stale production backup alerts after 48 hours, a non-production one after 192."
     formula: "alert_daily_backup_stale_hours == 48 and alert_weekly_backup_stale_hours == 192"
-  MOD-08.retention:
-    kind: promise
-    module: MOD-08
-    says: "Locked copies are kept for at least 65 days."
-    formula: "worm_retention_days >= 65"
 
-  R-021.prod-loss:
+  R-021.hot-kept:
     kind: claim
     of: R-021
-    says: "At most 24 hours of production data are lost."
-    formula: "prod_hours_lost <= 24"
+    says: "Hot copies are kept for at least 3 days."
+    formula: "hot_copy_kept_days >= 3"
+  R-021.plane-alive-restore:
+    kind: claim
+    of: R-021
+    says: "If production data is damaged while the management plane survives, production is back from a hot copy within 1 hour."
+    formula: "plane_alive_hours_to_restore <= 1"
   R-021.nonprod-loss:
     kind: claim
     of: R-021
@@ -76,14 +57,9 @@ nodes:
       < alert_daily_backup_stale_hours <= 2 * code_prod_backup_period_hours and
       code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours
       < alert_weekly_backup_stale_hours <= 2 * code_nonprod_backup_period_hours
-  R-021.locked-copy:
-    kind: claim
-    of: R-021
-    says: "No machine credential can remove a backup for 65 days."
-    formula: "days_a_copy_survives >= 65"
 
 unstated:
   R-021:
     - "Kept VMs cannot be deleted by accident; disposable ones are rebuildable from code."
-    - "Only the owner controls the backup account, and retention exceeds verify plus restore time."
+    - "Only the owner controls the backup account, and a cold copy stays locked longer than verifying it plus restoring from it."
     - "Mount check and 200 GiB headroom before writing; object store and driver capability limits."

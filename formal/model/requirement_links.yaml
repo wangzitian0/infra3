@@ -387,7 +387,7 @@ links:
         - staging_seed_benchmark_and_reset_ready
   R-021:
     # 1. Rejecting cross-site WAN write coupling on diurnal-reproducible workloads ...
-    - sentence: "e3a2c27b57c3d919"
+    - sentence: "75eb5dd2061870ed"
       clauses:
         - reject_wan_write_coupling
         - prod_rpo_within_diurnal
@@ -396,18 +396,19 @@ links:
         - daily_alert_le_2x_period
         - weekly_alert_gt_period_plus_run
         - weekly_alert_le_2x_period
+      missing: "the 26h loss bound that counts the run, the 72h return from the cold copy, and the 1h bound while the management plane survives (formal/intent/blueprint.yaml states them)"
     # 2. Persistent VMs (keep: true) enforce dual deletion protection in both OpenTofu ...
     - sentence: "b816f557234c6527"
       clauses:
         - keep_vms_dual_delete_protected
       missing: "a disposable VM can be rebuilt from code"
     # 3. Encrypted backups are written to an R2 account that only the owner controls, ...
-    - sentence: "11fb9e32f0b85573"
+    - sentence: "3f59edfe31037dc7"
       clauses:
         - worm_lock_enabled
         - worm_token_no_delete
         - worm_retention_gt_verify_plus_restore
-      missing: "the backups are encrypted, reside in an owner-only R2 account under a lock neither machine tokens nor $AI_EMAIL can remove or shorten, and retain >= 65 days"
+      missing: "the backups are encrypted, reside in an owner-only R2 account under a lock neither machine tokens nor $AI_EMAIL can remove or shorten, and retain >= 30 days; that hot copies are kept >= 3 days"
     # 4. Backup volumes verify the mount point before writing keeping 200 GiB of empty ...
     - sentence: "92dab8f51f99f00f"
       clauses:
