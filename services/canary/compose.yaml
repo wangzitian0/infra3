@@ -201,6 +201,9 @@ services:
       S3_ENDPOINT: "${S3_ENDPOINT:?S3_ENDPOINT is required}"
       S3_BUCKET: "${S3_BUCKET:?S3_BUCKET is required}"
       S3_REGION: "${S3_REGION:-us-east-1}"
+      # Since 4.19.4 the SDK holds no vendor URL: with an empty value the zai library takes the
+      # general endpoint, which answers 429 code 1113 to this key. The secret file may override it.
+      LLM_BASE_URL: "${LLM_BASE_URL:-https://api.z.ai/api/coding/paas/v4}"
       OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:?OTEL_EXPORTER_OTLP_ENDPOINT is required}"
       OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-infra3-canary-todo}"
       OPENPANEL_API_URL: "${OPENPANEL_API_URL:-}"
