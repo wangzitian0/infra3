@@ -597,6 +597,101 @@ def test_check_sh_fails_closed_when_external_tools_missing(tmp_path: Path) -> No
     assert "SKIPPED (--python-only): ansible-playbook" in res_py.stdout
 
 
+def test_check_sh_pre_mode_and_fast_before_slow_ordering(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parents[1]
+    call_log = tmp_path / "calls.log"
+    stub_bin = tmp_path / "bin"
+    stub_bin.mkdir()
+    for name in ("python", "ruff", "pytest", "shellcheck", "tofu", "ansible-playbook"):
+        p = stub_bin / name
+        p.write_text(
+            f'#!/usr/bin/env bash\necho "{name} $*" >> "{call_log}"\nexit 0\n',
+            encoding="utf-8",
+        )
+        p.chmod(0o755)
+    for util in ("bash", "dirname", "env", "find", "mktemp", "rm", "mkdir", "chmod", "sort"):
+        found = shutil.which(util)
+        if found and not (stub_bin / util).exists():
+            (stub_bin / util).symlink_to(found)
+    base_env = {
+        "PATH": str(stub_bin),
+        "PYTHON": str(stub_bin / "python"),
+        "RUFF": str(stub_bin / "ruff"),
+        "PYTEST": str(stub_bin / "pytest"),
+    }
+
+    # Contradictory flags fail with exit 2.
+    for bad_flags in (("--pre", "--full"), ("--pre", "--fix")):
+        r_bad = subprocess.run(
+            ["bash", str(repo_root / "scripts" / "check.sh"), *bad_flags],
+            env=base_env,
+            capture_output=True,
+            text=True,
+        )
+        assert r_bad.returncode == 2, (bad_flags, r_bad.returncode, r_bad.stderr)
+
+    # --pre runs fast checks only and skips hygiene, formal check, tofu, ansible, and pytest.
+    call_log.unlink(missing_ok=True)
+    r_pre = subprocess.run(
+        ["bash", str(repo_root / "scripts" / "check.sh"), "--pre"],
+        env=base_env,
+        capture_output=True,
+        text=True,
+    )
+    assert r_pre.returncode == 0, r_pre.stderr
+    pre_calls = call_log.read_text(encoding="utf-8").splitlines()
+    assert any("graph.py --check" in ln for ln in pre_calls)
+    assert any("lib.names --check" in ln for ln in pre_calls)
+    assert any(ln.startswith("shellcheck ") for ln in pre_calls)
+    assert not any("formal.engine check" in ln or "hygiene" in ln for ln in pre_calls)
+    assert not any(ln.startswith(("tofu ", "ansible-playbook ", "pytest ")) for ln in pre_calls)
+
+    # --pre without shellcheck fails closed unless --python-only is passed.
+    (stub_bin / "shellcheck").unlink()
+    r_miss = subprocess.run(
+        ["bash", str(repo_root / "scripts" / "check.sh"), "--pre"],
+        env=base_env,
+        capture_output=True,
+        text=True,
+    )
+    assert (
+        r_miss.returncode != 0
+        and "cannot tell" in r_miss.stderr
+        and "shellcheck" in r_miss.stderr
+    )
+    r_pre_py = subprocess.run(
+        ["bash", str(repo_root / "scripts" / "check.sh"), "--pre", "--python-only"],
+        env=base_env,
+        capture_output=True,
+        text=True,
+    )
+    assert r_pre_py.returncode == 0 and "SKIPPED (--python-only): shellcheck" in r_pre_py.stdout
+
+    # Default mode runs shellcheck, tofu fmt-check, ansible-playbook before formal check,
+    # and tofu validate-all after formal check.
+    sc = stub_bin / "shellcheck"
+    sc.write_text(f'#!/usr/bin/env bash\necho "shellcheck $*" >> "{call_log}"\nexit 0\n')
+    sc.chmod(0o755)
+    call_log.unlink(missing_ok=True)
+    r_def = subprocess.run(
+        ["bash", str(repo_root / "scripts" / "check.sh")],
+        env=base_env,
+        capture_output=True,
+        text=True,
+    )
+    assert r_def.returncode == 0, r_def.stderr
+    lines = call_log.read_text(encoding="utf-8").splitlines()
+    idx_sc = next(i for i, ln in enumerate(lines) if ln.startswith("shellcheck "))
+    idx_fmt = next(i for i, ln in enumerate(lines) if ln.startswith("tofu fmt"))
+    idx_ans = next(i for i, ln in enumerate(lines) if ln.startswith("ansible-playbook "))
+    idx_chk = next(i for i, ln in enumerate(lines) if "formal.engine check" in ln)
+    idx_val = next(i for i, ln in enumerate(lines) if ln.startswith("tofu ") and "validate" in ln)
+    assert idx_sc < idx_fmt < idx_ans < idx_chk < idx_val, lines
+
+
 def test_cached_public_hygiene_rejects_skipped_symlink_and_git_cross_hit(tmp_path: Path) -> None:
     import subprocess
 
