@@ -188,7 +188,7 @@ services:
     command:
       - sh
       - -c
-      - ". /secrets/app.env && alembic -c /app/alembic.ini upgrade head && exec python /app/app.py"
+      - ". /secrets/app.env && python -m infra2_sdk.delivery start-schema --manifest /app/runtime-hooks.manifest.json && exec python /app/app.py"
     environment:
       PORT: "${PORT:-8000}"
       ENVIRONMENT: "${ENVIRONMENT:?ENVIRONMENT is required}"
