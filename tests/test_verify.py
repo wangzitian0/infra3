@@ -1944,7 +1944,7 @@ def test_issue393_probe_poll_interval_and_opt_in_disk_cache(
 
     monkeypatch.setattr(runtime_probes.HTTPServer, "serve_forever", recording)
     assert runtime_probes.probe_openbao_unseal_behavior(unseal_sh) == []
-    assert polls and max(polls) <= 0.05, polls
+    assert polls and 0 < min(polls) and max(polls) <= 0.05, polls
 
     # 2. With cache env set, healthy probes persist entries; failing mutations miss and don't save.
     cdir = tmp_path / "pcache"
