@@ -905,7 +905,7 @@ def test_central_alert_runner_deps_hosts_and_heartbeat(tmp_path: Path) -> None:
     assert "dokploy00" in alert_runner.DEFAULT_EXPECTED_HOSTS
     assert "ubuntu102" in alert_runner.DEFAULT_OPTIONAL_HOSTS
 
-    # Optional ubuntu102 omits stale alerts when absent, but emits staging P1 on failed units.
+    # Optional ubuntu102 reports silent absence as non-paging UNKNOWN, and fresh failed units as P1.
     opt_absent = alert_runner.evaluate_host_faults(
         {},
         alert_runner.DEFAULT_THRESHOLDS,
@@ -913,7 +913,11 @@ def test_central_alert_runner_deps_hosts_and_heartbeat(tmp_path: Path) -> None:
         expected_hosts=(),
         optional_hosts=("ubuntu102",),
     )
-    assert opt_absent == []
+    assert len(opt_absent) == 1
+    assert opt_absent[0]["id"] == "host:ubuntu102:stale"
+    assert opt_absent[0]["status"] == "UNKNOWN"
+    assert opt_absent[0]["page"] is False
+    assert opt_absent[0]["severity"] == "INFO"
     opt_unit = alert_runner.evaluate_host_faults(
         {
             "ubuntu102": {
