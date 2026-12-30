@@ -456,6 +456,10 @@ def test_setup_policy_idempotency_and_rustfs_delete_refusal(
         ]
         vid = str(items[0]["version_id"])
         assert vid
+        # an upload is checked by its version id, so both users must be able to read a version
+        for env_u, alias in ((wenv, "writer"), (oenv, "operator")):
+            seen = [rc, "object", "stat", "--version-id", vid, f"{alias}/{bkt}/k1.txt"]
+            subprocess.run(seen, env=env_u, check=True, capture_output=True)
         for env_u, cmds in (
             (
                 wenv,

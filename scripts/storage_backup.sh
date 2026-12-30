@@ -89,7 +89,7 @@ cmd_setup() {
   fi
   curl -fsS --retry 30 --retry-delay 1 --retry-all-errors --max-time 2 "http://$host:$port/health/ready" >/dev/null || die "rustfs not ready"
   for role in bucket writer operator; do
-    jq -n --arg role "$role" --arg b "$bkt" '["arn:aws:s3:::\($b)","arn:aws:s3:::\($b)/*"] as $r | {Version:"2012-10-17",Statement:(if $role=="bucket" then [{Effect:"Deny",Principal:{AWS:["*"]},Action:["s3:DeleteBucket","s3:ForceDeleteBucket"],Resource:$r}] elif $role=="writer" then [{Effect:"Allow",Action:["s3:PutObject","s3:GetObject","s3:ListBucket"],Resource:$r}] else [{Effect:"Allow",Action:["s3:GetObject","s3:ListBucket","s3:GetBucketObjectLockConfiguration","s3:ListBucketVersions"],Resource:$r},{Effect:"Deny",Action:["s3:DeleteBucket","s3:ForceDeleteBucket"],Resource:$r}] end)}' > "$TD/$role.json"
+    jq -n --arg role "$role" --arg b "$bkt" '["arn:aws:s3:::\($b)","arn:aws:s3:::\($b)/*"] as $r | {Version:"2012-10-17",Statement:(if $role=="bucket" then [{Effect:"Deny",Principal:{AWS:["*"]},Action:["s3:DeleteBucket","s3:ForceDeleteBucket"],Resource:$r}] elif $role=="writer" then [{Effect:"Allow",Action:["s3:PutObject","s3:GetObject","s3:GetObjectVersion","s3:ListBucket"],Resource:$r}] else [{Effect:"Allow",Action:["s3:GetObject","s3:GetObjectVersion","s3:ListBucket","s3:GetBucketObjectLockConfiguration","s3:ListBucketVersions"],Resource:$r},{Effect:"Deny",Action:["s3:DeleteBucket","s3:ForceDeleteBucket"],Resource:$r}] end)}' > "$TD/$role.json"
     write_file "$pdir/$role.json" 0600 "$TD/$role.json"
   done
   mkdir -p "$TD/rc"
