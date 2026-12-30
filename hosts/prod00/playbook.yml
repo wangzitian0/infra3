@@ -18,6 +18,9 @@
     - name: Reload systemd daemon
       ansible.builtin.systemd:
         daemon_reload: true
+    - name: Reload sshd
+      ansible.builtin.command: systemctl try-reload-or-restart ssh
+      changed_when: true
     - name: Restart dokploy-traefik
       ansible.builtin.shell: |
         set -euo pipefail
@@ -70,15 +73,17 @@
       register: root_noatime
       changed_when: "'fstab_updated' in root_noatime.stdout or 'remounted' in root_noatime.stdout"
 
-    - name: Install restic, openssl, and rclone for encrypted backups
+    - name: Install restic, openssl, rclone, age, and zstd for encrypted backups
       ansible.builtin.apt:
         lock_timeout: 300
         update_cache: true
         cache_valid_time: 3600
         name:
+          - age
           - openssl
           - rclone
           - restic
+          - zstd
         state: present
 
     - name: Install Docker Engine with overlay2 and bounded logs
@@ -144,6 +149,69 @@
         - { path: /etc/infra3, mode: "0700" }
         - { path: /srv/backups, mode: "0700" }
         - { path: /var/lib/infra3, mode: "0755" }
+
+    - name: Ensure infra3-export system user exists without docker group membership
+      ansible.builtin.user:
+        name: infra3-export
+        system: true
+        shell: /bin/bash
+        groups: []
+        append: false
+        create_home: false
+        state: present
+
+    - name: Ensure /etc/ssh/authorized_keys.d directory exists
+      ansible.builtin.file:
+        path: /etc/ssh/authorized_keys.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Ensure /etc/ssh/authorized_keys.d/infra3-export file exists
+      ansible.builtin.copy:
+        dest: /etc/ssh/authorized_keys.d/infra3-export
+        owner: root
+        group: infra3-export
+        mode: "0640"
+        force: false
+        content: ""
+
+    - name: Install hardened stream export script on prod00
+      ansible.builtin.copy:
+        src: files/stream_export.sh
+        dest: /usr/local/sbin/infra3-stream-export
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Configure narrow sudoers rule for infra3-export
+      ansible.builtin.copy:
+        dest: /etc/sudoers.d/infra3-export
+        owner: root
+        group: root
+        mode: "0440"
+        validate: "visudo -cf %s"
+        content: |
+          Defaults!/usr/local/sbin/infra3-stream-export env_keep += "SSH_ORIGINAL_COMMAND"
+          infra3-export ALL=(root) NOPASSWD: /usr/local/sbin/infra3-stream-export ""
+
+    - name: Configure hardened sshd ForceCommand drop-in for infra3-export
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/60-infra3-export.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          Match User infra3-export
+            AuthorizedKeysFile /etc/ssh/authorized_keys.d/infra3-export
+            ForceCommand /usr/bin/sudo -n /usr/local/sbin/infra3-stream-export
+            PermitTTY no
+            AllowTcpForwarding no
+            AllowAgentForwarding no
+            X11Forwarding no
+            PermitTunnel no
+      notify: Reload sshd
 
     - name: Install infra3-backup-verify systemd service
       ansible.builtin.copy:
