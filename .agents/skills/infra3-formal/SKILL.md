@@ -3,13 +3,66 @@ name: infra3-formal
 description: How to prove an infra3 design against its requirements and milestones - the proof graph, one turn of the flywheel, and the older Z3 model that is being retired.
 ---
 
-# infra3-formal: formal verification discipline and repository map
+# infra3-formal: the proof graph, one turn of the flywheel, and the older model
 
-This skill fuses universal formal-verification practices (distilled from `tlaplus/AgentSkills`, `Beneficial-AI-Foundation/formal-verification-skills`, and `trailofbits/skills`) with the exact layout and ratchet rules of `infra3`. Read it before editing `formal/`, or running an `M1 -> M4` review pass.
+Read [`formal/intent/GOAL.md`](../../../formal/intent/GOAL.md) first: the four layers, the kinds of node, the steps of the flywheel and what fails the check. The owner decides those. Section 1 says how to carry out one turn. Sections 2 and 3 describe the older model, which still runs and is not to be extended.
 
-Read [`formal/intent/GOAL.md`](../../../formal/intent/GOAL.md) first: the four layers, the kinds of node, and what fails the check. Sections 1 and 2 below describe the older model, which still runs and is not to be extended.
+## 1. Flywheel: how to do one turn
 
-## 1. Universal formal verification discipline
+One turn takes one requirement from its confirmed wording (`formal/intent/confirmed.yaml`) to a batch of lines that the owner can approve. Use the repository's interpreter (`.venv/bin/python`, as `scripts/check.sh` does):
+
+```bash
+.venv/bin/python -I formal/engine/graph.py --write && .venv/bin/python -I formal/model/grounding.py --write
+```
+
+The first writes the board (`docs/wiki/Proof.md`) and the verdicts; the second writes `docs/wiki/Grounding.md`, which says what checks each source. `--write` succeeds whatever the verdicts are, so the board always shows the current state; `--check` (in `scripts/check.sh` and CI) is what fails.
+
+### 1.1 Pick
+
+Take the requirement you were given. With none given: a requirement that already has approved or proposed lines and is still open comes first; then the earliest delivery step (`formal/intent/milestones.yaml` order, the "Due at" column of the board) with a requirement that has no line. Read every sentence of it, and the code and configuration that carry it out, before you write a line.
+
+### 1.2 Write the lines
+
+Draft in `formal/model/blueprint.proposed.yaml`; the format is at the top of `formal/intent/blueprint.yaml`. A batch is about ten lines and is closed: everything a claim of the batch stands on is in the batch or already approved.
+
+- **Claim:** one sentence of the requirement with the requirement's own number. Do not change the number to make the claim hold.
+- **Rule:** the worst case, not the usual one. Count the time until someone notices (an alert, a check), the wait for the next scheduled run, and the time the action takes. A rule never assumes that a step always succeeds.
+- **Assumption:** what the rule needs from a person or from the world, named as the weakest statement that makes the rule true and that someone could check. "Every run succeeds" is not one; "a stale-backup alert is repaired before the next scheduled run" is.
+- **Promise:** what one module guarantees about its own design values, with the numbers in the sentence.
+- **Design value:** what the code or configuration has today. One that the older model knows stays in `formal/model/design.yaml`; a new one goes in `formal/model/values.yaml`, together with a test in `tests/test_design_values.py` that reads the code and compares it with `design_value("name")`. Where no code exists yet, add no value: the promise then shows a gap ("nothing it stands on speaks of ..."), which is the truth.
+- A sentence and its formula say the same thing with the same numbers. Note the sentences of the requirement that no claim states yet under `unstated`.
+
+Then run the two commands above and read the board. For each line it says what approving it would give: derived, a gap with its numbers, blocked, or a conflict with the lines that fight.
+
+### 1.3 Never, to make a line hold
+
+Change a requirement's number or wording, a design value, code, a test, the engine, or `formal/intent/kinds.yaml`. A gap is a result. Show it with its numbers. Only the owner closes a gap in a claim; a gap in a promise is closed later by a design and code change of its own (GOAL, step "Close").
+
+### 1.4 Ask the owner
+
+The owner judges sentences, not formulas, and reads the batch in their language (the repository stays in English). Send one message of this shape, and nothing longer:
+
+1. One line: which requirement, and what the batch covers.
+2. A table, one row per line: number, kind, the sentence, the formula in plain words, and what approving it gives (a premise, derived from which rows, or not met yet).
+3. For each line that is not met yet: the worst-case number, the situation that produces it in one or two sentences, the ways to close it (the requirement's number, or the design), and which one you would take and why.
+4. Your readings: each place where the requirement's words left a choice and you made one.
+5. What the batch leaves out.
+6. How to answer: approving the pull request approves all lines; a change is a row number and the new wording or number.
+
+The pull request moves the batch from the proposed file into `formal/intent/blueprint.yaml`, unchanged. The owner's approval of that pull request is the approval; nobody else can merge it. A line of the batch that is not met yet carries the `not_yet` you propose, with the reason and the issue that would close it; without it the check fails. Never list a requirement under `complete`: only the owner says that its claims state all of it.
+
+### 1.5 When the owner changes a requirement
+
+Then, and only then, edit its sentence in `formal/intent/confirmed.yaml`, in the same pull request as the lines. The older model pins each sentence by a digest of its text (`formal.engine.requirements.sentence_digest`): replace the old digest in `formal/model/requirement_links.yaml`, `formal/intent/stories.yaml`, `formal/intent/acceptance.yaml` and `tests/test_verdicts.py`, update `missing` in the links for what the older formulas do not state, run `.venv/bin/python -m formal.engine render-wiki`, and run the cases of `tests/test_design_mutations.py` that edit requirement text.
+
+### 1.6 Ground the sources
+
+- **A value:** the test of 1.2. The grounding page counts the value as checked from the `design_value("name")` call.
+- **An assumption:** its reading goes to `formal/pinned/live_facts.json` through `scripts/probe_live_facts.py`.
+
+Never add a code reader under `formal/`. Run `bash scripts/check.sh` before a pull request.
+
+## 2. The older model: universal formal verification discipline
 
 1. **Separate constants, causal physics, and target properties.** Environment priors `c` carry no design choice. Causal axioms `y = f(x, c)` model objective state and failure propagation with **zero target thresholds** (`<= Target` never belongs in an axiom). Target specifications assert desired bounds `y <= Target` separately so changing a goal never forces rewriting physical laws.
 2. **Reject tautologies and vacuous proofs.** Never pre-compute a policy inequality in Python and pass a boolean `ok` into Z3 ("prove A from A"), and never leave hypotheses unsatisfiable. Every specification requires a non-vacuous proof: an inhabited `SAT` witness, `UNSAT` logical entailment, and a concrete dual counterexample when a clause is omitted.
@@ -17,7 +70,7 @@ Read [`formal/intent/GOAL.md`](../../../formal/intent/GOAL.md) first: the four l
 4. **Declarative seam vs. imperative probe boundary.** Formalize declarative configs and resolved plans in Z3. Keep imperative scripts outside static source-text regex scraping; verify script behavior with `pytest` and black-box `show-policy` / `status` probes.
 5. **Isolated per-gate adversarial blind review.** Auditing dozens of requirements in one context degrades into surface name-matching. Review one milestone gate (`3-5` items) per isolated read-only subagent pass, re-deriving semantics from source before pinning any clause.
 
-## 2. `infra3` mapping (3 orthogonal dimensions)
+## 3. The older model: `infra3` mapping (3 orthogonal dimensions)
 
 ### Dimension 1 — Objects and directory boundaries
 
@@ -60,23 +113,3 @@ A `(Law, Gate)` row reads its lowest clause: `FAIL`, `PENDING`, `UNKNOWN`, `ASSU
 - `measured`: benchmark, drill, or runtime measurement (for empirical baselines).
 - `derived`: mathematical or causal derivation (for axioms and derived thresholds).
 - `mandate`: explicit owner trade-off decision (required for every choice in laws/specs; an external link or whole-PR approval never substitutes for `mandate`).
-
-## 3. Flywheel: how to do one turn
-
-The steps are in [`formal/intent/GOAL.md`](../../../formal/intent/GOAL.md), section "One turn of the flywheel". The owner decides them; this section only says how to carry them out.
-
-Use the repository's interpreter (`.venv/bin/python`, as `scripts/check.sh` does):
-
-```bash
-.venv/bin/python -I formal/engine/graph.py --write && .venv/bin/python -I formal/model/grounding.py --write
-```
-
-The first writes the board (`docs/wiki/Proof.md`) and the verdicts; the second writes `docs/wiki/Grounding.md`, which says what checks each source. `--write` succeeds whatever the verdicts are, so the board always shows the current state; `--check` (in `scripts/check.sh` and CI) is what fails.
-
-- **Propose** in `formal/model/blueprint.proposed.yaml`; the format is at the top of `formal/intent/blueprint.yaml`. Note the sentences that no claim states yet under `unstated`.
-- **Design values:** a promise speaks of design values. One that the older model knows stays in `formal/model/design.yaml`; a new one goes in `formal/model/values.yaml`. A limit that the code has to stay under is a design value too.
-- **Ask** the owner in their language; they judge sentences, not formulas. Then open the pull request that moves the approved lines to `formal/intent/blueprint.yaml`. Add `not_yet` or `complete` only as they said.
-- **Ground a value:** add a test to `tests/test_design_values.py` that reads the code and compares it with `design_value("name")`. The grounding page counts the value as checked from that call.
-- **Ground an assumption:** its reading goes to `formal/pinned/live_facts.json` through `scripts/probe_live_facts.py`.
-
-Never add a code reader under `formal/`. Run `bash scripts/check.sh --pre` for fast local checks or `bash scripts/check.sh` before a pull request.

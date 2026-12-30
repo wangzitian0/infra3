@@ -1,8 +1,8 @@
 """The code has the values the design chose.
 
-The design (`formal/model/design.yaml`) is the source and the code follows it: these tests read
-the code and compare. The proof board counts a value as checked when a test here reads it with
-`design_value("name")`.
+The design (`formal/model/design.yaml` and `values.yaml`) is the source and the code follows it:
+these tests read the code and compare. The proof board counts a value as checked when a test
+here reads it with `design_value("name")`.
 """
 
 from __future__ import annotations
@@ -16,8 +16,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def design_value(name: str) -> int | bool:
-    units = yaml.safe_load((ROOT / "formal/model/design.yaml").read_text(encoding="utf-8"))["units"]
-    [value] = [unit[name] for unit in units.values() if name in unit]
+    found = []
+    for file in ("formal/model/design.yaml", "formal/model/values.yaml"):
+        units = yaml.safe_load((ROOT / file).read_text(encoding="utf-8"))["units"]
+        found += [unit[name] for unit in units.values() if name in unit]
+    [value] = found
     return value
 
 
