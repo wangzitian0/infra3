@@ -1,0 +1,27 @@
+name: setup-ci
+description: Install CI system packages, Python dev dependencies, and OpenTofu
+
+runs:
+  using: composite
+  steps:
+    - name: Install gitleaks, restic, and shellcheck
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends gitleaks restic shellcheck
+
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        enable-cache: true
+
+    - name: Set up Python and dependencies
+      shell: bash
+      run: |
+        uv venv --python 3.12 .venv
+        uv pip install --python .venv/bin/python -e ".[dev]"
+
+    - name: Set up OpenTofu
+      uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+      with:
+        tofu_version: "1.13.13"
+        tofu_wrapper: false

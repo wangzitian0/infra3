@@ -1,0 +1,36 @@
+name: setup-iac-tools
+description: Install SHA-256 verified cloudflared and tfcmt binaries into /usr/local/bin
+
+inputs:
+  cloudflared:
+    description: "Install cloudflared CLI"
+    required: false
+    default: "true"
+  tfcmt:
+    description: "Install tfcmt CLI"
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Install verified IaC CLIs
+      shell: bash
+      env:
+        INSTALL_CF: ${{ inputs.cloudflared }}
+        INSTALL_TFCMT: ${{ inputs.tfcmt }}
+      run: |
+        set -euo pipefail
+        if [ "$INSTALL_CF" = "true" ]; then
+          curl -fsSL "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64" -o "$RUNNER_TEMP/cloudflared"
+          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  $RUNNER_TEMP/cloudflared" | sha256sum -c -
+          sudo install -m 0755 "$RUNNER_TEMP/cloudflared" /usr/local/bin/cloudflared
+          rm -f "$RUNNER_TEMP/cloudflared"
+        fi
+        if [ "$INSTALL_TFCMT" = "true" ]; then
+          curl -fsSL "https://github.com/suzuki-shunsuke/tfcmt/releases/download/v4.14.21/tfcmt_linux_amd64.tar.gz" -o "$RUNNER_TEMP/tfcmt.tar.gz"
+          echo "9e1b5cabdc0c2a203b39c7451dca8a132e6a4ac6bfe1514c12a54a9aa89bb965  $RUNNER_TEMP/tfcmt.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/tfcmt.tar.gz" -C "$RUNNER_TEMP" tfcmt
+          sudo install -m 0755 "$RUNNER_TEMP/tfcmt" /usr/local/bin/tfcmt
+          rm -f "$RUNNER_TEMP/tfcmt.tar.gz" "$RUNNER_TEMP/tfcmt"
+        fi

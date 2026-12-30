@@ -22,75 +22,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-
-      - name: Install PyYAML
-        run: |
-          uv venv --python 3.12 .venv
-          uv pip install --python .venv/bin/python pyyaml
-
       - name: Probe all external source URLs in formal/
-        id: probe
-        run: |
-          set -euo pipefail
-          .venv/bin/python - <<'PY'
-          from pathlib import Path
-          import sys
-          import urllib.error
-          import urllib.request
-          import yaml
-
-          urls: set[str] = set()
-
-          def collect(obj):
-              if isinstance(obj, dict):
-                  for k, v in obj.items():
-                      if k in {"source_url", "url"} and isinstance(v, str) and v.startswith("https://"):
-                          urls.add(v)
-                      elif k == "sources" and isinstance(v, list):
-                          for item in v:
-                              if isinstance(item, str) and item.startswith("https://"):
-                                  urls.add(item)
-                      else:
-                          collect(v)
-              elif isinstance(obj, list):
-                  for item in obj:
-                      collect(item)
-
-          law_dirs = ("formal/intent", "formal/pinned")
-          for law_dir in law_dirs:
-              law_files = sorted(Path(law_dir).glob("*.yaml"))
-              if not law_files:
-                  sys.exit(f"no law files found in {law_dir}")
-              for yf in law_files:
-                  collect(yaml.safe_load(yf.read_text(encoding="utf-8")))
-
-          broken: list[str] = []
-          headers = {"User-Agent": "infra3-law-link-check/1.0"}
-          for url in sorted(urls):
-              req = urllib.request.Request(url, headers=headers, method="GET")
-              try:
-                  with urllib.request.urlopen(req, timeout=20) as resp:
-                      code = resp.getcode()
-                      if code >= 400:
-                          broken.append(f"HTTP {code}: {url}")
-                      else:
-                          print(f"OK ({code}): {url}")
-              except urllib.error.HTTPError as exc:
-                  broken.append(f"HTTP {exc.code}: {url}")
-              except Exception as exc:
-                  broken.append(f"{type(exc).__name__}: {url}")
-
-          print(f"Checked {len(urls)} unique law source URL(s); broken={len(broken)}")
-          if broken:
-              Path("broken_links.txt").write_text("\n".join(broken) + "\n", encoding="utf-8")
-              for item in broken:
-                  print(f"BROKEN: {item}", file=sys.stderr)
-              sys.exit(1)
-          PY
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          args: --no-progress --max-retries 2 'formal/intent/*.yaml' 'formal/pinned/*.yaml'
+          fail: true
+          failIfEmpty: true
+          output: lychee/out.md
 
       - name: Open or update issue on scheduled link failure
         if: failure() && github.event_name == 'schedule'
@@ -100,16 +38,14 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          [ -s broken_links.txt ] || exit 0
+          [ -s lychee/out.md ] || exit 0
           title="laws: scheduled source link check detected unreachable URL(s)"
           existing="$(gh issue list --repo "$REPO" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
           body_file="$(mktemp)"
           {
             echo "Scheduled weekly check detected unreachable URL(s) in the law files under \`formal/\`:"
             echo ""
-            echo '```text'
-            cat broken_links.txt
-            echo '```'
+            cat lychee/out.md
             echo ""
             echo "Workflow run: ${RUN_URL}"
           } > "$body_file"

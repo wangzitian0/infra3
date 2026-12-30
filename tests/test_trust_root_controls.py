@@ -10,8 +10,6 @@ import fnmatch
 import re
 import shutil
 import subprocess
-import sys
-import textwrap
 import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
@@ -173,21 +171,23 @@ def test_packaging_and_plan_wrapper_name_the_engine_package() -> None:
     assert f"-m {engine.__name__} verify-plan" in wrapper.read_text(encoding="utf-8")
 
 
-def test_link_check_reads_the_law_directories_and_fails_on_none(tmp_path: Path) -> None:
-    workflow = (REPO_ROOT / ".github" / "workflows" / "link-check.yml").read_text("utf-8")
-    body = re.search(r"<<'PY'\n(.*?)\n\s*PY\n", workflow, re.DOTALL)
-    assert body, "link-check.yml has no inline Python"
-    script = textwrap.dedent(body.group(1))
-    named = re.search(r"^law_dirs = \((.*)\)$", script, re.MULTILINE)
-    assert named, "link-check.yml does not name its law directories"
-    listed = set(re.findall(r'"([^"]+)"', named.group(1)))
-    wanted = {d.relative_to(REPO_ROOT).as_posix() for d in LAW_DIRS}
-    assert listed == wanted
-    proc = subprocess.run(
-        [sys.executable, "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=60
+def test_link_check_reads_the_law_directories_and_fails_on_none() -> None:
+    import yaml
+
+    wf = yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "link-check.yml").read_text("utf-8")
     )
-    assert proc.returncode != 0
-    assert "no law files found" in proc.stderr
+    steps = wf["jobs"]["check-links"]["steps"]
+    (lychee,) = [
+        s for s in steps if str(s.get("uses", "")).startswith("lycheeverse/lychee-action@")
+    ]
+    opts = lychee["with"]
+    assert opts["fail"] is True
+    assert opts["failIfEmpty"] is True
+    args = str(opts["args"])
+    for d in LAW_DIRS:
+        glob = f"{d.relative_to(REPO_ROOT).as_posix()}/*.yaml"
+        assert glob in args, f"link-check.yml args missing {glob!r}: {args!r}"
 
 
 def test_nothing_is_tracked_at_the_former_locations() -> None:

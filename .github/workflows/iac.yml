@@ -365,13 +365,10 @@ jobs:
           done
 
       - name: Install verified cloudflared CLI for staging Dokploy TCP access
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64" -o "$RUNNER_TEMP/bin/cloudflared"
-          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  $RUNNER_TEMP/bin/cloudflared" | sha256sum -c -
-          chmod 755 "$RUNNER_TEMP/bin/cloudflared"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+        uses: ./.github/actions/iac/setup-tools
+        with:
+          cloudflared: "true"
+          tfcmt: "false"
 
       - name: Run staging app stacks (stacks/30-apps/staging)
         env:
@@ -405,32 +402,7 @@ jobs:
             echo "SKIP: staging app secrets not yet populated:${missing}"
             exit 0
           fi
-          TF_VAR_approle_credentials="$(python3 - <<'PY'
-          import json, os, re, sys
-          creds = {}
-          for app, env_p in (("rustfs", "STAGING_RUSTFS"), ("canary", "STAGING_CANARY")):
-              rid = (os.environ.get(f"{env_p}_ROLE_ID") or "").strip()
-              sid = (os.environ.get(f"{env_p}_SECRET_ID") or "").strip()
-              if rid and sid and app not in creds:
-                  creds[app] = {"role_id": rid, "secret_id": sid}
-          names = json.load(open("names.json", encoding="utf-8"))
-          stg_tf = open("stacks/30-apps/staging/main.tf", encoding="utf-8").read()
-          required_apps = sorted({
-              app for app in re.findall(r'"services/([a-z0-9_]+)/compose\.yaml"', stg_tf)
-              if f"{app}:staging" in names.get("instances", {})
-          })
-          bad = [
-              app for app in required_apps
-              if not isinstance(creds.get(app), dict)
-              or not str(creds[app].get("role_id") or "").strip()
-              or not str(creds[app].get("secret_id") or "").strip()
-          ]
-          if bad:
-              sys.stderr.write(f"FAIL: missing non-empty staging AppRole credentials for active apps: {bad}\n")
-              sys.exit(1)
-          print(json.dumps(creds))
-          PY
-          )"
+          TF_VAR_approle_credentials="$(python3 .github/actions/iac/approle_creds.py staging)"
           export TF_VAR_approle_credentials
           domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export DOKPLOY_TCP_HOSTNAME="dokploy-staging-tcp.${domain}"
@@ -466,6 +438,7 @@ jobs:
       contents: write
       pull-requests: write
       checks: read
+      actions: read
     environment: production
     steps:
       - name: Checkout repository
@@ -560,34 +533,45 @@ jobs:
           set -euo pipefail
           for check_sha in "$SHA" "$IAC_SHA"; do
             for attempt in $(seq 1 132); do
-              checks_json="$(curl -fsSL \
-                -H "Accept: application/vnd.github+json" \
-                -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-                "https://api.github.com/repos/${REPO}/commits/${check_sha}/check-runs?check_name=ci&per_page=100")"
-              state="$(echo "$checks_json" | jq -r '
+              is_head="0"
+              [ "$check_sha" != "$SHA" ] || is_head="1"
+              runs_json="$(GH_TOKEN="$GITHUB_TOKEN" gh api \
+                "repos/${REPO}/actions/workflows/ci.yml/runs?event=push&head_sha=${check_sha}&per_page=20")"
+              run_state="$(printf '%s' "$runs_json" | jq -r --arg is_head "$is_head" '
+                (.workflow_runs // [])
+                | sort_by(.id)
+                | if length == 0 then (if $is_head == "1" then "missing" else "absent" end)
+                  else (last | if .status == "completed" then (.conclusion // "unknown") else "pending" end) end
+              ')"
+              checks_json="$(GH_TOKEN="$GITHUB_TOKEN" gh api \
+                "repos/${REPO}/commits/${check_sha}/check-runs?check_name=ci&per_page=100")"
+              chk_state="$(printf '%s' "$checks_json" | jq -r '
                 [.check_runs[] | select(.app.slug == "github-actions" and .name == "ci")]
                 | sort_by(.id)
                 | if length == 0 then "missing" else (last | if .status == "completed" then (.conclusion // "unknown") else "pending" end) end
               ')"
-              case "$state" in
-                success)
-                  echo "PASS: latest github-actions 'ci' check-run succeeded on ${check_sha}"
-                  break
-                  ;;
-                missing|pending)
-                  if [ "$attempt" -eq 132 ]; then
-                    echo "FAIL: timed out waiting for github-actions 'ci' check-run on ${check_sha} (state=${state})" >&2
-                    exit 1
-                  fi
-                  sleep 10
-                  ;;
-                *)
-                  echo "FAIL: refusing production apply because latest github-actions 'ci' check-run is '${state}' on ${check_sha}" >&2
-                  exit 1
-                  ;;
-              esac
+              if { [ "$run_state" != "success" ] && [ "$run_state" != "absent" ] && [ "$run_state" != "missing" ] && [ "$run_state" != "pending" ]; } \
+                || { [ "$chk_state" != "success" ] && [ "$chk_state" != "missing" ] && [ "$chk_state" != "pending" ]; }; then
+                echo "FAIL: refusing production apply because CI is not green on ${check_sha} (push_run=${run_state}, check_run=${chk_state})" >&2
+                exit 1
+              fi
+              if { [ "$run_state" = "success" ] || [ "$run_state" = "absent" ]; } && [ "$chk_state" = "success" ]; then
+                echo "PASS: CI push workflow (${run_state}) and 'ci' check-run (${chk_state}) succeeded on ${check_sha}"
+                break
+              fi
+              if [ "$attempt" -eq 132 ]; then
+                echo "FAIL: timed out waiting for CI on ${check_sha} (push_run=${run_state}, check_run=${chk_state})" >&2
+                exit 1
+              fi
+              sleep 10
             done
           done
+
+      - name: Install verified tfcmt and cloudflared CLIs
+        uses: ./.github/actions/iac/setup-tools
+        with:
+          cloudflared: ${{ github.event_name == 'push' || inputs.stack == 'stacks/10-base/nodes' || inputs.stack == 'stacks/20-platform' || inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle' }}
+          tfcmt: "true"
 
       - name: Check out pinned production.json .iac commit while keeping main wrapper
         env:
@@ -597,32 +581,12 @@ jobs:
           cp production.json "$RUNNER_TEMP/production.json"
           cp .github/actions/iac/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"
           cp .github/actions/iac/tfcmt.yaml "$RUNNER_TEMP/tfcmt.yaml"
+          cp .github/actions/iac/approle_creds.py "$RUNNER_TEMP/approle_creds.py"
           chmod 755 "$RUNNER_TEMP/run_iac_stack.sh"
           git checkout --detach "$IAC_SHA"
           cp "$RUNNER_TEMP/production.json" production.json
           echo "PASS: checked out pinned .iac commit ${IAC_SHA} (using CODEOWNERS-locked run_iac_stack.sh wrapper)"
           echo "PLAN_BIND_SHA=${IAC_SHA}" >> "$GITHUB_ENV"
-
-      - name: Install verified tfcmt CLI
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL "https://github.com/suzuki-shunsuke/tfcmt/releases/download/v4.14.21/tfcmt_linux_amd64.tar.gz" -o "$RUNNER_TEMP/tfcmt.tar.gz"
-          echo "9e1b5cabdc0c2a203b39c7451dca8a132e6a4ac6bfe1514c12a54a9aa89bb965  $RUNNER_TEMP/tfcmt.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/tfcmt.tar.gz" -C "$RUNNER_TEMP/bin" tfcmt
-          chmod 755 "$RUNNER_TEMP/bin/tfcmt"
-          rm -f "$RUNNER_TEMP/tfcmt.tar.gz"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-
-      - name: Install verified cloudflared CLI for Dokploy TCP access
-        if: github.event_name == 'push' || inputs.stack == 'stacks/10-base/nodes' || inputs.stack == 'stacks/20-platform' || inputs.stack == 'stacks/30-apps/production' || inputs.stack == 'wave3-prod-bundle'
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-linux-amd64" -o "$RUNNER_TEMP/bin/cloudflared"
-          echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  $RUNNER_TEMP/bin/cloudflared" | sha256sum -c -
-          chmod 755 "$RUNNER_TEMP/bin/cloudflared"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: Run stacks/10-base (Cloudflare Tunnel, DNS, and Access)
         if: github.event_name == 'push' || inputs.stack == 'stacks/10-base'
@@ -863,32 +827,9 @@ jobs:
             TF_VAR_data00_server_id TF_VAR_prod00_server_id; do
             [ -n "${!name:-}" ] || { echo "FAIL: missing required secret/input ${name} for stacks/30-apps/production" >&2; exit 1; }
           done
-          TF_VAR_approle_credentials="$(python3 - <<'PY'
-          import json, os, sys
-          creds = {}
-          for app, env_p in (("rustfs", "PROD_RUSTFS"), ("canary", "PROD_CANARY")):
-              rid = (os.environ.get(f"{env_p}_ROLE_ID") or "").strip()
-              sid = (os.environ.get(f"{env_p}_SECRET_ID") or "").strip()
-              if rid and sid and app not in creds:
-                  creds[app] = {"role_id": rid, "secret_id": sid}
-          names = json.load(open("names.json", encoding="utf-8"))
-          prod_pin = json.load(open("production.json", encoding="utf-8"))
-          required_apps = sorted({
-              app for app in ("rustfs", *(prod_pin.get("apps") or {}).keys())
-              if f"{app}:production" in names.get("instances", {})
-          })
-          bad = [
-              app for app in required_apps
-              if not isinstance(creds.get(app), dict)
-              or not str(creds[app].get("role_id") or "").strip()
-              or not str(creds[app].get("secret_id") or "").strip()
-          ]
-          if bad:
-              sys.stderr.write(f"FAIL: missing non-empty production AppRole credentials for active apps: {bad}\n")
-              sys.exit(1)
-          print(json.dumps(creds))
-          PY
-          )"
+          approle_helper="$RUNNER_TEMP/approle_creds.py"
+          [ -f "$approle_helper" ] || approle_helper=".github/actions/iac/approle_creds.py"
+          TF_VAR_approle_credentials="$(python3 "$approle_helper" production)"
           export TF_VAR_approle_credentials
           domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export DOKPLOY_TCP_HOSTNAME="dokploy-tcp.${domain}"
@@ -925,19 +866,11 @@ jobs:
             echo "FAIL: invalid production.json .train tag: ${train_tag}" >&2
             exit 1
           }
-          ref_url="https://api.github.com/repos/${REPO}/git/ref/tags/${train_tag}"
-          http_code="$(curl -sS -o "$RUNNER_TEMP/tag_ref.json" -w '%{http_code}' \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-            "$ref_url")"
-          if [ "$http_code" = "200" ]; then
-            obj_type="$(jq -r '.object.type // empty' "$RUNNER_TEMP/tag_ref.json")"
-            obj_sha="$(jq -r '.object.sha // empty' "$RUNNER_TEMP/tag_ref.json")"
+          if ref_json="$(GH_TOKEN="$GITHUB_TOKEN" gh api "repos/${REPO}/git/ref/tags/${train_tag}" 2>"$RUNNER_TEMP/tag_err")"; then
+            obj_type="$(printf '%s' "$ref_json" | jq -r '.object.type // empty')"
+            obj_sha="$(printf '%s' "$ref_json" | jq -r '.object.sha // empty')"
             if [ "$obj_type" = "tag" ]; then
-              obj_sha="$(curl -fsSL \
-                -H "Accept: application/vnd.github+json" \
-                -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-                "https://api.github.com/repos/${REPO}/git/tags/${obj_sha}" | jq -r '.object.sha // empty')"
+              obj_sha="$(GH_TOKEN="$GITHUB_TOKEN" gh api "repos/${REPO}/git/tags/${obj_sha}" --jq '.object.sha // empty')"
             fi
             if [ "$obj_sha" = "$SHA" ] || [ "$obj_sha" = "$IAC_SHA" ]; then
               echo "PASS: tag ${train_tag} points to approved commit ${obj_sha}"
@@ -945,17 +878,14 @@ jobs:
             fi
             echo "FAIL: tag ${train_tag} already exists and points to ${obj_sha} (expected ${SHA} or ${IAC_SHA})" >&2
             exit 1
-          elif [ "$http_code" = "404" ]; then
-            curl -fsSL -X POST \
-              -H "Accept: application/vnd.github+json" \
-              -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-              "https://api.github.com/repos/${REPO}/git/refs" \
-              -d "$(jq -n --arg ref "refs/tags/${train_tag}" --arg sha "$SHA" '{ref: $ref, sha: $sha}')" >/dev/null
-            echo "PASS: created tag ${train_tag} at ${SHA}"
-          else
-            echo "FAIL: unexpected HTTP ${http_code} checking tag ${train_tag}" >&2
-            exit 1
           fi
+          grep -q 'HTTP 404' "$RUNNER_TEMP/tag_err" || {
+            cat "$RUNNER_TEMP/tag_err" >&2
+            exit 1
+          }
+          GH_TOKEN="$GITHUB_TOKEN" gh api -X POST "repos/${REPO}/git/refs" \
+            -f "ref=refs/tags/${train_tag}" -f "sha=${SHA}" >/dev/null
+          echo "PASS: created tag ${train_tag} at ${SHA}"
 
       - name: Trigger post-production watchdog archival (watchdog-trigger)
         if: always() && (github.event_name != 'workflow_dispatch' || inputs.action != 'plan-summary')

@@ -3,6 +3,7 @@
 # Flags:
 #   --fix          regenerate names.json and docs/wiki/Requirements.md first
 #   --python-only  skip external CLI checks (shellcheck/tofu/ansible-playbook) explicitly
+#   --full         include slow `@pytest.mark.proof` tests (default runs `-m "not proof"`)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -14,12 +15,14 @@ PYTEST="${PYTEST:-.venv/bin/pytest}"
 
 DO_FIX=0
 PYTHON_ONLY=0
+RUN_FULL=0
 for arg in "$@"; do
   case "$arg" in
     --fix) DO_FIX=1 ;;
     --python-only) PYTHON_ONLY=1 ;;
+    --full) RUN_FULL=1 ;;
     *)
-      echo "ERROR: unknown flag '${arg}' (supported: --fix, --python-only)" >&2
+      echo "ERROR: unknown flag '${arg}' (supported: --fix, --python-only, --full)" >&2
       exit 2
       ;;
   esac
@@ -81,8 +84,11 @@ if require_tool_or_skip "ansible-playbook" "$ANSIBLE_PB"; then
   done
 fi
 
+pytest_args=(-q)
 if "$PY" -c "import xdist" >/dev/null 2>&1; then
-  "$PYTEST" -q -n auto --dist worksteal
-else
-  "$PYTEST" -q
+  pytest_args+=(-n auto --dist worksteal)
 fi
+if [ "$RUN_FULL" -eq 0 ]; then
+  pytest_args+=(-m "not proof")
+fi
+"$PYTEST" "${pytest_args[@]}"
