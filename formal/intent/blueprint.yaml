@@ -70,7 +70,7 @@ nodes:
       health_report_gap_sec <= host_report_period_sec + host_report_timer_slack_sec)
   silent_server_alert_delay:
     kind: rule
-    says: "A pool VM other than the sandbox that stops reporting is alerted at most the stale-report line plus the evaluator's checks before it sends after its last report."
+    says: "While the VM that runs the evaluator is up, a pool VM other than the sandbox that stops reporting is alerted at most the stale-report line plus the evaluator's checks before it sends after its last report."
     formula: >-
       implies(evaluator_alerts_on_time and silent_server_is_alerted,
       server_silence_to_alert_sec

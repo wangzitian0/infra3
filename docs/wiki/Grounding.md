@@ -44,7 +44,7 @@ Sources in use that something outside the graph checks: 30 of 43.
 | `cold_restore` | rule | Coming back from the cold copy takes at most 48 hours until the rebuild starts plus 24 hours to rebuild and load, if the landed copy restores. | the owner's approval |
 | `silent_failure_loss` | rule | With a stale copy alerted and replaced, the data lost is at most the alert time plus 19 hours to replace it plus the time a backup takes to land, if the landed copy restores. | the owner's approval |
 | `health_report_gap` | rule | Two health reports of one pool VM are at most the timer's period plus its starting slack apart. | the owner's approval |
-| `silent_server_alert_delay` | rule | A pool VM other than the sandbox that stops reporting is alerted at most the stale-report line plus the evaluator's checks before it sends after its last report. | the owner's approval |
+| `silent_server_alert_delay` | rule | While the VM that runs the evaluator is up, a pool VM other than the sandbox that stops reporting is alerted at most the stale-report line plus the evaluator's checks before it sends after its last report. | the owner's approval |
 | `silent_monitor_alert_delay` | rule | When the VM that runs the evaluator stops, the watchdog outside the house alerts at most one report interval, the stale-heartbeat line and one watchdog interval after that VM's last report. | the owner's approval |
 | `every_hot_copy_lands` | assumption | Every scheduled hot copy completes. | **nothing yet** |
 | `hot_loss` | rule | Restoring from a hot copy loses at most one hot-copy interval. | **nothing yet** |
