@@ -59,7 +59,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. What the sta
 | `R-005` | Rescue Base Excluded from IaC and Manual Auto-Rollback Lock | `V-M2-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-008` | Zero-Client Browser Rescue, Mobile Terminal, and VPN-Free Corporate Access | `V-M1-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-009` | Single-Center Home Autonomy and Decoupled External VPS | `V-M3-06` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
-| `R-010` | Zero Inbound WAN Exposure, No Public IPv6 RA, and Outbound SMTP Block | `V-M1-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
+| `R-010` | Zero Inbound WAN Exposure and No Public IPv6 RA | `V-M1-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-011` | Cross-Subnet, Cross-Role, and Credential Isolation | `V-M2-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-012` | Single Source of Truth, Private Internal DNS, and Bijective Naming | `V-M1-01` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-013` | Four-Vault Secret SSOT, tmpfs Injection, and 1Password Backoff Quota Guard | `V-M2-03` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |

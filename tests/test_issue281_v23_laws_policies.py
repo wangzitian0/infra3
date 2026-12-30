@@ -703,7 +703,7 @@ def test_formal_urls_and_individual_prose_hygiene() -> None:
         for entry in entries
     }
     for law, digest in (
-        ("R-002", "25dfff73ec200d4f"),
+        ("R-002", "4e8a3943319a9eaf"),
         ("R-013", "c761b25535c4f550"),
         ("R-016", "ea5c1023f3bc7f4a"),
         ("R-021", "92dab8f51f99f00f"),
