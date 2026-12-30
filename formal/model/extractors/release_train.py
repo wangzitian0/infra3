@@ -476,9 +476,16 @@ def extract_release_train_facts(
     preview_workflow_present = False
     if isinstance(wf_data, dict):
         conc = wf_data.get("concurrency")
-        if not isinstance(conc, dict) or not str(conc.get("group") or "").strip():
+        top_grp = str(conc.get("group") or "").strip() if isinstance(conc, dict) else ""
+        if not top_grp:
             max_active_runs = 2
             errs.append(".github/workflows/iac.yml missing top-level concurrency.group")
+        elif "github.run_id" not in top_grp:
+            max_active_runs = 2
+            errs.append(
+                ".github/workflows/iac.yml top-level concurrency.group must isolate non-PR runs "
+                "with github.run_id so later pushes cannot cancel a queued production release"
+            )
         if not isinstance(conc, dict) or conc.get("cancel-in-progress") is not False:
             cancel_in_progress = True
             errs.append(".github/workflows/iac.yml must set concurrency.cancel-in-progress: false")
@@ -531,6 +538,21 @@ def extract_release_train_facts(
                         "cancel-in-progress: false"
                     )
         prod_job = jobs.get("production") if isinstance(jobs, dict) else None
+        if isinstance(prod_job, dict):
+            pconc = prod_job.get("concurrency")
+            pgrp = str(pconc.get("group") or "").strip() if isinstance(pconc, dict) else ""
+            if not pgrp or "inputs.action" not in pgrp or "github.run_id" not in pgrp:
+                max_active_runs = 2
+                errs.append(
+                    ".github/workflows/iac.yml production job must define concurrency.group "
+                    "isolating apply from plan-summary via inputs.action and github.run_id"
+                )
+            elif pconc.get("cancel-in-progress") is not False:
+                cancel_in_progress = True
+                errs.append(
+                    ".github/workflows/iac.yml production job must set "
+                    "concurrency.cancel-in-progress: false"
+                )
         if not isinstance(prod_job, dict) or prod_job.get("environment") != "production":
             prod_mutating += 1
             errs.append(
