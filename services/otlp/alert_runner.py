@@ -654,6 +654,7 @@ def build_heartbeat_payload(
     failing_public_routes: list[str],
     ledger: dict[str, Any],
     hosts: dict[str, dict[str, Any]],
+    service_ok: bool | None = None,
 ) -> dict[str, Any]:
     now_d = datetime.now(UTC).date()
     days = ledger.get("days") or {}
@@ -681,7 +682,7 @@ def build_heartbeat_payload(
         "schema": 2,
         "environment": "production",
         "name": "platform-alerting-probes",
-        "ok": ok,
+        "ok": bool(ok),
         "detail": detail[:280],
         "last_delivery_ok_at": last_delivery_ok_at,
         "failing_public_routes": sorted(failing_public_routes)[:32],
@@ -691,6 +692,8 @@ def build_heartbeat_payload(
             "hosts": host_sum,
         },
     }
+    if service_ok is not None:
+        payload["service_ok"] = bool(service_ok)
     return payload
 
 
@@ -853,10 +856,13 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
     day_entry = ledger.setdefault("days", {}).setdefault(day_key, {"total": 0, "healthy": 0})
     day_entry["total"] = int(day_entry["total"]) + 1
     prod_probes_ok = all(
-        r["ok"] or r["suppressed"] for r in probe_results if r["env"] == "production"
+        r["ok"] or r["suppressed"]
+        for r in probe_results
+        if r["env"] == "production" and r.get("severity") != "P2"
     )
     prod_hosts_ok = not any(f["env"] == "production" for f in host_faults)
-    if prod_probes_ok and prod_hosts_ok:
+    service_ok = bool(prod_probes_ok and prod_hosts_ok)
+    if service_ok:
         day_entry["healthy"] = int(day_entry["healthy"]) + 1
     cutoff = (datetime.now(UTC).date() - timedelta(days=RETENTION_DAYS)).isoformat()
     ledger["days"] = {k: v for k, v in ledger["days"].items() if k >= cutoff}
@@ -873,6 +879,7 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
     if hb_url and hb_tok:
         hb = build_heartbeat_payload(
             ok=delivery_ok,
+            service_ok=service_ok,
             detail=delivery_err or "ok",
             last_delivery_ok_at=state.get("last_delivery_ok_at"),
             failing_public_routes=failing_public,
