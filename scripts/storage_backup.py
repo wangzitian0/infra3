@@ -74,7 +74,7 @@ def _setup(a: argparse.Namespace) -> int:
     if not a.dry_run:
         if sb := c.get("rustfs_binary_src"):
             if _sha(Path(sb)) != pin: _die("rustfs binary sha256 mismatch", 1)  # noqa: E701
-            dst = Path(c.get("install_path", "/usr/local/bin/rustfs")); dst.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(sb, dst); os.chmod(dst, 0o750)  # noqa: E501,E702
+            dst = Path(c.get("install_path", "/usr/local/bin/rustfs")); dst.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(sb, dst); os.chmod(dst, 0o700)  # noqa: E501,E702
         ud, pd = Path(c.get("unit_dir", "/etc/systemd/system")), Path(c.get("policy_dir", "/etc/infra3/storage-policies")); ud.mkdir(parents=True, exist_ok=True)  # noqa: E501,E702
         for n, t in units.items(): (ud / n).write_text(t, "utf-8")  # noqa: E701
         for n, d in pols.items(): _wj(pd / f"{n}.json", d)  # noqa: E701
