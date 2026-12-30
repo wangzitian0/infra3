@@ -37,7 +37,7 @@ load_cfg() {
   fi
   while IFS= read -r -d '' k && IFS= read -r -d '' v; do
     C["$k"]="$v"
-  done < <(jq -j --argjson q "$QUOTA_DEF" --argjson mf "$MIN_FREE_DEF" --argjson sh "$STALE_HOURS" '({rustfs_version:"1.1.0",lock_days:3,rustfs_port:9000,quota_bytes:$q,min_free_bytes:$mf,stale_hours:$sh,bind_host:"127.0.0.1",install_path:"/usr/local/bin/rustfs",rc_bin:"/usr/local/bin/rc",script_install_path:"/usr/local/sbin/storage_backup.sh",env_file:"/etc/infra3/rustfs-storage.env",job_config_path:"/etc/infra3/storage-backup.json",policy_dir:"/etc/infra3/storage-policies",unit_dir:"/etc/systemd/system",state_file:"/var/lib/infra3/storage-backup-state.json",enable_systemd:true,environment:"production",heartbeat_name:"storage-backup"} + .) | to_entries[] | select((.value|type) != "object" and (.value|type) != "array") | .key, "\u0000", (.value|tostring), "\u0000"' "$CFG")
+  done < <(jq -j --argjson q "$QUOTA_DEF" --argjson mf "$MIN_FREE_DEF" --argjson sh "$STALE_HOURS" '({rustfs_version:"1.1.0",data_dir:"/srv/storage",lock_days:3,rustfs_port:9000,quota_bytes:$q,min_free_bytes:$mf,stale_hours:$sh,bind_host:"127.0.0.1",install_path:"/usr/local/bin/rustfs",rc_bin:"/usr/local/bin/rc",script_install_path:"/usr/local/sbin/storage_backup.sh",env_file:"/etc/infra3/rustfs-storage.env",job_config_path:"/etc/infra3/storage-backup.json",policy_dir:"/etc/infra3/storage-policies",unit_dir:"/etc/systemd/system",state_file:"/var/lib/infra3/storage-backup-state.json",enable_systemd:true,environment:"production",heartbeat_name:"storage-backup"} + .) | to_entries[] | select((.value|type) != "object" and (.value|type) != "array") | .key, "\u0000", (.value|tostring), "\u0000"' "$CFG")
 }
 rclone_put() {
   if [ ! -s "$1" ] || ! rclone copyto --immutable "$1" "$2" >/dev/null 2>&1 || [ "$(rclone lsjson --files-only "$2" 2>/dev/null | jq -r '.[0].Size // -1' || echo -1)" != "$(stat -c '%s' "$1")" ]; then
@@ -45,7 +45,7 @@ rclone_put() {
   fi
 }
 safe_untar() {
-  tar -tvf "$1" | awk 'substr($1,1,1) !~ /^[-d]/ || $NF ~ /^\// || $NF ~ /(^|\/)\.\.(\/|$)/ { exit 1 }' || die "unsafe tar member"
+  tar --numeric-owner -tvf "$1" | awk '{ kind = substr($1,1,1); sub(/^[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ /, "") } kind !~ /^[-d]/ || /^\// || /(^|\/)\.\.(\/|$)/ { exit 1 }' || die "unsafe tar member"
   mkdir -p "$2"
   tar -xf "$1" -C "$2" --no-same-owner
 }
@@ -56,7 +56,7 @@ cmd_setup() {
   declare -A C=()
   load_cfg
   jq -e '((.rustfs_version // "1.1.0") == "1.1.0") and (((.rustfs_sha256 // "")|ascii_downcase)|(. == "" or test("^[0-9a-f]{64}$"))) and (((.rc_sha256 // "")|ascii_downcase)|(. == "" or test("^[0-9a-f]{64}$"))) and ((.lock_days // 3) >= 3) and ((.quota_bytes // 1) > 0) and ((.bind_host // "127.0.0.1") as $h | $h == "127.0.0.1" or $h == "::1") and (((.data_dir // "/srv/storage")|ascii_downcase)|contains("docker")|not)' "$CFG" >/dev/null || die "invalid setup config" 2
-  local ddir="${C[data_dir]:-/srv/storage}" bkt="${C[local_bucket]}" days="${C[lock_days]}" quota="${C[quota_bytes]}" host="${C[bind_host]}" port="${C[rustfs_port]}" pdir="${C[policy_dir]}" udir="${C[unit_dir]}"
+  local ddir="${C[data_dir]}" bkt="${C[local_bucket]}" days="${C[lock_days]}" quota="${C[quota_bytes]}" host="${C[bind_host]}" port="${C[rustfs_port]}" pdir="${C[policy_dir]}" udir="${C[unit_dir]}"
   local cg=$'MemoryHigh=384M\nMemoryMax=512M\nMemorySwapMax=0\nOOMScoreAdjust=500' u_chg=0 pair un src pin dst cout spec role ak sk pn ui
   TD="$(mktemp -d)"
   printf '[Unit]\nDescription=RustFS hot backup store\n[Service]\nEnvironmentFile=%s\nExecStart=%s --address %s:%s %s\n%s\nCPUWeight=25\nIOWeight=25\nNice=10\nRestart=on-failure\n[Install]\nWantedBy=multi-user.target\n' "${C[env_file]}" "${C[install_path]}" "$host" "$port" "$ddir" "$cg" > "$TD/rustfs-storage.service"
@@ -70,6 +70,7 @@ cmd_setup() {
   done
   write_file "${C[script_install_path]}" 0700 "$0"
   printf 'RUSTFS_ACCESS_KEY=%s\nRUSTFS_SECRET_KEY=%s\nRUSTFS_CONSOLE_ENABLE=false\n' "${C[root_access_key]}" "${C[root_secret_key]}" > "$TD/rustfs.env"
+  cmp -s "$TD/rustfs.env" "${C[env_file]}" || u_chg=1
   write_file "${C[env_file]}" 0600 "$TD/rustfs.env"
   jq -S 'del(.root_access_key, .root_secret_key)' "$CFG" > "$TD/job.json"
   write_file "${C[job_config_path]}" 0600 "$TD/job.json"
@@ -78,7 +79,7 @@ cmd_setup() {
     write_file "$udir/$un" 0644 "$TD/$un"
   done
   if [ "${C[enable_systemd]}" = "true" ]; then
-    [ "$u_chg" -eq 0 ] || systemctl daemon-reload
+    [ "$u_chg" -eq 0 ] || { systemctl daemon-reload; systemctl try-restart rustfs-storage.service; }
     for un in rustfs-storage.service infra3-storage-backup.timer; do
       if ! systemctl is-enabled --quiet "$un" || { [ "$un" = "rustfs-storage.service" ] && ! systemctl is-active --quiet "$un"; }; then
         systemctl enable --now "$un"
@@ -118,7 +119,7 @@ cmd_store() {
   declare -A C=()
   load_cfg
   [[ "${C[age_pubkey]:-}" =~ ^age1[0-9a-z]+$ ]] || die "valid age_pubkey required" 2
-  local now_raw="${C[now_utc]:-}" sp="${C[state_file]}" lb="${C[local_bucket]}" ob="${C[owner_r2_bucket]}" data_dir="${C[data_dir]:-/}" repo="${C[repo_path]:-}"
+  local now_raw="${C[now_utc]:-}" sp="${C[state_file]}" lb="${C[local_bucket]}" ob="${C[owner_r2_bucket]}" data_dir="${C[data_dir]}" repo="${C[repo_path]:-}"
   local quota="${C[quota_bytes]}" min_free="${C[min_free_bytes]}" stale_h="${C[stale_hours]}" now_ep ts iso stg st_json='{"sources":{},"packaged":{}}' free_b used_b disk_ref=0 day_b=0 grp_json='[]'
   read -r now_ep ts iso < <(date -u ${now_raw:+-d "$now_raw"} '+%s %Y%m%dT%H%M%SZ %Y-%m-%dT%H:%M:%SZ')
   TD="$(mktemp -d)"
@@ -151,21 +152,22 @@ cmd_store() {
     out="$stg/ssh/$nm.tar.age"
     rc_ssh=0
     ssh -n -i "$skey" -o BatchMode=yes -- "$target" export > "$out" 2>/dev/null || rc_ssh=$?
-    if [ "$rc_ssh" -eq 0 ] && [ -s "$out" ]; then
+    if [ "$rc_ssh" -eq 0 ] && [ "$(head -c 21 "$out" | tr -d '\0')" = "age-encryption.org/v1" ]; then
       [ "$disk_ref" -ne 0 ] || rclone_put "$out" "LOCAL:$lb/$nm/$ts.tar.age"
       sz="$(stat -c '%s' "$out")"
       day_b=$((day_b + sz))
       add_entry "$nm" "ssh/$nm.tar.age" "$out" "$nm/$ts.tar.age" "$iso"
       jq -nc --arg n "$nm" --argjson b "$sz" '{($n):{bytes:$b}}' >> "$TD/src.jsonl"
     else
+      jq -r --arg n "$nm" --argjson rc "$rc_ssh" --argjson z "$(stat -c '%s' "$out")" 'if $rc != 0 then "ssh_rc_\($rc):\($n)" elif $z > 0 then "source_not_age:\($n)" elif (.sources[$n].bytes // 0) > 0 then "source_dropped_to_zero:\($n)" else "source_empty:\($n)" end' <<<"$st_json" >> "$TD/err.txt"
       rm -f "$out"
-      jq -r --arg n "$nm" --argjson rc "$rc_ssh" 'if $rc != 0 then "ssh_rc_\($rc):\($n)" elif (.sources[$n].bytes // 0) > 0 then "source_dropped_to_zero:\($n)" else "source_empty:\($n)" end' <<<"$st_json" >> "$TD/err.txt"
       IFS=$'\t' read -r rkey mod < <(rclone lsjson --files-only "LOCAL:$lb/$nm/" 2>/dev/null | jq -r 'sort_by([.ModTime,.Path])|last|select(.)|[.Path,.ModTime]|@tsv') || true
       if [ -n "${rkey:-}" ] && rclone copyto "LOCAL:$lb/$nm/$rkey" "$out" >/dev/null 2>&1 && [ -s "$out" ]; then
         add_entry "$nm" "ssh/$nm.tar.age" "$out" "$nm/$rkey" "$mod"
       fi
     fi
   done < <( ((free_b >= min_free)) && jq -r '(.sources // [])[] | [.name, .ssh_key, (.user + "@" + .host)] | @tsv' "$CFG")
+  [ -z "$repo" ] || git -C "$repo" pull -q --ff-only >/dev/null 2>&1 || err "git_pull_failed"
   if [ -n "$repo" ] && [ -d "$repo/stacks" ]; then
     grep -rl --include='*.tf' --exclude='*.example' -E '^[[:space:]]*backend[[:space:]]+"s3"[[:space:]]*\{' "$repo/stacks" 2>/dev/null | sed -e "s|^$repo/|tfstate/|" -e 's|/[^/]*$||' | sort -u > "$TD/tf.txt" || true
   fi
@@ -185,7 +187,7 @@ cmd_store() {
       err "owner_fetch_failed:$g"
     fi
   done < <(jq -r '.[] | [.g, .mod, (.sz|tostring), .rel] | @tsv' <<<"$grp_json")
-  jq -r --slurpfile e "$TD/entries.jsonl" --argjson req "$req_json" '($req + [(.sources // [])[].name] - ($e | map(.man.source)) | unique)[] | "missing_source:" + .' "$CFG" >> "$TD/err.txt"
+  jq -r --slurpfile e "$TD/entries.jsonl" --argjson req "$req_json" 'def got(k): $e | map(select(.man.path | startswith(k)) | .man.source); (($req - got("owner/")) + ([(.sources // [])[].name] - got("ssh/")) + (if (.sources // []) == [] then ["no_host_configured"] else [] end) | unique)[] | "missing_source:" + .' "$CFG" >> "$TD/err.txt"
   [ -z "$repo" ] || if mkdir -p "$stg/git-bundle" && git -C "$repo" bundle create "$stg/git-bundle/repo.bundle" --all >/dev/null 2>&1 && [ -s "$stg/git-bundle/repo.bundle" ]; then
     add_entry "git-bundle" "git-bundle/repo.bundle" "$stg/git-bundle/repo.bundle" "bundle/$ts" "$iso"
   else
@@ -193,7 +195,7 @@ cmd_store() {
   fi
   if [ ! -s "$TD/entries.jsonl" ]; then
     err "empty_backup_collected_nothing"
-  elif jq -s --arg c "$iso" '{created_utc:$c,sources:map(.man)}' "$TD/entries.jsonl" > "$stg/package-manifest.json" && tar -cf "$TD/pkg.tar" -C "$stg" . && age -r "${C[age_pubkey]}" -o "$TD/package-$ts.tar.age" "$TD/pkg.tar" >/dev/null 2>&1; then
+  elif jq -s --arg c "$iso" --rawfile er "$TD/err.txt" '{created_utc:$c,sources:map(.man),missing:($er|split("\n")|map(select(startswith("missing_source:") or startswith("git_"))))}' "$TD/entries.jsonl" > "$stg/package-manifest.json" && tar -cf "$TD/pkg.tar" -C "$stg" . && age -r "${C[age_pubkey]}" -o "$TD/package-$ts.tar.age" "$TD/pkg.tar" >/dev/null 2>&1; then
     if grep -q '^\[gdrive\]' "$TD/rclone.conf"; then
       rclone_put "$TD/package-$ts.tar.age" "gdrive:keep/package-$ts.tar.age"
     else
@@ -207,7 +209,7 @@ cmd_store() {
   mkdir -p "$(dirname "$sp")"
   jq -nS --argjson prev "$st_json" --slurpfile ns "$TD/src.jsonl" --slurpfile ne "$TD/entries.jsonl" --argjson b "$day_b" --arg u "$iso" '{sources:(($prev.sources // {}) + ($ns|add // {})),packaged:(($prev.packaged // {}) + ($ne|map(.pkg)|add // {})),bytes_per_day:$b,updated_utc:$u}' > "$sp.tmp.$$"
   mv -f "$sp.tmp.$$" "$sp"
-  summ="$(jq -n --argjson b "$day_b" --argjson cap "$((free_b < quota ? free_b : quota))" --rawfile er "$TD/err.txt" --slurpfile ne "$TD/entries.jsonl" '($ne|map(.man)) as $m | ((3 * 2 * $b) > (0.70 * $cap)) as $da | (($m|map(select(.stale)|"stale_source:\(.source):\(.age_hours)h")) + (if $da then ["disk_projection_over_70pct"] else [] end)) as $al | {bytes_per_day:$b,disk_alert:$da,alerts:$al,errors:($er|split("\n")[:-1]),ages:($m|map({key:.source,value:.age_hours})|from_entries)}')"
+  summ="$(jq -n --argjson b "$day_b" --argjson cap "$((free_b < quota ? free_b : quota))" --argjson p "$(stat -c '%s' "$TD/package-$ts.tar.age" 2>/dev/null || echo 0)" --rawfile er "$TD/err.txt" --slurpfile ne "$TD/entries.jsonl" '($ne|map(.man)) as $m | ((3 * ($b + $p)) > (0.70 * $cap)) as $da | (($m|map(select(.stale)|"stale_source:\(.source):\(.age_hours)h")) + (if $da then ["disk_projection_over_70pct"] else [] end)) as $al | {bytes_per_day:$b,disk_alert:$da,alerts:$al,errors:($er|split("\n")[:-1]),ages:($m|map({key:.source,value:.age_hours})|from_entries)}')"
   if [ -n "${C[watchdog_url]:-}" ] && [ -n "${C[heartbeat_token]:-}" ]; then
     hb="$(jq -n --arg env "${C[environment]}" --arg nm "${C[heartbeat_name]}" --argjson sm "$summ" '{schema:2,environment:$env,name:$nm,ok:((($sm.errors|length)+($sm.alerts|length))==0),detail:((($sm.errors+$sm.alerts)|join(",")) as $d|if $d=="" then "ok" else $d[:300] end),summary:$sm}')"
     curl -fsS --max-time 15 -X POST -H "Content-Type: application/json" -H "Authorization: Bearer ${C[heartbeat_token]}" -d "$hb" "${C[watchdog_url]%/}/heartbeat" >/dev/null 2>&1 || err "heartbeat_unreachable"
@@ -275,7 +277,7 @@ cmd_restore() {
           [ -d "$bd" ] || continue
           bn="$(basename "$bd")"
           rb="${O[s3-restore-bucket-prefix]}$bn"
-          ! rclone lsjson -R --files-only "RST:$rb" 2>/dev/null | jq -e 'length > 0' >/dev/null || die "refusing restore into non-empty bucket: $rb"
+          rclone lsjson --dirs-only "RST:" | jq -e --arg b "$rb" 'all(.[]; .Name != $b)' >/dev/null || die "refusing restore: bucket $rb exists, or the buckets cannot be listed"
           if ! rclone mkdir "RST:$rb" >/dev/null || ! rclone copy --immutable "$bd" "RST:$rb" >/dev/null || ! rclone check --size-only "$bd" "RST:$rb" >/dev/null 2>&1; then
             die "s3 restore failed: $rb"
           fi
@@ -307,7 +309,8 @@ with sqlite3.connect(sys.argv[1]) as c:
     jq -nc --arg s "$src" --argjson z "$(stat -c '%s' "$fp")" --arg h "$sha" --arg c "$cu" --argjson x "$extra" '{source:$s,size:$z,sha256:$h,copy_utc:$c,verified:true} + $x' >> "$TD/ver.jsonl"
   done < <(jq -r '.sources[] | [.source, .sha256, (.copy_utc // ""), .path] | @tsv' "$tgt/package-manifest.json")
   mkdir -p "$(dirname "$rep")"
-  jq -s --arg c "$(jq -r '.created_utc // ""' "$tgt/package-manifest.json")" --arg h "$(sha256sum "$pkg" | awk '{print $1}')" '{ok:true,copy_date:$c,sha256:$h,counts:{sources:length,verified:length},sources:.}' "$TD/ver.jsonl" | tee "$rep"
+  jq -s --slurpfile m "$tgt/package-manifest.json" --arg h "$(sha256sum "$pkg" | awk '{print $1}')" '($m[0].missing // []) as $mi | {ok:($mi == []),missing:$mi,copy_date:($m[0].created_utc // ""),sha256:$h,counts:{sources:length,verified:length},sources:.}' "$TD/ver.jsonl" | tee "$rep"
+  jq -e '.ok' "$rep" >/dev/null || { CLEAN_TGT=""; die "restored what was there, but this package is incomplete: see .missing in the report"; }
 }
 
 cmd="${1:-}"

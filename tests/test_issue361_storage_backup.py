@@ -111,19 +111,18 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+[ -z "$out" ] || exec > "$out"
 if [ "$dec" -eq 0 ]; then
   [[ "$r" == age1* ]] || exit 1
-  K="$r"
-  args=(enc -aes-256-cbc -pbkdf2 -salt -pass env:K)
+  export K="$r"
+  echo "age-encryption.org/v1"
+  cat "${in_f:--}" | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:K
 else
   priv="$(sed -n 's/^AGE-SECRET-KEY-TEST-//p' "$id")"
   [ -n "$priv" ] || exit 1
-  K="age1test$(printf '%s' "$priv" | sha256sum | cut -c1-32)"
-  args=(enc -d -aes-256-cbc -pbkdf2 -pass env:K)
+  export K="age1test$(printf '%s' "$priv" | sha256sum | cut -c1-32)"
+  tail -n +2 "${in_f:--}" | openssl enc -d -aes-256-cbc -pbkdf2 -pass env:K
 fi
-[ -z "$in_f" ] || args+=(-in "$in_f")
-[ -z "$out" ] || args+=(-out "$out")
-exec env K="$K" openssl "${args[@]}"
 """,
     )
 
@@ -207,7 +206,16 @@ if cmd == "size":
     print(json.dumps({{"count": len(rows), "bytes": sum(r["Size"] for r in rows)}}))
 elif cmd == "lsjson":
     n, p = rest[-1].split(":", 1)
-    if cfg[n]["type"] == "s3":
+    if "--dirs-only" in rest and not p:
+        with tempfile.TemporaryDirectory() as td:
+            got = subprocess.run(
+                [RC, "ls", "--json", f"{{n}}/"], env=s3env(td, n), capture_output=True, text=True
+            )
+        if got.returncode != 0:
+            sys.exit(got.returncode)
+        items = json.loads(got.stdout).get("items") or []
+        print(json.dumps([{{"Path": i["key"], "Name": i["key"].rstrip("/")}} for i in items]))
+    elif cfg[n]["type"] == "s3":
         rc, rows = rc_ls(n, p.lstrip("/"), "-R" in rest)
         if rc != 0:
             sys.exit(rc)
@@ -403,6 +411,26 @@ def test_setup_policy_idempotency_and_rustfs_delete_refusal(
         subprocess.check_output(["bash", str(SCRIPT), "setup", "--config", str(cfg_p)], text=True)
     )
     assert r2["changed"] is False
+    calls = tmp_path / "systemctl.log"
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    _write_exec(
+        fake / "systemctl",
+        f'#!/usr/bin/env bash\ncase "$1" in is-*) exit 0 ;; esac\necho "$*" >> {calls}\n',
+    )
+    cfg_p.write_text(json.dumps({**cfg, "enable_systemd": True}), encoding="utf-8")
+    senv = {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}"}
+
+    def setup_calls() -> str:
+        calls.write_text("", encoding="utf-8")
+        cmd = ["bash", str(SCRIPT), "setup", "--config", str(cfg_p)]
+        subprocess.run(cmd, env=senv, check=True, capture_output=True)
+        return calls.read_text(encoding="utf-8")
+
+    assert "try-restart" not in setup_calls()
+    (inst / "rustfs.env").write_text("RUSTFS_ACCESS_KEY=stale\n", encoding="utf-8")
+    assert "try-restart rustfs-storage.service" in setup_calls()
+    cfg_p.write_text(json.dumps(cfg), encoding="utf-8")
     assert ((inst / "storage_backup.sh").stat().st_mode & 0o777) == 0o700
     assert ((inst / "storage-backup.json").stat().st_mode & 0o777) == 0o600
     jdoc = json.loads((inst / "storage-backup.json").read_text(encoding="utf-8"))
@@ -514,6 +542,13 @@ def test_daily_run_guards_freshness_and_live_restore(
     ):
         subprocess.run(["git", "-C", str(repo), *args], check=True)
 
+    origin, repo = repo, tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", str(origin), str(repo)], check=True)
+    subprocess.run(
+        ["git", "-C", str(origin), "commit", "-qm", "late", "--allow-empty"], check=True
+    )
+    late = subprocess.check_output(["git", "-C", str(origin), "rev-parse", "HEAD"], text=True)
+
     def enc(files: dict[str, bytes], out: Path) -> None:
         zst = subprocess.run(
             ["zstd", "-q", "-c"], input=_tar_bytes(files), capture_output=True, check=True
@@ -541,7 +576,9 @@ def test_daily_run_guards_freshness_and_live_restore(
         },
         prod_b,
     )
-    enc({"buckets/appfiles/docs/marker.txt": marker}, data_b)
+    # a key with a space before a slash is a legitimate object name
+    files = {"buckets/appfiles/docs/marker.txt": marker, "buckets/appfiles/report /a.txt": b"x"}
+    enc(files, data_b)
     ssh_log, cf = tmp_path / "ssh.log", tmp_path / "daily.json"
     _write_exec(
         bin_dir / "ssh",
@@ -554,6 +591,7 @@ def test_daily_run_guards_freshness_and_live_restore(
         f"exec bash {SCRIPT} export --config {cf} ;;\n"
         f"  *prod00*) cat {prod_b} ;;\n"
         f"  *data00*) cat {data_b} ;;\n"
+        '  *envdump00*) echo "HOME=/root" ;;\n'
         "  *) exit 255 ;;\n"
         "esac\n",
     )
@@ -612,10 +650,14 @@ def test_daily_run_guards_freshness_and_live_restore(
             )
 
         ghost = {"name": "ghost00", "host": "ghost00", "user": "u", "ssh_key": "/dev/null"}
+        # a key without a forced command prints text and exits 0: not a backup
+        dump = {"name": "envdump00", "host": "envdump00", "user": "u", "ssh_key": "/dev/null"}
+        remote = ["git", "-C", str(repo), "remote", "set-url", "origin"]
+        subprocess.run([*remote, str(tmp_path / "nowhere")], check=True)
         ra = run_d(
             {
                 **base,
-                "sources": [*base["sources"], ghost],
+                "sources": [*base["sources"], ghost, dump],
                 "now_utc": (t0 - timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
             }
         )
@@ -627,7 +669,13 @@ def test_daily_run_guards_freshness_and_live_restore(
             "missing_source:openbao",
             "ssh_rc_255:ghost00",
             "missing_source:ghost00",
+            "source_not_age:envdump00",
+            "missing_source:envdump00",
+            "git_pull_failed",
         } <= ra_errors
+        subprocess.run([*remote, str(origin)], check=True)
+        [partial] = (drive_root / "root361" / "keep").glob("package-*.tar.age")
+        incomplete = shutil.copy(partial, tmp_path / "incomplete.tar.age")
         # every configured source is pulled, not only the first one
         assert {"prod00", "data00"} <= set(json.loads(ra.stdout)["ages"])
         assert not {"missing_source:prod00", "missing_source:data00"} & ra_errors
@@ -828,7 +876,7 @@ def test_daily_run_guards_freshness_and_live_restore(
             assert by["prod00"]["db_row_counts"] == {
                 "todo-postgres": {"items": 2},
                 "second-db": {"notes": 1},
-            } and by["data00"]["bucket_object_counts"] == {"appfiles": 1}
+            } and by["data00"]["bucket_object_counts"] == {"appfiles": 2}
             assert (
                 by["openbao"]["raft_index"] == 7
                 and by["tfstate/stacks/10-base"]["tfstate_encrypted"] is True
@@ -866,7 +914,7 @@ def test_daily_run_guards_freshness_and_live_restore(
             dup_pg = rst(tmp_path / "dup-pg", "r1_", tmp_path / "r2.json", buckets="r2-")
             assert dup_pg.returncode != 0 and "cannot create a new database" in dup_pg.stderr
             dup_s3 = rst(tmp_path / "dup-s3", "r3_", tmp_path / "r3.json")
-            assert dup_s3.returncode != 0 and "non-empty bucket" in dup_s3.stderr
+            assert dup_s3.returncode != 0 and "bucket restored-appfiles exists" in dup_s3.stderr
             # one command restores from the locked hot store
             hot = rst(
                 tmp_path / "hot",
@@ -878,6 +926,40 @@ def test_daily_run_guards_freshness_and_live_restore(
             assert hot.returncode == 0, hot.stderr
             hot_rep = json.loads((tmp_path / "hot.json").read_text(encoding="utf-8"))
             assert hot_rep["counts"]["sources"] == hot_rep["counts"]["verified"] == len(by)
+            assert hot_rep["ok"] is True and hot_rep["missing"] == []
+            heads = subprocess.check_output(
+                ["git", "bundle", "list-heads", str(tmp_path / "hot/git-bundle/repo.bundle")],
+                text=True,
+            )
+            assert late.strip() in heads
+            dated = rst(
+                tmp_path / "dated",
+                "dated_",
+                tmp_path / "dated.json",
+                src=("--ssh-src", "root@hot-store", "--date", hot_rep["copy_date"][:10]),
+                buckets="dated-",
+            )
+            assert dated.returncode == 0, dated.stderr
+            # a package that lacks a host restores what it has, and says so
+            part = rst(
+                tmp_path / "part",
+                "part_",
+                tmp_path / "part.json",
+                src=("--package", str(incomplete)),
+                buckets="part-",
+            )
+            assert part.returncode != 0 and "incomplete" in part.stderr, part.stderr
+            part_rep = json.loads((tmp_path / "part.json").read_text(encoding="utf-8"))
+            assert part_rep["ok"] is False and "missing_source:ghost00" in part_rep["missing"]
+            assert (tmp_path / "part" / "package-manifest.json").is_file()
+            # an existing bucket is refused even when it is empty
+            with tempfile.TemporaryDirectory() as td:
+                ak, sk = rustfs_env["root_ak"], rustfs_env["root_sk"]
+                aenv = _rc_env(Path(td), "admin", ak, sk, port)
+                taken_cmd = [rc, "bucket", "create", "admin/taken-appfiles"]
+                subprocess.run(taken_cmd, env=aenv, check=True, capture_output=True)
+            taken = rst(tmp_path / "taken", "t_", tmp_path / "t.json", buckets="taken-")
+            assert taken.returncode != 0 and "bucket taken-appfiles exists" in taken.stderr
             for bad in ("export 1999-01-01", "export latest; id", "sh"):
                 denied = subprocess.run(
                     ["bash", str(SCRIPT), "export", "--config", str(cf)],
