@@ -6,7 +6,7 @@ This page is deterministically generated from `formal/intent/confirmed.yaml`, `f
 
 ## Requirements
 
-Sentences: 97. Confirmed by a judged story: 0. Formulas miss a part: 34. Without a formula: 1. Linked by an agent only: 62.
+Sentences: 98. Confirmed by a judged story: 0. Formulas miss a part: 36. Without a formula: 1. Linked by an agent only: 61.
 Stories: 0 judged, 20 waiting.
 
 ### Stories waiting for the owner
@@ -28,7 +28,7 @@ say today.
 | `S-018-1` | `R-018` | Production serves a public route from an image tag that can move. | reject |
 | `S-020-1` | `R-020` | Staging is seeded with a full copy of the production database. | reject |
 | `S-020-2` | `R-020` | A production release hook writes data on its own, besides applying the approved manifest. | reject |
-| `S-020-3` | `R-020` | Resetting staging takes 200 seconds. | reject |
+| `S-020-3` | `R-020` | Resetting staging takes 400 seconds. | reject |
 | `S-021-1` | `R-021` | The daily backup runs every 24 hours, and a missing one raises an alert only after 72 hours. | reject |
 | `S-021-2` | `R-021` | A backup stays locked for 2 days, finding it corrupt takes a day and restoring takes another. | reject |
 | `S-025-1` | `R-025` | Hand-written control scripts grow to four times the size of the service manifests. | reject |
@@ -46,8 +46,9 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-001` | `$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of … | custody of Cloudflare, R2, Tailscale, Drive and ops00: the sensor reads code-owner paths only |  |
 | `R-001` | `$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$… | no access to the host node, the staging vault or ops00 beyond its shared browser |  |
 | `R-002` | `ubuntu102` can be rolled back to a clean state; the rollback touches … | that a rollback leaves `ubuntu102` in a clean state and touches only its own disk (the one formula is an unverified boolean assumption that the memory kept outside survives) |  |
+| `R-002` | The digital worker's memory kept outside that disk has a history that … | no formula reads a history or a revert: the one here is an unverified assumption about unique object keys and a bucket lock on the bot's R2 bucket (#60) | that assumption is one way of keeping history; the sentence leaves the means open |
 | `R-002` | A rollback of `ubuntu102` completes within `300` seconds.… | the `300`-second bound: the formula still compares the rollback with the derived `3s * 3 = 9s`, and no fact gives a measured rollback time |  |
-| `R-002` | `staging-reset` restores `ubuntu100` within `300` seconds or reports f… | the `300`-second bound (the formula still compares the script's own limit with the derived `60s * 3 = 180s`), and that a reset over its limit reports failure |  |
+| `R-002` | `staging-reset` restores `ubuntu100` within `300` seconds or reports f… | that a reset over its limit reports failure, and any measured restore time |  |
 | `R-003` | Annual allowed downtime is capped at `43.80` hours (`99.50%` availabil… | the monthly availability ledger that records overrides |  |
 | `R-003` | Any availability measure with recurring cost or maintenance overhead t… | a costly measure with another benefit than less downtime is not rejected |  |
 | `R-004` | `$HOST_NODE_NAME` runs two host-direct outbound rescue channels bypass… | both channels exist while the gateway is up, the five Access apps and who reaches what |  |
@@ -55,6 +56,7 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-004` | Rescue connectors enforce local `access.required: true` with `audTag` … | PermitOpen, the Tailscale host flags, and root SSH itself: its sensor reads LAN reservations |  |
 | `R-005` | Owner intent: the rest of the network and firewall, and each new conta… | the whole sentence | Owner intent about what IaC takes over. No formula judges it yet. |
 | `R-008` | Corporate workstations without VPN access reach designated internal co… | the named surfaces sit behind Access: only the bypass pattern is bounded |  |
+| `R-010` | A scan from the public internet finds no open port on the home network… | a scan and IPv6: the formula reads a count of port forwards that is assumed to be `0`, outside IaC |  |
 | `R-011` | `staging` and `.bot` vault, R2, and Access tokens hold zero read, writ… | the bot tokens reach neither Dokploy nor the OpenBao production paths |  |
 | `R-012` | `facts.yaml` is the sole human-edited inventory for machines, subnets,… | address constants in code, playbooks and port tables: only compose files are read |  |
 | `R-012` | `lib/names.py` provides the global bijective name codec `encode(app, e… | adding a standard app edits only facts.yaml, its service directory and 1Password |  |
@@ -88,7 +90,6 @@ Each one needs a sentence, or has to go.
 | Formula | Note |
 | --- | --- |
 | `R-001/no_fourth_entry_account` | Only the deprecated R-006 states that there is no fourth entry account. |
-| `R-002/bot_memory_versioned` | The owner dropped the sentence on the Git memory repository and the bucket lock as a means (wangzitian0/infra3#419); no sentence asks that the memory kept outside the disk keeps its history. No formula states force-push refusal on the Git repository, unique immutable R2 object keys, or the 65-day bucket lock duration (this one is an unverified boolean assumption). |
 | `R-008/no_fourth_entry_account` | Only the deprecated R-006 states that there is no fourth entry account. |
 | `R-010/pool_outbound_tcp25_blocked` | The owner dropped the outbound `TCP 25` sentence (wangzitian0/infra3#419); no sentence asks to block outbound mail. |
 | `R-011/no_reverse_prod_to_nonprod` | No sentence says production or data hosts may not open a path to non-production. |
@@ -329,13 +330,14 @@ Sources: https://docs.github.com/en/repositories/managing-your-repositorys-setti
 
 Depends on: R-001 · Enforced by: MOD-07, MOD-08
 Verification: predicate `r002_reversion_sla` · Repo check: unified Z3 spec
-Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_snapshot_rollback_sec=10`, `derived_rollback_sla_sec=9`, `derived_staging_reset_sla_sec=180` (+1 more)
+Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_snapshot_rollback_sec=10`, `derived_rollback_sla_sec=9`, `derived_staging_reset_sla_sec=300` (+1 more)
 Priors: measured_baselines
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
 1. `ubuntu102` can be rolled back to a clean state; the rollback touches only its own disk, and the digital worker's memory kept outside that disk is unaffected.
-2. A rollback of `ubuntu102` completes within `300` seconds.
-3. `staging-reset` restores `ubuntu100` within `300` seconds or reports failure.
+2. The digital worker's memory kept outside that disk has a history that it can be reverted to.
+3. A rollback of `ubuntu102` completes within `300` seconds.
+4. `staging-reset` restores `ubuntu100` within `300` seconds or reports failure.
 
 ### `R-003` Downtime Budget, Empirical Priors, and Anti-Overengineering Floor (`Confirmed`, P0, `V-M2-09`: open)
 
@@ -420,7 +422,7 @@ Verification: predicate `r010_wan_boundary` · Repo check: unified Z3 spec
 Omission witness (without `R-010`): `host_accepts_public_ipv6_ra=False`, `inbound_wan_port_count=1`, `pool_outbound_tcp25_allowed=False`
 Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
-1. Inbound public port mappings on `$ONT_LAN_IP` must equal `0` across both IPv4 and IPv6, leaving zero externally scannable open ports.
+1. A scan from the public internet finds no open port on the home network, over IPv4 or IPv6.
 2. `$HOST_NODE_NAME` must disable accepting public IPv6 Router Advertisements (`accept_ra = 0`).
 
 ### `R-011` Cross-Subnet, Cross-Role, and Credential Isolation (`Confirmed`, P0, `V-M2-01`: assumed)
@@ -451,7 +453,7 @@ Omission witness (without `R-012`): `compose_hardcoded_internal_ip_count=0`, `de
 
 Depends on: R-001 · Enforced by: MOD-01, MOD-04
 Verification: predicate `r013_secrets_and_op_quota` · Repo check: unified Z3 spec
-Omission witness (without `R-013`): `ci_secrets_o1_bounded=False`, `ci_secrets_ratchet_held=False`, `connect_server_deployed=False`, `daily_op_cli_calls=334`, `op_account_daily_http_limit=1000` (+7 more)
+Omission witness (without `R-013`): `ci_secrets_o1_bounded=False`, `ci_secrets_ratchet_held=False`, `connect_server_deployed=False`, `daily_op_cli_calls=0`, `op_account_daily_http_limit=1000` (+7 more)
 Priors: onepassword_individual_quota
 Sources: https://developer.1password.com/docs/service-accounts/rate-limits/, https://openbao.org/docs/agent-and-proxy/agent/
 
@@ -527,7 +529,7 @@ Sources: https://docs.ansible.com/ansible/latest/cli/ansible-pull.html, https://
 
 Depends on: R-013 · Enforced by: MOD-02, MOD-04
 Verification: predicate `r019_cold_boot_self_healing` · Repo check: unified Z3 spec
-Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=362` (+1 more)
+Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=361` (+1 more)
 Priors: measured_baselines, component_capabilities
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
@@ -539,20 +541,20 @@ Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
 Depends on: R-012, R-018 · Enforced by: MOD-04, MOD-06
 Verification: predicate `r020_declarative_release_train` · Repo check: unified Z3 spec
-Omission witness (without `R-020`): `agent_todo_routine_demonstrated=False`, `derived_staging_reset_sla_sec=180`, `dokploy_provider_outside_stack_module=0`, `dual_mode_triggers_all_envs=False`, `preview_ephemeral_destroyed_after_run=False` (+9 more)
+Omission witness (without `R-020`): `agent_todo_routine_demonstrated=False`, `derived_staging_reset_sla_sec=300`, `dokploy_provider_outside_stack_module=0`, `dual_mode_triggers_all_envs=False`, `preview_ephemeral_destroyed_after_run=False` (+9 more)
 Priors: measured_baselines
 Sources: https://docs.github.com/en/actions/using-jobs/using-concurrency, https://docs.docker.com/reference/compose-file/services/#image
 
 1. Every service deploys through one declarative `modules/stack` invocation, and `preview`, `staging`, and `production` each support both passive event/batch scheduling and active on-demand dispatch.
 2. `preview` advances strictly serially (`active_runs <= 1`, `cancel-in-progress: false`) from `train_prev -> train_next`, running upstream `app_verify` on ephemeral empty stores, destroying temporary containers and volumes afterward regardless of outcome (`> 2h` orphan sweep), and minting immutable `train-X.Y.Z` tags only after all-green runs (`diff == 0` exits without minting; red apps pin back to `last_green >= prod_pin`).
 3. Owner intent: the real `M2` goal is that the agent uses the To Do app itself and checks monitoring (board `V-M2-10`). The `M2` goal is that the agent itself, as a standard routine, creates, reads, updates and deletes items in the deployed To Do app (`canary`), uploads a file to it, and checks that monitoring recorded the run. In `production` it writes only through its own test account and only what that account made (`AGENTS.md`, Production reservation); release hooks against `production` stay read-only.
-4. All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `staging` holds representative small-sample seeds (`staging-reset <= 180s`, never full production dumps) and runs `app_benchmark`, while on `production` only the named `stack_converge` task on `Hook(production, deploy, op)` may mutate state to apply the approved manifest and every `pre`, `post`, and `audit` hook task satisfies `writes == false`.
+4. All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `staging` holds representative small-sample seeds (`staging-reset <= 300s`, never full production dumps) and runs `app_benchmark`, while on `production` only the named `stack_converge` task on `Hook(production, deploy, op)` may mutate state to apply the approved manifest and every `pre`, `post`, and `audit` hook task satisfies `writes == false`.
 
 ### `R-021` Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups (`Confirmed`, P0, `V-M3-03`: waiting)
 
 Depends on: R-003, R-013 · Enforced by: MOD-05, MOD-08
 Verification: predicate `r021_worm_backup_protection` · Repo check: unified Z3 spec
-Omission witness (without `R-021`): `alert_daily_backup_stale_hours=3`, `alert_weekly_backup_stale_hours=3`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
+Omission witness (without `R-021`): `alert_daily_backup_stale_hours=51`, `alert_weekly_backup_stale_hours=339`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
 Priors: replication_topologies, component_capabilities, measured_baselines
 Sources: https://developers.cloudflare.com/r2/buckets/bucket-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
 
@@ -580,7 +582,7 @@ Sources: https://developers.cloudflare.com/workers/configuration/cron-triggers/,
 
 Depends on: R-002 · Enforced by: MOD-07, MOD-08
 Verification: predicate `r023_circuit_breakers` · Repo check: unified Z3 spec
-Omission witness (without `R-023`): `alert_storage_warn_pct=1`, `code_storage_halt_pct=86`, `container_autostart_and_liveness_guard=False`, `host_kernel_arp_isolation_configured=False`, `host_storage_guard_active=False` (+4 more)
+Omission witness (without `R-023`): `alert_storage_warn_pct=1`, `code_storage_halt_pct=1`, `container_autostart_and_liveness_guard=False`, `host_kernel_arp_isolation_configured=False`, `host_storage_guard_active=False` (+4 more)
 Priors: measured_baselines, proxmox_memory_and_lvm_thin
 Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html, https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
@@ -604,7 +606,7 @@ Sources: https://tailscale.com/pricing
 
 Depends on: R-003 · Enforced by: MOD-06
 Verification: predicate `r025_control_plane_glue_ratio` · Repo check: unified Z3 spec
-Omission witness (without `R-025`): `control_plane_glue_lines=4`, `declarative_compose_lines=1`, `infra_duplicates_app_test_glue=False`, `max_glue_to_compose_ratio=3`
+Omission witness (without `R-025`): `control_plane_glue_lines=6`, `declarative_compose_lines=1`, `infra_duplicates_app_test_glue=False`, `max_glue_to_compose_ratio=3`
 Sources: https://docs.docker.com/reference/compose-file/, https://opentofu.org/docs/language/modules/
 
 1. Unique imperative control-plane glue across `scripts/`, `.github/actions/`, and `stacks/` (`*.{sh,py}`, deduplicating byte-identical `CODEOWNERS` wrapper mirrors) must remain at most `3:1` in line count relative to declarative service manifests and inlined sidecar configs (`services/**/*.{yaml,yml,xml}`).
@@ -687,7 +689,7 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | L1 Bound | Derived Value | Ceiling / Role |
 | --- | --- | --- |
 | `lvm_thin_snapshot_rollback` | `9s` | `<= 10s` |
-| `staging_clean_seed_reset` | `180s` | `<= 180s` |
+| `staging_clean_seed_reset` | `300s` | `<= 300s` |
 | `ont_optical_cold_sync` | `120s` | `<= 300s` |
 | `human_async_interception` | `600s` | `<= 900s` |
 | `cold_host_rebuild_restore` | `24h` | coupled to `R-003` |
@@ -720,7 +722,7 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_up=True`, `gw_up=False` (+7 more) |
 | `F-R004-EDGE-ACCESS-DELETED` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_rescue_unauthed_exposed=True`, `cf_up=True` (+7 more) |
 | `F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN` | enforced | SAT | PROVEN (UNSAT) | `R-004`, `R-008` | drop `R-004`: `access_browser_app_count=5`, `browser_rescue_locally_verified=False`, `cf_local_audtag_enforced=False` (+12 more); drop `R-008`: `access_browser_app_count=0`, `access_bypass_outside_vnc_ws=False`, `browser_rescue_locally_verified=True` (+5 more) |
-| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=True`, `total_expected_downtime_c_hr=5190` (+3 more) |
+| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=False`, `total_expected_downtime_c_hr=0` (+3 more) |
 
 ## Three-Hop Impact Closure
 

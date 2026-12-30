@@ -16,7 +16,7 @@ units:
     compose_hardcoded_internal_ip_count: 0
     staging_benchmark_hook_wired: true
     staging_holds_full_prod_dump: false
-    staging_reset_sec: 180
+    staging_reset_sec: 300
   MOD-05.store:
     prod_s3_dedicated_disk_gib: 300
   MOD-06.prod:
