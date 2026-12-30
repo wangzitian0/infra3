@@ -96,6 +96,7 @@ fi
 if [ -n "$snapshot_out" ]; then
   oom_count=""
   unhealthy_raw=""
+  failed_backup_raw=""
   running_raw=""
   runtime_oom=0
   runtime_ok=0
@@ -157,11 +158,18 @@ if [ -n "$snapshot_out" ]; then
   if [ "$check_systemd" = "1" ] && command -v systemctl >/dev/null 2>&1; then
     failed_svcs="$(systemctl --failed --plain --no-legend 2>/dev/null | awk '$1 ~ /\.service$/ {print "systemd:" $1}' || true)"
     if [ -n "$failed_svcs" ]; then
-      unhealthy_raw="${unhealthy_raw:+$unhealthy_raw$'\n'}${failed_svcs}"
+      while IFS= read -r svc; do
+        [ -z "$svc" ] && continue
+        if [ "$svc" = "systemd:infra3-backup-verify.service" ]; then
+          failed_backup_raw="${failed_backup_raw:+$failed_backup_raw$'\n'}${svc}"
+        else
+          unhealthy_raw="${unhealthy_raw:+$unhealthy_raw$'\n'}${svc}"
+        fi
+      done <<< "$failed_svcs"
     fi
   fi
   mkdir -p "$(dirname "$snapshot_out")"
-  python3 - "$snapshot_out" "$pct" "$oom_count" "$backup_status_file" "$weekly_backup" "$no_backup" "$host_name" "$unhealthy_raw" "$running_raw" "$otlp_url" <<'PY'
+  python3 - "$snapshot_out" "$pct" "$oom_count" "$backup_status_file" "$weekly_backup" "$no_backup" "$host_name" "$unhealthy_raw" "$running_raw" "$otlp_url" "$failed_backup_raw" <<'PY'
 import json
 import os
 import sys
@@ -179,6 +187,7 @@ host_name = sys.argv[7]
 unhealthy = [line.strip() for line in sys.argv[8].splitlines() if line.strip()]
 running = [line.strip() for line in sys.argv[9].splitlines() if line.strip()]
 otlp_url = sys.argv[10].strip()
+failed_backup_units = [line.strip() for line in sys.argv[11].splitlines() if line.strip()]
 
 now = int(time.time())
 backup_age_h: int | None = None
@@ -200,6 +209,7 @@ payload = {
     "daily_backup_age_hours": None if (skip_backup or is_weekly) else backup_age_h,
     "weekly_backup_age_hours": backup_age_h if (is_weekly and not skip_backup) else None,
     "unhealthy_containers": unhealthy,
+    "failed_backup_units": failed_backup_units,
     "running_containers": running,
     "cf_rescue_ok": None,
     "ts_rescue_ok": None,
