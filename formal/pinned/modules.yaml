@@ -8,7 +8,7 @@ strata:
   L1_Rescue:
     below: [L0_Cloud]
     plane: rescue
-    description: "Bare-metal PVE host, direct Rescue Tunnel, Tailscale (<=3 nodes), out-of-pool ops00, and the datacenter firewall switch. No IaC. Boundary rule (derived): a change that needs node or datacenter permission is hand or host-script work; one that needs only resource-pool permission, or is a business object, is IaC"
+    description: "Bare-metal PVE host, direct Rescue Tunnel, Tailscale, out-of-pool ops00, and the datacenter firewall switch. No IaC. Boundary rule (derived): a change that needs node or datacenter permission is hand or host-script work; one that needs only resource-pool permission, or is a business object, is IaC"
   L2_CloudEdge:
     below: [L0_Cloud]
     plane: cloud

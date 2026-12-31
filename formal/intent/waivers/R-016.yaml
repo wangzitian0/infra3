@@ -22,7 +22,7 @@ waivers:
     decided_on: 2026-12-31
   - id: clause:R-016/external_rebuild_sources_bounded
     to: gone
-    reason: "The value was typed in, not read. The need stays as R-016.rebuild-from-three-sources, which reads not checked (#382)."
+    reason: "The value was typed in, not read. The need stays as R-016.rebuild-without-the-ai-account, which reads not checked (#382)."
     decided_on: 2026-12-31
   - id: clause:R-016/no_irreplaceable_local_state
     to: gone
@@ -38,9 +38,9 @@ waivers:
     decided_on: 2026-12-31
   - id: sentence:R-016/ea5c1023f3bc7f4a
     to: not_built
-    reason: "The sentence on the rebuild sources stands on no older formula; R-016.rebuild-from-three-sources states it and reads not checked (#382)."
+    reason: "The sentence on the rebuild sources stands on no older formula; R-016.rebuild-without-the-ai-account states it and reads not checked (#382)."
     decided_on: 2026-12-31
   - id: sentence:R-016/ea5c1023f3bc7f4a#clause:R-016/external_rebuild_sources_bounded
     to: gone
-    reason: "The sentence on the rebuild sources stands on no older formula; R-016.rebuild-from-three-sources states it and reads not checked (#382)."
+    reason: "The sentence on the rebuild sources stands on no older formula; R-016.rebuild-without-the-ai-account states it and reads not checked (#382)."
     decided_on: 2026-12-31

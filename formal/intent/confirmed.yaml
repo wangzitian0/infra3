@@ -262,7 +262,7 @@ laws:
       - "Shared platform telemetry outages (`otlp`, `analytics`) degrade application observability without breaking application `/health` readiness responses."
 
   - id: R-016
-    title: Three-Source Zero-State Rebuild and Downward Fault Immunity
+    title: Zero-State Rebuild and Downward Fault Immunity
     status: Confirmed
     priority: P0
     depends_on: [R-012, R-013]

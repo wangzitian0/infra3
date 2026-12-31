@@ -36,7 +36,7 @@ The older model, being retired: the [proof board](Proof.md) replaces it. Each re
 
 - [`R-015`](requirements/R-015.md) App SDK Environment Contract Compatibility and Legacy Auth Retirement (`Confirmed`)
 
-- [`R-016`](requirements/R-016.md) Three-Source Zero-State Rebuild and Downward Fault Immunity (`Confirmed`)
+- [`R-016`](requirements/R-016.md) Zero-State Rebuild and Downward Fault Immunity (`Confirmed`)
 
 - [`R-017`](requirements/R-017.md) Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root (`Confirmed`)
 

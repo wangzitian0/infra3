@@ -92,8 +92,10 @@ nodes:
     kind: claim
     of: R-021
     says: "If the physical machine is destroyed, or the rescue plane is down too, at most 48 hours of production data are lost."
-    formula: "machine_lost_hours_of_data_lost <= 48"
-    not_yet: "The age of a copy is read only when the daily run runs; a run that stops shows only as a missed heartbeat, and no design value bounds that wait, and 27 + 19 + 2 already takes all 48 hours (wangzitian0/infra3#300, #361)."
+    formula: >-
+      machine_lost_hours_of_data_lost <= 48
+      and alert_missing_cold_copy_hours + missing_copy_check_wait_hours + 19 + code_prod_backup_max_run_hours <= 48
+    not_yet: "A run that stops raises no stale-backup alert: the age of a copy is read only when the daily run runs, and no design value bounds the wait until something else reads it; the alert line, that wait, 19 hours to replace and 2 to land must fit in 48, and 27 + 19 + 2 already takes all of it (wangzitian0/infra3#300, #361)."
 
   R-021.cold-kept:
     kind: claim

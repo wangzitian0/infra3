@@ -56,7 +56,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M2-10` Cold-boot drills, three-plane rebuild, and agent-run To Do routine: barrier for M3
 
-- [R-016](proof/R-016.md) Three-Source Zero-State Rebuild and Downward Fault Immunity · **open** 2 of 14 parts derived; not approved as stated in full
+- [R-016](proof/R-016.md) Zero-State Rebuild and Downward Fault Immunity · **open** 2 of 14 parts derived; not approved as stated in full
 
 - [R-019](proof/R-019.md) Unattended Cold-Boot Self-Healing · **open** 0 of 1 parts derived; not approved as stated in full
 
