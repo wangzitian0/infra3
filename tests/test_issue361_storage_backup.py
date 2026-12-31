@@ -1288,6 +1288,18 @@ elif cmd == "deletefile":
         ["age", "-r", pub], input=op_zst.stdout, env=env, capture_output=True, check=True
     ).stdout
     op_rel = "owner/1password/vaults-20261231.json.zst.age"
+    bao_meta = json.dumps({"Index": 293}).encode()
+    bao_tar = _tar_bytes(
+        {
+            "meta.json": bao_meta,
+            "SHA256SUMS": f"{hashlib.sha256(bao_meta).hexdigest()}  meta.json\n".encode(),
+            "SHA256SUMS.sealed": b"sig\n",
+        }
+    )
+    bao_enc = subprocess.run(
+        ["age", "-r", pub], input=bao_tar, env=env, capture_output=True, check=True
+    ).stdout
+    bao_rel = "owner/openbao/20261231T180000Z.snap.age"
     op_man = json.dumps(
         {
             "created_utc": "2026-12-31T12:00:00Z",
@@ -1298,11 +1310,17 @@ elif cmd == "deletefile":
                     "path": op_rel,
                     "sha256": hashlib.sha256(op_enc).hexdigest(),
                     "copy_utc": "2026-12-31T12:00:00Z",
-                }
+                },
+                {
+                    "source": "openbao",
+                    "path": bao_rel,
+                    "sha256": hashlib.sha256(bao_enc).hexdigest(),
+                    "copy_utc": "2026-12-31T18:00:00Z",
+                },
             ],
         }
     ).encode()
-    pkg_tar = _tar_bytes({op_rel: op_enc, "package-manifest.json": op_man})
+    pkg_tar = _tar_bytes({op_rel: op_enc, bao_rel: bao_enc, "package-manifest.json": op_man})
     pkg_age = tmp_path / "op_pkg.tar.age"
     pkg_age.write_bytes(
         subprocess.run(
@@ -1329,7 +1347,9 @@ elif cmd == "deletefile":
         text=True,
     )
     assert ro.returncode == 0, ro.stderr
-    assert json.loads(rep_op.read_text("utf-8"))["sources"][0]["vault_count"] == 1
+    rep_by_src = {s["source"]: s for s in json.loads(rep_op.read_text("utf-8"))["sources"]}
+    assert rep_by_src["1password"]["vault_count"] == 1
+    assert rep_by_src["openbao"]["raft_index"] == 293
     assert not any(
         b"top-secret" in p.read_bytes() for p in tgt_op.rglob("*") if p.is_file()
     )

@@ -351,7 +351,7 @@ cmd_restore() {
       safe_untar "$TD/bao.snap" "$TD/bao_$src"
       [ -f "$TD/bao_$src/SHA256SUMS.sealed" ] || die "openbao seal missing"
       (cd "$TD/bao_$src" && sha256sum -c --status SHA256SUMS) || die "openbao SHA256SUMS check failed"
-      extra="$(jq -ec 'select((.index // 0) > 0) | {raft_index:.index}' "$TD/bao_$src/meta.json")" || die "openbao meta index <= 0"
+      extra="$(jq -ec '(.Index // .index // 0) as $idx | select($idx > 0) | {raft_index:$idx}' "$TD/bao_$src/meta.json")" || die "openbao meta index <= 0"
     elif [[ "$rel" == owner/tfstate/* ]]; then
       jq -e '(type=="object") and (has("resources")|not) and (has("version")|not) and (has("outputs")|not) and ((.encrypted_data|type)=="string") and ((.encrypted_data|length)>0) and ((.meta|type)=="object") and ((.meta|length)>0)' "$fp" >/dev/null || die "tfstate not encrypted envelope: $rel"
       extra='{"tfstate_encrypted":true}'
