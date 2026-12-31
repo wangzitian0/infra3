@@ -378,8 +378,9 @@ case "$cmd" in
           counts_file="$(dirname "$sql_file")/postgres_counts.txt"
           verify_target="$pg_verify"
           if [ -z "$verify_target" ] && [ "$ephemeral_pg" = "1" ] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-            eph_name="infra3-pg-verify-$$"
-            docker run --rm -d --name "$eph_name" -e POSTGRES_HOST_AUTH_METHOD=trust -e "POSTGRES_USER=${pg_user}" -e "POSTGRES_DB=${pg_db}" postgres:16-alpine >/dev/null
+            new_name="infra3-pg-verify-$$"
+            docker run --rm -d --name "$new_name" -e POSTGRES_HOST_AUTH_METHOD=trust -e "POSTGRES_USER=${pg_user}" -e "POSTGRES_DB=${pg_db}" postgres:16-alpine >/dev/null
+            eph_name="$new_name" # only now: the exit trap must not remove a container this run did not start
             for _ in $(seq 1 20); do
               docker exec "$eph_name" pg_isready -h 127.0.0.1 -U "$pg_user" -d "$pg_db" >/dev/null 2>&1 && break
               sleep 1

@@ -23,21 +23,31 @@ SCRIPTS = ROOT / "scripts"
 
 def test_runtime_guards_storage_prune_status(tmp_path: Path) -> None:
     guard = SCRIPTS / "runtime_guards.sh"
+    no_containers = tmp_path / "docker-state.json"
+    no_containers.write_text(json.dumps({"containers": {}}), encoding="utf-8")
+    docker_log = tmp_path / "docker.log"
+    bin_dir = _make_stub_docker(tmp_path, no_containers, docker_log)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+
     ok_res = subprocess.run(
         ["bash", str(guard), "--check-storage", "--mock-pct", "74"],
+        env=env,
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "STATUS=OK" in ok_res.stdout
+    assert "STATUS=OK pct=74" in ok_res.stdout
+    assert not docker_log.exists()
 
     prune_res = subprocess.run(
         ["bash", str(guard), "--check-storage", "--mock-pct", "86"],
+        env=env,
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "STATUS=PRUNE" in prune_res.stdout
+    assert "STATUS=PRUNE pct=86" in prune_res.stdout
+    assert "image prune -a -f --filter until=72h" in docker_log.read_text(encoding="utf-8")
 
 
 def _make_stub_docker(tmp_path: Path, state_file: Path, log_file: Path) -> Path:
