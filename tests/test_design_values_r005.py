@@ -8,9 +8,9 @@ from pathlib import Path
 from formal.model.parsers import hcl_unquote, load_hcl_file
 from tests.test_design_values import ROOT, design_value
 
-# The tailnet, and the node's or the datacenter's network and firewall.
+# The tailnet, and the node's or the datacenter's network, firewall, DNS, hosts file and SDN.
 HOST_LEVEL = re.compile(
-    r"^(tailscale(_|$)|proxmox_(virtual_environment_)?(network_|node_firewall|cluster_firewall))"
+    r"^(tailscale(_|$)|proxmox_(virtual_environment_)?(network_|node_firewall|cluster_firewall|dns|hosts|sdn_))"
 )
 # A firewall resource of this kind is a guest's only when it names one; else it is the host's.
 GUEST_OR_HOST = re.compile(r"^proxmox_(virtual_environment_)?firewall_(rules|ipset|alias)$")
@@ -47,8 +47,9 @@ def test_a_declared_tailnet_or_host_firewall_is_counted(tmp_path: Path) -> None:
     stack.mkdir(parents=True)
     (stack / "main.tf").write_text(
         'resource "tailscale_acl" "a" {\n  acl = "{}"\n}\n'
+        'resource "proxmox_virtual_environment_dns" "d" {\n  node_name = "n"\n}\n'
         'resource "proxmox_virtual_environment_firewall_rules" "host" {\n  node_name = "n"\n}\n'
         'resource "proxmox_virtual_environment_firewall_rules" "guest" {\n  vm_id = 1\n}\n',
         encoding="utf-8",
     )
-    assert len(_reaching_the_rescue_layer(tmp_path)) == 2
+    assert len(_reaching_the_rescue_layer(tmp_path)) == 3

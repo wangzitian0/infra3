@@ -2,16 +2,23 @@ nodes:
   R-001.ai-kept-from-owner-access:
     kind: claim
     of: R-001
-    says: "A poisoned or broken AI account gets into none of the owner's own accounts."
+    says: "A poisoned or broken AI account gets nothing of the owner's beyond what the key to the locked backup bucket reaches."
     formula: "no_ai_account_reaches_the_owners_accounts"
     not_yet: "No check reads what each AI account and each server holds that could open an account of the owner (wangzitian0/infra3#267)."
 
-  R-001.one-bucket-key-only-adds:
+  R-001.bucket-key-cannot-undo-the-lock:
     kind: claim
     of: R-001
-    says: "The one key of the owner's that a server may hold writes to one locked backup bucket: it cannot change the lock or delete what the bucket holds."
-    formula: "the_owner_key_on_a_server_cannot_change_the_lock_or_delete"
+    says: "A key of the owner's on a server reaches one locked backup bucket and nothing else: it cannot change the lock or remove a locked copy."
+    formula: "the_owner_key_on_a_server_reaches_one_bucket_and_cannot_undo_its_lock"
     not_yet: "The locked bucket and its key are not made yet, and no check reads them (wangzitian0/infra3#295)."
+
+  R-001.no-owner-credential-on-a-server:
+    kind: claim
+    of: R-001
+    says: "No server holds a credential, browser cookie or private key of the owner's, the key to the locked backup bucket excepted."
+    formula: "owner_secrets_on_servers_beyond_the_bucket_key == 0"
+    not_yet: "No check reads what the servers hold (wangzitian0/infra3#267)."
 
   R-001.digital-worker-walled-off:
     kind: claim
@@ -23,8 +30,8 @@ nodes:
   R-001.owner-never-blocked:
     kind: claim
     of: R-001
-    says: "The owner's own change is never held waiting for a second person."
-    formula: "owner_changes_held_for_a_second_person == 0"
+    says: "The owner is never blocked from a change of their own."
+    formula: "owner_changes_blocked == 0"
     not_yet: "Who may pass the branch rules is not read by any check of this graph (wangzitian0/infra3#267)."
 
   R-001.recovery-card-brings-owner-back:
@@ -37,6 +44,6 @@ nodes:
   R-001.recovery-card-three-copies:
     kind: claim
     of: R-001
-    says: "The recovery card has one copy in Google Drive, one in 1Password and one printed copy kept away from the machine."
+    says: "The owner keeps one copy of the recovery card in their own Google Drive, one in their own 1Password and one printed away from the machine."
     formula: "the_card_is_in_drive_and_in_1password_and_printed_away_from_the_machine"
     not_yet: "No check or dated record shows the three copies (wangzitian0/infra3#295)."

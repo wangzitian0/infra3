@@ -6,12 +6,12 @@ nodes:
     formula: "seconds_to_clean_a_dirtied_machine <= 300"
     not_yet: "Nothing rolls these machines back on demand, and no rollback time is measured (wangzitian0/infra3#318)."
 
-  R-002.staging-back-in-an-hour:
+  R-002.dirtied-staging-back-in-an-hour:
     kind: claim
     of: R-002
-    says: "A broken staging is back within 1 hour."
-    formula: "hours_to_bring_back_a_broken_staging <= 1"
-    not_yet: "scripts/staging_reset.sh bounds its own run and fails past the bound, but no drill has measured how long a broken staging takes to be back (wangzitian0/infra3#318)."
+    says: "A dirtied staging whose machine is alive is back within 1 hour."
+    formula: "hours_to_bring_back_a_dirtied_staging <= 1"
+    not_yet: "scripts/staging_reset.sh bounds its own run and fails past the bound, but no drill has measured how long a dirtied staging takes to be back (wangzitian0/infra3#318)."
 
   R-002.worker-memory-survives-rollback:
     kind: claim

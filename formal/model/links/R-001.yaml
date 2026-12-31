@@ -2,10 +2,10 @@ schema_version: 1
 links:
   R-001:
     # 1. $OWNER_GITHUB and $OWNER_EMAIL credentials, browser cookies, and private keys ...
-    - sentence: "fdc76306324d2f34"
+    - sentence: "254ecc3f8e6ca52f"
       clauses:
         - no_owner_cred_on_machine
-      note: "the formula still allows no owner credential at all, without the one exception"
+      note: "the formula still allows no owner credential at all, without the locked bucket's key"
     # 2. $AI_EMAIL (via $AI_GITHUB and $OP_VAULT_AI_ID) holds custody of Cloudflare, R2, ...
     - sentence: "8fbcb6c6f0702792"
       clauses:
@@ -29,7 +29,7 @@ links:
     - sentence: "9da80811f3060c0e"
       clauses: []
       note: "No formula of the older model states it; see R-001.recovery-card-brings-owner-back on the proof board."
-    - sentence: "bd88dcb0dc700391"
+    - sentence: "5db81aed5297e2e2"
       clauses: []
       note: "No formula of the older model states it; see R-001.recovery-card-three-copies on the proof board."
 unstated:

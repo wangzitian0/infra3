@@ -11,13 +11,13 @@ laws:
     sources:
       - "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners"
     clauses:
-      - "`$OWNER_GITHUB` and `$OWNER_EMAIL` credentials, browser cookies, and private keys must never reside on any server, including `$HOST_NODE_NAME` and `ops00`. The one exception is a key that only writes to one locked backup bucket of the owner: it cannot change the lock or delete what the bucket holds."
+      - "`$OWNER_GITHUB` and `$OWNER_EMAIL` credentials, browser cookies, and private keys must never reside on any server, including `$HOST_NODE_NAME` and `ops00`. The one exception is a key to one locked backup bucket of the owner: it reaches nothing else, and cannot change the lock or remove a locked copy."
       - "`$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of Cloudflare, R2, Tailscale, Google Drive cold backups, and `ops00`, isolating infrastructure risk from `$OWNER_EMAIL` personal accounts. The one exception is the locked backup R2 account, its lock rules and the offline recovery keys, which stay with `$OWNER_EMAIL` alone."
       - "`$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$R2_BOT_BUCKET`, `$BOT_DOMAIN`, and non-protected GitHub branches, and must hold zero access to `$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$HOST_NODE_NAME`, or `ops00` shared Chrome (`:9222`)."
       - "Every pull request or escalation requiring `$OWNER_GITHUB` approval must include a concise background summary and its formal impact closure (`R_delta -> MOD_delta -> V_delta`)."
       - "Repository rulesets on `$INFRA_REPO` must grant `$OWNER_GITHUB` bypass rights so owner-authored pull requests cannot deadlock on self-review."
       - "With the AI account and every server lost, the owner can still sign in and decrypt the backups with a recovery card and their own vault."
-      - "The recovery card has one copy in Google Drive, one in 1Password and one printed copy kept away from the machine."
+      - "The owner keeps one copy of the recovery card in their own Google Drive, one in their own 1Password and one printed away from the machine."
 
   - id: R-002
     title: Full-Plane Rapid Reversion SLA
@@ -34,8 +34,9 @@ laws:
       - "`ubuntu102` can be rolled back to a clean state; the rollback touches only its own disk, and the digital worker's memory kept outside that disk is unaffected."
       - "The digital worker's memory kept outside that disk has a history that it can be reverted to."
       - "A rollback of `ubuntu102` completes within `300` seconds."
-      - "A broken staging is back within `1` hour: `staging-reset` restores `ubuntu100` or reports failure."
+      - "`staging-reset` restores `ubuntu100` or reports failure."
       - "A dirtied throwaway machine, sandbox or digital worker's machine is clean again within `300` seconds."
+      - "A dirtied staging whose machine is alive is back within `1` hour."
 
   - id: R-003
     title: Downtime Budget, Empirical Priors, and Anti-Overengineering Floor

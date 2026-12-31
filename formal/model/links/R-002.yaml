@@ -18,11 +18,14 @@ links:
         - bot_rollback_le_derived
       missing: "the `300`-second bound: the formula still compares the rollback with the derived `3s * 3 = 9s`, and no fact gives a measured rollback time"
     # 4. staging-reset restores ubuntu100 within 300 seconds or reports failure.
-    - sentence: "42a8654378adce19"
+    - sentence: "6074f5a7210fe841"
       clauses:
         - staging_reset_le_derived
-      missing: "the `1`-hour bound from a broken staging: the formula bounds one run of the script; also that a failed reset reports it"
+      missing: "that a reset over its limit reports failure, and any measured restore time"
       note: "the formula asks more of one run: at most the derived `300` seconds"
     - sentence: "c67121d8a254b899"
       clauses: []
       note: "No formula of the older model states it; see R-002.dirtied-machine-clean-again on the proof board."
+    - sentence: "cf5b6a58707cb182"
+      clauses: []
+      note: "No formula of the older model states it; see R-002.dirtied-staging-back-in-an-hour on the proof board."

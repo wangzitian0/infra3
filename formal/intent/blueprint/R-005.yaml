@@ -2,7 +2,7 @@ nodes:
   MOD-03.iac-declares-no-rescue-reach:
     kind: promise
     module: MOD-03
-    says: "No stack or module declares a resource that sets the node's or the datacenter's network or firewall, or the tailnet."
+    says: "No stack or module declares a tailnet resource, a node or datacenter network, firewall, DNS, hosts or SDN resource, or a guest firewall that names no guest."
     formula: "iac_resources_that_reach_the_rescue_layer == 0"
 
   R-005.application-mistake-contained:
