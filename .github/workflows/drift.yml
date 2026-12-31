@@ -30,8 +30,8 @@ jobs:
       drift: true
     secrets: inherit
 
-  # Staging follows main, not the production pin, and only the staging environment holds what
-  # its plan reads, so it is not one of the stacks of iac-plan.yml.
+  # Staging holds the release train that it last applied, not the production pin, and only the
+  # staging environment holds what its plan reads, so it is not one of the stacks of iac-plan.yml.
   drift_staging:
     name: drift_staging
     if: github.ref == 'refs/heads/main'
@@ -39,6 +39,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
     environment: staging
     outputs:
       results: ${{ steps.publish.outputs.results }}
@@ -46,6 +47,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up OpenTofu
@@ -59,6 +61,19 @@ jobs:
         with:
           cloudflared: "true"
           tfcmt: "false"
+
+      - name: Check out what staging was last applied from, keeping the wrapper from main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          commit="$(python3 .github/actions/iac/train.py staging-holds)"
+          git merge-base --is-ancestor "$commit" HEAD || { echo "FAIL: ${commit} is not on main" >&2; exit 1; }
+          cp .github/actions/iac/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"
+          cp .github/actions/iac/approle_creds.py "$RUNNER_TEMP/approle_creds.py"
+          git checkout --quiet --detach "$commit"
+          echo "PASS: staging holds ${commit}"
 
       - name: Plan stacks/30-apps/staging
         # A stack that differs or breaks leaves the job green: the exit code reaches the report.
@@ -81,12 +96,12 @@ jobs:
           for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3 DOKPLOY_API_KEY; do
             [ -n "${!name:-}" ] || { echo "FAIL: missing staging secret ${name}" >&2; exit 1; }
           done
-          TF_VAR_approle_credentials="$(python3 .github/actions/iac/approle_creds.py staging)"
+          TF_VAR_approle_credentials="$(python3 "$RUNNER_TEMP/approle_creds.py" staging)"
           export TF_VAR_approle_credentials
           domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
           export DOKPLOY_TCP_HOSTNAME="dokploy-staging-tcp.${domain}"
           export TF_VAR_openbao_addr="http://bao.in.${domain}:8200"
-          bash .github/actions/iac/run_iac_stack.sh drift-plan stacks/30-apps/staging
+          bash "$RUNNER_TEMP/run_iac_stack.sh" drift-plan stacks/30-apps/staging
 
       - name: Publish exit codes
         id: publish

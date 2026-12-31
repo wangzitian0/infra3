@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -131,6 +133,10 @@ def test_plans_that_write_different_values_are_not_the_same_plan(tmp_path: Path)
     broken = tmp_path / "broken.json"
     broken.write_text("{", encoding="utf-8")
     assert _digest(broken, key).returncode != 0
+    # A guess at the passphrase is not one plain HMAC away: the key is stretched first.
+    empty = _digest(_write_plan(tmp_path / "none.json", []), key).stdout.strip()
+    assert empty and empty != hmac.new(key.encode(), b"[]\n", hashlib.sha256).hexdigest()
+    assert empty != hmac.new(key.encode(), b"[]\n", hashlib.sha512).hexdigest()
     # The published digest does not let a reader test a guessed value: it depends on the key.
     assert _digest(plan("keyed", "v1", "v2"), key[::-1]).stdout.strip() != shown
 

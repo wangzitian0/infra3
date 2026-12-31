@@ -34,7 +34,7 @@ fi
 
 printf '%s\n' "${findings[@]}"
 body="$(printf '%s\n' \
-  "Exit 2: the stack differs from its declared state (production.json, or main for staging)." \
+  "Exit 2: the stack differs from its declared state (production.json, or for staging the commit it was last applied from)." \
   "Any other code: it could not be checked." \
   "" \
   "${findings[@]}")"

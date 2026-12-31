@@ -166,7 +166,8 @@ def test_a_difference_and_a_failure_open_one_issue_with_only_names_and_codes(
     proc = _report(env, _results(env))
     assert proc.returncode == 1
     body = (
-        "Exit 2: the stack differs from its declared state (production.json, or main for staging)."
+        "Exit 2: the stack differs from its declared state (production.json, or for staging the "
+        "commit it was last applied from)."
         "\nAny other code: it could not be checked."
         "\n\n- `stacks/10-base`: exit 2\n- `stacks/20-platform`: exit 1"
     )
@@ -247,12 +248,15 @@ def test_drift_runs_only_main_with_no_dispatch_input_and_its_own_queue() -> None
     assert "run_iac_stack" not in "\n".join(s.get("run", "") for s in report["steps"])
 
 
-def test_the_staging_stack_is_planned_from_main_and_never_applied() -> None:
+def test_the_staging_stack_is_planned_where_staging_is_and_never_applied() -> None:
     job = DRIFT["jobs"]["drift_staging"]
     assert job["if"] == "github.ref == 'refs/heads/main'" and job["environment"] == "staging"
-    assert job["permissions"] == {"contents": "read"}
+    assert job["permissions"] == {"contents": "read", "actions": "read"}
     runs = "\n".join(step.get("run", "") for step in job["steps"])
-    assert re.findall(r"run_iac_stack\.sh (\S+)", runs) == ["drift-plan"]
+    assert re.findall(r'run_iac_stack\.sh"? ([\w-]+)', runs) == ["drift-plan"]
+    # It plans the files that staging was applied from, with the wrapper of main.
+    assert runs.index("train.py staging-holds") < runs.index("git checkout --quiet --detach")
+    assert 'bash "$RUNNER_TEMP/run_iac_stack.sh" drift-plan' in runs
     assert not re.search(r"\bapply\b", runs)
     # No production secret: the staging environment holds none, and none is named here.
     assert not re.findall(r"secrets\.PROD_\w+|secrets\.OPENBAO_TOKEN", str(job))
