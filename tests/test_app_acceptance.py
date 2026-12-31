@@ -99,13 +99,15 @@ def _fake_public(
     declared: tuple = ("canary:staging", "canary:production", "otlp"),
     bare: str = "",
     version: str = "4.0.0",
+    sdk_version: str | None = None,
     stamp: int = 10**15,
+    apps: dict | None = None,
 ) -> dict:
     """The public mode with its two outsides replaced: the journey process and the query API."""
     seen: dict = {"queries": []}
 
-    def run(argv: list[str], env: dict[str, str] | None = None):
-        seen["argv"], seen["env"] = argv, env
+    def run(argv: list[str], env: dict[str, str] | None = None, timeout: int = 240):
+        seen["argv"], seen["env"], seen["timeout"] = argv, env, timeout
         return subprocess.CompletedProcess(argv, 0, json.dumps(REPORT) + "\n", "")
 
     def query_store(url: str, headers: dict[str, str], body: dict) -> dict:
@@ -131,7 +133,15 @@ def _fake_public(
     monkeypatch.setattr(acceptance, "query_store", query_store)
     monkeypatch.setattr(acceptance, "slot_of", lambda app, env: (slot, "", "", ""))
     monkeypatch.setattr(acceptance, "names_of", lambda env: names)
-    facts = {"domain": "example.invalid", "public_routes": list(declared)}
+    facts = {
+        "domain": "example.invalid",
+        "public_routes": list(declared),
+        "apps": (
+            apps
+            if apps is not None
+            else {"canary": {"repo": "infra2-sdk", "accept": {"metric": "canary.todo.operations"}}}
+        ),
+    }
     monkeypatch.setattr(acceptance, "facts_of", lambda env: facts)
     monkeypatch.setattr(acceptance, "gated", lambda url: not (bare and bare in url))
     def released(app: str, env: str) -> str:
@@ -140,7 +150,7 @@ def _fake_public(
 
     def health_of(url: str, gate: dict[str, str]) -> dict:
         seen["health"] = url
-        says = {"version": f"v{version}", "sdk_version": version}
+        says = {"version": f"v{version}", "sdk_version": sdk_version or version}
         return says | {"environment": seen["slot_env"], "domain": slot["domain"]}
 
     monkeypatch.setattr(acceptance, "released", released)
@@ -290,3 +300,81 @@ def test_the_release_that_a_slot_should_run_is_read_from_its_pin() -> None:
     staging = acceptance.released("canary", "staging")
     compose = (acceptance.ROOT / "services" / "canary" / "compose.yaml").read_text(encoding="utf-8")
     assert f"infra2-canary-todo:{staging}@sha256:" in compose
+
+
+def test_non_sdk_app_without_metric_skips_sdk_version_and_metric(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seen = _fake_public(
+        monkeypatch,
+        sdk_version="0.0.1",
+        apps={"canary": {"repo": "other-app", "accept": {}}},
+    )
+    assert _public("staging") == 0
+    out = capsys.readouterr().out
+    assert "NOT CHECKED metric" in out
+    assert [spec["signal"] for _, _, spec in seen["queries"]] == [
+        "traces",
+        "logs",
+        "traces",
+        "logs",
+        "traces",
+        "logs",
+    ]
+
+
+def test_production_rollback_pin_without_accept_still_accepts_canary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _fake_public(monkeypatch, apps={"canary": {"repo": "infra2-sdk"}})
+    assert _public("production") == 0
+
+
+@pytest.mark.parametrize(
+    ("env", "mode", "rc", "stdout", "expected"),
+    [
+        ("staging", "--summary", 0, "PASS component configuration: ok\n", 0),
+        ("production", "--read-only", 0, "PASS component configuration: ok\n", 0),
+        ("staging", "--summary", 1, "FAIL component model call: err\n", 1),
+        ("staging", "--summary", 3, "CANNOT TELL component trace: unreadable\n", 3),
+        ("staging", "--summary", 0, "", 3),
+    ],
+)
+def test_public_probe_runs_check_py_when_image_provides_it(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    env: str,
+    mode: str,
+    rc: int,
+    stdout: str,
+    expected: int,
+) -> None:
+    _fake_public(monkeypatch)
+    captured: dict = {}
+
+    def fake_run(argv: list[str], env: dict[str, str] | None = None, timeout: int = 240):
+        captured["argv"], captured["env"], captured["timeout"] = argv, env, timeout
+        return subprocess.CompletedProcess(argv, rc, stdout, "")
+
+    monkeypatch.setattr(acceptance, "run", fake_run)
+    monkeypatch.setattr(
+        acceptance, "image_with_check", lambda app, e, j: "ghcr.io/example/canary@sha256:abc"
+    )
+    assert _public(env) == expected
+    out = capsys.readouterr().out
+    assert captured["argv"][-4:] == [
+        "/app/check.py",
+        "https://app.example.invalid",
+        "--no-presigned-fetch",
+        mode,
+    ]
+    assert captured["timeout"] == 420
+    assert captured["env"]["ENVIRONMENT"] == env
+    assert captured["env"]["CHECK_SIGNOZ_URL"] == "https://monitor.example.invalid"
+    assert captured["env"]["CHECK_SIGNOZ_API_KEY"] == "store-key"
+    assert captured["env"]["CHECK_SERVICE_NAME"] == f"infra3-canary-{env}"
+    assert json.loads(captured["env"]["CHECK_SIGNOZ_HEADERS"])["CF-Access-Client-Id"] == "gate-id"
+    if stdout:
+        assert stdout.strip() in out
+    elif expected == 3:
+        assert "CANNOT TELL check" in out

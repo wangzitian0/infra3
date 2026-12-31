@@ -200,6 +200,8 @@ apps:
     stores: [postgres, redis]
     envs: [staging, production]
     access: human
+    accept:
+      metric: canary.todo.operations
   canary_vps:
     repo: infra2-sdk
     label: infra3-vps

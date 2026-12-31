@@ -46,15 +46,19 @@ ANALYTICS = (
     ' --password "${ANALYTICS_CLICKHOUSE_PASSWORD:-$CLICKHOUSE_PASSWORD}"'
     "'"
 )
-# The counter the Todo adds to for each action of a user.
-OPERATION_METRIC = "canary.todo.operations"
+# The counter fallback for production pins that predate apps.<app>.accept in facts.yaml.
+_LEGACY_CANARY_METRIC = "canary.todo.operations"
 ACCESS = ("CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET")
 STORE_KEY = "SIGNOZ_API_KEY"
 CHILD_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "SSL_CERT_FILE", "HTTPS_PROXY", "NO_PROXY")
 
 
-def run(argv: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, capture_output=True, text=True, timeout=240, check=False, env=env)
+def run(
+    argv: list[str], env: dict[str, str] | None = None, timeout: int = 240
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        argv, capture_output=True, text=True, timeout=timeout, check=False, env=env
+    )
 
 
 def on(ip: str, command: str) -> subprocess.CompletedProcess[str]:
@@ -113,11 +117,66 @@ def stored(ip: str, table: str, trace_id: str) -> int:
     return number(ip, f"{STORE} -q \"SELECT count() FROM {table} WHERE trace_id = '{trace_id}'\"")
 
 
-def counted(ip: str, service: str, since_ms: int) -> int:
+def _app_accept(app: str, env: str, facts: dict | None = None) -> tuple[bool, str | None]:
+    """Return (is_infra2_sdk_app, optional_action_metric) from facts.yaml."""
+    app_facts = ((facts if facts is not None else facts_of(env)).get("apps") or {}).get(app) or {}
+    is_sdk = app_facts.get("repo") == "infra2-sdk"
+    accept_cfg = app_facts.get("accept")
+    # Rollback compatibility: pinned production commits may predate apps.canary.accept.
+    if env == "production" and accept_cfg is None and app == "canary":
+        accept_cfg = {"metric": _LEGACY_CANARY_METRIC}
+    metric = accept_cfg.get("metric") if isinstance(accept_cfg, dict) else None
+    return is_sdk, str(metric) if metric else None
+
+
+def _slot_image_ref(app: str, env: str) -> str | None:
+    """Resolve the pinned <repository>@<digest> image ref for app in env."""
+    compose_path = ROOT / "services" / app / "compose.yaml"
+    if not compose_path.is_file():
+        return None
+    compose = strict_yaml_load(compose_path.read_text(encoding="utf-8"), compose_path.name, [])
+    raw_img = str(((compose.get("services") or {}).get("app") or {}).get("image") or "")
+    if "@" not in raw_img:
+        return None
+    ref, digest = raw_img.split("@", 1)
+    if env == "production":
+        pins = json.loads((ROOT / "production.json").read_text(encoding="utf-8"))["apps"]
+        digest = str(pins[app]["images"]["app"])
+    repository = ref.rsplit(":", 1)[0]
+    return f"{repository}@{digest}"
+
+
+def image_with_check(app: str, env: str, journey: str) -> str | None:
+    """Return the image ref if `journey` wraps a container image carrying /app/check.py."""
+    journey_path = Path(journey)
+    if not journey_path.is_file():
+        return None
+    text = journey_path.read_text(encoding="utf-8")
+    if "docker" not in text or "/app/journey.py" not in text:
+        return None
+    image = _slot_image_ref(app, env)
+    if not image or image not in text:
+        return None
+    probe_cmd = [
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--entrypoint",
+        "python",
+        image,
+        "-c",
+        "import os, sys; sys.exit(0 if os.path.isfile('/app/check.py') else 1)",
+    ]
+    return image if run(probe_cmd).returncode == 0 else None
+
+
+def counted(ip: str, service: str, since_ms: int, metric_name: str) -> int:
     """Samples of the app's action counter that reached the store since `since_ms`. The counter is
     cumulative and sent again each minute: this shows that it arrives, not that it counted this
     run. The run's own actions are in its spans, log lines and product events."""
-    named = f"WHERE metric_name = '{OPERATION_METRIC}'"
+    named = f"WHERE metric_name = '{metric_name}'"
     of = f"resource_attrs['service.name'] = '{service}'"
     series = f"SELECT fingerprint FROM signoz_metrics.distributed_time_series_v4 {named} AND {of}"
     query = (
@@ -285,10 +344,12 @@ def public_probe(app: str, env: str, journey: str) -> int:
         "CF-Access-Client-Id": os.environ[ACCESS[0]],
         "CF-Access-Client-Secret": os.environ[ACCESS[1]],
     }
+    is_sdk, metric_name = _app_accept(app, env, facts)
     version = released(app, env)
     release = health_of(link, gate)
-    expected = {"version": version, "sdk_version": version.lstrip("v")}
-    expected |= {"environment": env, "domain": slot["domain"]}
+    expected = {"version": version, "environment": env, "domain": slot["domain"]}
+    if is_sdk:
+        expected["sdk_version"] = version.lstrip("v")
     other = [
         f"{name}={release.get(name)!r}, not {value!r}"
         for name, value in expected.items()
@@ -298,6 +359,61 @@ def public_probe(app: str, env: str, journey: str) -> int:
         print(f"FAIL release: the app behind {link} says {'; '.join(other)}")
         return 1
     print(f"PASS release: {version} of {env} answers")
+
+    service = f"infra3-{app}-{env}"
+    check_image = image_with_check(app, env, journey)
+    if check_image is not None:
+        if not os.environ.get(STORE_KEY):
+            print(f"CANNOT TELL monitoring: {STORE_KEY} is not set")
+            return 3
+        check_env = {
+            **{k: os.environ[k] for k in CHILD_ENV if k in os.environ},
+            "ENVIRONMENT": env,
+            "JOURNEY_HEADERS": json.dumps(gate),
+            "CHECK_SIGNOZ_URL": store,
+            "CHECK_SIGNOZ_API_KEY": os.environ[STORE_KEY],
+            "CHECK_SIGNOZ_HEADERS": json.dumps(gate),
+            "CHECK_SERVICE_NAME": service,
+        }
+        cmd = [
+            "docker",
+            "run",
+            "--rm",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--env",
+            "ENVIRONMENT",
+            "--env",
+            "JOURNEY_HEADERS",
+            "--env",
+            "CHECK_SIGNOZ_URL",
+            "--env",
+            "CHECK_SIGNOZ_API_KEY",
+            "--env",
+            "CHECK_SIGNOZ_HEADERS",
+            "--env",
+            "CHECK_SERVICE_NAME",
+            "--entrypoint",
+            "python",
+            check_image,
+            "/app/check.py",
+            link,
+            "--no-presigned-fetch",
+            journey_mode(writes),
+        ]
+        done = run(cmd, env=check_env, timeout=420)
+        if done.stdout:
+            print(done.stdout, end="")
+        if done.stderr:
+            print(done.stderr, end="", file=sys.stderr)
+        if done.returncode == 0 and not any(
+            line.startswith("PASS ") for line in done.stdout.splitlines()
+        ):
+            print("CANNOT TELL check: /app/check.py produced no PASS line")
+            return 3
+        return done.returncode
 
     # The journey comes from the app's repository: it gets the gate headers and no other secret.
     child = {k: os.environ[k] for k in CHILD_ENV if k in os.environ}
@@ -315,8 +431,9 @@ def public_probe(app: str, env: str, journey: str) -> int:
         return 3 if passed else 1
     url = f"{store}/api/v5/query_range"
     headers = {**gate, "SIGNOZ-API-KEY": os.environ[STORE_KEY]}
-    counter = {"metricName": OPERATION_METRIC, "timeAggregation": "increase"}
-    counter["spaceAggregation"] = "sum"
+    counter = {"metricName": metric_name, "timeAggregation": "increase"} if metric_name else None
+    if counter is not None:
+        counter["spaceAggregation"] = "sum"
 
     def of_trace(trace: str, service: str) -> dict:
         since = since_ms - 60_000  # the trace id already picks the run; the clocks may differ
@@ -328,7 +445,7 @@ def public_probe(app: str, env: str, journey: str) -> int:
         }
 
     def of_counter(service: str) -> dict:
-        if not writes:
+        if not writes or counter is None:
             return {}
         of_service = f"service.name = '{service}'"
         counted_after = lambda: found(  # noqa: E731
@@ -342,7 +459,6 @@ def public_probe(app: str, env: str, journey: str) -> int:
         )
         return {"counter points (any run)": counted_after}
 
-    service = f"infra3-{app}-{env}"
     # A counter point needs a whole step after the run began, then the next export: 150 s.
     monitored = arrived(of_trace(trace_id, service) | of_counter(service), trace_id, tries=30)
     if monitored == 0:
@@ -355,6 +471,8 @@ def public_probe(app: str, env: str, journey: str) -> int:
         wrong |= {f"{name} of another service": read for name, read in other_service.items()}
         monitored = filtered(wrong)
     code = 1 if not passed or monitored == 1 else monitored
+    if writes and counter is None:
+        print("NOT CHECKED metric: no action metric declared in facts.yaml")
     if writes:
         print("NOT CHECKED product events: no public query, so this verdict does not cover them")
     return code
@@ -388,7 +506,13 @@ def probe(app: str, env: str) -> int:
     }
     if writes:  # a run that only reads takes no action, so it counts none and sends no event
         service = f"infra3-{app}-{env}"  # OTEL_SERVICE_NAME, as stacks/30-apps sets it
-        reads["counter samples (any run)"] = lambda: counted(store_ip, service, since_ms)
+        _, metric_name = _app_accept(app, env)
+        if metric_name:
+            reads["counter samples (any run)"] = lambda: counted(
+                store_ip, service, since_ms, metric_name
+            )
+        else:
+            print("NOT CHECKED metric: no action metric declared in facts.yaml")
         reads["product events"] = lambda: events(events_ip, trace_id)
     monitored = arrived(reads, trace_id)
     return 1 if failed or monitored == 1 else monitored
