@@ -14,31 +14,15 @@ Without --apply the script writes nothing and reports what it would do.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
-import urllib.error
-import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from bao import CannotTell, call  # noqa: E402
 
 NEEDED = ("SIGNOZ_URL", "SIGNOZ_ADMIN_KEY", "BAO_ADDR", "BAO_TOKEN", "CI_BAO_TOKEN")
-
-
-class CannotTell(Exception):
-    """A step could not be read or did not do what it should."""
-
-
-def call(method: str, url: str, headers: dict, body: dict | None = None) -> tuple[int, dict]:
-    data = None if body is None else json.dumps(body).encode()
-    headers = {"Content-Type": "application/json", **headers}
-    request = urllib.request.Request(url, data=data, method=method, headers=headers)
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            raw = response.read()
-            return response.status, json.loads(raw) if raw else {}
-    except urllib.error.HTTPError as error:
-        return error.code, {}
-    except (OSError, ValueError) as error:
-        raise CannotTell(f"{method} {url}: {type(error).__name__}") from None
 
 
 def key_works(signoz: str, key: str) -> bool:
