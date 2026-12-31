@@ -820,7 +820,9 @@ console.log(JSON.stringify({{ unsigned, never, old, kept, well, faulty, broken }
     assert listed is design_value("active_fault_shows_on_the_status_view")
     monitored = {spec["name"] for spec in specs} | set(everyone)
     monitored |= set(facts["public_routes"]) | {"weekly_email_heartbeat"}
-    every = all(n in readings(seen["well"]) and shows(seen["broken"], n) for n in monitored)
+    every = all(
+        readings(seen["well"]).get(n) == "OK" and shows(seen["broken"], n) for n in monitored
+    )
     assert every is design_value("status_view_shows_every_reading")
 
 
