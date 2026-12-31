@@ -197,8 +197,22 @@ destroy_targets_csv() {
 }
 
 plan_changeset_sha256() {
-  # Hash every mutating resource change, including no-op imports and moves (addresses/actions only, zero attribute values).
-  jq -c '[ (.resource_changes // [])[] | ((.change.importing // null) != null) as $imp | ((.previous_address // "") != "" and .previous_address != .address) as $mv | select(((.change.actions // []) != ["no-op"] and (.change.actions // []) != ["read"]) or $imp or $mv) | {address, previous_address: (.previous_address // ""), actions: (.change.actions // []), importing: $imp} ] | sort_by([.address, .previous_address, (.actions | join(","))])' "$1" | sha256sum | awk '{print $1}'
+  # Every mutating resource change, no-op imports and moves included, with the value each one had
+  # and would have: two plans that would write different values are not the same plan. The digest
+  # is keyed, so the public PR comment gives no value away, not even to someone who guesses values.
+  # The key is stretched from STATE_ENCRYPTION_KEY as for the state files (OpenTofu's pbkdf2
+  # defaults: SHA-512, 600000 rounds), so a guess at it costs no less here. The four status and
+  # size fields below are what a service reports: no release writes them, they change on their own.
+  local key="${STATE_ENCRYPTION_KEY:-}"
+  if [ "${#key}" -lt 16 ]; then
+    echo "ERROR: STATE_ENCRYPTION_KEY must be at least 16 characters to compare plans" >&2
+    return 2
+  fi
+  jq -cS 'def written: if type == "object" then del(.compose_status, .last_deployment_status, .file_size, .num_tables) else . end;
+    [ (.resource_changes // [])[] | ((.change.importing // null) != null) as $imp | ((.previous_address // "") != "" and .previous_address != .address) as $mv | select(((.change.actions // []) != ["no-op"] and (.change.actions // []) != ["read"]) or $imp or $mv) | {address, previous_address: (.previous_address // ""), actions: (.change.actions // []), importing: $imp, before: (.change.before | written), after: (.change.after | written), after_unknown: (.change.after_unknown | written)} ] | sort_by([.address, .previous_address, (.actions | join(","))])' "$1" |
+    python3 -I -c 'import hashlib, hmac, os, sys
+key = hashlib.pbkdf2_hmac("sha512", os.environ["STATE_ENCRYPTION_KEY"].encode(), b"infra3-plan-changeset", 600_000)
+print(hmac.new(key, sys.stdin.buffer.read(), hashlib.sha256).hexdigest())'
 }
 
 verify_pr_changeset() {

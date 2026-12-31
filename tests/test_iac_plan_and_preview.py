@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -17,6 +19,12 @@ from tests.pinned_copy import CANARY_IMAGE, pin_canary_to_production
 
 ROOT = Path(__file__).resolve().parents[1]
 WRAPPER = ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"
+
+
+@pytest.fixture(autouse=True)
+def _state_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The change-set digest is keyed, so every call of the wrapper needs a key.
+    monkeypatch.setenv("STATE_ENCRYPTION_KEY", "test-only-passphrase-0123456789")
 
 
 def _write_plan(path: Path, resource_changes: list[dict]) -> Path:
@@ -84,6 +92,57 @@ def test_plan_changeset_sha256_ignores_noop_and_detects_drift(tmp_path: Path) ->
     )
     assert drift.returncode != 0
     assert "plan changeset drift detected" in drift.stderr
+
+
+def _digest(path: Path, key: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(WRAPPER), "plan-changeset-sha256", str(path)],
+        env={**os.environ, "STATE_ENCRYPTION_KEY": key},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_plans_that_write_different_values_are_not_the_same_plan(tmp_path: Path) -> None:
+    def plan(
+        name: str, before: str, after: str, unknown: bool = False, before_extra: dict | None = None
+    ) -> Path:
+        change = {
+            "actions": ["update"],
+            "before": {"env": before, "name": "app", **(before_extra or {})},
+            "after": {"env": after, "name": "app"},
+            "after_unknown": {"id": unknown},
+        }
+        return _write_plan(tmp_path / name, [{"address": "dokploy_compose.a", "change": change}])
+
+    key = "test-only-passphrase-0123456789"
+    shown = _digest(plan("shown", "v1", "v2"), key).stdout.strip()
+    assert shown == _digest(plan("again", "v1", "v2"), key).stdout.strip()
+    for other in (
+        plan("other-value", "v1", "v3"),
+        plan("live-changed", "hand-edit", "v2"),
+        plan("unknown", "v1", "v2", unknown=True),
+    ):
+        assert _digest(other, key).stdout.strip() != shown
+    # What the service reports about itself is not something a release writes.
+    status = {"compose_status": "done", "last_deployment_status": "done", "file_size": 1}
+    reported = plan("reported", "v1", "v2", before_extra=status)
+    assert _digest(reported, key).stdout.strip() == shown
+    # A plan that jq cannot read is an error, not the digest of nothing.
+    broken = tmp_path / "broken.json"
+    broken.write_text("{", encoding="utf-8")
+    assert _digest(broken, key).returncode != 0
+    # A guess at the passphrase is not one plain HMAC away: the key is stretched first.
+    empty = _digest(_write_plan(tmp_path / "none.json", []), key).stdout.strip()
+    assert empty and empty != hmac.new(key.encode(), b"[]\n", hashlib.sha256).hexdigest()
+    assert empty != hmac.new(key.encode(), b"[]\n", hashlib.sha512).hexdigest()
+    # The published digest does not let a reader test a guessed value: it depends on the key.
+    assert _digest(plan("keyed", "v1", "v2"), key[::-1]).stdout.strip() != shown
+
+    for bad in ("", "short"):
+        refused = _digest(plan("refused", "v1", "v2"), bad)
+        assert refused.returncode != 0 and not refused.stdout.strip()
 
 
 def test_verify_pr_changeset_via_gh_paginate_ignores_spoofed_comments(tmp_path: Path) -> None:
@@ -601,8 +660,16 @@ def test_preview_is_red_when_a_candidate_fails_though_production_boots_in_its_pl
         ({}, {"services": {"vault-agent": {"networks": ["standins"]}}}, "service 'vault-agent'"),
         ({}, {"services": {"sidecar": {"networks": ["standins"]}}}, "service 'sidecar'"),
     ],
-    ids=["privileged", "port", "host-mount", "app-secrets", "network", "include", "override",
-         "unknown-name"],
+    ids=[
+        "privileged",
+        "port",
+        "host-mount",
+        "app-secrets",
+        "network",
+        "include",
+        "override",
+        "unknown-name",
+    ],
 )
 def test_preview_refuses_a_stand_in_file_that_asks_for_more_than_a_stand_in(
     tmp_path: Path, standin: dict, top: dict, offending: str
