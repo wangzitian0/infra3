@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import os
@@ -14,6 +15,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -54,6 +56,13 @@ DEFAULT_THRESHOLDS = {
     "DAILY_BACKUP_STALE_ALERT_HOURS": 48,
     "WEEKLY_BACKUP_STALE_ALERT_HOURS": 192,
 }
+DAILY_COLD_COPY_MAX_AGE_HOURS = 27
+ONEPASSWORD_COLD_COPY_MAX_AGE_HOURS = 192
+MIN_R2_LOCK_DAYS = 30
+AUX_CHECK_INTERVAL_SEC = 1800
+OWNER_USER_ID = 8103666
+REQUIRED_MAIN_CHECKS = frozenset({"ci", "iac_gate"})
+DEFAULT_COLD_DAILY_PREFIXES = ("keep/", "d1-ledger/", "openbao/")
 
 _TOKEN_CACHE: dict[str, Any] = {"token": "", "expires_at": 0.0, "app_id": ""}
 _STATE_LOCK = threading.Lock()
@@ -200,6 +209,9 @@ def deliver_card(
     if env_name == "staging":
         chat_id = (cfg.get("FEISHU_STAGING_CHAT_ID") or "").strip()
         chat_key = "FEISHU_STAGING_CHAT_ID"
+    elif env_name == "reports":
+        chat_id = (cfg.get("FEISHU_REPORTS_CHAT_ID") or "").strip()
+        chat_key = "FEISHU_REPORTS_CHAT_ID"
     else:
         chat_id = (cfg.get("FEISHU_PUSH_CHAT_ID") or "").strip()
         chat_key = "FEISHU_PUSH_CHAT_ID"
@@ -223,7 +235,7 @@ def deliver_card(
 
 def build_probe_specs(cfg: dict[str, str]) -> list[dict[str, Any]]:
     int_dom = cfg.get("INTERNAL_DOMAIN", "in.zitian.party").strip()
-    ch_pw = cfg.get("OTLP_CLICKHOUSE_PASSWORD") or ""
+    ch_pw = cfg.get("OTLP_CLICKHOUSE_READER_PASSWORD") or ""
     gw_dns_host = (cfg.get("GATEWAY_DNS_HOST") or f"gateway00.{int_dom}").strip()
     specs: list[dict[str, Any]] = [
         {
@@ -331,7 +343,7 @@ def run_probe(spec: dict[str, Any]) -> tuple[bool, str]:
             return False, f"http={status} sealed={data.get('sealed')}"
         if kind == "clickhouse_otlp":
             q = urllib.parse.urlencode({"query": "SELECT 1"})
-            hdr = {"X-ClickHouse-User": "default", "X-ClickHouse-Key": spec["ch_pw"]}
+            hdr = {"X-ClickHouse-User": "alert_reader", "X-ClickHouse-Key": spec["ch_pw"]}
             st_ch, _ = _http_req(f"{spec['ch_url']}?{q}", headers=hdr, timeout=6.0)
             if st_ch != 200:
                 return False, f"clickhouse_http={st_ch}"
@@ -378,11 +390,11 @@ def fetch_host_snapshots(
     expected_hosts: tuple[str, ...] = DEFAULT_EXPECTED_HOSTS,
     optional_hosts: tuple[str, ...] = (),
 ) -> dict[str, dict[str, Any]]:
-    ch_pw = cfg.get("OTLP_CLICKHOUSE_PASSWORD") or ""
+    ch_pw = cfg.get("OTLP_CLICKHOUSE_READER_PASSWORD") or ""
     if not ch_pw:
         return {}
     now_ts = int(time.time())
-    hdr = {"X-ClickHouse-User": "default", "X-ClickHouse-Key": ch_pw}
+    hdr = {"X-ClickHouse-User": "alert_reader", "X-ClickHouse-Key": ch_pw}
     latest: dict[str, dict[str, Any]] = {}
     for host in dict.fromkeys((*expected_hosts, *optional_hosts)):
         safe_host = host.replace("'", "")
@@ -739,6 +751,309 @@ def build_heartbeat_payload(
     return payload
 
 
+def _parse_iso_ts(raw: str) -> float | None:
+    try:
+        dt = datetime.fromisoformat(str(raw).strip().replace("Z", "+00:00"))
+        return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).timestamp()
+    except ValueError:
+        return None
+
+
+def _sigv4_s3_list_v2(
+    endpoint: str, bucket: str, ak: str, sk: str, prefix: str, *, http_fn=_http_req
+) -> list[dict[str, Any]]:
+    now = datetime.now(UTC)
+    amz_date, date_stamp = now.strftime("%Y%m%dT%H%M%SZ"), now.strftime("%Y%m%d")
+    u = urllib.parse.urlsplit(endpoint.rstrip("/"))
+    host = u.netloc
+    path = f"/{bucket}"
+    qs = urllib.parse.urlencode(
+        sorted([("list-type", "2"), ("max-keys", "100"), ("prefix", prefix)]),
+        quote_via=urllib.parse.quote,
+    )
+    payload_hash = hashlib.sha256(b"").hexdigest()
+    canon_hdr = f"host:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
+    signed_hdr = "host;x-amz-content-sha256;x-amz-date"
+    canon_req = "\n".join(("GET", path, qs, canon_hdr, signed_hdr, payload_hash))
+    scope = f"{date_stamp}/auto/s3/aws4_request"
+    sts = "\n".join(
+        ("AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canon_req.encode()).hexdigest())
+    )
+    k = hmac.new(f"AWS4{sk}".encode(), date_stamp.encode(), hashlib.sha256).digest()
+    for part in ("auto", "s3", "aws4_request"):
+        k = hmac.new(k, part.encode(), hashlib.sha256).digest()
+    sig = hmac.new(k, sts.encode(), hashlib.sha256).hexdigest()
+    auth = f"AWS4-HMAC-SHA256 Credential={ak}/{scope}, SignedHeaders={signed_hdr}, Signature={sig}"
+    url = f"{u.scheme}://{host}{path}?{qs}"
+    st, text = http_fn(
+        url,
+        headers={
+            "Authorization": auth,
+            "x-amz-date": amz_date,
+            "x-amz-content-sha256": payload_hash,
+        },
+        timeout=10.0,
+    )
+    if st != 200:
+        raise RuntimeError(f"s3_list_http_{st}")
+    root = ET.fromstring(text)
+    out: list[dict[str, Any]] = []
+    for elem in root.iter():
+        if not elem.tag.endswith("Contents"):
+            continue
+        row: dict[str, Any] = {}
+        for child in elem:
+            tag = child.tag.rsplit("}", 1)[-1]
+            if tag in ("Key", "LastModified", "Size"):
+                row[tag] = child.text or ""
+        if row.get("Key"):
+            out.append(
+                {
+                    "key": row["Key"],
+                    "size": int(row.get("Size") or 0),
+                    "mod_time": row.get("LastModified") or "",
+                }
+            )
+    return out
+
+
+def check_cold_backup_health(
+    cfg: dict[str, str],
+    *,
+    now_ts: int | None = None,
+    http_fn=_http_req,
+    list_fn=None,
+) -> list[dict[str, Any]]:
+    now = int(time.time()) if now_ts is None else int(now_ts)
+    acct = (cfg.get("CF_ACCOUNT_ID") or "").strip()
+    bkt = (cfg.get("COLD_R2_BUCKET") or "").strip()
+    cf_tok = (cfg.get("CF_WATCHDOG_RO_TOKEN") or "").strip()
+    s3_ep = (cfg.get("COLD_R2_S3_ENDPOINT") or "").strip()
+    s3_ak = (cfg.get("COLD_R2_ACCESS_KEY") or "").strip()
+    s3_sk = (cfg.get("COLD_R2_SECRET_KEY") or "").strip()
+    if not (bkt and ((acct and cf_tok) or list_fn is not None or (s3_ep and s3_ak and s3_sk))):
+        return []
+    problems: list[str] = []
+    if acct and cf_tok:
+        url = f"https://api.cloudflare.com/client/v4/accounts/{acct}/r2/buckets/{bkt}/lock"
+        try:
+            st, text = http_fn(url, headers={"Authorization": f"Bearer {cf_tok}"}, timeout=10.0)
+            body = json.loads(text) if text else {}
+            res = body.get("result") if st == 200 and body.get("success") else None
+            rules = res.get("rules") if isinstance(res, dict) else res
+            if not isinstance(rules, list):
+                problems.append(f"lock_unreadable:http_{st}")
+            else:
+                min_sec = MIN_R2_LOCK_DAYS * 86400
+                ok_lock = any(
+                    isinstance(r, dict)
+                    and r.get("enabled") is True
+                    and r.get("prefix") in (None, "")
+                    and isinstance((r.get("condition") or {}).get("maxAgeSeconds"), (int, float))
+                    and r["condition"]["maxAgeSeconds"] >= min_sec
+                    for r in rules
+                )
+                if not ok_lock:
+                    problems.append(f"lock_below_{MIN_R2_LOCK_DAYS}d")
+        except Exception as exc:
+            problems.append(f"lock_check_error:{type(exc).__name__}")
+    lister = list_fn
+    if lister is None and s3_ep and s3_ak and s3_sk:
+        lister = lambda pfx: _sigv4_s3_list_v2(  # noqa: E731
+            s3_ep, bkt, s3_ak, s3_sk, pfx, http_fn=http_fn
+        )
+    if lister is not None:
+        raw_pfx = (cfg.get("COLD_R2_DAILY_PREFIXES") or "").strip()
+        daily_pfx = (
+            tuple(p.strip() for p in raw_pfx.split(",") if p.strip())
+            if raw_pfx
+            else DEFAULT_COLD_DAILY_PREFIXES
+        )
+        checks = [(p, DAILY_COLD_COPY_MAX_AGE_HOURS) for p in daily_pfx]
+        if (cfg.get("COLD_R2_CHECK_1PASSWORD") or "").strip() == "1":
+            checks.append(("1password/", ONEPASSWORD_COLD_COPY_MAX_AGE_HOURS))
+        for pfx, max_h in checks:
+            try:
+                objs = lister(pfx)
+            except Exception as exc:
+                problems.append(f"list_error:{pfx}:{type(exc).__name__}")
+                continue
+            dated = [
+                (ts, int(o.get("size") or 0))
+                for o in (objs or ())
+                if isinstance(o, dict)
+                and (ts := _parse_iso_ts(o.get("mod_time") or "")) is not None
+            ]
+            if not dated:
+                problems.append(f"missing:{pfx}")
+                continue
+            latest_ts, latest_sz = max(dated, key=lambda pair: pair[0])
+            age_h = max(0.0, (now - latest_ts) / 3600.0)
+            if latest_sz <= 0:
+                problems.append(f"zero_bytes:{pfx}")
+            elif age_h > max_h:
+                problems.append(f"stale:{pfx}:{age_h:.1f}h")
+    if not problems:
+        return []
+    return [
+        {
+            "id": "host:storage:backup",
+            "env": "production",
+            "severity": "P1",
+            "page": True,
+            "target": "backup/cold-r2",
+            "symptom": "; ".join(problems)[:280],
+        }
+    ]
+
+
+def check_governance_drift(
+    cfg: dict[str, str],
+    *,
+    repo: str = "wangzitian0/infra3",
+    http_fn=_http_req,
+) -> list[dict[str, Any]]:
+    gh_tok = (cfg.get("GH_ADMIN_RO_TOKEN") or "").strip()
+    cf_tok = (cfg.get("CF_WATCHDOG_RO_TOKEN") or "").strip()
+    acct = (cfg.get("CF_ACCOUNT_ID") or "").strip()
+    if not (gh_tok or (cf_tok and acct)):
+        return []
+    problems: list[str] = []
+    if gh_tok:
+        hdr = {"Authorization": f"Bearer {gh_tok}", "Accept": "application/vnd.github+json"}
+        base = f"https://api.github.com/repos/{repo}"
+        try:
+            st, text = http_fn(f"{base}/rulesets", headers=hdr, timeout=10.0)
+            rs_list = json.loads(text) if st == 200 and text else None
+            if not isinstance(rs_list, list):
+                problems.append(f"gh_rulesets:http_{st}")
+            else:
+                active = []
+                for it in rs_list:
+                    if isinstance(it, dict) and it.get("enforcement") == "active":
+                        ds, dt = http_fn(f"{base}/rulesets/{it['id']}", headers=hdr, timeout=10.0)
+                        if ds == 200 and dt:
+                            active.append(json.loads(dt))
+                def_rs = [
+                    r
+                    for r in active
+                    if "~DEFAULT_BRANCH"
+                    in ((r.get("conditions") or {}).get("ref_name") or {}).get("include", ())
+                    and not ((r.get("conditions") or {}).get("ref_name") or {}).get("exclude")
+                ]
+                co_ok = any(
+                    ru.get("type") == "pull_request"
+                    and (ru.get("parameters") or {}).get("require_code_owner_review") is True
+                    for r in def_rs
+                    for ru in (r.get("rules") or ())
+                )
+                checks = {
+                    c.get("context")
+                    for r in def_rs
+                    for ru in (r.get("rules") or ())
+                    if ru.get("type") == "required_status_checks"
+                    for c in ((ru.get("parameters") or {}).get("required_status_checks") or ())
+                    if isinstance(c, dict)
+                }
+                byp_ok = any(
+                    isinstance(a, dict)
+                    and a.get("bypass_mode") in {"always", "pull_request"}
+                    and (
+                        (a.get("actor_type") == "RepositoryRole" and a.get("actor_id") == 5)
+                        or (a.get("actor_type") == "User" and a.get("actor_id") == OWNER_USER_ID)
+                    )
+                    for r in def_rs
+                    for a in (r.get("bypass_actors") or ())
+                )
+                if not (co_ok and REQUIRED_MAIN_CHECKS <= checks):
+                    problems.append("gh_main_ruleset_drift")
+                if not byp_ok:
+                    problems.append("gh_owner_bypass_missing")
+            es, et = http_fn(
+                f"{base}/environments/production/deployment-branch-policies",
+                headers=hdr,
+                timeout=10.0,
+            )
+            ep = json.loads(et) if es == 200 and et else {}
+            bps = [
+                (p.get("type"), p.get("name"))
+                for p in (ep.get("branch_policies") or ())
+                if isinstance(p, dict)
+            ]
+            if es != 200 or bps != [("branch", "main")]:
+                problems.append("gh_prod_env_lock_drift")
+        except Exception as exc:
+            problems.append(f"gh_gov_error:{type(exc).__name__}")
+    if cf_tok and acct:
+        try:
+            url = f"https://api.cloudflare.com/client/v4/accounts/{acct}/access/apps"
+            st, text = http_fn(url, headers={"Authorization": f"Bearer {cf_tok}"}, timeout=10.0)
+            body = json.loads(text) if st == 200 and text else {}
+            min_apps = int(cfg.get("MIN_ACCESS_APPS") or 5)
+            cnt = len(body.get("result") or ()) if body.get("success") else -1
+            if st != 200 or cnt < min_apps:
+                problems.append(f"cf_access_apps:{cnt}")
+        except Exception as exc:
+            problems.append(f"cf_gov_error:{type(exc).__name__}")
+    if not problems:
+        return []
+    return [
+        {
+            "id": "governance:drift",
+            "env": "production",
+            "severity": "P2",
+            "page": True,
+            "target": "governance",
+            "symptom": "; ".join(problems)[:280],
+        }
+    ]
+
+
+def maybe_send_periodic_report(
+    cfg: dict[str, str],
+    state: dict[str, Any],
+    *,
+    now_ts: int,
+    ledger: dict[str, Any],
+    aux_faults: list[dict[str, Any]],
+    deliver_fn=deliver_card,
+) -> list[str]:
+    if not (cfg.get("FEISHU_REPORTS_CHAT_ID") or "").strip():
+        return []
+    dt = datetime.fromtimestamp(now_ts, UTC)
+    sent_map = state.setdefault("last_report_periods", {})
+    due: list[tuple[str, str]] = []
+    if dt.hour > 2 or (dt.hour == 2 and dt.minute >= 17):
+        due.append(("daily", dt.strftime("%Y-%m-%d")))
+    if dt.weekday() == 0 and dt.hour >= 1:
+        due.append(("weekly", f"{dt.isocalendar().year}-W{dt.isocalendar().week:02d}"))
+    if dt.day == 1 and dt.hour >= 2:
+        due.append(("monthly", dt.strftime("%Y-%m")))
+    delivered: list[str] = []
+    days = ledger.get("days") or {}
+    recent = [days.get((dt.date() - timedelta(days=i)).isoformat()) or {} for i in range(30)]
+    total = sum(int(d.get("total") or 0) for d in recent)
+    healthy = sum(int(d.get("healthy") or 0) for d in recent)
+    status = "DEGRADED" if aux_faults else "HEALTHY"
+    for mode, key in due:
+        if sent_map.get(mode) == key:
+            continue
+        card = build_feishu_card(
+            f"[infra3] {mode.title()} Report ({status})",
+            level="INFO" if not aux_faults else "P1",
+            env="reports",
+            target=f"report/{mode}",
+            symptom=f"30d={healthy}/{total}; findings={len(aux_faults)}",
+            next_step="Inspect alerts if degraded.",
+            template="green" if not aux_faults else "orange",
+            since_unix=now_ts,
+        )
+        deliver_fn(cfg, card, env_name="reports")
+        sent_map[mode] = key
+        delivered.append(mode)
+    return delivered
+
+
 def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) -> None:
     cfg = load_env_file(DEFAULT_ENV_FILE)
     thresholds = load_thresholds(DEFAULT_ALERTS_FILE)
@@ -803,6 +1118,18 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
             "public_name": res["name"],
         }
     fault_map = {f["id"]: f for f in host_faults}
+    aux_cache = state.setdefault("aux_checks", {"updated_at": 0, "faults": []})
+    if now_ts - int(aux_cache.get("updated_at") or 0) >= AUX_CHECK_INTERVAL_SEC:
+        aux_faults = [
+            *check_cold_backup_health(cfg, now_ts=now_ts),
+            *check_governance_drift(cfg),
+        ]
+        aux_cache["updated_at"] = now_ts
+        aux_cache["faults"] = aux_faults
+    else:
+        aux_faults = list(aux_cache.get("faults") or [])
+    for af in aux_faults:
+        fault_map[af["id"]] = af
     for fid, f in fault_map.items():
         signals[fid] = {
             "ok": False,
@@ -940,6 +1267,10 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
     cutoff = (datetime.now(UTC).date() - timedelta(days=RETENTION_DAYS)).isoformat()
     ledger["days"] = {k: v for k, v in ledger["days"].items() if k >= cutoff}
     _write_json(ledger_file, ledger)
+    try:
+        maybe_send_periodic_report(cfg, state, now_ts=now_ts, ledger=ledger, aux_faults=aux_faults)
+    except Exception as exc:
+        print(f"periodic_report_error err={type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
 
     state["updated_at"] = now_ts
     state["ok"] = delivery_ok

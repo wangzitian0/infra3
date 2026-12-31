@@ -12,5 +12,12 @@
     "maxAgeSeconds": 93600,
     "name": "ops-checks-scheduler",
     "severity": "P0"
+  },
+  {
+    "environment": "production",
+    "intervalSeconds": 86400,
+    "maxAgeSeconds": 97200,
+    "name": "storage-backup",
+    "severity": "P1"
   }
 ]
