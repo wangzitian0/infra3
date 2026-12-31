@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from formal.model.parsers import load_hcl_file
+from lib.repo_reading.hcl import load_hcl_file
 from lib.ssot import load_facts
 from tests.test_design_values import ROOT, design_value
 

@@ -11,7 +11,7 @@ import yaml
 from jinja2 import Environment, select_autoescape
 
 from formal.model.extractors.ansible_hosts import extract_non_gw_tailscale_hits
-from formal.model.extractors.base_dns import extract_vm_public_dns_coupling_errors
+from lib.repo_reading.public_dns import extract_vm_public_dns_coupling_errors
 from lib.ssot import load_facts
 from tests.test_design_values import ROOT, design_value
 

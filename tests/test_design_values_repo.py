@@ -10,19 +10,24 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from collections import defaultdict
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 
-from formal.engine.laws import load_confirmed_laws
-from formal.engine.modules import compute_stratum_poset, load_modules
-from formal.engine.registry import RepoIR
-from formal.model.ci_gate_ir import _check_plan_closure_and_gates, _check_workflows_hygiene
-from formal.model.extractors.common import find_authentik_hits, parse_codeowners
-from formal.model.extractors.env_deploy import _interpolations, _leaves, _passed_through
 from formal.model.extractors.env_graph import build_env_graph
-from formal.model.extractors.env_workflow import local_workflow
-from formal.model.modules_ir import _is_main_ref_conjunctive, extract_module_contracts
+from lib.repo_reading.ci_gates import check_plan_closure_and_gates, check_workflows_hygiene
+from lib.repo_reading.compose import interpolations, leaves, passed_through
+from lib.repo_reading.files import iter_repo_text_files, parse_codeowners
+from lib.repo_reading.layers import (
+    compute_stratum_poset,
+    extract_compose_edges,
+    extract_declared_and_flow_unit_edges,
+    extract_stack_edges_and_encap,
+    is_main_ref_conjunctive,
+)
+from lib.repo_reading.workflows import local_workflow
 from lib.ssot import load_facts, load_yaml_text
 from tests.test_design_values import ROOT, design_value
 
@@ -114,6 +119,14 @@ CREDENTIAL = re.compile(
 )
 
 
+def _laws() -> list[dict]:
+    return load_yaml_text(_text(ROOT / "formal/intent/confirmed.yaml"))["laws"]
+
+
+def _modules() -> dict:
+    return load_yaml_text(_text(ROOT / "formal/pinned/modules.yaml"))
+
+
 def _workflows() -> dict[str, dict]:
     files = sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
     return {p.name: load_yaml_text(p.read_text(encoding="utf-8")) for p in files}
@@ -147,7 +160,7 @@ def test_workflows_reference_the_bootstrap_secrets() -> None:
         for job in (workflow.get("jobs") or {}).values():
             if job.get("secrets") == "inherit":  # only a workflow of this repository may get all
                 assert str(job.get("uses")).startswith("./")
-    allowed = set(load_modules()["ci_secret_contract"]["bootstrap_allowlist"])
+    allowed = set(_modules()["ci_secret_contract"]["bootstrap_allowlist"])
     outside = len(found - allowed)
     assert outside == design_value("workflow_secrets_outside_the_bootstrap_list")
 
@@ -163,7 +176,7 @@ def test_keys_of_the_jobs_that_run_before_a_merge() -> None:
             continue
         for job in (workflow.get("jobs") or {}).values():
             condition = str(job.get("if") or "")
-            if "pull_request_target" not in unmerged and _is_main_ref_conjunctive(condition):
+            if "pull_request_target" not in unmerged and is_main_ref_conjunctive(condition):
                 continue
             called = local_workflow(ROOT, job.get("uses"))
             refs = set(SECRET_REF.findall(yaml.dump([job, called])))
@@ -192,14 +205,14 @@ def test_code_that_writes_to_the_password_manager() -> None:
 
 def test_actions_are_pinned_to_a_full_commit() -> None:
     errors: list[str] = []
-    all_pinned, _ = _check_workflows_hygiene(ROOT, errors)
+    all_pinned, _ = check_workflows_hygiene(ROOT, errors)
     unpinned = [e for e in errors if "unpinned" in e]
     assert all_pinned is (not unpinned), errors  # an unreadable file is not a pass
     assert len(unpinned) == design_value("actions_without_a_full_commit_pin"), unpinned
 
 
 def test_locked_paths_belong_to_the_owner_alone() -> None:
-    [law] = [law for law in load_confirmed_laws() if law["id"] == "R-017"]
+    [law] = [law for law in _laws() if law["id"] == "R-017"]
     lines, twice = parse_codeowners(ROOT / ".github" / "CODEOWNERS")
     owner = ("@wangzitian0",)
     wrong = {path for path in law["required_codeowners"] if lines.get(path) != owner}
@@ -210,7 +223,7 @@ def test_locked_paths_belong_to_the_owner_alone() -> None:
 
 def test_the_iac_gate_needs_a_green_production_plan() -> None:
     errors: list[str] = []
-    closed, gated, _, _ = _check_plan_closure_and_gates(ROOT, load_modules(), errors)
+    closed, gated, _, _ = check_plan_closure_and_gates(ROOT, _modules(), errors)
     job = _workflows()["iac.yml"]["jobs"]["iac_gate"]
     [judge] = job["steps"]
 
@@ -351,8 +364,8 @@ def test_compose_reads_of_a_key_stop_when_it_is_missing() -> None:
     for service, text in _compose_files().items():
         doc = load_yaml_text(text)
         # `${KEY}`, `$KEY`, `${KEY:-}` and a bare `KEY:` all go on with an empty value.
-        reads = [(name, op) for leaf in _leaves(doc) for name, op, _ in _interpolations(leaf)]
-        reads += [(name, "") for name in _passed_through(doc)]
+        reads = [(name, op) for leaf in leaves(doc) for name, op, _ in interpolations(leaf)]
+        reads += [(name, "") for name in passed_through(doc)]
         passed_on |= {
             (service, name)
             for name, op in reads
@@ -394,9 +407,14 @@ def test_keys_that_stand_in_for_another() -> None:
 
 
 def test_no_layer_needs_one_above_it() -> None:
-    ir = RepoIR(facts=load_facts(), priors={})
-    extract_module_contracts(ir, laws=load_confirmed_laws())
-    below = compute_stratum_poset(load_modules())
+    facts, modules = load_facts(), _modules()
+    ir = SimpleNamespace(unit_edges_by_kind=defaultdict(dict))
+    # An app on the external VPS counts against its layer until the law R-028 is confirmed.
+    confirmed = any(law["id"] == "R-028" and law.get("status") == "Confirmed" for law in _laws())
+    extract_declared_and_flow_unit_edges(ir, facts, modules)
+    extract_stack_edges_and_encap(ir, ROOT, facts, r028_confirmed=confirmed)
+    extract_compose_edges(ir, ROOT, facts, r028_confirmed=confirmed)
+    below = compute_stratum_poset(modules)
     edges = [
         edge
         for kind in ("unit_run_dep", "unit_converge_dep")
@@ -429,6 +447,12 @@ def test_the_portal_address_asks_for_sign_in() -> None:
 
 
 def test_nothing_names_the_retired_login_system() -> None:
-    hits = find_authentik_hits(ROOT)
+    files = iter_repo_text_files(
+        ROOT,
+        ("services", "modules", "stacks", "hosts", "scripts"),
+        suffixes=frozenset({".yml", ".yaml", ".tf", ".py", ".sh"}),
+        extra_files=("facts.yaml",),
+    )
+    hits = [rel for rel, text in files if "authentik" in text.lower()]
     hits += [p for p in _tracked(".github", "lib") if "authentik" in _text(p).lower()]
     assert len(hits) == design_value("places_that_name_the_retired_login_system"), hits

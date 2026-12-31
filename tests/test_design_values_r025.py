@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import yaml
 
-from formal.model.extractors.common import extract_glue_to_compose_ratio_facts
+from lib.repo_reading.files import extract_glue_to_compose_ratio_facts
 from tests.design_fakes import ROOT
 from tests.test_design_values import design_value
 
