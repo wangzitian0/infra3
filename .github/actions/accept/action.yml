@@ -1,5 +1,5 @@
 name: accept-release
-description: Drive the To Do app of one environment through its public link and read its telemetry
+description: Drive every app of one environment's release through its public link and read its telemetry
 
 inputs:
   environment:
@@ -74,66 +74,97 @@ runs:
         module="${probe%.py}"
         module="${module//\//.}"
         inside() { (cd "$code" && env -i PATH="$PATH" HOME="$HOME" PYTHONPATH="$code" "$python" "$@"); }
-        read -r host version image < <(inside - "$module" "$ENVIRONMENT" <<'PY'
-        import importlib, json, sys
+        raw_releases="$(inside - "$module" "$ENVIRONMENT" <<'PY'
+        import importlib, importlib.util, json, sys
+        from pathlib import Path
 
         import yaml
 
         probe = importlib.import_module(sys.argv[1])
         env = sys.argv[2]
-        with open("services/canary/compose.yaml", encoding="utf-8") as file:
-            ref, digest = yaml.safe_load(file)["services"]["app"]["image"].split("@")
         if env == "production":
-            with open("production.json", encoding="utf-8") as file:
-                digest = json.load(file)["apps"]["canary"]["images"]["app"]
-        repository = ref.rsplit(":", 1)[0]
-        domain = probe.slot_of("canary", env)[0]["domain"]
-        print(domain, probe.released("canary", env), f"{repository}@{digest}")
+            apps = json.loads(Path("production.json").read_text(encoding="utf-8"))["apps"]
+        else:
+            spec = importlib.util.spec_from_file_location("train", ".github/actions/iac/train.py")
+            train = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(train)
+            apps = train.train_apps(
+                lambda p: Path(p).read_text(encoding="utf-8") if Path(p).is_file() else None
+            )
+        if not apps:
+            raise SystemExit(f"no apps in the {env} release")
+        lines = []
+        for name, item in sorted(apps.items()):
+            compose = yaml.safe_load(Path(f"services/{name}/compose.yaml").read_text(encoding="utf-8"))
+            ref, _ = compose["services"]["app"]["image"].split("@")
+            repository = ref.rsplit(":", 1)[0]
+            digest = item["images"]["app"]
+            domain = probe.slot_of(name, env)[0]["domain"]
+            lines.append(f"{name} {domain} {probe.released(name, env)} {repository}@{digest}")
+        print("\n".join(lines))
         PY
-        )
-        [ -n "${image:-}" ] || fail "cannot read the release of $ENVIRONMENT"
+        )" || fail "cannot read the release of $ENVIRONMENT"
+        releases=()
+        while IFS=' ' read -r app_name host version image; do
+          [ -n "$app_name" ] || continue
+          [[ "$app_name" =~ ^[a-z0-9_-]+$ ]] || fail "invalid app name: $app_name"
+          [[ ! "$image" =~ [\"\'\\[:space:]] ]] || fail "invalid image reference: $image"
+          releases+=("$app_name $host $version $image")
+        done <<< "$raw_releases"
+        [ "${#releases[@]}" -gt 0 ] || fail "cannot read the release of $ENVIRONMENT"
 
-        # The journey is the one inside the released image: the bytes that its digest approves. It is
-        # the app's code, so it runs in that image, never on this runner: no mount, and no variable
-        # but the gate headers. The probe runs the file it is given; this one only starts that
-        # container.
-        journey="$RUNNER_TEMP/journey.py"
-        docker pull --quiet "$image" >/dev/null || fail "cannot pull $image"
-        cat > "$journey" <<PY
+        bao="https://bao.$(jq -er '.shared.bao.internal_host | split(".in.")[1]' "$code/names.json")"
+        # Nothing secret goes to a host that answers without the Access gate.
+        urls=("$bao/v1/sys/health")
+        for entry in "${releases[@]}"; do
+          read -r _ host _ _ <<< "$entry"
+          urls+=("https://$host/api/health")
+        done
+        for url in "${urls[@]}"; do
+          inside -c 'import importlib, sys; sys.exit(not importlib.import_module(sys.argv[1]).gated(sys.argv[2]))' \
+            "$module" "$url" || fail "no Access gate answers at $url; nothing secret was sent there"
+        done
+
+        # Each journey is the one inside its released image: the bytes that its digest approves. It
+        # is the app's code, so it runs in that image, never on this runner: no mount, and no
+        # variable but the gate headers. The probe runs the file it is given; this wrapper only
+        # starts that container.
+        for entry in "${releases[@]}"; do
+          read -r app_name _ _ image <<< "$entry"
+          journey="$RUNNER_TEMP/journey-${app_name}.py"
+          docker pull --quiet "$image" >/dev/null || fail "cannot pull $image"
+          cat > "$journey" <<PY
         import os, sys
 
         run = ["docker", "run", "--rm", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
         run += ["--env", "JOURNEY_HEADERS", "--entrypoint", "python", "$image", "/app/journey.py"]
         os.execvp(run[0], run + sys.argv[1:])
         PY
-
-        bao="https://bao.$(jq -er '.shared.bao.internal_host | split(".in.")[1]' "$code/names.json")"
-        app="https://$host"
-        # Nothing secret goes to a host that answers without the Access gate.
-        for url in "$bao/v1/sys/health" "$app/api/health"; do
-          inside -c 'import importlib, sys; sys.exit(not importlib.import_module(sys.argv[1]).gated(sys.argv[2]))' \
-            "$module" "$url" || fail "no Access gate answers at $url; nothing secret was sent there"
         done
 
         access=(-H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET")
 
-        # The deployment returns before the new container serves: wait for the released build
+        # The deployment returns before the new container serves: wait for each released build
         # before reading the monitoring key so a missing key still reports health/version status.
         # Production also names the pinned commit, so a redeploy of the same image is told apart.
-        expected="$version ${image#*@}"
-        [ "$ENVIRONMENT" != production ] || expected="$expected $pin"
         served() {
-          curl -fsS --max-time 15 "${access[@]}" "$app/api/health" 2>/dev/null \
+          curl -fsS --max-time 15 "${access[@]}" "$1/api/health" 2>/dev/null \
             | jq -r --arg env "$ENVIRONMENT" \
               '[.version, .image_digest] + (if $env == "production" then [.git_sha] else [] end)
                | join(" ")' 2>/dev/null
         }
-        deadline=$((SECONDS + ${ACCEPT_WAIT_SECONDS:-300}))
-        until [ "$(served)" = "$expected" ]; do
-          [ "$SECONDS" -lt "$deadline" ] || fail "$app does not serve $expected"
-          sleep 10
+        for entry in "${releases[@]}"; do
+          read -r _ host version image <<< "$entry"
+          app="https://$host"
+          expected="$version ${image#*@}"
+          [ "$ENVIRONMENT" != production ] || expected="$expected $pin"
+          deadline=$((SECONDS + ${ACCEPT_WAIT_SECONDS:-300}))
+          until [ "$(served "$app")" = "$expected" ]; do
+            [ "$SECONDS" -lt "$deadline" ] || fail "$app does not serve $expected"
+            sleep 10
+          done
+          echo "PASS: $app serves $expected"
         done
-        echo "PASS: $app serves $expected"
 
         token="$BAO_TOKEN"
         if [ -z "$token" ]; then
@@ -148,9 +179,18 @@ runs:
           || fail "cannot tell: no monitoring read key at kv/ci/$ENVIRONMENT/monitoring (field signoz_api_key)"
         echo "::add-mask::$key"
 
-        cd "$code"
-        # exec replaces this shell, so the probe and the journey inherit no OpenBao credential.
-        exec env -i PATH="$PATH" HOME="$HOME" PYTHONPATH="$code" \
-          CF_ACCESS_CLIENT_ID="$CF_ACCESS_CLIENT_ID" CF_ACCESS_CLIENT_SECRET="$CF_ACCESS_CLIENT_SECRET" \
-          SIGNOZ_API_KEY="$key" \
-          "$python" -m "$module" canary "$ENVIRONMENT" --public "$journey"
+        # Every app runs inside a clean environment so no probe or journey inherits OpenBao creds.
+        status=0
+        for entry in "${releases[@]}"; do
+          read -r app_name _ _ _ <<< "$entry"
+          (
+            cd "$code"
+            env -i PATH="$PATH" HOME="$HOME" PYTHONPATH="$code" \
+              CF_ACCESS_CLIENT_ID="$CF_ACCESS_CLIENT_ID" \
+              CF_ACCESS_CLIENT_SECRET="$CF_ACCESS_CLIENT_SECRET" \
+              SIGNOZ_API_KEY="$key" \
+              "$python" -m "$module" "$app_name" "$ENVIRONMENT" \
+              --public "$RUNNER_TEMP/journey-${app_name}.py"
+          ) || status=1
+        done
+        exit "$status"

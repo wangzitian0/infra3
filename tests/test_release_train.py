@@ -33,7 +33,11 @@ NEW_APPS = {"canary": {"version": "v1.0.1", "images": {"app": "sha256:" + "b" * 
 
 FACTS = {
     "apps": {
-        "canary": {"repo": "sdk", "envs": ["staging", "production"]},
+        "canary": {
+            "repo": "sdk",
+            "envs": ["staging", "production"],
+            "accept": {"metric": "canary.todo.operations"},
+        },
         "todo": {"repo": "todo", "envs": ["staging"]},  # no compose file until a commit adds one
         "rustfs": {"envs": ["staging", "production"]},  # not released from a repository
         "vps": {"repo": "sdk", "envs": ["production"]},  # no preview instance
@@ -426,15 +430,33 @@ def test_a_train_tag_that_was_made_again_with_other_digests_is_refused(tmp_path:
 def test_staging_refuses_a_train_that_holds_an_app_acceptance_does_not_test(tmp_path: Path) -> None:
     remote = Remote(tmp_path)
     remote.write("services/todo/compose.yaml", _compose(NEW_APPS["canary"]))
-    added = remote.commit("add an app")
+    added = remote.commit("add an app without accept")
     remote.issue(added, {**APPS, "todo": NEW_APPS["canary"]})
 
     done, _, _ = remote.run(_step("staging", "Check out the release train"), added)
 
-    assert done.returncode != 0 and "does not test todo:" in done.stderr, done.stdout
+    assert done.returncode != 0 and "does not test todo: no facts.yaml accept" in done.stderr
     assert "PASS: staging deploys" not in done.stdout
-    action = (ROOT / ".github" / "actions" / "accept" / "action.yml").read_text("utf-8")
-    assert re.findall(r'-m "\$module" (\S+) ', action) == sorted(train.ACCEPTED_APPS)
+
+    for bad_accept in (False, None):
+        invalid = {
+            **FACTS,
+            "apps": {**FACTS["apps"], "todo": {**FACTS["apps"]["todo"], "accept": bad_accept}},
+        }
+        remote.write("facts.yaml", yaml.safe_dump(invalid))
+        bad_commit = remote.commit(f"invalid accept {bad_accept}")
+        remote.issue(bad_commit, {**APPS, "todo": NEW_APPS["canary"]})
+        done_bad, _, _ = remote.run(_step("staging", "Check out the release train"), bad_commit)
+        assert done_bad.returncode != 0 and "does not test todo: no facts.yaml accept" in (
+            done_bad.stderr
+        )
+
+    declared = {**FACTS, "apps": {**FACTS["apps"], "todo": {**FACTS["apps"]["todo"], "accept": {}}}}
+    remote.write("facts.yaml", yaml.safe_dump(declared))
+    ok = remote.commit("declare accept for todo")
+    remote.issue(ok, {**APPS, "todo": NEW_APPS["canary"]})
+    done_ok, _, _ = remote.run(_step("staging", "Check out the release train"), ok)
+    assert done_ok.returncode == 0 and "PASS: staging deploys" in done_ok.stdout, done_ok.stderr
 
 
 def test_a_release_can_add_and_remove_an_app(tmp_path: Path) -> None:
