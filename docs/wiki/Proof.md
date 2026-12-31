@@ -70,7 +70,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M3-07` Dual restore drills and glue-to-compose ceiling before VPS wipe
 
-- [R-025](proof/R-025.md) Control-Plane Custom Glue Ceiling and Open-Source Reuse · **open** 0 of 2 parts derived; not approved as stated in full
+- [R-025](proof/R-025.md) Control-Plane Custom Glue Ceiling and Open-Source Reuse · **open** 1 of 2 parts derived; not approved as stated in full
 
 ## Kinds of node
 

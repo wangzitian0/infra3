@@ -430,7 +430,7 @@ def probe_runtime_policy_facts(
 ) -> tuple[dict[str, int], dict[str, str], list[str]]:
     """Query live script show-policy/status black-box interfaces (SHA-256 cached)."""
     scripts = root / "scripts"
-    backup_sh = scripts / "backup_and_verify.sh"
+    backup_sh = scripts / "storage_backup.sh"
     guard_sh = scripts / "runtime_guards.sh"
     digests = (_file_digest(backup_sh), _file_digest(guard_sh))
     if digests == ("", ""):

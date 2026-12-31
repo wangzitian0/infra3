@@ -127,7 +127,8 @@ chk = lambda s, e=eh, o=oh: ev(
 miss_cases = [
     {**base, "prod00": snap("prod00", generated_at_unix=now - 901)},
     {**base, "prod00": {"generated_at_unix": now}},
-    {**base, "prod00": snap("prod00", daily_backup_age_hours=None, weekly_backup_age_hours=None)},
+    {**base, "dokploy00": snap("dokploy00", daily_backup_age_hours=None,
+                               weekly_backup_age_hours=None)},
     *[{**base, "prod00": {k: v for k, v in snap("prod00").items() if k != f}} for f in (
         "disk_pct", "oom_count", "unhealthy_containers", "running_containers")],
     *[{**base, "prod00": snap("prod00", **{f: "bad"})} for f in (
@@ -162,7 +163,7 @@ missing_ok = (
 )
 hf = lambda h, fid, **kw: any(f.get("id") == fid for f in chk({**base, h: snap(h, **kw)}))
 fault_checks = {
-    "daily_bkp": hf("prod00", "host:prod00:backup",
+    "daily_bkp": hf("dokploy00", "host:dokploy00:backup",
                     daily_backup_age_hours=int(alerts["DAILY_BACKUP_STALE_ALERT_HOURS"]) + 1),
     "weekly_bkp": hf("ubuntu100", "host:ubuntu100:backup",
                      weekly_backup_age_hours=int(alerts["WEEKLY_BACKUP_STALE_ALERT_HOURS"]) + 1),

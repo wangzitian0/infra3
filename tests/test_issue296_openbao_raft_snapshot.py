@@ -17,7 +17,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAP_SH = ROOT / "hosts" / "dokploy00" / "files" / "openbao_raft_snapshot.sh"
-BACKUP_SH = ROOT / "scripts" / "backup_and_verify.sh"
 PLAYBOOK = ROOT / "hosts" / "dokploy00" / "playbook.yml"
 FAKE_PUBKEY = "age1" + "q" * 58
 
@@ -240,7 +239,7 @@ sys.exit(3)
 
 def test_no_pebbledb_or_openbao_data_dir_refs() -> None:
     pattern = re.compile(r"pebbledb|openbao-data-dir")
-    for path in (PLAYBOOK, BACKUP_SH):
+    for path in (PLAYBOOK, SNAP_SH):
         hits = [
             f"{path.name}:{idx}: {line}"
             for idx, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
@@ -250,8 +249,8 @@ def test_no_pebbledb_or_openbao_data_dir_refs() -> None:
 
 
 def test_syntax_shellcheck_and_ansible_check() -> None:
-    subprocess.run(["bash", "-n", str(SNAP_SH), str(BACKUP_SH)], check=True)
-    subprocess.run(["shellcheck", str(SNAP_SH), str(BACKUP_SH)], check=True)
+    subprocess.run(["bash", "-n", str(SNAP_SH)], check=True)
+    subprocess.run(["shellcheck", str(SNAP_SH)], check=True)
     subprocess.run(
         ["ansible-playbook", "--syntax-check", str(PLAYBOOK)],
         cwd=ROOT,

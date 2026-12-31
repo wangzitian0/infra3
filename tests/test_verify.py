@@ -725,15 +725,15 @@ def test_disabled_or_optional_env_host_backup_timer_fails_r021(tmp_path: Path) -
         ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc", ".pytest_cache"),
     )
     pin_canary_to_production(mutated)
-    data_pb = mutated / "hosts" / "data00" / "playbook.yml"
-    orig_text = data_pb.read_text(encoding="utf-8")
+    dk_pb = mutated / "hosts" / "dokploy00" / "playbook.yml"
+    orig_text = dk_pb.read_text(encoding="utf-8")
     live_ratchet = load_ratchet()
 
-    # 1. Optional EnvironmentFile=-/etc/infra3/backup.env (silent skip) must fail R-021 [V-M3-03].
-    data_pb.write_text(
+    # 1. Optional EnvironmentFile=-/etc/infra3/backup.env on dokploy00 must fail R-021 [V-M3-03].
+    dk_pb.write_text(
         orig_text.replace(
-            "EnvironmentFile=/etc/infra3/backup.env",
-            "EnvironmentFile=-/etc/infra3/backup.env",
+            "TimeoutStartSec=2h",
+            "EnvironmentFile=-/etc/infra3/backup.env\n          TimeoutStartSec=2h",
             1,
         ),
         encoding="utf-8",
@@ -743,11 +743,11 @@ def test_disabled_or_optional_env_host_backup_timer_fails_r021(tmp_path: Path) -
         e.startswith("R-021 [V-M3-03]:") and "EnvironmentFile" in e for e in vr_opt.hard_errors
     )
 
-    # 2. Disabling infra3-backup-verify.timer must fail R-021 [V-M3-03].
-    data_pb.write_text(
+    # 2. Disabling dokploy00 infra3-backup-verify.timer must fail R-021 [V-M3-03].
+    dk_pb.write_text(
         orig_text.replace(
-            "name: infra3-backup-verify.timer\n        daemon_reload: true\n        enabled: true",
-            "name: infra3-backup-verify.timer\n        daemon_reload: true\n        enabled: false",
+            'name: "{{ item }}"\n        daemon_reload: true\n        enabled: true',
+            'name: "{{ item }}"\n        daemon_reload: true\n        enabled: false',
             1,
         ),
         encoding="utf-8",

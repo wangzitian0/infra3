@@ -6,7 +6,6 @@ nodes:
     formula: >-
       0 <= glue_to_service_config_ratio_limit and glue_to_service_config_ratio_limit <= 4
       and deployment_shell_with_inline_steps_is_within_the_limit
-    not_yet: "The script files are within the limit; with the shell written inline in the deployment workflows and composite actions they are not (wangzitian0/infra3#516)."
 
   MOD-06.no-copied-app-test:
     kind: promise
