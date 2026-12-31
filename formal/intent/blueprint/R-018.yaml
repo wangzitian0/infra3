@@ -16,16 +16,22 @@ nodes:
   MOD-01.release-is-a-train:
     kind: promise
     module: MOD-01
-    says: "Only a preview that passed issues a train, and a release is refused when it differs from its train, or when staging did not verify it and production never ran it."
-    formula: >-
-      only_a_green_preview_issues_a_train and release_must_equal_its_train
-      and release_not_verified_by_staging_is_refused
+    says: "A release is refused when it differs from its train, or when staging did not verify it and production never ran it."
+    formula: "release_must_equal_its_train and release_not_verified_by_staging_is_refused"
+
+  MOD-01.train-only-from-preview:
+    kind: promise
+    module: MOD-01
+    says: "Only a preview that passed issues a train, and a train made any other way is refused."
+    formula: "only_a_green_preview_issues_a_train and a_train_made_by_hand_is_refused"
+    not_yet: "Any train tag whose manifest matches its files passes once staging verified its commit, one made by hand included (wangzitian0/infra3#507)."
 
   MOD-01.no-self-rollback:
     kind: promise
     module: MOD-01
-    says: "Nothing rolls production back by itself."
-    formula: "not production_rolls_back_by_itself"
+    says: "Production is rolled back only with the owner's approval."
+    formula: "production_is_rolled_back_only_with_the_owners_approval"
+    not_yet: "No such mechanism is known, and nothing would notice one being added (wangzitian0/infra3#508)."
 
   main_takes_a_release_only_with_the_owners_review:
     kind: assumption
@@ -62,13 +68,13 @@ nodes:
     of: R-018
     says: "Production takes only a train that preview issued and staging verified, or one that it ran before."
     formula: >-
-      only_a_green_preview_issues_a_train and release_must_equal_its_train
-      and release_not_verified_by_staging_is_refused
+      only_a_green_preview_issues_a_train and a_train_made_by_hand_is_refused
+      and release_must_equal_its_train and release_not_verified_by_staging_is_refused
 
   R-018.rollback-approved:
     kind: claim
     of: R-018
     says: "Production is rolled back only with the owner's approval; an automatic fallback happens only before production."
     formula: >-
-      not production_rolls_back_by_itself and release_file_needs_owner_review
+      production_is_rolled_back_only_with_the_owners_approval and release_file_needs_owner_review
       and main_takes_a_release_only_with_the_owners_review

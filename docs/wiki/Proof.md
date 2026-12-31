@@ -18,7 +18,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 - [R-017](proof/R-017.md) Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root · **open** 6 of 13 parts derived; not approved as stated in full
 
-- [R-018](proof/R-018.md) Single Production Pointer, Tagging, and Zero Production Touch on Merge to main · **open** 5 of 5 parts derived; not approved as stated in full
+- [R-018](proof/R-018.md) Single Production Pointer, Tagging, and Zero Production Touch on Merge to main · **open** 3 of 5 parts derived; not approved as stated in full
 
 ### `V-M2-01` Pool bridge, template, state buckets, and inventory governance
 
@@ -70,7 +70,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M3-07` Dual restore drills and glue-to-compose ceiling before VPS wipe
 
-- [R-025](proof/R-025.md) Control-Plane Custom Glue Ceiling and Open-Source Reuse · **open** 2 of 2 parts derived; not approved as stated in full
+- [R-025](proof/R-025.md) Control-Plane Custom Glue Ceiling and Open-Source Reuse · **open** 1 of 2 parts derived; not approved as stated in full
 
 ## Kinds of node
 

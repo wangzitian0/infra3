@@ -2,10 +2,11 @@ nodes:
   MOD-08.outage-estimate:
     kind: promise
     module: MOD-08
-    says: "The planned yearly downtime estimate, and the one long fibre cut planned on top of it, are each at most 21.9 hours."
+    says: "The planned yearly downtime estimate is at most 21.9 hours, and with the one long fibre cut planned on top of it at most 43.8 hours."
     formula: >-
       0 <= planned_yearly_downtime_hours and planned_yearly_downtime_hours <= 21.9
-      and 0 <= planned_long_fiber_cut_hours and planned_long_fiber_cut_hours <= 21.9
+      and 0 <= planned_long_fiber_cut_hours
+      and planned_yearly_downtime_hours + planned_long_fiber_cut_hours <= 43.8
 
   no_costly_downtime_measure_below_the_floor:
     kind: assumption
@@ -20,13 +21,13 @@ nodes:
   R-003.estimate-doubled:
     kind: claim
     of: R-003
-    says: "Downtime stays within 43.8 hours a year when the estimate is twice too low."
+    says: "The planned downtime of a year stays within 43.8 hours when the estimate is twice too low."
     formula: "2 * planned_yearly_downtime_hours <= 43.8"
 
   R-003.long-fiber-cut:
     kind: claim
     of: R-003
-    says: "Downtime stays within 43.8 hours in a year with one long fibre cut on top of the estimate."
+    says: "The planned downtime of a year stays within 43.8 hours with one long fibre cut on top of the estimate."
     formula: "planned_yearly_downtime_hours + planned_long_fiber_cut_hours <= 43.8"
 
   R-003.no-poor-measure:

@@ -15,9 +15,11 @@ nodes:
   MOD-04.red-app-falls-back-alone:
     kind: promise
     module: MOD-04
-    says: "An app that fails preview falls back to its last good version, and the other apps still get their train."
-    formula: "not red_app_holds_back_the_others"
-    not_yet: "A failed app turns the whole preview run red, so no train is issued for any app (wangzitian0/infra3#500)."
+    says: "An app that goes red before production falls back to its last good version, and the other apps still get their train."
+    formula: >-
+      not red_app_holds_back_the_others and train_holds_the_last_good_version_of_a_red_app
+      and red_staging_app_falls_back_to_its_last_good_version
+    not_yet: "A failed app turns the whole preview run red, so no train is issued for any app, and nothing returns a red staging app to its last good version (wangzitian0/infra3#500)."
 
   MOD-06.agent-walk:
     kind: promise
@@ -58,7 +60,9 @@ nodes:
     kind: claim
     of: R-020
     says: "An app that goes red before production falls back to its last good version and holds no other app back."
-    formula: "not red_app_holds_back_the_others"
+    formula: >-
+      not red_app_holds_back_the_others and train_holds_the_last_good_version_of_a_red_app
+      and red_staging_app_falls_back_to_its_last_good_version
 
   R-020.agent-walks-todo:
     kind: claim

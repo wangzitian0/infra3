@@ -7,11 +7,21 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import yaml
-
 from tests.design_fakes import ROOT
 from tests.test_design_values import design_value
-from tests.test_release_train import JOBS, NEW_APPS, _git, _holds, _issued, _simulate, _step
+from tests.test_release_train import (
+    ACCEPTED,
+    APPS,
+    JOBS,
+    NEW_APPS,
+    Remote,
+    _git,
+    _holds,
+    _issued,
+    _run_record,
+    _simulate,
+    _step,
+)
 
 WRAPPER = ROOT / "scripts" / "ansible_pull_run.sh"
 
@@ -122,21 +132,15 @@ def test_a_release_that_staging_did_not_verify_is_refused(tmp_path: Path) -> Non
     assert refused is design_value("release_not_verified_by_staging_is_refused")
 
 
-def test_nothing_rolls_production_back_by_itself() -> None:
-    """No compose service asks Swarm to roll back, and no step of the production jobs runs only
-    after a failure to apply something else."""
-    rolls_back = [
-        f"{path.parent.name}/{name}"
-        for path in sorted((ROOT / "services").glob("*/compose.yaml"))
-        for name, service in yaml.safe_load(path.read_text("utf-8"))["services"].items()
-        if ((service.get("deploy") or {}).get("update_config") or {}).get("failure_action")
-        == "rollback"
-    ]
-    after_failure = [
-        step.get("name")
-        for job in ("production", "production-accept")
-        for step in JOBS[job]["steps"]
-        if "failure()" in str(step.get("if", "")) and "apply " in str(step.get("run", ""))
-    ]
+def test_a_train_that_was_made_by_hand(tmp_path: Path) -> None:
+    """The tag carries the manifest of its commit's files, and staging verified that commit."""
+    remote = Remote(tmp_path)
+    commit = remote.commit("verified")
+    release = {"train": "train-0.0.9", "iac": commit, "apps": APPS}
+    _git(remote.work, "tag", "-a", "-m", json.dumps(release), "train-0.0.9")
+    _git(remote.work, "push", "-q", "origin", "train-0.0.9")
+    remote.actions([_run_record(commit)], {"1": ACCEPTED})
 
-    assert bool(rolls_back or after_failure) is design_value("production_rolls_back_by_itself")
+    refused = remote.verify(release).returncode != 0
+
+    assert refused is design_value("a_train_made_by_hand_is_refused")

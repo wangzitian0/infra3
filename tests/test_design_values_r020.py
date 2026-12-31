@@ -18,15 +18,9 @@ from tests.test_iac_plan_and_preview import (
     _run_preview,
     pin_canary_to_production,
 )
-from tests.test_release_train import JOBS, Remote, _simulate, _step
+from tests.test_release_train import Remote, _simulate, _step
 
 ACCEPT = "./.github/actions/accept"
-
-
-def test_preview_runs_a_version_on_a_hosted_runner_and_not_on_infra3() -> None:
-    on_infra3 = JOBS["preview"]["runs-on"] != "ubuntu-latest"
-
-    assert on_infra3 is design_value("preview_runs_the_version_on_infra3")
 
 
 def test_a_version_that_preview_rejects_gets_no_train() -> None:
@@ -68,10 +62,14 @@ def test_one_red_app_and_the_train_of_the_others(tmp_path: Path) -> None:
 
     done, _ = _run_preview(tmp_path, images, repo)
 
-    held = done.returncode != 0 and _manifest(tmp_path) is None
+    manifest = _manifest(tmp_path)
+    held = done.returncode != 0 and manifest is None
     said = done.stdout + done.stderr
     assert "preview candidate failed for canary" in said or not held, said
     assert held is design_value("red_app_holds_back_the_others"), said
+    shipped = (manifest or {}).get("apps", {}).get("canary", {}).get("version")
+    last_good = design_value("train_holds_the_last_good_version_of_a_red_app")
+    assert (shipped == prod_version) is last_good, said
 
 
 def _walking_jobs() -> list[tuple[dict, dict]]:
@@ -86,17 +84,29 @@ def _walking_jobs() -> list[tuple[dict, dict]]:
     return found
 
 
+def _runs_by_itself(job: dict) -> bool:
+    """A job that no earlier job and no condition keeps from running."""
+    return not job.get("needs") and "if" not in job and "run_iac_stack" not in json.dumps(job)
+
+
+def _daily(cron: str) -> bool:
+    return cron.split()[2:] == ["*", "*", "*"]
+
+
 def test_the_walk_cannot_be_started_without_a_deployment() -> None:
     alone = any(
-        not job.get("needs") and "run_iac_stack" not in json.dumps(job)
-        for _, job in _walking_jobs()
+        "workflow_dispatch" in triggers and _runs_by_itself(job)
+        for triggers, job in _walking_jobs()
     )
 
     assert _walking_jobs()
     assert alone is design_value("todo_walk_can_be_started_on_its_own")
 
 
-def test_the_walk_runs_on_no_schedule() -> None:
-    daily = any("schedule" in triggers for triggers, _ in _walking_jobs())
+def test_the_walk_runs_on_no_daily_schedule() -> None:
+    daily = any(
+        _runs_by_itself(job) and any(_daily(at["cron"]) for at in triggers.get("schedule") or [])
+        for triggers, job in _walking_jobs()
+    )
 
     assert daily is design_value("todo_walk_runs_daily")

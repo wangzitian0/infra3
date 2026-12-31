@@ -8,8 +8,9 @@ nodes:
   MOD-06.no-copied-app-test:
     kind: promise
     module: MOD-06
-    says: "This repository holds no copy of an application's test steps."
-    formula: "app_test_copies_in_repository == 0"
+    says: "This repository duplicates no test steps of an application."
+    formula: "no_application_test_step_is_duplicated_here"
+    not_yet: "Only file names are matched, and the acceptance probe holds assertions that are specific to To Do (wangzitian0/infra3#509)."
 
   R-025.glue-bounded:
     kind: claim
@@ -20,5 +21,5 @@ nodes:
   R-025.app-tests-stay-with-the-app:
     kind: claim
     of: R-025
-    says: "How an application is tested is written only in the application's repository."
-    formula: "app_test_copies_in_repository == 0"
+    says: "This repository duplicates no test steps of an application: it runs the application's own."
+    formula: "no_application_test_step_is_duplicated_here"
