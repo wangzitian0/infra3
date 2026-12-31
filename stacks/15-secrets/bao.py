@@ -14,7 +14,7 @@ class CannotTell(Exception):
 
 def call(method: str, url: str, headers: dict, body: dict | None = None) -> tuple[int, dict]:
     data = None if body is None else json.dumps(body).encode()
-    req_headers = {"Content-Type": "application/json", **headers}
+    req_headers = {"Content-Type": "application/json", "User-Agent": "infra3-bao/1", **headers}
     cf_id, cf_secret = os.environ.get("CF_ACCESS_CLIENT_ID"), os.environ.get(
         "CF_ACCESS_CLIENT_SECRET"
     )
