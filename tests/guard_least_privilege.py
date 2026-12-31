@@ -149,7 +149,7 @@ def _static_set_errors(label: str, body: dict) -> list[str]:
     if label not in STATIC_SETS:
         return []
     text = str(body.get("for_each"))
-    inner = re.fullmatch(r'\$\{toset\(\[((?:\s*"[\w-]+"\s*,?)+)\]\)\}', text)
+    inner = re.fullmatch(r'\$\{toset\(\[\s*((?:"[\w-]+"\s*(?:,\s*|(?=\])))+)\]\)\}', text)
     if inner and set(re.findall(r'"([\w-]+)"', inner[1])) <= STATIC_SETS[label]:
         return []
     return [f"{label} is made for {text}"]
