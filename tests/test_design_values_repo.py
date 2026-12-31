@@ -10,18 +10,18 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-from collections import defaultdict
 from pathlib import Path
-from types import SimpleNamespace
 
 import yaml
 
+from formal.engine.laws import load_confirmed_laws
+from formal.engine.modules import compute_stratum_poset, load_modules
+from formal.engine.registry import RepoIR
 from formal.model.extractors.env_graph import build_env_graph
 from lib.repo_reading.ci_gates import check_plan_closure_and_gates, check_workflows_hygiene
 from lib.repo_reading.compose import interpolations, leaves, passed_through
 from lib.repo_reading.files import iter_repo_text_files, parse_codeowners
 from lib.repo_reading.layers import (
-    compute_stratum_poset,
     extract_compose_edges,
     extract_declared_and_flow_unit_edges,
     extract_stack_edges_and_encap,
@@ -119,14 +119,6 @@ CREDENTIAL = re.compile(
 )
 
 
-def _laws() -> list[dict]:
-    return load_yaml_text(_text(ROOT / "formal/intent/confirmed.yaml"))["laws"]
-
-
-def _modules() -> dict:
-    return load_yaml_text(_text(ROOT / "formal/pinned/modules.yaml"))
-
-
 def _workflows() -> dict[str, dict]:
     files = sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
     return {p.name: load_yaml_text(p.read_text(encoding="utf-8")) for p in files}
@@ -160,7 +152,7 @@ def test_workflows_reference_the_bootstrap_secrets() -> None:
         for job in (workflow.get("jobs") or {}).values():
             if job.get("secrets") == "inherit":  # only a workflow of this repository may get all
                 assert str(job.get("uses")).startswith("./")
-    allowed = set(_modules()["ci_secret_contract"]["bootstrap_allowlist"])
+    allowed = set(load_modules()["ci_secret_contract"]["bootstrap_allowlist"])
     outside = len(found - allowed)
     assert outside == design_value("workflow_secrets_outside_the_bootstrap_list")
 
@@ -212,7 +204,7 @@ def test_actions_are_pinned_to_a_full_commit() -> None:
 
 
 def test_locked_paths_belong_to_the_owner_alone() -> None:
-    [law] = [law for law in _laws() if law["id"] == "R-017"]
+    [law] = [law for law in load_confirmed_laws() if law["id"] == "R-017"]
     lines, twice = parse_codeowners(ROOT / ".github" / "CODEOWNERS")
     owner = ("@wangzitian0",)
     wrong = {path for path in law["required_codeowners"] if lines.get(path) != owner}
@@ -223,7 +215,7 @@ def test_locked_paths_belong_to_the_owner_alone() -> None:
 
 def test_the_iac_gate_needs_a_green_production_plan() -> None:
     errors: list[str] = []
-    closed, gated, _, _ = check_plan_closure_and_gates(ROOT, _modules(), errors)
+    closed, gated, _, _ = check_plan_closure_and_gates(ROOT, load_modules(), errors)
     job = _workflows()["iac.yml"]["jobs"]["iac_gate"]
     [judge] = job["steps"]
 
@@ -407,10 +399,11 @@ def test_keys_that_stand_in_for_another() -> None:
 
 
 def test_no_layer_needs_one_above_it() -> None:
-    facts, modules = load_facts(), _modules()
-    ir = SimpleNamespace(unit_edges_by_kind=defaultdict(dict))
+    facts, modules = load_facts(), load_modules()
+    ir = RepoIR(facts=facts, priors={})
     # An app on the external VPS counts against its layer until the law R-028 is confirmed.
-    confirmed = any(law["id"] == "R-028" and law.get("status") == "Confirmed" for law in _laws())
+    laws = load_confirmed_laws()
+    confirmed = any(law["id"] == "R-028" and law.get("status") == "Confirmed" for law in laws)
     extract_declared_and_flow_unit_edges(ir, facts, modules)
     extract_stack_edges_and_encap(ir, ROOT, facts, r028_confirmed=confirmed)
     extract_compose_edges(ir, ROOT, facts, r028_confirmed=confirmed)

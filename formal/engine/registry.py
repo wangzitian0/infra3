@@ -145,14 +145,31 @@ def detect_untracked_ir_literals(
 ) -> list[str]:
     """Fail closed if a constant literal binding in an extractor file bypasses RepoIR.assume()."""
     targets = paths
+    shadows: list[str] = []
     if targets is None:
-        targets = tuple(sorted((REPO_ROOT / "formal" / "model").rglob("*.py")))
+        # Extractors live in formal/model and, since #496 started to move them out, in lib.
+        roots = (REPO_ROOT / "formal" / "model", REPO_ROOT / "lib")
+        targets = tuple(path for root in roots for path in sorted(root.rglob("*.py")))
+        shadows = _shadowed_modules(targets)
     if not targets:
         return ["literal-binding scan found no Python files to check"]
     key = tuple(
         (str(p.resolve()), hashlib.sha256(p.read_bytes()).hexdigest()) for p in targets
     )
-    return list(_detect_untracked_ir_literals_cached(key))
+    return shadows + list(_detect_untracked_ir_literals_cached(key))
+
+
+def _shadowed_modules(modules: tuple[Path, ...]) -> list[str]:
+    """A package or an extension module beside a module of its name is imported in its place."""
+    return [
+        f"{module.parent.name}/{module.name}: a package or extension module takes its place"
+        for module in modules
+        if module.name != "__init__.py"
+        and (
+            any(module.with_suffix("").glob("__init__.*"))
+            or any(module.parent.glob(f"{module.stem}.*so"))
+        )
+    ]
 
 
 @lru_cache(maxsize=16)

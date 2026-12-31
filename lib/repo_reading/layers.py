@@ -1,8 +1,6 @@
 """Which unit of formal/pinned/modules.yaml owns a file and depends on which.
 
 The edge readers write into `ir.unit_edges_by_kind`, so any holder of that mapping will do.
-`resolve_path_owner` and `compute_stratum_poset` are copies from the locked engine and are the
-ones to keep when it goes.
 """
 
 from __future__ import annotations
@@ -10,8 +8,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Any
-
-import networkx as nx
 
 from lib.repo_reading.hcl import extract_hcl_providers, load_hcl_file, walk_hcl_tokens
 from lib.ssot import get_internal_domain, prod_s3_endpoint, shared_endpoint
@@ -267,49 +263,3 @@ def extract_declared_and_flow_unit_edges(
             add_edge(ir, "unit_run_dep", src_unit, "MOD-05.store", f"flow:{src}->{dst}:{s3_port}")
         if dst == bao_host and bao_port in ports:
             add_edge(ir, "unit_run_dep", src_unit, "MOD-04.ctrl", f"flow:{src}->{dst}:{bao_port}")
-
-
-def resolve_path_owner(rel_posix: str, modules_doc: dict[str, Any]) -> tuple[str | None, list[str]]:
-    """Resolve the single owning unit via longest-prefix matching (trailing '/' = dir prefix)."""
-    matches: list[tuple[int, str, str]] = []
-    for u in modules_doc.get("units") or ():
-        uid = str(u["id"])
-        for pat in u.get("owned_paths") or ():
-            if pat.endswith("/"):
-                if rel_posix.startswith(pat):
-                    matches.append((len(pat), uid, pat))
-            elif rel_posix == pat:
-                matches.append((len(pat) + 10000, uid, pat))
-    if not matches:
-        return None, []
-    best_len = max(m[0] for m in matches)
-    winners = sorted({m[1] for m in matches if m[0] == best_len})
-    if len(winners) > 1:
-        return None, winners
-    return winners[0], winners
-
-
-def compute_stratum_poset(modules_doc: dict[str, Any]) -> dict[str, set[str]]:
-    """Return {unit_id: {other_unit_id | stratum(other) <= stratum(unit_id)}}."""
-    strata = modules_doc.get("strata") or {}
-    g = nx.DiGraph()
-    g.add_nodes_from(strata.keys())
-    for sid, sdef in strata.items():
-        for below_id in sdef.get("below") or ():
-            if below_id in strata:
-                g.add_edge(below_id, sid)
-    if not nx.is_directed_acyclic_graph(g):
-        raise ValueError("stratum poset must be acyclic")
-    units = modules_doc.get("units") or []
-    by_stratum: dict[str, list[str]] = {}
-    for u in units:
-        by_stratum.setdefault(str(u["stratum"]), []).append(str(u["id"]))
-    out: dict[str, set[str]] = {}
-    for u in units:
-        uid = str(u["id"])
-        st = str(u["stratum"])
-        below_or_eq_strata = {st} | nx.ancestors(g, st)
-        out[uid] = {
-            peer for b_st in below_or_eq_strata for peer in by_stratum.get(b_st, ())
-        }
-    return out

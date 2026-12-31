@@ -340,8 +340,9 @@ def _prove_inputs_match(tree: Path, template: Path) -> bool:
             return False
         if src.is_file() and src.read_bytes() != tpl.read_bytes():
             return False
-    tpl_pys = {p.relative_to(template): p for p in (template / "formal" / "model").rglob("*.py")}
-    tree_pys = {p.relative_to(tree): p for p in (tree / "formal" / "model").rglob("*.py")}
+    read = ("formal/model", "lib/repo_reading")  # the older model reads both
+    tpl_pys = {p.relative_to(template): p for d in read for p in (template / d).rglob("*.py")}
+    tree_pys = {p.relative_to(tree): p for d in read for p in (tree / d).rglob("*.py")}
     if set(tpl_pys) != set(tree_pys):
         return False
     return all(tree_pys[rel].read_bytes() == tpl_py.read_bytes() for rel, tpl_py in tpl_pys.items())

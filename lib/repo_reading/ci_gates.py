@@ -9,8 +9,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from formal.engine.modules import resolve_path_owner
 from lib.repo_reading.hcl import load_hcl_file, walk_hcl_tokens
-from lib.repo_reading.layers import resolve_path_owner
 from lib.repo_reading.workflows import local_workflow
 from lib.strict_yaml import strict_yaml_load
 

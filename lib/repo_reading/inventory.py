@@ -202,7 +202,3 @@ def validate_production_json(
         if anc.returncode != 0:
             return [f"production.json 'iac' commit {pin.iac} is not an ancestor of {target}"]
     return []
-
-
-def record_ir_error(ir: Any, law_id: str, gate: str, msg: str) -> None:
-    ir.extraction_errors.setdefault((law_id, gate), []).append(msg)
