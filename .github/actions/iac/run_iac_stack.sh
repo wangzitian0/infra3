@@ -197,8 +197,18 @@ destroy_targets_csv() {
 }
 
 plan_changeset_sha256() {
-  # Hash every mutating resource change, including no-op imports and moves (addresses/actions only, zero attribute values).
-  jq -c '[ (.resource_changes // [])[] | ((.change.importing // null) != null) as $imp | ((.previous_address // "") != "" and .previous_address != .address) as $mv | select(((.change.actions // []) != ["no-op"] and (.change.actions // []) != ["read"]) or $imp or $mv) | {address, previous_address: (.previous_address // ""), actions: (.change.actions // []), importing: $imp} ] | sort_by([.address, .previous_address, (.actions | join(","))])' "$1" | sha256sum | awk '{print $1}'
+  # Every mutating resource change, no-op imports and moves included, with the value each one had
+  # and would have: two plans that would write different values are not the same plan. The digest
+  # is keyed with STATE_ENCRYPTION_KEY, so the public PR comment gives no value away, not even to
+  # someone who guesses values.
+  local key="${STATE_ENCRYPTION_KEY:-}"
+  if [ "${#key}" -lt 16 ]; then
+    echo "ERROR: STATE_ENCRYPTION_KEY must be at least 16 characters to compare plans" >&2
+    return 2
+  fi
+  jq -cS '[ (.resource_changes // [])[] | ((.change.importing // null) != null) as $imp | ((.previous_address // "") != "" and .previous_address != .address) as $mv | select(((.change.actions // []) != ["no-op"] and (.change.actions // []) != ["read"]) or $imp or $mv) | {address, previous_address: (.previous_address // ""), actions: (.change.actions // []), importing: $imp, before: .change.before, after: .change.after, after_unknown: .change.after_unknown} ] | sort_by([.address, .previous_address, (.actions | join(","))])' "$1" |
+    python3 -I -c 'import hashlib, hmac, os, sys
+print(hmac.new(os.environ["STATE_ENCRYPTION_KEY"].encode(), sys.stdin.buffer.read(), hashlib.sha256).hexdigest())'
 }
 
 verify_pr_changeset() {

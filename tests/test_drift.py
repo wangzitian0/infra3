@@ -14,7 +14,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WRAPPER = ROOT / ".github/actions/iac/run_iac_stack.sh"
 REPORT = ROOT / ".github/actions/iac/drift_report.sh"
-TITLE = "drift: a production stack differs from production.json or could not be checked"
+TITLE = "drift: a stack differs from what the repository declares or could not be checked"
 # Text a real plan or diagnostic could carry. None of it may reach the log or the issue.
 LEAK = "hunter2-attribute-value"
 
@@ -170,7 +170,8 @@ def test_a_difference_and_a_failure_open_one_issue_with_only_names_and_codes(
     proc = _report(env, _results(env))
     assert proc.returncode == 1
     body = (
-        "Exit 2: the stack differs from production.json. Any other code: it could not be checked."
+        "Exit 2: the stack differs from its declared state (production.json, or main for staging)."
+        "\nAny other code: it could not be checked."
         "\n\n- `stacks/10-base`: exit 2\n- `stacks/20-platform`: exit 1"
     )
     assert _gh_calls(env) == [
@@ -243,6 +244,28 @@ def test_drift_runs_only_main_with_no_dispatch_input_and_its_own_queue() -> None
     assert "run_iac_stack" not in "\n".join(s.get("run", "") for s in report["steps"])
 
 
+def test_the_staging_stack_is_planned_from_main_and_never_applied() -> None:
+    job = DRIFT["jobs"]["drift_staging"]
+    assert job["if"] == "github.ref == 'refs/heads/main'" and job["environment"] == "staging"
+    assert job["permissions"] == {"contents": "read"}
+    runs = "\n".join(step.get("run", "") for step in job["steps"])
+    assert re.findall(r"run_iac_stack\.sh (\S+)", runs) == ["drift-plan"]
+    assert not re.search(r"\bapply\b", runs)
+    # No production secret: the staging environment holds none, and none is named here.
+    assert not re.findall(r"secrets\.PROD_\w+|secrets\.OPENBAO_TOKEN", str(job))
+    report = DRIFT["jobs"]["drift_report"]
+    assert report["needs"] == ["drift_plan", "drift_staging"]
+    [step] = [s for s in report["steps"] if "DRIFT_RESULTS" in s.get("env", {})]
+    assert "needs.drift_staging.outputs.results" in step["env"]["DRIFT_RESULTS"]
+
+
+def test_a_staging_plan_that_did_not_run_is_not_a_pass(fake: dict[str, str]) -> None:
+    production_only = " ".join(f"{s}=0" for s in STACKS if s != "stacks/30-apps/staging")
+    proc = _report(fake, production_only)
+    assert proc.returncode == 1
+    assert proc.stdout.splitlines() == ["- `stacks/30-apps/staging`: exit 1"]
+
+
 def test_the_shared_plan_job_has_no_way_to_apply() -> None:
     job = PLAN["jobs"]["plan"]
     assert set(PLAN[True]) == {"workflow_call"}  # nothing starts it but a caller
@@ -263,7 +286,7 @@ def test_drift_and_the_pr_plan_call_one_job_that_plans_every_drift_stack() -> No
         for step in PLAN_STEPS
         for stack in re.findall(r'"\$PLAN_CMD" (stacks/\S+)', step.get("run", ""))
     }
-    assert sorted(STACKS) == sorted(planned)
+    assert sorted(STACKS) == sorted([*planned, "stacks/30-apps/staging"])
 
     # In a drift run a stack step goes on after an earlier one, but never off the pin, and its
     # own failure leaves the job green so that the exit codes reach the report.

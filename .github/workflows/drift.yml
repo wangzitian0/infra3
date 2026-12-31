@@ -1,6 +1,6 @@
 name: Drift
 
-# Reports a change made to production around the pipeline. It plans and never applies.
+# Reports a change made to production or staging around the pipeline. It plans and never applies.
 # It is not a job in iac.yml: sharing that concurrency group would replace a queued release.
 on:
   schedule:
@@ -16,10 +16,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The stacks that iac-plan.yml plans. tests/test_drift.py holds the two equal.
+  # The stacks that iac-plan.yml and drift_staging plan. tests/test_drift.py holds them equal.
   DRIFT_STACKS: >-
     stacks/10-base stacks/15-secrets/prod stacks/10-base/nodes
-    stacks/20-platform stacks/30-apps/production
+    stacks/20-platform stacks/30-apps/production stacks/30-apps/staging
 
 jobs:
   drift_plan:
@@ -30,10 +30,78 @@ jobs:
       drift: true
     secrets: inherit
 
-  # A separate job: it holds no production secret, and it still reports when drift_plan dies.
+  # Staging follows main, not the production pin, and only the staging environment holds what
+  # its plan reads, so it is not one of the stacks of iac-plan.yml.
+  drift_staging:
+    name: drift_staging
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    environment: staging
+    outputs:
+      results: ${{ steps.publish.outputs.results }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up OpenTofu
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: "1.13.13"
+          tofu_wrapper: false
+
+      - name: Install verified cloudflared CLI for staging Dokploy TCP access
+        uses: ./.github/actions/iac/setup-tools
+        with:
+          cloudflared: "true"
+          tfcmt: "false"
+
+      - name: Plan stacks/30-apps/staging
+        # A stack that differs or breaks leaves the job green: the exit code reaches the report.
+        continue-on-error: true
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          STATE_ENCRYPTION_KEY: ${{ secrets.STATE_ENCRYPTION_KEY }}
+          AWS_ENDPOINT_URL_S3: ${{ secrets.R2_S3_ENDPOINT }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          STAGING_RUSTFS_ROLE_ID: ${{ secrets.STAGING_RUSTFS_ROLE_ID }}
+          STAGING_RUSTFS_SECRET_ID: ${{ secrets.STAGING_RUSTFS_SECRET_ID }}
+          STAGING_CANARY_ROLE_ID: ${{ secrets.STAGING_CANARY_ROLE_ID }}
+          STAGING_CANARY_SECRET_ID: ${{ secrets.STAGING_CANARY_SECRET_ID }}
+        run: |
+          set -euo pipefail
+          export DRIFT_RESULTS_FILE="$RUNNER_TEMP/drift-results"
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY STATE_ENCRYPTION_KEY AWS_ENDPOINT_URL_S3 DOKPLOY_API_KEY; do
+            [ -n "${!name:-}" ] || { echo "FAIL: missing staging secret ${name}" >&2; exit 1; }
+          done
+          TF_VAR_approle_credentials="$(python3 .github/actions/iac/approle_creds.py staging)"
+          export TF_VAR_approle_credentials
+          domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
+          export DOKPLOY_TCP_HOSTNAME="dokploy-staging-tcp.${domain}"
+          export TF_VAR_openbao_addr="http://bao.in.${domain}:8200"
+          bash .github/actions/iac/run_iac_stack.sh drift-plan stacks/30-apps/staging
+
+      - name: Publish exit codes
+        id: publish
+        if: always()
+        run: |
+          results=""
+          if [ -s "$RUNNER_TEMP/drift-results" ]; then
+            results="$(paste -sd' ' "$RUNNER_TEMP/drift-results")"
+          fi
+          echo "results=${results}" >> "$GITHUB_OUTPUT"
+
+  # A separate job: it holds no production secret, and it still reports when a plan job dies.
   drift_report:
     name: drift_report
-    needs: [drift_plan]
+    needs: [drift_plan, drift_staging]
     if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -49,5 +117,7 @@ jobs:
       - name: Open or update the drift issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DRIFT_RESULTS: ${{ needs.drift_plan.outputs.results }}
+          DRIFT_RESULTS: >-
+            ${{ needs.drift_plan.outputs.results }}
+            ${{ needs.drift_staging.outputs.results }}
         run: bash .github/actions/iac/drift_report.sh
