@@ -304,7 +304,10 @@ def test_prod00_stream_export_success_and_zero_row_regression(tmp_path: Path) ->
         capture_output=True,
     )
     assert res.returncode == 0, res.stderr.decode("utf-8", errors="replace")
-    assert "--memory=512m" in docker_log.read_text(encoding="utf-8")
+    docker_calls = docker_log.read_text(encoding="utf-8")
+    assert "--memory=512m" in docker_calls
+    assert "rm -fv infra3-export-pg-verify-" in docker_calls
+    assert "rm -f infra3-export-pg-verify-" not in docker_calls
 
     entries = _decode_fake_age_tar(res.stdout, FAKE_PUBKEY)
     manifest = json.loads(entries["manifest.json"].decode("utf-8"))
@@ -566,3 +569,84 @@ def test_data00_stream_export_fails_closed_when_unmounted(tmp_path: Path) -> Non
     )
     assert res.returncode == 1
     assert res.stdout == b""
+
+
+def test_data00_rustfs_readonly_bootstrap_fails_closed_and_is_idempotent(tmp_path: Path) -> None:
+    docs = yaml.safe_load(DATA_PLAYBOOK.read_text(encoding="utf-8"))
+    task_name = "Bootstrap read-only RustFS export user when seeded in /etc/infra3/export.env"
+    [task] = [t for t in docs[0]["tasks"] if t.get("name") == task_name]
+    shell_body = task["ansible.builtin.shell"].replace(
+        '"/etc/infra3/export.env"', '"$TEST_ENV_FILE"'
+    )
+    assert "mc alias" not in shell_body
+    assert "CHANGED" in task["changed_when"]
+
+    env_file = tmp_path / "export.env"
+    env_file.write_text(
+        "\n".join(
+            [
+                "RUSTFS_EXPORT_BOOTSTRAP=1",
+                "RUSTFS_ADMIN_AK=adminak",
+                "RUSTFS_ADMIN_SK=adminsk",
+                "RUSTFS_EXPORT_READONLY_AK=roak",
+                "RUSTFS_EXPORT_READONLY_SK=rosk",
+                "EXPORT_S3_ENDPOINT=http://127.0.0.1:9000",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # 1. Missing rc and container must fail closed (never exit 0 silently).
+    no_rc = subprocess.run(
+        ["bash", "-c", shell_body],
+        env={"PATH": "/usr/bin:/bin", "TEST_ENV_FILE": str(env_file)},
+        capture_output=True,
+        text=True,
+    )
+    assert no_rc.returncode != 0 and "rc client not found" in no_rc.stderr
+
+    # 2. Missing readonly credential must fail closed.
+    bad_env = tmp_path / "bad.env"
+    bad_env.write_text("RUSTFS_EXPORT_BOOTSTRAP=1\nRUSTFS_ADMIN_AK=a\n", encoding="utf-8")
+    no_cred = subprocess.run(
+        ["bash", "-c", shell_body],
+        env={"PATH": "/usr/bin:/bin", "TEST_ENV_FILE": str(bad_env)},
+        capture_output=True,
+        text=True,
+    )
+    assert no_cred.returncode != 0 and "requires admin and readonly credentials" in no_cred.stderr
+
+    # 3. Working rc creates policy/user/attach on first run (CHANGED) and is a no-op on second.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    state_p = tmp_path / "rc_state.json"
+    state_p.write_text(json.dumps({"policy": False, "user": False, "attached": False}), "utf-8")
+    _write_exec(
+        bin_dir / "rc",
+        f"""#!/usr/bin/env python3
+import json, pathlib, sys
+sp = pathlib.Path({str(state_p)!r})
+st = json.loads(sp.read_text("utf-8"))
+a = sys.argv[1:]
+if a[:4] == ["admin", "policy", "info", "--json"]:
+    sys.exit(0 if st["policy"] else 1)
+if a[:3] == ["admin", "policy", "create"]:
+    st["policy"] = True; sp.write_text(json.dumps(st), "utf-8"); sys.exit(0)
+if a[:4] == ["admin", "user", "info", "--json"]:
+    if not st["user"]:
+        sys.exit(1)
+    pols = ["infra3-export-readonly"] if st["attached"] else []
+    print(json.dumps({{"accessKey": a[5], "policies": pols}})); sys.exit(0)
+if a[:3] == ["admin", "user", "add"]:
+    st["user"] = True; sp.write_text(json.dumps(st), "utf-8"); sys.exit(0)
+if a[:3] == ["admin", "policy", "attach"]:
+    st["attached"] = True; sp.write_text(json.dumps(st), "utf-8"); sys.exit(0)
+sys.exit(f"unexpected rc args: {{a}}")
+""",
+    )
+    run_env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "TEST_ENV_FILE": str(env_file)}
+    r1 = subprocess.run(["bash", "-c", shell_body], env=run_env, capture_output=True, text=True)
+    assert r1.returncode == 0 and "CHANGED" in r1.stdout, r1.stderr
+    r2 = subprocess.run(["bash", "-c", shell_body], env=run_env, capture_output=True, text=True)
+    assert r2.returncode == 0 and "CHANGED" not in r2.stdout, r2.stderr

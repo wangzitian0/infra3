@@ -12,7 +12,7 @@ units:
     unread_host_reading_reads_unknown: false
     report_marks_unread_containers_as_missing: false
     nonproduction_alerts_stay_off_the_production_chat: false
-    monitor_reads_with_an_account_that_can_write: true
+    monitor_reads_with_an_account_that_can_write: false
     monitor_posts_records_it_reads: false
     monitor_can_add_records_it_reads: true
     monitor_is_given_a_deploy_credential: true

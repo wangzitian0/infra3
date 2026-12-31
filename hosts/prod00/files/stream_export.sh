@@ -94,7 +94,7 @@ eph_name=""
 tmp_state=""
 cleanup() {
   if [ -n "$eph_name" ]; then
-    docker rm -f "$eph_name" >/dev/null 2>&1 || true
+    docker rm -fv "$eph_name" >/dev/null 2>&1 || true
   fi
   if [ -n "$tmp_state" ] && [ -f "$tmp_state" ]; then
     rm -f "$tmp_state"
@@ -170,7 +170,7 @@ for cname in "${pg_containers[@]}"; do
     echo "ERROR: ephemeral restore row-count mismatch for container ${cname}" >&2
     exit 1
   fi
-  docker rm -f "$eph_name" >/dev/null 2>&1 || true
+  docker rm -fv "$eph_name" >/dev/null 2>&1 || true
   eph_name=""
 
   if [ -f "$STATE_FILE" ]; then
