@@ -79,7 +79,7 @@ def run(monkeypatch, capsys, tmp_path):
         json.dumps(
             {
                 "fields": [
-                    {"env": "DATABASE_URL", "required": True},
+                    {"env": "DATABASE_URL", "source": "generated", "required": True},
                     {"env": "LLM_API_KEY", "source": "external", "required_in": ["staging"]},
                     {"env": "MAIL_KEY", "source": "external", "required": False},
                     {"env": "AUTH_TOKEN_SECRET", "source": "generated"},
@@ -344,15 +344,13 @@ def test_an_empty_stored_value_with_no_source_is_missing_and_not_uncomparable(ru
     assert code == 0 and "missing, optional: MAIL_KEY" in said and "not compared" not in said
 
 
-def test_a_service_issued_value_stays_synced_without_external_input(
-    monkeypatch, capsys, tmp_path
-):
+def test_a_service_issued_value_stays_synced_without_external_input(monkeypatch, capsys, tmp_path):
     manifest = tmp_path / "service-manifest.json"
     manifest.write_text(
         json.dumps(
             {
                 "fields": [
-                    {"env": "DATABASE_URL", "required": True},
+                    {"env": "DATABASE_URL", "source": "generated", "required": True},
                     {"env": "OPENPANEL_CLIENT_SECRET", "source": "service"},
                 ]
             }
@@ -556,7 +554,7 @@ def test_multiline_external_value_syncs_and_second_run_without_service_vars_exit
         json.dumps(
             {
                 "fields": [
-                    {"env": "DATABASE_URL", "required": True},
+                    {"env": "DATABASE_URL", "source": "generated", "required": True},
                     {"env": "NOTIFY_URLS", "source": "external", "required": True},
                     {"env": "LLM_API_KEY", "source": "external", "required": True},
                     {"env": "OPENPANEL_CLIENT_SECRET", "source": "service"},
@@ -590,3 +588,92 @@ def test_multiline_external_value_syncs_and_second_run_without_service_vars_exit
     assert bao.data["NOTIFY_URLS"] == notify
     code, said = invoke(NOTIFY_URLS=notify, LLM_API_KEY="llm-secret")
     assert code == 0 and "nothing to do" in said and "not compared" not in said
+
+
+@pytest.mark.parametrize(
+    "missing_field",
+    [
+        {"env": "API_TOKEN", "sensitive": True},
+        {"env": "REQUIRED_FLAG", "required": True},
+        {"env": "STAGING_FLAG", "required_in": ["staging"]},
+    ],
+)
+def test_source_annotated_manifest_refuses_unsourced_sensitive_or_required_fields(
+    tmp_path, monkeypatch, capsys, missing_field
+):
+    manifest = tmp_path / "unsourced.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "fields": [
+                    {"env": "DATABASE_URL", "source": "generated", "required": True},
+                    {"env": "REMINDER_SWEEP_CRON", "required": False, "sensitive": False},
+                    missing_field,
+                ]
+            }
+        )
+    )
+    bao = Bao()
+    monkeypatch.setattr(provision, "call", bao.call)
+    code = provision.main(
+        ["--app", "canary", "--env", "staging", "--manifest", str(manifest), "--apply"],
+        {"BAO_ADDR": "http://bao", "BAO_TOKEN": "tok"},
+    )
+    said = capsys.readouterr().err
+    assert code == 3 and "no source declared in manifest for:" in said
+    assert missing_field["env"] in said and bao.writes == 0
+
+
+def test_source_annotated_manifest_allows_optional_unsourced_field(tmp_path, monkeypatch, capsys):
+    manifest = tmp_path / "opt-unsourced.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "fields": [
+                    {"env": "DATABASE_URL", "source": "generated", "required": True},
+                    {"env": "REMINDER_SWEEP_CRON", "required": False, "sensitive": False},
+                ]
+            }
+        )
+    )
+    bao = Bao(STORE)
+    monkeypatch.setattr(provision, "call", bao.call)
+    code = provision.main(
+        ["--app", "canary", "--env", "staging", "--manifest", str(manifest), "--apply"],
+        {"BAO_ADDR": "http://bao", "BAO_TOKEN": "tok"},
+    )
+    assert code == 0 and "no source declared" not in capsys.readouterr().err
+
+
+def test_app_public_url_and_platform_fields_follow_manifest_source(tmp_path, monkeypatch, capsys):
+    manifest = tmp_path / "platform.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "fields": [
+                    {"env": "DATABASE_URL", "source": "generated", "required": True},
+                    {"env": "APP_PUBLIC_URL", "source": "external", "required": True},
+                    {"env": "PORT", "source": "platform"},
+                ]
+            }
+        )
+    )
+    bao = Bao(STORE)
+    monkeypatch.setattr(provision, "call", bao.call)
+
+    def invoke(*args, **external):
+        settings = {"BAO_ADDR": "http://bao", "BAO_TOKEN": "tok"}
+        settings |= {f"EXTERNAL_{k}": v for k, v in external.items()}
+        code = provision.main(
+            ["--app", "canary", "--env", "staging", "--manifest", str(manifest), *args],
+            settings,
+        )
+        out = capsys.readouterr()
+        return code, out.out + out.err
+
+    # External APP_PUBLIC_URL follows EXTERNAL_APP_PUBLIC_URL instead of names.encode.
+    code, said = invoke("--apply", APP_PUBLIC_URL="https://custom.example.test")
+    assert code == 0 and bao.data["APP_PUBLIC_URL"] == "https://custom.example.test"
+    # Platform-owned fields cannot be supplied via EXTERNAL_*.
+    code, said = invoke("--apply", APP_PUBLIC_URL="https://custom.example.test", PORT="9000")
+    assert code == 3 and "PORT is made by this script" in said
