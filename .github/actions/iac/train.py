@@ -156,10 +156,12 @@ def issue() -> None:
             standing = manifest_of(last)
             if standing and (standing["iac"], standing["apps"]) == (head, candidate["apps"]):
                 print(f"TRAIN_NO_DIFF: {last} already carries this manifest; no new train")
-                return output(last)
+                output(last)
+                return
             if head != commit_of(last) and is_ancestor(head, commit_of(last)):
                 print(f"TRAIN_STALE: {last} is on a newer commit; no train for {head}")
-                return output("")
+                output("")
+                return
             number = [int(part) for part in TRAIN_RE.fullmatch(last).groups()]
         name = f"train-{number[0]}.{number[1]}.{number[2] + 1}"
         manifest = check_manifest({"train": name, **candidate})
@@ -167,7 +169,8 @@ def issue() -> None:
         tag = api("git/tags", f"tag={name}", f"message={message}", f"object={head}", "type=commit")
         if create_ref(name, tag["sha"]):
             print(f"TRAIN_ISSUED: {name} on {head}\n{message}", end="")
-            return output(name)
+            output(name)
+            return
     fail("another run took every train number that this one tried")
 
 
