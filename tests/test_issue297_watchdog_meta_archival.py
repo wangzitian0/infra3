@@ -209,7 +209,12 @@ def test_sla_export_strict_auth_gzip_and_sqlite_restore() -> None:
     assert got_sched == doc["schedules"]
 
 
-def test_archive_refuses_plaintext_tfstate_and_writes_immutable_keys() -> None:
+def test_archive_refuses_plaintext_tfstate_and_writes_immutable_keys(tmp_path: Path) -> None:
+    stk_dir = tmp_path / "stacks" / "10-base"
+    stk_dir.mkdir(parents=True)
+    (stk_dir / "backend.tf").write_text(
+        'terraform { backend "s3" { bucket = "b" key = "k" } }\n', encoding="utf-8"
+    )
     plaintext_state = json.dumps(
         {
             "version": 4,
@@ -221,11 +226,23 @@ def test_archive_refuses_plaintext_tfstate_and_writes_immutable_keys() -> None:
     encrypted_state = json.dumps(
         {
             "encrypted_data": "ZW5jcnlwdGVkLXBheWxvYWQ=",
+            "encryption_version": "v0",
+            "lineage": "real-opentofu-lineage-uuid",
             "meta": {"key_provider.pbkdf2.state": "eyJzYWx0IjoiLi4uIn0="},
+            "serial": 1,
         }
     ).encode("utf-8")
 
     assert wr.is_encrypted_opentofu_state(plaintext_state) is False
+    assert wr.is_encrypted_opentofu_state(b'{"resources":[]}') is False
+    assert (
+        wr.is_encrypted_opentofu_state(b'{"version":4,"encrypted_data":"a","meta":{"k":"v"}}')
+        is False
+    )
+    assert (
+        wr.is_encrypted_opentofu_state(b'{"outputs":{},"encrypted_data":"a","meta":{"k":"v"}}')
+        is False
+    )
     assert wr.is_encrypted_opentofu_state(b"") is False
     assert wr.is_encrypted_opentofu_state(b"{not-json") is False
     assert wr.is_encrypted_opentofu_state(b'{"encrypted_data":"","meta":{}}') is False
@@ -235,7 +252,7 @@ def test_archive_refuses_plaintext_tfstate_and_writes_immutable_keys() -> None:
     with pytest.raises(ValueError):
         wr._sql_literal("bad\x00value")
 
-    # schema_ready=False export must be rejected without writing to -meta.
+    # schema_ready=False export must be rejected without writing to owner R2.
     unready_gz = gzip.compress(
         json.dumps({"schema_version": 1, "schema_ready": False, "sla_hourly": [], "schedules": []})
         .encode("utf-8"),
@@ -246,14 +263,10 @@ def test_archive_refuses_plaintext_tfstate_and_writes_immutable_keys() -> None:
         {
             "worker_base_url": "https://wd.example.invalid",
             "auth_token": "auth-tok",
-            "archive": {
-                "drive_root_folder_id": "root123",
-                "drive_token_json": "{}",
-                "state_objects": [],
-            },
+            "archive": {"owner_r2_bucket": "owner-archive", "state_objects": []},
         },
         http_bytes_fn=lambda *_a, **_k: (200, unready_gz, {}),
-        drive_put_fn=lambda *a: (unready_puts.append(a), (200, ""))[1],
+        r2_put_fn=lambda *a: (unready_puts.append(a), (200, ""))[1],
     )
     assert unready_res["ok"] is False
     assert unready_res["d1_key"] == ""
@@ -286,19 +299,15 @@ def test_archive_refuses_plaintext_tfstate_and_writes_immutable_keys() -> None:
         "worker_base_url": "https://wd.example.invalid",
         "auth_token": "auth-tok",
         "archive": {
-            "drive_root_folder_id": "root123",
-            "drive_token_json": '{"access_token":"dummy"}',
+            "owner_r2_bucket": "owner-archive",
             "state_objects": [
-                {"stack": "stacks/10-base", "last_etag": "old1"},
-                {"stack": "stacks/20-platform", "last_etag": "same1"},
+                {"stack": "stacks/10-base", "bucket": "b", "key": "k"},
             ],
         },
     }
 
-    def fake_state_get(item: dict[str, Any]) -> tuple[int, bytes, str]:
-        if item["stack"] == "stacks/10-base":
-            return 200, plaintext_state, "plain1"
-        return 200, encrypted_state, "same1"
+    def fake_state_get(_item: dict[str, Any]) -> tuple[int, bytes, str]:
+        return 200, plaintext_state, "plain1"
 
     def fake_http(url: str, **_k: Any) -> tuple[int, bytes, dict[str, str]]:
         assert url == "https://wd.example.invalid/sla-export"
@@ -314,67 +323,57 @@ def test_archive_refuses_plaintext_tfstate_and_writes_immutable_keys() -> None:
         now_utc=t1,
         http_bytes_fn=fake_http,
         state_get_fn=fake_state_get,
-        drive_put_fn=fake_put,
+        r2_put_fn=fake_put,
+        stacks_root=tmp_path,
     )
     assert res_plain["ok"] is False
     assert "archive_failed(plaintext_tfstate_refused:stacks/10-base)" in res_plain["problems"]
     assert res_plain["tfstate_archived"] == []
-    assert res_plain["tfstate_skipped"] == ["stacks/20-platform"]
     # Plaintext .tfstate was never written.
     assert not any("tfstate/" in key for key, _d, _c in puts)
 
     # Valid encrypted state produces immutable key; repeated run produces distinct keys.
     puts.clear()
-    cfg_enc = {
-        **cfg,
-        "archive": {
-            "drive_root_folder_id": "root123",
-            "drive_token_json": '{"access_token":"dummy"}',
-            "state_objects": [{"stack": "stacks/10-base", "last_etag": "old1"}],
-        },
-    }
     res1 = wr.archive_tfstate_and_d1(
-        cfg_enc,
+        cfg,
         now_utc=t1,
         http_bytes_fn=fake_http,
         state_get_fn=lambda _it: (200, encrypted_state, "etagA"),
-        drive_put_fn=fake_put,
+        r2_put_fn=fake_put,
+        stacks_root=tmp_path,
     )
     t2 = t1 + timedelta(minutes=5)
     res2 = wr.archive_tfstate_and_d1(
-        cfg_enc,
+        cfg,
         now_utc=t2,
         http_bytes_fn=fake_http,
         state_get_fn=lambda _it: (200, encrypted_state, "etagB"),
-        drive_put_fn=fake_put,
+        r2_put_fn=fake_put,
+        stacks_root=tmp_path,
     )
     assert res1["ok"] is True
     assert res2["ok"] is True
-    assert res1["destination"] == "gdrive"
+    assert res1["destination"] == "owner_r2"
     assert res1["tfstate_archived"] == [
-        "cloud/keep/tfstate/stacks/10-base/20261230T100000Z-etagA.tfstate"
+        "tfstate/stacks/10-base/20261230T100000Z-etagA.tfstate"
     ]
     assert res2["tfstate_archived"] == [
-        "cloud/keep/tfstate/stacks/10-base/20261230T100500Z-etagB.tfstate"
+        "tfstate/stacks/10-base/20261230T100500Z-etagB.tfstate"
     ]
-    assert res1["d1_key"] == "cloud/keep/d1-ledger/20261230T100000Z-sla.sql.gz"
-    assert res2["d1_key"] == "cloud/keep/d1-ledger/20261230T100500Z-sla.sql.gz"
+    assert res1["d1_key"] == "d1-ledger/20261230T100000Z-sla.sql.gz"
+    assert res2["d1_key"] == "d1-ledger/20261230T100500Z-sla.sql.gz"
     assert res1["d1_key"] != res2["d1_key"]
     assert res1["d1_bytes"] < wr.MAX_SLA_EXPORT_BYTES
 
 
-def test_gdrive_cold_freshness_and_ai_token_isolation(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_ai_token_isolation(monkeypatch: pytest.MonkeyPatch) -> None:
     now = datetime(2026, 12, 30, 12, 0, 0, tzinfo=UTC)
-    fresh_ts = (now - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    stale_ts = (now - timedelta(hours=72)).strftime("%Y-%m-%dT%H:%M:%SZ")
     gov = {
         "cf_watchdog_ro_token": "tok-ai",
         "cf_account_id": ACCT_AI,
         "r2_state_prod_bucket": "b-state-prod",
         "r2_state_nonprod_bucket": "b-state-nonprod",
         "r2_bot_bucket": "b-bot",
-        "drive_root_folder_id": "root123",
-        "drive_viewer_sa_json": '{"type":"service_account","client_email":"viewer-sa-placeholder"}',
         "min_access_apps": 5,
     }
 
@@ -429,68 +428,19 @@ def test_gdrive_cold_freshness_and_ai_token_isolation(monkeypatch: pytest.Monkey
 
         return fake_http
 
-    # All 3 Drive subfolders healthy -> pass.
     monkeypatch.setattr(wr, "_http_json", make_fake_http())
-    monkeypatch.setattr(
-        wr,
-        "_check_gdrive_cold_freshness",
-        lambda *_a, **_kw: ("gdrive_cold_backup_freshness", True, "3/3 fresh"),
-    )
     ok_res = {
         name: (ok, detail) for name, ok, detail in wr._check_cf_governance(gov, now_utc=now)
     }
     assert all(ok for ok, _d in ok_res.values()), ok_res
-    assert ok_res["gdrive_cold_backup_freshness"] == (True, "3/3 fresh")
     assert ok_res["cf_r2_token_isolation"] == (True, "2/2 scoped")
-    assert set(ok_res) == {
-        "cf_access_apps",
-        "cf_r2_token_isolation",
-        "gdrive_cold_backup_freshness",
-    }
+    assert set(ok_res) == {"cf_access_apps", "cf_r2_token_isolation"}
 
     # .ai nonprod token touching b-state-prod fails token isolation.
     monkeypatch.setattr(wr, "_http_json", make_fake_http(ai_cross_bucket=True))
     res_x = {name: (ok, detail) for name, ok, detail in wr._check_cf_governance(gov, now_utc=now)}
     assert res_x["cf_r2_token_isolation"][0] is False
     assert "cross_bucket:infra3-r2-state-nonprod" in res_x["cf_r2_token_isolation"][1]
-
-    # Direct _check_gdrive_cold_freshness tests across host/, 1password/, cloud/.
-    monkeypatch.undo()
-
-    def fresh_list(_subf: str) -> tuple[int, list[dict[str, Any]]]:
-        return 0, [{"Size": 512, "ModTime": fresh_ts}]
-    assert wr._check_gdrive_cold_freshness(gov, now_utc=now, list_fn=fresh_list) == (
-        "gdrive_cold_backup_freshness",
-        True,
-        "3/3 fresh",
-    )
-    for bad_subf, bad_val, expected in (
-        ("host/", (0, []), "empty:host/"),
-        ("1password/", (0, [{"Size": 0, "ModTime": fresh_ts}]), "zero_bytes:1password/"),
-        ("cloud/", (0, [{"Size": 100, "ModTime": stale_ts}]), "stale:cloud/"),
-        ("host/", (1, []), "cannot_tell:host/:rc_1"),
-    ):
-        def _fake_list(subf: str, _bs=bad_subf, _bv=bad_val):
-            return _bv if subf == _bs else (0, [{"Size": 512, "ModTime": fresh_ts}])
-
-        name, ok, detail = wr._check_gdrive_cold_freshness(gov, now_utc=now, list_fn=_fake_list)
-        assert name == "gdrive_cold_backup_freshness" and ok is False
-        assert expected in detail, detail
-
-    # Missing Service Account config fails closed as cannot_tell.
-    monkeypatch.setattr(wr.shutil, "which", lambda _cmd: "/usr/bin/rclone")
-    assert wr._check_gdrive_cold_freshness({}, now_utc=now) == (
-        "gdrive_cold_backup_freshness",
-        False,
-        "cannot_tell:missing_drive_viewer_config",
-    )
-    # Missing rclone binary fails closed as cannot_tell.
-    monkeypatch.setattr(wr.shutil, "which", lambda _cmd: None)
-    assert wr._check_gdrive_cold_freshness(gov, now_utc=now) == (
-        "gdrive_cold_backup_freshness",
-        False,
-        "cannot_tell:missing_rclone",
-    )
 
 
 def test_legacy_symbols_removed_and_iac_triggers_watchdog() -> None:
@@ -521,11 +471,6 @@ def test_legacy_symbols_removed_and_iac_triggers_watchdog() -> None:
     assert 'REPORT_SCHED:-}" = "17 2 * * *"' in wd_wf_src
     assert "args+=(--also-archive)" in wd_wf_src
     assert "scripts/watchdog_report.py --request-type archive" not in wd_wf_src
-    assert wr.DEFAULT_DRIVE_SUBFOLDER_AGES == (
-        ("host/", 172800),
-        ("1password/", 691200),
-        ("cloud/", 172800),
-    )
 
 
 def test_audit_hardening_guards(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -557,12 +502,12 @@ def test_audit_hardening_guards(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert wr._audit_token_specs({}, (("t", "b", ()),))[:2] == (False, ["duplicate:t"])
 
-    # 2. Missing drive archive config fails closed before attempting any upload.
+    # 2. Missing owner R2 archive config fails closed before attempting any upload.
     res_no_cfg = wr.archive_tfstate_and_d1(
         {"worker_base_url": "https://wd.example.invalid", "auth_token": "tok"}
     )
     assert res_no_cfg["ok"] is False
-    assert "archive_failed(missing_drive_archive_config)" in res_no_cfg["problems"]
+    assert "archive_failed(missing_owner_r2_archive_config)" in res_no_cfg["problems"]
 
 
 def _aes256_gcm(key: bytes, nonce: bytes, data: bytes, *, encrypt: bool, tag: bytes = b"") -> Any:
@@ -958,10 +903,6 @@ def test_owner_bucket_lock_sources_and_public_sanitization(monkeypatch: pytest.M
         ]})
     ))
     monkeypatch.setattr(
-        wr, "_check_gdrive_cold_freshness",
-        lambda *_a, **_k: ("gdrive_cold_backup_freshness", True, "3/3 fresh"),
-    )
-    monkeypatch.setattr(
         wr, "check_owner_bucket_sources",
         lambda *_a, **_k: ("owner_r2_archive_freshness", False, "stale:d1-ledger:72.0h"),
     )
@@ -976,7 +917,7 @@ def test_owner_bucket_lock_sources_and_public_sanitization(monkeypatch: pytest.M
     }
     cf_res = {n: (ok, d) for n, ok, d in wr._check_cf_governance(cfg["governance"], now_utc=now)}
     assert set(cf_res) == {
-        "cf_access_apps", "cf_r2_token_isolation", "gdrive_cold_backup_freshness",
+        "cf_access_apps", "cf_r2_token_isolation",
         "owner_r2_bucket_lock", "owner_r2_archive_freshness",
     }
     assert cf_res["owner_r2_bucket_lock"] == (True, "enabled:30d")

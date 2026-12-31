@@ -48,6 +48,19 @@
                 <query>GRANT SELECT ON signoz_metrics.*</query>
             </grants>
         </telemetry_reader>
+        <alert_reader>
+            <password from_env="CLICKHOUSE_READONLY_PASSWORD"/>
+            <networks>
+                <ip>::/0</ip>
+            </networks>
+            <profile>telemetry_reader</profile>
+            <quota>default</quota>
+            <grants>
+                <query>GRANT SELECT ON signoz_traces.*</query>
+                <query>GRANT SELECT ON signoz_logs.*</query>
+                <query>GRANT SELECT ON signoz_metrics.*</query>
+            </grants>
+        </alert_reader>
     </users>
 
     <quotas>
