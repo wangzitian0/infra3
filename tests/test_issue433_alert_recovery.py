@@ -52,8 +52,15 @@ def test_an_app_down_alert_recovers_once_and_the_next_outage_pages_again(
         return [card for card in checks(count) if "app/an-app" in card]
 
     assert app_cards(healthy_report("prod00"), 3) == ["P0: app/an-app"]
-    # No proof that the app is back: an unread list, no report, an old report.
-    for report in (up | {"running_containers": None}, None, old(runner, up)):
+    # No proof that the app is back: an unread list, no report, an old report. `docker ps` also
+    # lists a restarting or unhealthy container, so a listed name is not proof either.
+    for report in (
+        up | {"running_containers": None},
+        None,
+        old(runner, up),
+        up | {"unhealthy_containers": ["an-app"]},
+        up | {"unhealthy_containers": None},
+    ):
         assert app_cards(report, 3) == [], report
     assert app_cards(up, 1) == []
     assert app_cards(up, 4) == ["RESOLVED: app/an-app"]

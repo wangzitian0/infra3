@@ -826,8 +826,11 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
         gen_ts = snap.get("generated_at_unix")
         fresh = _is_strict_int(gen_ts) and now_ts - gen_ts <= HOST_STALE_SEC
         if kind == "app":
-            # An app is back only when a fresh report of its host lists it as running.
-            if not (fresh and name in (snap.get("running_containers") or [])):
+            # An app is back only when a fresh report of its host lists it as running and not as
+            # restarting or unhealthy: `docker ps` lists those too.
+            unhealthy = snap.get("unhealthy_containers")
+            sound = isinstance(unhealthy, list) and name not in unhealthy
+            if not (fresh and sound and name in (snap.get("running_containers") or [])):
                 continue
         elif kind == "host":
             # Do not fabricate RESOLVED from a field that the last report did not measure.
