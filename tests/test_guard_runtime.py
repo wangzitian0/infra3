@@ -30,6 +30,9 @@ GUARD = ROOT / "scripts/runtime_guards.sh"
 UNSEAL = ROOT / "scripts/openbao_unseal.sh"
 UNSEAL_UNIT = "/etc/systemd/system/infra3-openbao-unseal.service"
 ARP_FILE = "/etc/sysctl.d/50-infra3-arp.conf"
+# The common tasks are imported twice; the second pass only reloads services.
+INSTALL_PASS = "not (infra3_converge_reloads_phase | default(false) | bool)"
+RELOAD_PASS = "infra3_converge_reloads_phase | default(false) | bool"
 # Longer than any boot: the script must still be waiting when the link comes up.
 OUTAGE_PROBES = 200
 
@@ -45,13 +48,20 @@ def pool() -> list[str]:
     return names
 
 
-def tasks_of(node: Any, conditional: bool = False) -> Iterator[dict[str, Any]]:
-    """Every task of a playbook or task file, blocks included; `guarded` when under a `when`."""
+def tasks_of(node: Any, inherited: tuple[str, ...] = ()) -> Iterator[dict[str, Any]]:
+    """Every task of a playbook or task file, blocks and handlers included.
+
+    `conditions` are its own `when` and those around it. `guarded`: one of them may skip it on
+    the pass that installs. A new condition is a decision: allow it here or the task does not count.
+    """
     for task in node or []:
-        guarded = conditional or "when" in task
-        yield task | {"guarded": guarded}
-        for inner in ("tasks", "pre_tasks", "post_tasks", "block", "rescue", "always"):
-            yield from tasks_of(task.get(inner), guarded)
+        own = task.get("when")
+        conditions = inherited + tuple(
+            str(item) for item in (own if isinstance(own, list) else [own]) if item is not None
+        )
+        yield task | {"conditions": conditions, "guarded": bool(set(conditions) - {INSTALL_PASS})}
+        for inner in ("tasks", "pre_tasks", "post_tasks", "handlers", "block", "rescue", "always"):
+            yield from tasks_of(task.get(inner), conditions)
 
 
 def tasks(path: str) -> list[dict[str, Any]]:
@@ -59,13 +69,20 @@ def tasks(path: str) -> list[dict[str, Any]]:
 
 
 def copied(path: str, dest: str) -> str:
-    """The content the task file writes to `dest`."""
-    [content] = [
-        task["ansible.builtin.copy"]["content"]
-        for task in tasks(path)
-        if task.get("ansible.builtin.copy", {}).get("dest") == dest
+    """The content the task file writes to `dest`, by the one task that always runs."""
+    [task] = [
+        task for task in tasks(path) if task.get("ansible.builtin.copy", {}).get("dest") == dest
     ]
-    return content
+    assert not task["guarded"], f"{path}: {dest} is written only when {task['conditions']}"
+    return task["ansible.builtin.copy"]["content"]
+
+
+def off(value: Any) -> bool:
+    return value is False or str(value).strip().lower() in {"false", "no", "0"}
+
+
+def on(value: Any) -> bool:
+    return value is True or str(value).strip().lower() in {"true", "yes", "1"}
 
 
 def assert_every_pool_host_imports(shared: str) -> None:
@@ -181,14 +198,34 @@ def test_the_vault_keeps_trying_until_the_wan_returns(tmp_path: Path) -> None:
         if "ansible.builtin.copy" in task and not task["guarded"]
     }
     assert installed["/usr/local/sbin/infra3-openbao-unseal"].endswith("scripts/openbao_unseal.sh")
-    enabled = [
-        task["ansible.builtin.systemd"]
+    assert "EnvironmentFile=-/etc/openbao/unseal.env" in unit.splitlines()
+    [defaults] = [
+        task["ansible.builtin.copy"]
         for task in tasks(playbook)
-        if task.get("ansible.builtin.systemd", {}).get("name") == "infra3-openbao-unseal"
-        and not task["guarded"]
+        if task.get("ansible.builtin.copy", {}).get("dest") == "/etc/openbao/unseal.env"
     ]
-    assert any(spec.get("enabled") is True for spec in enabled)
-    assert shipped_unseal_settings().get("UNSEAL_MAX_ATTEMPTS", "0") == "0"
+    assert not off(defaults.get("force", True)), "a stale unseal.env on the host is kept"
+    names = {"infra3-openbao-unseal", "infra3-openbao-unseal.service"}
+    services = [
+        (task, task[module])
+        for task in tasks(playbook)
+        for module in ("ansible.builtin.systemd", "ansible.builtin.service", "systemd", "service")
+        if isinstance(task.get(module), dict) and task[module].get("name") in names
+    ]
+    for _, spec in services:
+        assert not off(spec.get("enabled", True)), f"the unit is disabled: {spec}"
+        assert not on(spec.get("masked", False)), f"the unit is masked: {spec}"
+        assert spec.get("state") != "stopped", f"the unit is stopped: {spec}"
+    assert any(on(spec.get("enabled", False)) and not task["guarded"] for task, spec in services)
+    settings = shipped_unseal_settings()
+    assert settings.get("UNSEAL_MAX_ATTEMPTS", "0") == "0"
+    for key, least in (
+        ("UNSEAL_WAN_PROBE_INTERVAL_SEC", 0),
+        ("UNSEAL_BACKOFF_INITIAL_SEC", 1),
+        ("UNSEAL_BACKOFF_MULTIPLIER", 1),
+        ("UNSEAL_BACKOFF_CAP_SEC", 1),
+    ):
+        assert int(settings[key]) >= least, f"{key}={settings[key]}"
 
     run, state, log = unseal(tmp_path, down=OUTAGE_PROBES)
     assert run.returncode == 0 and state["sealed"] is False, run.stderr
@@ -299,6 +336,15 @@ def test_the_disk_guard_runs_and_nothing_prunes_without_a_filter(tmp_path: Path)
     pruned = [c for c in calls.read_text(encoding="utf-8").splitlines() if "prune" in c]
     assert pruned == ["image prune -a -f --filter until=72h"]
 
+    snapshot = tmp_path / "mount.json"
+    guard(
+        env,
+        *("--mock-pct", "20", "--path", "/srv/test", "--require-mountpoint", "--mock-unmounted"),
+        *("--no-backup", "--snapshot-out", str(snapshot)),
+    )
+    unhealthy = json.loads(snapshot.read_text(encoding="utf-8"))["unhealthy_containers"]
+    assert "mount:/srv/test:unmounted" in unhealthy, "a missing data disk reads as healthy"
+
     shared = "hosts/common/runtime_guards.yml"
     unit = copied(shared, "/etc/systemd/system/infra3-storage-guard.service")
     assert "--check-storage" in assignments(unit)["ExecStart"].split()
@@ -339,6 +385,12 @@ def test_long_running_containers_restart_and_a_broken_one_is_alerted(
         "hosts/common/runtime_guards.yml", "/etc/systemd/system/infra3-runtime-guards.service"
     )
     assert "--check-systemd" in assignments(unit)["ExecStart"].split()
+    # ARP is set once by sysctl; no unit goes back to polling it.
+    assert "--check-arp" not in unit.split()
+    storage = copied(
+        "hosts/common/runtime_guards.yml", "/etc/systemd/system/infra3-storage-guard.service"
+    )
+    assert "--check-arp" not in storage.split()
     assert_timer_is_running("infra3-runtime-guards.timer")
     assert_every_pool_host_imports("hosts/common/runtime_guards.yml")
 
@@ -357,6 +409,10 @@ esac"""
     report = json.loads(snapshot.read_text(encoding="utf-8"))
     broken = {"loop-app", "sick-app", "systemd:infra3-broken.service"}
     assert broken <= set(report["unhealthy_containers"]), report
+    fields = """generated_at_unix host disk_pct oom_count daily_backup_age_hours
+        weekly_backup_age_hours unhealthy_containers running_containers cf_rescue_ok ts_rescue_ok"""
+    assert set(fields.split()) <= set(report), report
+    assert not {"arp_conflicts", "open_breakers", "retry_errors"} & set(report), report
 
     runner = alert_evaluator(monkeypatch, tmp_path)
 
@@ -371,6 +427,25 @@ esac"""
 
     assert faults(healthy_report("prod00")) == []
     assert "host:prod00:containers" in faults(report)
+    assert "host:prod00:oom" in faults(healthy_report("prod00") | {"oom_count": 1})
+
+    def sandbox(**change: Any) -> list[str]:
+        found = runner.evaluate_host_faults(
+            {"ubuntu102": healthy_report("ubuntu102") | change},
+            runner.DEFAULT_THRESHOLDS,
+            now_ts=int(time.time()),
+            expected_hosts=(),
+            optional_hosts=("ubuntu102",),
+        )
+        return [fault["id"] for fault in found]
+
+    assert sandbox() == []
+    assert "host:ubuntu102:oom" in sandbox(oom_count=1)
+    warn = runner.load_thresholds(ROOT / "services/homer/alerts.yaml")["STORAGE_WARN_PCT"]
+    assert "host:ubuntu102:disk" in sandbox(disk_pct=warn)
+    assert "host:ubuntu102:containers" in sandbox(
+        unhealthy_containers=["systemd:infra3-bot-otlp-heartbeat.service"]
+    )
 
 
 def test_every_pool_host_isolates_arp_between_its_interfaces() -> None:
@@ -389,11 +464,16 @@ def test_every_pool_host_isolates_arp_between_its_interfaces() -> None:
         for task in listed
         if task.get("ansible.builtin.command", {}).get("cmd") == f"sysctl -p {ARP_FILE}"
     ]
-    assert any(f"{written['register']}.changed" in str(task.get("when")) for task in applied)
+    changed = f"{written['register']}.changed"
+    assert any(
+        changed in task["conditions"] and set(task["conditions"]) <= {INSTALL_PASS, changed}
+        for task in applied
+    ), "a changed ARP file is not applied"
     assert any(
         'check_and_run sysctl "sysctl --system"' in line and ARP_FILE in line
         for task in listed
+        if set(task["conditions"]) <= {RELOAD_PASS}
         for line in str(task.get("ansible.builtin.shell", "")).splitlines()
         if not line.strip().startswith("#")
-    )
+    ), "the reload stamp does not track the ARP file"
     assert_every_pool_host_imports(shared)

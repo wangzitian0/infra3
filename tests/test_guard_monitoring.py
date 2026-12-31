@@ -34,6 +34,8 @@ EVALUATOR_KEYS = set(
     COLD_R2_BUCKET COLD_R2_S3_ENDPOINT COLD_R2_ACCESS_KEY COLD_R2_SECRET_KEY
     COLD_R2_DAILY_PREFIXES COLD_R2_CHECK_1PASSWORD GH_ADMIN_RO_TOKEN MIN_ACCESS_APPS""".split()
 )
+WRITE_KEYS = """CLOUDFLARE_API_TOKEN PROXMOX_API_TOKEN OP_SERVICE_ACCOUNT_TOKEN
+    VAULT_ROOT_TOKEN DOKPLOY_API_KEY PRODUCTION_DEPLOY_KEY""".split()
 EVALUATOR_ENVIRONMENT = {
     "PORT",
     "INTERNAL_DOMAIN",
@@ -68,6 +70,81 @@ def test_a_missing_or_stale_report_is_never_healthy(
         for field in ("generated_at_unix", "disk_pct", "unhealthy_containers"):
             unread = everyone | {host: report | {field: None}}
             assert f"host/{host}" in faults(unread), f"{host} has no {field}"
+
+    apps = ("canary-app",)
+
+    def found(reports: dict[str, Any]) -> list[dict[str, Any]]:
+        return runner.evaluate_host_faults(
+            reports,
+            runner.DEFAULT_THRESHOLDS,
+            now_ts=now,
+            expected_hosts=runner.DEFAULT_EXPECTED_HOSTS,
+            optional_hosts=runner.DEFAULT_OPTIONAL_HOSTS,
+            expected_prod_app_containers=apps,
+        )
+
+    def ids(reports: dict[str, Any]) -> set[str]:
+        return {fault["id"] for fault in found(reports)}
+
+    base = everyone | {"prod00": everyone["prod00"] | {"running_containers": list(apps)}}
+    base["ubuntu100"] = base["ubuntu100"] | {"weekly_backup_age_hours": 24}
+    base["dokploy00"] = base["dokploy00"] | {"daily_backup_age_hours": 4}
+    assert not found(base), found(base)
+
+    def without(host: str, field: str) -> dict[str, Any]:
+        return base | {host: {k: v for k, v in base[host].items() if k != field}}
+
+    for field in ("disk_pct", "oom_count", "unhealthy_containers", "running_containers"):
+        assert found(without("prod00", field)), f"prod00 sends no {field}"
+    no_backup = {"daily_backup_age_hours": None, "weekly_backup_age_hours": None}
+    assert found(base | {"dokploy00": base["dokploy00"] | no_backup}), "no backup age at all"
+    for flag in ("cf_rescue_ok", "ts_rescue_ok"):
+        assert found(base | {"prod00": base["prod00"] | {flag: "bad"}}), f"{flag} is not a flag"
+    rescue = {"cf_rescue_ok": None, "ts_rescue_ok": None}
+    assert runner.evaluate_host_faults(
+        {"pve_host": healthy_report("pve_host") | rescue},
+        runner.DEFAULT_THRESHOLDS,
+        now_ts=now,
+        expected_hosts=("pve_host",),
+    ), "the hypervisor reports no rescue path"
+
+    # The sandbox is optional: its silence is unknown and pages nobody, but it is still said.
+    silent_box = {name: report for name, report in base.items() if name != "ubuntu102"}
+    old_box = base | {"ubuntu102": base["ubuntu102"] | {"generated_at_unix": now - 901}}
+    for reports in (silent_box, old_box):
+        assert any(
+            fault["id"] == "host:ubuntu102:stale"
+            and fault["status"] == "UNKNOWN"
+            and fault["page"] is False
+            for fault in found(reports)
+        ), found(reports)
+    assert found(without("ubuntu102", "disk_pct"))
+    assert "host:ubuntu102:incomplete" in ids(without("ubuntu102", "oom_count"))
+
+    report_script = private_module("scripts/watchdog_report.py", "watchdog_report_tri_state")
+    unknown = {"ok": None, "tri_state": "UNKNOWN", "age_sec": 10}
+    status = {"ok": True, "age_sec": 10, "tri_state": "OK"}
+    probe = "production:platform-alerting-probes"
+    fine = {"ok": True, "tri_state": "OK", "age_sec": 10}
+    assert not report_script.assess_watchdog_health(status | {"heartbeats": {probe: fine}})
+    for bad in (
+        status | {"tri_state": "UNKNOWN", "heartbeats": {probe: fine}},
+        status | {"heartbeats": {probe: unknown}},
+        status | {"heartbeats": {probe: fine | {"tri_state": "UNKNOWN"}}},
+    ):
+        assert report_script.assess_watchdog_health(bad), bad
+
+    deleted, faulted = outside_watchdog("""
+await beat(); await cron();
+await env.WATCHDOG_DB.prepare("DELETE FROM heartbeats").run();
+const deleted = (await view()).tri_state;
+fresh({ WATCHDOG_TARGETS: "https://health.invalid/" });
+await beat(); await cron();
+down.add("https://health.invalid/"); await cron();
+console.log(JSON.stringify([deleted, (await view()).tri_state]));
+""")
+    assert deleted == "UNKNOWN"
+    assert faulted == "FAULT"
 
     empty, fresh_beat, silent = outside_watchdog("""
 const seen = [];
@@ -133,6 +210,10 @@ def test_the_monitors_are_given_no_key_that_writes_to_production() -> None:
 
     compose = yaml.safe_load((ROOT / "services/otlp/compose.yaml").read_text(encoding="utf-8"))
     bridge = compose["services"]["alert-bridge"]
+    # A write key may arrive under another name: in a value, or from `vars.`.
+    for where, parsed in (("watchdog.yml", workflow), ("alert-bridge", bridge)):
+        named_keys = [key for key in WRITE_KEYS if key in json.dumps(parsed)]
+        assert not named_keys, f"{where} names {named_keys}"
     assert bridge["command"][-1] == "/app/alert_runner.py"
     assert bridge["volumes"] == [
         "/srv/infra3-data/otlp/alert-state:/var/lib/infra3-alert",

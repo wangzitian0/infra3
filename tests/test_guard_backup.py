@@ -6,6 +6,7 @@ Each test reads the shipped files: `facts.yaml`, `stacks/`, `scripts/storage_bac
 
 from __future__ import annotations
 
+import json
 import subprocess
 import tempfile
 import time
@@ -26,6 +27,18 @@ BACKUP = ROOT / "scripts/storage_backup.sh"
 # The tiers whose disks hold data that no code can rebuild, and those that code rebuilds.
 KEPT_TIERS = ("shared_data", "prod_app", "deploy_ctrl", "external_vps")
 DISPOSABLE_TIERS = ("net_gateway", "nonprod_app", "bot_sandbox")
+STATEFUL_TYPES = frozenset(
+    """cloudflare_d1_database cloudflare_workers_kv_namespace vault_mount
+    vault_auth_backend""".split()
+)
+STATELESS_TYPES = frozenset(
+    """cloudflare_dns_record cloudflare_workers_cron_trigger cloudflare_workers_script
+    cloudflare_workers_script_subdomain cloudflare_zero_trust_access_application
+    cloudflare_zero_trust_access_service_token cloudflare_zero_trust_tunnel_cloudflared
+    cloudflare_zero_trust_tunnel_cloudflared_config proxmox_virtual_environment_firewall_ipset
+    proxmox_virtual_environment_firewall_options proxmox_virtual_environment_firewall_rules
+    vault_approle_auth_backend_role vault_policy""".split()
+)
 
 
 @cache
@@ -109,6 +122,59 @@ def test_a_kept_vm_is_protected_from_deletion_twice() -> None:
                 guards = [rule.get("prevent_destroy") for rule in body.get("lifecycle") or ()]
                 assert guards == [True], f"{label}: OpenTofu may destroy it"
     assert persistent, "no VM resource for the kept machines"
+
+
+def test_stateful_resources_refuse_destroy_and_every_type_is_classified() -> None:
+    protected: set[str] = set()
+    for file in sorted((ROOT / "stacks").rglob("*.tf")):
+        for block in load_hcl_file(file).get("resource") or ():
+            for quoted, entries in block.items():
+                kind = quoted.strip('"')
+                if quoted.startswith("__") or kind == "proxmox_virtual_environment_vm":
+                    continue
+                for label, body in entries.items():
+                    if label.startswith("__"):
+                        continue
+                    name = f"{file.relative_to(ROOT)}: {kind}.{label.strip(chr(34))}"
+                    if kind in STATEFUL_TYPES:
+                        guards = [r.get("prevent_destroy") for r in body.get("lifecycle") or ()]
+                        assert guards == [True], f"{name} holds state; OpenTofu may destroy it"
+                        protected.add(kind)
+                    else:
+                        # `vault_kv_secret_v2` is in neither set: its first use needs rules here.
+                        assert kind in STATELESS_TYPES, f"{name}: is it stateful? classify it"
+    assert protected == STATEFUL_TYPES, f"not found: {STATEFUL_TYPES - protected}"
+
+
+@pytest.mark.parametrize("actions", (["delete"], ["forget"], ["delete", "create"]))
+@pytest.mark.parametrize(
+    "address",
+    (
+        'proxmox_virtual_environment_vm.persistent["data00"]',
+        "cloudflare_d1_database.watchdog[0]",
+        "cloudflare_workers_kv_namespace.watchdog",
+        "vault_mount.kv",
+        "vault_auth_backend.approle",
+    ),
+)
+def test_a_plan_that_destroys_state_needs_its_address_confirmed(
+    tmp_path: Path, address: str, actions: list[str]
+) -> None:
+    """The apply gate. It can be confirmed by hand: it is not a block."""
+    plan = tmp_path / "plan.json"
+    change = {"address": address, "change": {"actions": actions}}
+    plan.write_text(json.dumps({"resource_changes": [change]}), encoding="utf-8")
+    gate = [
+        "bash",
+        str(ROOT / ".github/actions/iac/run_iac_stack.sh"),
+        "verify-destroy-targets",
+        str(plan),
+    ]
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    refused = subprocess.run(gate, env=env, capture_output=True, text=True, timeout=60)
+    assert refused.returncode != 0 and address in refused.stderr, refused.stderr
+    confirmed = env | {"CONFIRM_DESTROY_TARGETS": address}
+    subprocess.run(gate, env=confirmed, check=True, capture_output=True, timeout=60)
 
 
 def test_production_data_is_copied_within_a_day() -> None:
