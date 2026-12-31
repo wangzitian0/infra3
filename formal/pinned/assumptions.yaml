@@ -11,11 +11,6 @@ assumptions:
     how: "Count the browser applications in the Cloudflare Access apps API."
     issue: 267
     since: 2026-12-29
-  app_releases_require_infra_ledger:
-    discharge: api_read
-    how: "Read the release workflows of the application repositories."
-    issue: 267
-    since: 2026-12-29
   backup_mount_verified_before_write:
     discharge: repository
     how: "Add the mount guard to the backup script and test it (#116)."
@@ -51,34 +46,9 @@ assumptions:
     how: "Read the audTag rule in the cloudflared config of the L1 host."
     issue: 267
     since: 2026-12-29
-  collaborators_only_pr:
-    discharge: api_read
-    how: "Read the repository interaction limit from the GitHub API."
-    issue: 267
-    since: 2026-12-29
-  component_swap_touch_points:
-    discharge: repository
-    how: "Count the files that change to swap one shared component."
-    issue: 267
-    since: 2026-12-29
-  daily_op_cli_calls:
-    discharge: host_probe
-    how: "Count 1Password CLI calls over 24 hours from host telemetry."
-    issue: 267
-    since: 2026-12-29
   deploy_uses_cf_tcp_tunnel_forwarder:
     discharge: host_probe
     how: "Read the last production deploy run and find the tunnel forwarder step."
-    issue: 267
-    since: 2026-12-29
-  external_rebuild_source_count:
-    discharge: inspection
-    how: "Count the sources a bare-metal rebuild reads, from the last drill."
-    issue: 267
-    since: 2026-12-29
-  external_wf_approval_required:
-    discharge: api_read
-    how: "Read the fork workflow approval setting from the GitHub API."
     issue: 267
     since: 2026-12-29
   gh_prod_env_requires_owner_on_main:
@@ -131,11 +101,6 @@ assumptions:
     how: "Open the port forwarding table of the home router."
     issue: 267
     since: 2026-12-29
-  irreplaceable_local_only_state:
-    discharge: drill
-    how: "Run the V-M2-10 rebuild drill and list what could not be restored."
-    issue: 267
-    since: 2026-12-29
   judicial_identity_count:
     discharge: inspection
     how: "List the accounts that hold the agent role."
@@ -166,11 +131,6 @@ assumptions:
     how: "Read the last owner-reviewed pull requests for cause and effect."
     issue: 267
     since: 2026-12-29
-  platform_swap_exceptions:
-    discharge: repository
-    how: "Compute the exceptions from the declared components."
-    issue: 267
-    since: 2026-12-29
   prod_data_reproducible_in_diurnal_cycle:
     discharge: decision
     how: "The owner says whether a day of production data may be lost and re-made."
@@ -191,29 +151,14 @@ assumptions:
     how: "Run sshd -T on the L1 host and gateway00 confirming PermitRootLogin no (#162)."
     issue: 267
     since: 2026-12-30
-  reusable_ts_auth_key_in_op:
-    discharge: api_read
-    how: "List the item titles and types of the agent vault."
-    issue: 267
-    since: 2026-12-29
   ruleset_requires_codeowner:
     discharge: api_read
     how: "Read the code owner review rule of the main ruleset."
     issue: 267
     since: 2026-12-29
-  runtime_op_qps:
-    discharge: host_probe
-    how: "Show from telemetry that no 1Password CLI process runs in steady state."
-    issue: 267
-    since: 2026-12-29
   staging_access_prod_or_backup_r2:
     discharge: api_read
     how: "List the bucket scopes of the staging R2 tokens in the Cloudflare API."
-    issue: 267
-    since: 2026-12-29
-  telemetry_outage_breaks_health:
-    discharge: host_probe
-    how: "Stop the telemetry collector in staging and read the application health."
     issue: 267
     since: 2026-12-29
   ts_gw_reaches_host_or_ops:

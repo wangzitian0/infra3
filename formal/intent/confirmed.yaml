@@ -200,7 +200,7 @@ laws:
       - "Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with `0` public DNS records, resolved privately only by `gateway00` local DNS and Tailscale Split DNS."
 
   - id: R-013
-    title: Four-Vault Secret SSOT, tmpfs Injection, and 1Password Backoff Quota Guard
+    title: Four-Vault Secret SSOT and tmpfs Injection
     status: Confirmed
     priority: P0
     depends_on: [R-001]
@@ -212,9 +212,8 @@ laws:
       - "https://developer.1password.com/docs/service-accounts/rate-limits/"
       - "https://openbao.org/docs/agent-and-proxy/agent/"
     clauses:
-      - "Secrets have one source of truth by origin: externally issued secrets in four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) with strict `1:1` Service Accounts, and secrets the platform generates or rotates in OpenBao, never in `.tfstate` and never written back to 1Password; zero Connect Server and zero reusable Tailscale auth keys stored in 1Password."
-      - "Steady-state workloads and health checks execute `0` 1Password API calls (`runtime_op_qps == 0`); API calls occur only during cold-boot unseal, secret-rotation deploys, and initial sandbox bootstrap."
-      - "OpenBao uses an encrypted persistent volume on `dokploy00` and bounds automated unseal 1Password API retries under any outage or reboot sequence to `<= 10` CLI calls/hr/host and `<= 200` CLI calls/day (`<= 600` HTTP requests/day against the 1Password account-wide limit of `1,000` requests/24h)."
+      - "Secrets have one source of truth by origin: externally issued secrets in four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) with strict `1:1` Service Accounts, and secrets the platform generates or rotates in OpenBao, never in `.tfstate` and never written back to 1Password; zero reusable Tailscale auth keys stored in 1Password."
+      - "OpenBao uses an encrypted persistent volume on `dokploy00`."
       - "Application containers receive runtime secrets exclusively via `vault-agent` `tmpfs` mounts (retrying continuously until OpenBao unseals); no plaintext application secret is kept on a persistent server disk or in Git, and the only credentials on a server disk are `0600 root:root` bootstrap files (a host's AppRole `role_id`/`secret_id`, and on `dokploy00` the 1Password Service Account token used to unseal)."
       - "GitHub Actions workflows reference only the fixed `O(1)` bootstrap secret allowlist declared in `formal/pinned/modules.yaml`, never per-app credentials, cross-stack IDs, or notification webhooks (ratcheted down from baseline debt during #135)."
 
@@ -239,41 +238,35 @@ laws:
     enforced_by: [MOD-06]
     ratchet_at: V-M2-07
     predicate: r015_sdk_contract_compat
-    params:
-      sdk_contract_env_var_count: 14
     sources:
       - "https://12factor.net/config"
       - "https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/"
     clauses:
-      - "Business applications and `infra2-sdk` require zero code changes across infrastructure upgrades. `modules/stack` switches endpoints via runtime environment keys and renders the `14`-key set (`DATABASE_URL`, `REDIS_URL`, `S3_ENDPOINT`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OPENPANEL_API_URL`, `LLM_API_KEY`, `PORT`, `ENVIRONMENT`, `SERVICE_VERSION`, `GIT_COMMIT_SHA`, `IMAGE_DIGEST`, `CONFIGURATION_SHA256`, `RELEASE_ID`, `INFRA_SERVICE_ID`); key names and sensitive flags follow the infra2-sdk `shared_env.yaml` schema v3 (vendored at `services/canary/`, hashes pinned in `formal/pinned/env_sdk_pin.yaml`; the canonical S3 credential names are `S3_ACCESS_KEY` and `S3_SECRET_KEY`). The environment-variable graph enforces, on these boundaries only: configured GitHub Environment secrets and workflow `secrets` references; the `TF_VAR_*` of wrapper calls and stack variables; stack `sdk_env`/`extra_env` and `modules/stack`; the keys `modules/stack` delivers and compose interpolation; Worker bindings and Worker script reads. There a required variable is produced, and a variable wired on one side only is declared with its side in `formal/pinned/env_contract.yaml`, with two limits: an `sdk_env` key counts as consumed when `modules/stack` renders it, whether or not a compose file reads it, and at the compose boundary only a read without a producer is reported, never a delivered key that no compose file reads. A name the vendored contract marks sensitive is not a key that `modules/stack` delivers to the plain-text Dokploy environment. No banned alias name appears on a boundary or as a whole word in a key or value of a compose file. Silent fallbacks are detected in these forms only: a direct `secrets.X`, `vars.X` or `env.X` followed by `||` and such a reference to a different name, in a workflow value outside `if:`; a direct `secrets.X` followed by `||` and an empty string or `null`, in a workflow; one environment read falling back to another through `or` or a default argument in `services/` Python; and a compose `-`/`:-` default that names another variable. Not enforced: every other fallback, including `inputs.X || secrets.Y`, `secrets.X || github.token`, JavaScript (`services/watchdog/worker.js` falls back from `WATCHDOG_AUTH_TOKEN` to `WATCHDOG_STATUS_TOKEN`), shell and literal defaults; the sensitivity of names the contract does not list (`VAULT_SECRET_ID` is set in the plain Dokploy environment by `stacks/20-platform` and both `stacks/30-apps` environments) or of other plain-text channels (Worker `plain_text` bindings, workflow `env`); an unsupplied variable that has a compose or OpenTofu default; whether a value the extractor cannot decide (for example one read from `production.json`) is null; a Worker read through an alias of `env`; and the presence of OpenBao KV keys (issue 189)."
+      - "Business applications and `infra2-sdk` require zero code changes across infrastructure upgrades."
+      - "No sensitive value is set in the deployment platform's plain-text environment. A name that the infra2-sdk `shared_env.yaml` schema v3 marks sensitive is one such value (vendored at `services/canary/`, hashes pinned in `formal/pinned/env_sdk_pin.yaml`)."
+      - "Every setting that a deployment requires is provided before it goes live."
+      - "A missing key fails at once: no other key and no empty value silently takes its place."
       - "Application repositories release immutable `vX.Y.Z` versions independently via a self-contained Compose and SDK environment contract check with zero cross-repo ledger coupling."
       - "Legacy self-hosted `authentik` identity middleware is retired in favor of Cloudflare Access; `0` tracked configs, Compose stacks, or OpenTofu modules may deploy or reference `authentik`."
       - "Shared platform telemetry outages (`otlp`, `analytics`) degrade application observability without breaking application `/health` readiness responses."
 
   - id: R-016
-    title: Two-Touch Component Replaceability and Three-Source Zero-State Rebuild
+    title: Three-Source Zero-State Rebuild and Downward Fault Immunity
     status: Confirmed
     priority: P0
     depends_on: [R-012, R-013]
     enforced_by: [MOD-04]
     ratchet_at: V-M2-10
     predicate: r016_replaceability_and_rebuild
-    params:
-      max_component_swap_touch_points: 2
-      max_platform_swap_exceptions: 3
-      max_external_rebuild_sources: 3
     sources:
       - "https://docs.docker.com/reference/compose-file/configs/"
       - "https://opentofu.org/docs/language/modules/develop/"
     clauses:
-      - "Outside at most `3` declared platform exceptions (OpenBao, Traefik, OpenPanel), replacing any service component edits at most `2` locations (`services/<component>/` and one `facts.yaml` entry)."
-      - "`modules/stack` is the sole module permitted to declare the Dokploy OpenTofu provider or `dokploy_*` resources, keeping deployment vendor lock-in isolated to one interface."
-      - "Sidecar configuration files are inlined into Compose `configs:` blocks by `modules/stack` (escaping literal `$` as `$$`) so services stay single-file declarative artifacts."
       - "The entire infrastructure must be rebuildable from bare metal using at most `3` external authorities that survive the loss of `$AI_EMAIL`: GitHub (`$INFRA_REPO`), keys the owner keeps offline, and the locked backups in the owner-only R2 account."
       - "No persistent server stores irreplaceable state solely on local VM disks outside declarative IaC and the `3` external rebuild sources."
       - "Owner intent: PVE is installed on site, the Cloudflare and Tailscale doors open, `ops00` is set up by script, and the rest is IaC (board `V-M2-10`). The bootstrap chain is scripted, not IaC: `$OWNER_GITHUB` installs PVE on site, Cloudflare makes the host reachable from the web, Tailscale gives SSH from other machines, and `ops00` is built by the `cornerstone` repository (environment install and skill sync only) plus a separate VM build step; apart from the `R-005` host-script exception, everything after it, including every new container and machine, is IaC."
       - "Owner intent: rescue by hand from a clear document, management `100%` by script, business `100%` by IaC (board `V-M2-10`). Rebuild follows three planes: the rescue plane is restored by hand plus scripts with no IaC, following one clear document that names the link to open at each step (held privately, `R-017`); the management plane is restored `100%` by scripts, keeping IaC where it already is IaC; the business plane is `100%` IaC with no manual operation."
-      - "Every operational repository file belongs to exactly one single-stratum unit in `formal/pinned/modules.yaml`, respects declared module encapsulation boundaries, and satisfies stratified downward fault immunity (`upper/parallel crash + fault => lower Healthy and Convergeable`) across `unit_run_dep`, `unit_converge_dep`, and `unit_can_damage`."
+      - "The repository respects the declared module encapsulation boundaries in `formal/pinned/modules.yaml` and satisfies stratified downward fault immunity (`upper/parallel crash + fault => lower Healthy and Convergeable`) across `unit_run_dep`, `unit_converge_dep`, and `unit_can_damage`."
 
   - id: R-017
     title: Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root

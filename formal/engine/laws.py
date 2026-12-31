@@ -63,12 +63,6 @@ _LAW_PARAM_BOUNDS: dict[str, dict[str, tuple[str, int]]] = {
     "R-005": {"host_rollback_max_minutes": ("le", 10)},
     "R-008": {"rescue_browser_app_count": ("ge", 5)},
     "R-009": {"min_vps_offline_autonomy_days": ("ge", 7)},
-    "R-015": {"sdk_contract_env_var_count": ("ge", 12)},
-    "R-016": {
-        "max_component_swap_touch_points": ("le", 2),
-        "max_platform_swap_exceptions": ("le", 3),
-        "max_external_rebuild_sources": ("le", 3),
-    },
     "R-025": {"max_glue_to_compose_ratio": ("le", 4)},
 }
 

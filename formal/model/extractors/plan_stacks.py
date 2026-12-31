@@ -306,7 +306,6 @@ def extract_dokploy_module_plan_ir(
     platform_errs: list[str] = []
     app_iso_errs: list[str] = []
 
-    compose_bodies: list[str] = []
     for res in active:
         rt = res["type"]
         addr = res["address"]
@@ -334,7 +333,6 @@ def extract_dokploy_module_plan_ir(
                 addr, vals, unknown_keys=res.get("unknown_keys") or frozenset()
             )
             encap_errs.extend(schema_errs)
-            compose_bodies.append(compose_blob)
             env_lines = "\n".join(f"{k}={v}" for k, v in sorted(env_map.items()))
             if norm_stack == "stacks/20-platform":
                 compose_env_keys = extract_compose_service_env_keys(addr, compose_blob, encap_errs)
@@ -365,7 +363,7 @@ def extract_dokploy_module_plan_ir(
 
     all_encap = [*encap_errs, *platform_errs]
     b["dokploy_provider_outside_stack_module"] = dokploy_outside
-    seed_plan_module_facts(ir, norm_stack, active, all_encap, compose_bodies=compose_bodies)
+    seed_plan_module_facts(ir, active, all_encap, payloads_checked=True)
     if all_encap:
         ir.fail_context[("R-016", "V-M2-04")] = f"{norm_stack} module violations: {all_encap}"
         ir.fail_context[("R-016", "V-M2-07")] = f"{norm_stack} module violations: {all_encap}"

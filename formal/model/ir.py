@@ -15,7 +15,6 @@ from formal.model.ci_gate_ir import extract_ci_gate_facts
 from formal.model.extractors.ansible_hosts import extract_ansible_pull_script_errors
 from formal.model.extractors.base_dns import extract_public_internal_dns_records
 from formal.model.extractors.common import (
-    check_cached_public_hygiene,
     find_substring_hits,
     parse_codeowners,
 )
@@ -155,16 +154,6 @@ def build_repo_ir(
     b["codeowners_locks_trust_root"] = co_ok
     b["retired_runner_present"] = bool(runners)
     ir.assume(
-        "collaborators_only_pr",
-        True,
-        "GitHub collaborator-only interaction limit managed via GitHub API (R-017)",
-    )
-    ir.assume(
-        "external_wf_approval_required",
-        True,
-        "GitHub Actions outside-contributor approval setting managed via GitHub API (R-017)",
-    )
-    ir.assume(
         "gh_prod_env_requires_owner_on_main",
         True,
         "GitHub production environment reviewer/branch lock managed via GitHub API (R-017)",
@@ -174,15 +163,12 @@ def build_repo_ir(
         False,
         "GitHub repository-level Secrets inventory managed via GitHub API (R-017)",
     )
-    hygiene_errs = check_cached_public_hygiene(root, facts)
-    b["public_hygiene_clean"] = not hygiene_errs
     extract_ci_gate_facts(ir, root, facts, load_modules())
-    if not co_ok or runners or hygiene_errs:
+    if not co_ok or runners:
         existing_17 = ir.fail_context.get(("R-017", "V-M1-01"))
         msg = (
             f"trust-root errors: missing={missing_co} extra={extra_co} "
-            + f"dups={co_dups} bad_owners={bad_owners} runners={runners} "
-            + f"hygiene={hygiene_errs}"
+            + f"dups={co_dups} bad_owners={bad_owners} runners={runners}"
         )
         ir.fail_context[("R-017", "V-M1-01")] = f"{existing_17}; {msg}" if existing_17 else msg
 

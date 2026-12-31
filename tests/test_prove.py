@@ -56,7 +56,7 @@ def test_laws_prove_consistent_non_redundant_and_necessary() -> None:
     assert pr.consistent is True
     assert pr.errors == []
     assert pr.unsat_core == []
-    assert len(pr.theorem_proofs) == 9
+    assert len(pr.theorem_proofs) == 8
     assert {
         "F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN",
         "F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY",
@@ -255,15 +255,6 @@ def test_r013_backoff_math_and_topology_compensation_axioms() -> None:
     laws = load_laws()
     facts = load_facts(FACTS_PATH)
     priors = load_priors()
-    w = build_world("q_")
-    s = z3.Solver()
-    for idx, ax in enumerate(build_axioms(w, facts=facts, priors=priors, laws=laws)):
-        s.assert_and_track(ax, f"axiom_{idx}")
-    s.assert_and_track(PREDICATES["r013_secrets_and_op_quota"](w), "R-013")
-    s.assert_and_track(w.daily_op_cli_calls == 250, "quota_overflow")
-    assert s.check() == z3.unsat
-    assert "R-013" in {str(c) for c in s.unsat_core()}
-
     w1 = build_world("topo1_")
     s1 = z3.Solver()
     s1.add(

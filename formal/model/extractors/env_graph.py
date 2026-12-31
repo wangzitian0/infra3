@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import yaml
 
@@ -50,9 +50,6 @@ class EnvGraph:
     edges: _Edges = field(default_factory=lambda: {k: {} for k in _KINDS})
     errors: list[tuple[str, str, str]] = field(default_factory=list)  # (law, gate, message)
     stale: bool = False  # the GitHub Environment secret reading is older than MAX_VALID_DAYS
-    # (name, boundary) -> compose file: every name a deployed compose file spells, so a banned
-    # alias is seen even where the name is defaulted or is only a key inside the container.
-    mentions: dict[tuple[str, str], str] = field(default_factory=dict)
 
     def add(self, kind: str, key: tuple[str, ...], reason: str) -> None:
         self.edges[kind].setdefault(key, reason)
@@ -101,21 +98,18 @@ def load_live_env_keys(root: Path, ref_day: date) -> tuple[dict[str, list[str]],
     return {k: sorted(set(v)) for k, v in sorted(gh_raw.items())}, fresh, []
 
 
-def load_env_contract(root: Path) -> tuple[dict[str, list[dict[str, str]]], list[str]]:
-    """Load formal/pinned/env_contract.yaml (owner-locked allow-list and banned alias names)."""
+def load_env_contract(root: Path) -> tuple[list[dict[str, str]], list[str]]:
+    """Load formal/pinned/env_contract.yaml: the settings that may be read with no supplier."""
     path = root / "formal" / "pinned" / "env_contract.yaml"
     if not path.is_file():
         partial = not path.parent.is_dir() and not (root / "facts.yaml").is_file()
-        return {"allow": [], "aliases": []}, ([] if partial else ["missing"])
+        return [], ([] if partial else ["missing"])
     from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
     class _Entry(BaseModel):
         model_config = ConfigDict(extra="forbid")
-        boundary: str = ""
-        var: str = ""
-        canonical: str = ""
-        alias: str = ""
-        side: Literal["", "unsupplied", "unread"] = ""
+        boundary: str
+        var: str
         reason: str
 
         @field_validator("reason")
@@ -129,45 +123,27 @@ def load_env_contract(root: Path) -> tuple[dict[str, list[dict[str, str]]], list
         model_config = ConfigDict(extra="forbid")
         schema_version: int
         allow: list[_Entry]
-        aliases: list[_Entry]
 
     try:
         doc = _Doc.model_validate(load_yaml_text(path.read_text(encoding="utf-8")))
     except (OSError, yaml.YAMLError, ValidationError) as exc:
-        return {"allow": [], "aliases": []}, [f"invalid:{str(exc)[:200]}"]
+        return [], [f"invalid:{str(exc)[:200]}"]
     keys = [(e.boundary, e.var) for e in doc.allow]
-    sided = all(e.side for e in doc.allow)
-    if len(set(keys)) != len(keys) or not sided or not all(b and v for b, v in keys):
-        msg = "allow entries need a unique boundary and var, and a side: unsupplied or unread"
-        return {"allow": [], "aliases": []}, [msg]
-    if not all(e.alias and e.canonical and e.alias != e.canonical for e in doc.aliases):
-        msg = "alias entries need a canonical name and a different alias"
-        return {"allow": [], "aliases": []}, [msg]
-    return {
-        "allow": [e.model_dump() for e in doc.allow],
-        "aliases": [e.model_dump() for e in doc.aliases],
-    }, []
+    if len(set(keys)) != len(keys) or not all(b and v for b, v in keys):
+        return [], ["allow entries need a unique boundary and var"]
+    return [e.model_dump() for e in doc.allow], []
 
 
 def _add_contract(g: EnvGraph, root: Path) -> None:
-    """Bind aliases and allow entries; an entry excuses only the direction it declares."""
-    contract, errs = load_env_contract(root)
+    """Bind the declared entries; each one must still be a read with no supplier."""
+    allow, errs = load_env_contract(root)
     g.errors.extend(("R-015", "V-M2-01", f"env_contract:{e}") for e in errs)
-    for e in contract["aliases"]:
-        g.add("env_alias", (e["alias"],), f"banned alias of {e['canonical']}: {e['reason']}")
-        for (name, boundary), rel in sorted(g.mentions.items()):
-            if name == e["alias"]:
-                g.add("env_cons", (boundary, name), f"{rel}: spells the banned alias")
-    for e in contract["allow"]:
+    for e in allow:
         key = (e["boundary"], e["var"])
-        produced, consumed = key in g.edges["env_prod"], key in g.edges["env_cons"]
-        # `unsupplied`: read but never produced. `unread`: produced but never read.
-        want = (False, True) if e["side"] == "unsupplied" else (True, False)
         if e["boundary"] not in g.boundaries:
             g.errors.append(("R-015", "V-M2-01", f"env_contract:unknown_boundary:{key}"))
-        elif (produced, consumed) != want:
-            msg = f"env_contract:unused_allow:{key}:{e['side']}"
-            g.errors.append(("R-015", "V-M2-01", msg))
+        elif key in g.edges["env_prod"] or key not in g.edges["env_cons"]:
+            g.errors.append(("R-015", "V-M2-01", f"env_contract:unused_allow:{key}"))
         else:
             g.add("env_allow", key, e["reason"])
 

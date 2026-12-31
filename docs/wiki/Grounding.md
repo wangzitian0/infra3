@@ -2,7 +2,7 @@
 
 Written by `python3 formal/model/grounding.py --write`. Do not edit. This page reads code: it shows that a test or a reading names a source, not that the check is a good one. The verdicts are on the [proof board](Proof.md).
 
-Sources in use that something outside the graph checks: 74 of 88.
+Sources in use that something outside the graph checks: 95 of 109.
 
 | Source | Kind | Says | Checked by |
 |---|---|---|---|
@@ -13,6 +13,24 @@ Sources in use that something outside the graph checks: 74 of 88.
 | `code_prod_backup_max_run_hours` | value | code_prod_backup_max_run_hours is 2 | tests/test_design_values.py |
 | `code_nonprod_backup_period_hours` | value | code_nonprod_backup_period_hours is 168 | tests/test_design_values.py |
 | `code_nonprod_backup_max_run_hours` | value | code_nonprod_backup_max_run_hours is 6 | tests/test_design_values.py |
+| `workflow_secrets_outside_the_bootstrap_list` | value | workflow_secrets_outside_the_bootstrap_list is 20 | tests/test_design_values_repo.py |
+| `keys_that_can_change_something_before_a_merge` | value | keys_that_can_change_something_before_a_merge is 11 | tests/test_design_values_repo.py |
+| `code_that_writes_to_the_password_manager` | value | code_that_writes_to_the_password_manager is 0 | tests/test_design_values_repo.py |
+| `actions_without_a_full_commit_pin` | value | actions_without_a_full_commit_pin is 0 | tests/test_design_values_repo.py |
+| `locked_paths_not_owned_by_the_owner_alone` | value | locked_paths_not_owned_by_the_owner_alone is 0 | tests/test_design_values_repo.py |
+| `the_iac_gate_needs_a_green_production_plan` | value | the_iac_gate_needs_a_green_production_plan is True | tests/test_design_values_repo.py |
+| `the_public_scan_is_part_of_the_required_check` | value | the_public_scan_is_part_of_the_required_check is True | tests/test_design_values_repo.py |
+| `plan_comments_carry_counts_and_names_only` | value | plan_comments_carry_counts_and_names_only is True | tests/test_design_values_repo.py |
+| `machines_without_converge_code` | value | machines_without_converge_code is 0 | tests/test_design_values_repo.py |
+| `stack_declarations_that_put_a_new_secret_into_state` | value | stack_declarations_that_put_a_new_secret_into_state is 6 | tests/test_design_values_repo.py |
+| `secrets_given_to_a_container_through_its_environment` | value | secrets_given_to_a_container_through_its_environment is 4 | tests/test_design_values_repo.py |
+| `sensitive_names_the_code_puts_in_plain_settings` | value | sensitive_names_the_code_puts_in_plain_settings is 1 | tests/test_design_values_repo.py |
+| `required_settings_without_a_supplier` | value | required_settings_without_a_supplier is 0 | tests/test_design_values_repo.py |
+| `keys_with_another_key_standing_in` | value | keys_with_another_key_standing_in is 6 | tests/test_design_values_repo.py |
+| `keys_passed_on_empty_when_missing` | value | keys_passed_on_empty_when_missing is 4 | tests/test_design_values_repo.py |
+| `dependencies_on_a_layer_above` | value | dependencies_on_a_layer_above is 0 | tests/test_design_values_repo.py |
+| `portal_public_address_asks_for_sign_in` | value | portal_public_address_asks_for_sign_in is True | tests/test_design_values_repo.py |
+| `places_that_name_the_retired_login_system` | value | places_that_name_the_retired_login_system is 0 | tests/test_design_values_repo.py |
 | `alert_missing_cold_copy_hours` | value | alert_missing_cold_copy_hours is 27 | tests/test_issue361_storage_backup.py |
 | `host_report_stale_after_sec` | value | host_report_stale_after_sec is 300 | tests/test_design_values.py |
 | `alert_check_period_sec` | value | alert_check_period_sec is 60 | tests/test_design_values.py |
@@ -84,6 +102,9 @@ Sources in use that something outside the graph checks: 74 of 88.
 | `evaluator_alerts_on_time` | assumption | While a pool VM is silent and the VM that runs the evaluator is up, the report store answers, the evaluator runs its checks on schedule, and its alert channel accepts the message at the first try. | **nothing yet** |
 | `watchdog_alerts_on_time` | assumption | While the VM that runs the evaluator is down, the watchdog outside the house runs its checks on schedule, and its alert channel accepts the message at the first try. | **nothing yet** |
 | `alert_chats_are_separate` | assumption | The evaluator delivers through the chat app, not one shared webhook, and the production, non-production and report chats are three different chats. | **nothing yet** |
+| `gh_prod_env_requires_owner_on_main` | assumption | The production environment deploys main only, and main asks for the code owner's review. | read true on 2026-12-26 |
+| `ruleset_requires_codeowner` | assumption | Where a changed file names a code owner, main takes the pull request only with that owner's review. | read true on 2026-12-26 |
+| `gh_ruleset_requires_ci_and_iac_gate` | assumption | Main takes a pull request only when the checks ci and iac_gate pass. | read true on 2026-12-26 |
 | `cold_loss` | rule | If the machine is destroyed, the data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land. | the owner's approval |
 | `locked_copy` | rule | With the lock on, no machine credential can remove a cold copy before its retention ends. | the owner's approval |
 | `cold_restore` | rule | Coming back from the cold copy takes at most 48 hours until the rebuild starts plus 24 hours to rebuild and load, if the landed copy restores. | the owner's approval |
@@ -99,7 +120,7 @@ Sources that nothing stands on yet: 13.
 
 ## Claims that follow from a source that nothing checks
 
-Claims that are derived, or would be when approved: 13. Those that follow only if a source that nothing checks is true: 4. The board calls them derived all the same.
+Claims that are derived, or would be when approved: 25. Those that follow only if a source that nothing checks is true: 4. The board calls them derived all the same.
 
 | Claim | Sources under it that nothing checks |
 |---|---|

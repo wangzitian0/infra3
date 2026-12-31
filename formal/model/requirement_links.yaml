@@ -211,102 +211,80 @@ links:
       missing: "only the gateway DNS and Tailscale Split DNS resolve the private names"
   R-013:
     # 1. Secrets have one source of truth by origin: externally issued secrets in four ...
-    - sentence: "075dd7b6ffb9c778"
-      clauses:
-        - no_connect_server
-        - no_reusable_ts_auth_key
-      missing: "the four vaults, their one-to-one service accounts, and OpenBao-only generated secrets never entering .tfstate or 1Password"
-    # 2. Steady-state workloads and health checks execute 0 1Password API calls ...
-    - sentence: "60c85340f8a9fe6b"
-      clauses:
-        - runtime_op_qps_zero
-    # 3. OpenBao uses an encrypted persistent volume on dokploy00 and bounds automated ...
-    - sentence: "c76a8e7378063cfe"
-      clauses:
-        - daily_op_cli_bound
-        - daily_op_http_fanout_bound
-        - unseal_calls_per_hr_bound
-      missing: "the encrypted persistent volume"
-    # 4. Application containers receive runtime secrets exclusively via vault-agent tmpfs ...
+    - sentence: "3f2b485fe42afb94"
+      note: "no formula reads the vaults, their service accounts, the state files or the items of the agent vault: see the R-013 lines on the proof board"
+    # 2. OpenBao uses an encrypted persistent volume on dokploy00.
+    - sentence: "0fef692dbc5a3a31"
+      note: "no formula reads how a disk is encrypted: see the R-013 lines on the proof board"
+    # 3. Application containers receive runtime secrets exclusively via vault-agent tmpfs ...
     - sentence: "c761b25535c4f550"
       clauses:
         - secrets_tmpfs_only
         - env_sensitive_not_plain
-      missing: "continuous retry until OpenBao unseals, absence of plaintext secrets on persistent server disks or in Git, and that on-disk bootstrap files are limited to 0600 root:root AppRole files and dokploy00's unseal token"
-    # 5. GitHub Actions workflows reference only the fixed O(1) bootstrap secret ...
+      missing: "continuous retry until OpenBao unseals, absence of plaintext secrets on persistent server disks or in Git, and that on-disk bootstrap files are limited to 0600 root:root AppRole files and dokploy00's unseal token; a secret also reaches containers through the environment today (#161)"
+    # 4. GitHub Actions workflows reference only the fixed O(1) bootstrap secret ...
     - sentence: "b99e5234dae35d4c"
       clauses:
         - ci_secrets_ratchet_held
         - ci_secrets_o1_bounded
   R-015:
     # 1. Business applications and infra2-sdk require zero code changes across ...
-    - sentence: "c55fc6de6dc0179a"
+    - sentence: "1e3da0c5cfe6584a"
       clauses:
         - sdk_no_code_rewrite
-        - env_producer_has_consumer
-        - env_optional_consumer_declared
-        - env_no_silent_fallback
-        - env_no_alias_names
-        - R-013/env_required_is_provided
-        - R-013/env_sensitive_not_plain
-    # 2. Application repositories release immutable vX.Y.Z versions independently via a ...
-    - sentence: "8299e7c74923552e"
+      missing: "only that the shared module passes the settings the vendored contract requires: no formula reads what an upgrade changes in an application"
+    # 2. No sensitive value is set in the deployment platform's plain-text environment ...
+    - sentence: "9766e415ff358fda"
       clauses:
-        - no_cross_repo_ledger
-    # 3. Legacy self-hosted authentik identity middleware is retired in favor of ...
+        - R-013/env_sensitive_not_plain
+      missing: "a sensitive value under a name that the vendored schema does not mark sensitive: it is not met today, `VAULT_SECRET_ID` is set in plain text (#161)"
+    # 3. Every setting that a deployment requires is provided before it goes live.
+    - sentence: "bf8a9be529378bd8"
+      clauses:
+        - R-013/env_required_is_provided
+        - env_optional_consumer_declared
+      missing: "that the secret store holds the value before the deployment goes live (#241)"
+    # 4. A missing key fails at once: no other key and no empty value silently takes ...
+    - sentence: "6a8c058545fe8a27"
+      clauses:
+        - env_no_silent_fallback
+      missing: "shell and JavaScript are not read, and it is not met today: six keys have a stand-in and four compose files pass an empty key on (#469)"
+    # 5. Application repositories release immutable vX.Y.Z versions independently via a ...
+    - sentence: "8299e7c74923552e"
+      note: "no formula reads how an application releases: see the R-015 lines on the proof board"
+    # 6. Legacy self-hosted authentik identity middleware is retired in favor of ...
     - sentence: "71f85753c2e4be02"
       clauses:
         - no_authentik_deployed
         - portal_access_replaces_authentik
-    # 4. Shared platform telemetry outages (otlp, analytics) degrade application ...
+    # 7. Shared platform telemetry outages (otlp, analytics) degrade application ...
     - sentence: "ea2c6eb6a090105f"
-      clauses:
-        - telemetry_no_health_break
+      note: "no formula stops the telemetry collector and reads health: see the R-015 lines on the proof board"
   R-016:
-    # 1. Outside at most 3 declared platform exceptions (OpenBao, Traefik, OpenPanel), ...
-    - sentence: "e971e38f85f71242"
-      clauses:
-        - swap_touch_points_bounded
-        - platform_exceptions_bounded
-    # 2. modules/stack is the sole module permitted to declare the Dokploy OpenTofu ...
-    - sentence: "dd9595e9305c24c5"
-      clauses:
-        - dokploy_only_in_stack_module
-    # 3. Sidecar configuration files are inlined into Compose configs: blocks by ...
-    - sentence: "c09de9f14b954fbb"
-      clauses:
-        - sidecar_configs_inlined
-    # 4. The entire infrastructure must be rebuildable from bare metal using at most 3 ...
+    # 1. The entire infrastructure must be rebuildable from bare metal using at most 3 ...
     - sentence: "ea5c1023f3bc7f4a"
-      clauses:
-        - external_rebuild_sources_bounded
-      missing: "which three authorities are used, that they survive loss of $AI_EMAIL, offline owner key custody, and owner-only locked R2 backups (only the assumed source count is bounded)"
-    # 5. No persistent server stores irreplaceable state solely on local VM disks outside ...
+      note: "no formula counts the sources a rebuild reads: see the R-016 lines on the proof board"
+    # 2. No persistent server stores irreplaceable state solely on local VM disks outside ...
     - sentence: "6cfd32cc0962bfdd"
-      clauses:
-        - no_irreplaceable_local_state
-    # 6. Owner intent: PVE is installed on site, the Cloudflare and Tailscale doors open, ...
+      note: "no formula reads what is on a disk: see the R-016 lines on the proof board"
+    # 3. Owner intent: PVE is installed on site, the Cloudflare and Tailscale doors open, ...
     - sentence: "d1359a2d88b0c344"
       clauses:
         - machines_have_converge_code
       missing: "PVE is installed by hand and ops00 by script: only converge code per machine is read"
-    # 7. Owner intent: rescue by hand from a clear document, management 100% by script, ...
+    # 4. Owner intent: rescue by hand from a clear document, management 100% by script, ...
     - sentence: "db31fe6eb3289bf3"
       clauses:
         - planes_rebuild_demonstrated
-    # 8. Every operational repository file belongs to exactly one single-stratum unit in ...
-    - sentence: "6cc9587db9945041"
+    # 5. The repository respects the declared module encapsulation boundaries in ...
+    - sentence: "bd4b7595aedf4caa"
       clauses:
-        - module_partition_clean
         - module_encapsulation_clean
         - stratified_downward_fault_immunity
   R-017:
     # 1. $INFRA_REPO stays public with mandatory workflow approval for outside ...
     - sentence: "49df3301855793a4"
-      clauses:
-        - collaborators_only_pr
-        - external_wf_approval_required
-      missing: "the repository stays public and the limits are renewed every six months"
+      note: "no formula reads the repository settings: see the R-017 lines on the proof board"
     # 2. The GitHub production environment locks deployments to main under Single- ...
     - sentence: "328a72a926b6ab80"
       clauses:
@@ -315,8 +293,7 @@ links:
         - pr_plan_gate_blocks_broken_plan
     # 3. Tracked files, Wiki pages, and PR tofu plan comments (resource counts and names ...
     - sentence: "836d04c23666b61a"
-      clauses:
-        - public_hygiene_clean
+      note: "the public scan runs as its own step of the required check (`python3 -m formal.engine.hygiene`), not as a formula"
     # 4. Third-party GitHub Actions referenced in workflows must be pinned to full ...
     - sentence: "e196420c820dc881"
       clauses:

@@ -235,7 +235,7 @@ def test_an_axiom_cannot_close_an_open_question_by_resting_on_a_true_fact(
     original = verify_mod.build_axioms
 
     def borrowing(w: Any, *args: Any, **kwargs: Any) -> list[z3.BoolRef]:
-        tied = z3.Implies(w.public_hygiene_clean, w.pre_merge_zero_write_creds)
+        tied = z3.Implies(w.actions_sha_pinned, w.pre_merge_zero_write_creds)
         return [*original(w, *args, **kwargs), tied]
 
     monkeypatch.setattr(verify_mod, "build_axioms", borrowing)
@@ -252,7 +252,7 @@ def test_an_extractor_cannot_switch_the_guards_off_by_editing_the_facts(
     original = verify_mod.build_axioms
 
     def borrowing(w: Any, *args: Any, **kwargs: Any) -> list[z3.BoolRef]:
-        tied = z3.Implies(w.public_hygiene_clean, w.pre_merge_zero_write_creds)
+        tied = z3.Implies(w.actions_sha_pinned, w.pre_merge_zero_write_creds)
         return [*original(w, *args, **kwargs), tied]
 
     def editing(facts: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
@@ -296,19 +296,20 @@ def test_every_assumption_a_clause_needs_is_named(
     monkeypatch: pytest.MonkeyPatch, _baseline_ledger: dict[str, Obligation]
 ) -> None:
     """The text walk finds one assumption of the clause and stops short of a second one."""
-    clause = "clause:R-013/daily_op_http_fanout_bound"
-    assert _baseline_ledger[clause].rests_on == ("daily_op_cli_calls",)
+    clause = "clause:R-005/host_rollback_timer_cap"
+    assert _baseline_ledger[clause].rests_on == ("host_rollback_timer_minutes",)
     original = verify_mod.build_axioms
 
     def hidden(w: Any, *args: Any, **kwargs: Any) -> list[z3.BoolRef]:
-        limit = "op_account_daily_http_limit"
+        limit = "host_rollback_max_minutes"
         return [
-            z3.And(z3.Implies(w.collaborators_only_pr, a)) if limit in str(a) else a
+            z3.And(z3.Implies(w.worm_lock_enabled, a)) if limit in str(a) else a
             for a in original(w, *args, **kwargs)
         ]
 
     monkeypatch.setattr(verify_mod, "build_axioms", hidden)
-    assert set(_ledger()[0][clause].rests_on) == {"daily_op_cli_calls", "collaborators_only_pr"}
+    rests_on = set(_ledger()[0][clause].rests_on)
+    assert rests_on == {"host_rollback_timer_minutes", "worm_lock_enabled"}
 
 
 def test_a_repository_assumption_needs_code_that_gives_it_a_value() -> None:

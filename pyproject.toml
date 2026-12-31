@@ -32,7 +32,7 @@ proof = [
   "ruamel.yaml>=0.18",
   "yamllint>=1.35",
   "z3-solver>=4.13.0",
-  "zizmor>=1.0",
+  "zizmor>=1.20",
 ]
 dev = [
   "actionlint-py>=1.7",
@@ -48,7 +48,7 @@ dev = [
   "ruff>=0.8",
   "yamllint>=1.35",
   "z3-solver>=4.13.0",
-  "zizmor>=1.0",
+  "zizmor>=1.20",
 ]
 
 [tool.setuptools.packages.find]

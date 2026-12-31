@@ -87,11 +87,8 @@ class World:
     ruleset_requires_codeowner: z3.BoolRef
     owner_in_bypass_actors: z3.BoolRef
     owner_can_self_merge: z3.BoolRef
-    collaborators_only_pr: z3.BoolRef
-    external_wf_approval_required: z3.BoolRef
     gh_prod_env_requires_owner_on_main: z3.BoolRef
     repo_secrets_hold_prod_creds: z3.BoolRef
-    public_hygiene_clean: z3.BoolRef
     actions_sha_pinned: z3.BoolRef
     codeowners_locks_trust_root: z3.BoolRef
     retired_runner_present: z3.BoolRef
@@ -227,9 +224,6 @@ class World:
     mitigation_downtime_only: z3.BoolRef
     mitigation_saved_c_hr: z3.ArithRef
     unpruned_rejected_mitigation_count: z3.ArithRef
-    connect_server_deployed: z3.BoolRef
-    reusable_ts_auth_key_in_op: z3.BoolRef
-    runtime_op_qps: z3.ArithRef
     host_unseal_wan_probe_sec: z3.ArithRef
     post_wan_unseal_lag_sec: z3.ArithRef
     post_wan_recovery_ceiling_sec: z3.ArithRef
@@ -237,12 +231,6 @@ class World:
     unseal_backoff_multiplier: z3.ArithRef
     unseal_backoff_cap_sec: z3.ArithRef
     unseal_11th_call_elapsed_sec: z3.ArithRef
-    unseal_calls_per_hour: z3.ArithRef
-    op_host_unseal_max_per_hr: z3.ArithRef
-    daily_op_cli_calls: z3.ArithRef
-    op_system_max_cli_per_day: z3.ArithRef
-    op_cli_http_fanout: z3.ArithRef
-    op_account_daily_http_limit: z3.ArithRef
     secrets_tmpfs_only: z3.BoolRef
     bot_snapshot_rollback_sec: z3.ArithRef
     derived_rollback_sla_sec: z3.ArithRef
@@ -285,18 +273,8 @@ class World:
     host_kernel_arp_isolation_configured: z3.BoolRef
     l4_upstream_hard_quota_enforced: z3.BoolRef
     sdk_requires_app_code_rewrite: z3.BoolRef
-    app_releases_require_infra_ledger: z3.BoolRef
     authentik_deployed: z3.BoolRef
-    telemetry_outage_breaks_health: z3.BoolRef
-    component_swap_touch_points: z3.ArithRef
-    max_swap_touch_points: z3.ArithRef
-    platform_swap_exceptions: z3.ArithRef
-    max_platform_exceptions: z3.ArithRef
     dokploy_provider_outside_stack_module: z3.ArithRef
-    sidecar_configs_inlined_in_compose: z3.BoolRef
-    external_rebuild_source_count: z3.ArithRef
-    max_external_rebuild_sources: z3.ArithRef
-    irreplaceable_local_only_state: z3.BoolRef
     release_train_max_active_runs: z3.ArithRef
     release_train_cancel_in_progress: z3.BoolRef
     dual_mode_triggers_all_envs: z3.BoolRef
@@ -345,7 +323,6 @@ class World:
     large_object_hairpins_home_uplink: z3.BoolRef
 
     # 5. Module 6-Facet Contract & Stratified CI Controls (R-013, R-016, R-017)
-    module_partition_clean: z3.BoolRef
     module_encapsulation_clean: z3.BoolRef
     verifier_clean_env_isolated: z3.BoolRef
     ci_secrets_ratchet_held: z3.BoolRef

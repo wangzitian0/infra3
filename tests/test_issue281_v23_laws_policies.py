@@ -705,11 +705,13 @@ def test_formal_urls_and_individual_prose_hygiene() -> None:
     for law, digest in (
         ("R-002", "4e8a3943319a9eaf"),
         ("R-013", "c761b25535c4f550"),
-        ("R-016", "ea5c1023f3bc7f4a"),
         ("R-021", "92dab8f51f99f00f"),
         ("R-026", "442bbb146f24a42c"),
     ):
         assert by_digest[(law, digest)].get("missing", "").strip(), (law, digest)
+    # No formula is left on the rebuild sentence, so its note says where it is now read.
+    rebuild = by_digest[("R-016", "ea5c1023f3bc7f4a")]
+    assert not rebuild.get("clauses") and "proof board" in rebuild["note"]
     assert "at most 24 hours" in by_digest[("R-026", "442bbb146f24a42c")]["missing"]
     confirmed = yaml.safe_load(
         (REPO_ROOT / "formal/intent/confirmed.yaml").read_text(encoding="utf-8")

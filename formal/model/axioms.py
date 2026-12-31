@@ -251,7 +251,6 @@ def capacity_and_secrets_axioms(
     ram = compute_ram_summary(facts)
     disk = compute_disk_summary(facts)
     sla = priors["sla"]
-    op_q = priors["vendor_and_platform_priors"]["onepassword_individual_quota"]
     pve_p = priors["vendor_and_platform_priors"]["proxmox_memory_and_lvm_thin"]
     thin_max_pct = min(int(pve_p["thin_pool_max_pct"]), int(disk["thin_pool_max_pct"]))
     return [
@@ -262,7 +261,6 @@ def capacity_and_secrets_axioms(
         w.mitigation_saved_c_hr >= 0,
         w.unpruned_rejected_mitigation_count >= 0,
         w.internal_dns_public_records >= 0,
-        w.runtime_op_qps >= 0,
         w.host_unseal_wan_probe_sec >= 0,
         w.unseal_backoff_initial_sec >= 1,
         w.unseal_backoff_multiplier >= 1,
@@ -275,20 +273,6 @@ def capacity_and_secrets_axioms(
             w.unseal_11th_call_elapsed_sec,
             intervals=10,
         ),
-        z3.Implies(
-            w.unseal_11th_call_elapsed_sec > 3600,
-            w.unseal_calls_per_hour <= op_q["host_unseal_max_cli_calls_per_hr"],
-        ),
-        z3.Implies(
-            w.unseal_11th_call_elapsed_sec <= 3600,
-            w.unseal_calls_per_hour > op_q["host_unseal_max_cli_calls_per_hr"],
-        ),
-        w.unseal_calls_per_hour >= 0,
-        w.op_host_unseal_max_per_hr == op_q["host_unseal_max_cli_calls_per_hr"],
-        w.daily_op_cli_calls >= 0,
-        w.op_system_max_cli_per_day == op_q["system_max_cli_calls_per_day"],
-        w.op_cli_http_fanout == op_q["cli_max_http_requests_per_call"],
-        w.op_account_daily_http_limit == op_q["daily_account_total"],
         # Unified RAM accounting matching lib/ssot.py: total = host_reserved + guest.
         w.prior_host_usable_ram_gb == int(pve_p["host_usable_ram_gb_const"]),
         w.prior_host_cluster_vcpu == int(pve_p["host_cluster_vcpu_const"]),
@@ -325,9 +309,6 @@ def operations_and_causal_axioms(
     laws: list[dict[str, Any]],
 ) -> list[z3.BoolRef]:
     del facts
-    max_touch = _law_param(laws, "R-016", "max_component_swap_touch_points", 2)
-    max_exc = _law_param(laws, "R-016", "max_platform_swap_exceptions", 3)
-    max_src = _law_param(laws, "R-016", "max_external_rebuild_sources", 3)
     max_glue_ratio = _law_param(laws, "R-025", "max_glue_to_compose_ratio", 4)
     cycles = priors["replication_topologies"]["workload_cycles"]
     caps = priors["component_capabilities"]
@@ -389,13 +370,7 @@ def operations_and_causal_axioms(
         w.nonprod_derived_rpo_hours == w.code_nonprod_backup_period_hours,
         w.deploy_zero_trust_authenticated
         == z3.Or(w.dokploy_provider_supports_cf_headers, w.deploy_uses_cf_tcp_tunnel_forwarder),
-        w.component_swap_touch_points >= 1,
-        w.max_swap_touch_points == max_touch,
-        w.platform_swap_exceptions >= 0,
-        w.max_platform_exceptions == max_exc,
         w.dokploy_provider_outside_stack_module >= 0,
-        w.external_rebuild_source_count >= 1,
-        w.max_external_rebuild_sources == max_src,
         w.unmonitored_dag_root_count >= 0,
         w.unmonitored_dag_terminal_count >= 0,
         w.unmonitored_module_count >= 0,

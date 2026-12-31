@@ -29,6 +29,8 @@ def _verify_without(monkeypatch: pytest.MonkeyPatch, drop: set[str] | None) -> A
     ir = build_repo_ir(FACTS, PRIORS, LAWS)
     kept = {} if drop is None else {k: v for k, v in ir.scalar_bindings.items() if k not in drop}
     ir.scalar_bindings = kept
+    if drop is None:
+        ir.env_extracted = False  # the environment graph is a fact of the repository too
     monkeypatch.setattr(verify_mod, "build_repo_ir", lambda *_a, **_k: ir)
     monkeypatch.setattr(verify_mod, "apply_live_facts", lambda *_a: [])
     return verify_repo(FACTS, LAWS, RATCHET, priors=PRIORS)

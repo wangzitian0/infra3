@@ -361,24 +361,11 @@ def _passed_through(doc: Any) -> set[str]:
     return out
 
 
-def _words(node: Any) -> Iterator[str]:
-    """Every identifier in the keys and string values of a parsed compose file."""
-    if isinstance(node, str):
-        yield from _NAME_RE.findall(node)
-    elif isinstance(node, dict):
-        for key, value in node.items():
-            yield from _words(str(key))
-            yield from _words(value)
-    elif isinstance(node, list):
-        for value in node:
-            yield from _words(value)
-
-
 @lru_cache(maxsize=64)
 def _compose_info(
     text: str,
-) -> tuple[frozenset[str], frozenset[str], frozenset[str], tuple[str, ...]]:
-    """Parse compose YAML once: (all read vars, required, always-defaulted, sorted words)."""
+) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    """Parse compose YAML once: (all read vars, required, always-defaulted)."""
     doc = load_yaml_text(text)
     req: set[str] = set()
     defaulted: set[str] = set()
@@ -392,13 +379,12 @@ def _compose_info(
         frozenset(bare | defaulted),
         frozenset(req),
         frozenset(defaulted - bare),
-        tuple(sorted(set(_words(doc)))),
     )
 
 
 def _compose_refs(path: Path) -> tuple[set[str], set[str], set[str]]:
     """Return (all read variables, required ones, ones with a default at every use)."""
-    refs, req, dflt, _words_tuple = _compose_info(path.read_text(encoding="utf-8"))
+    refs, req, dflt = _compose_info(path.read_text(encoding="utf-8"))
     return set(refs), set(req), set(dflt)
 
 
@@ -411,10 +397,8 @@ def _add_stack(g: Any, root: Path, stack: str, deployments: list[_Deployment]) -
     for d in deployments:
         b5 = f"B5.{stack}/{d.compose.parent.name if uses[d.compose] == 1 else d.key}"
         g.boundaries.add(b5)
-        refs, req, dflt, words = _compose_info(d.compose.read_text(encoding="utf-8"))
+        refs, req, dflt = _compose_info(d.compose.read_text(encoding="utf-8"))
         rel = d.compose.relative_to(root).as_posix()
-        for name in words:
-            g.mentions.setdefault((name, b5), rel)
         for v in sorted(refs):
             if v in d.delivered:
                 g.add("env_prod", (b5, v), f"{stack}:sdk_env/extra_env")

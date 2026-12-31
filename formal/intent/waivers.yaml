@@ -102,3 +102,135 @@ waivers:
     to: gone
     reason: "Module design, not a need: the owner took it out of R-022, answering the R-022 message (#436)"
     decided_on: 2026-12-31
+  - id: clause:R-013/no_connect_server
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): a choice made for the password vault's quota, not a need."
+    decided_on: 2026-12-31
+  - id: clause:R-013/runtime_op_qps_zero
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): a choice made for the password vault's quota, not a need."
+    decided_on: 2026-12-31
+  - id: clause:R-013/daily_op_cli_bound
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): a choice made for the password vault's quota, not a need."
+    decided_on: 2026-12-31
+  - id: clause:R-013/daily_op_http_fanout_bound
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): a choice made for the password vault's quota, not a need."
+    decided_on: 2026-12-31
+  - id: clause:R-013/unseal_calls_per_hr_bound
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): a choice made for the password vault's quota, not a need."
+    decided_on: 2026-12-31
+  - id: clause:R-013/no_reusable_ts_auth_key
+    to: gone
+    reason: "The value was typed in, not read. The need stays as R-013.no-reusable-join-key, which reads not checked (#470)."
+    decided_on: 2026-12-31
+  - id: clause:R-015/env_producer_has_consumer
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): one-ended settings and alias names are a means."
+    decided_on: 2026-12-31
+  - id: clause:R-015/env_no_alias_names
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): one-ended settings and alias names are a means."
+    decided_on: 2026-12-31
+  - id: clause:R-015/no_cross_repo_ledger
+    to: gone
+    reason: "The value was typed in, not read. The need stays as R-015.apps-release-alone, which reads not checked (#471)."
+    decided_on: 2026-12-31
+  - id: clause:R-015/telemetry_no_health_break
+    to: gone
+    reason: "The value was typed in, not read. The need stays as R-015.ready-without-telemetry, which reads not checked (#471)."
+    decided_on: 2026-12-31
+  - id: clause:R-016/swap_touch_points_bounded
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): how a part is swapped, where the deployment tool appears and which unit a file belongs to are means."
+    decided_on: 2026-12-31
+  - id: clause:R-016/platform_exceptions_bounded
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): how a part is swapped, where the deployment tool appears and which unit a file belongs to are means."
+    decided_on: 2026-12-31
+  - id: clause:R-016/dokploy_only_in_stack_module
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): how a part is swapped, where the deployment tool appears and which unit a file belongs to are means. module_encapsulation_clean still keeps the provider out of other modules."
+    decided_on: 2026-12-31
+  - id: clause:R-016/sidecar_configs_inlined
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): how a part is swapped, where the deployment tool appears and which unit a file belongs to are means."
+    decided_on: 2026-12-31
+  - id: clause:R-016/module_partition_clean
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): how a part is swapped, where the deployment tool appears and which unit a file belongs to are means."
+    decided_on: 2026-12-31
+  - id: clause:R-016/external_rebuild_sources_bounded
+    to: gone
+    reason: "The value was typed in, not read. The need stays as R-016.rebuild-from-three-sources, which reads not checked (#382)."
+    decided_on: 2026-12-31
+  - id: clause:R-016/no_irreplaceable_local_state
+    to: gone
+    reason: "The value was typed in, not read. The need stays as R-016.nothing-only-on-one-machine, which reads not checked (#282)."
+    decided_on: 2026-12-31
+  - id: clause:R-017/collaborators_only_pr
+    to: gone
+    reason: "The value was typed in, not read. The need stays as R-017.strangers-kept-out, which reads not checked (#267)."
+    decided_on: 2026-12-31
+  - id: clause:R-017/external_wf_approval_required
+    to: gone
+    reason: "The value was typed in, not read. The need stays as R-017.strangers-kept-out, which reads not checked (#267)."
+    decided_on: 2026-12-31
+  - id: clause:R-017/public_hygiene_clean
+    to: gone
+    reason: "The same scan runs as its own step of the required check ci, which is what R-017.public-scan-blocks reads."
+    decided_on: 2026-12-31
+  - id: sentence:R-015/8299e7c74923552e
+    to: not_built
+    reason: "The sentence on releases stands on no older formula; R-015.apps-release-alone states it and reads not checked (#471)."
+    decided_on: 2026-12-31
+  - id: sentence:R-015/8299e7c74923552e#clause:R-015/no_cross_repo_ledger
+    to: gone
+    reason: "The sentence on releases stands on no older formula; R-015.apps-release-alone states it and reads not checked (#471)."
+    decided_on: 2026-12-31
+  - id: sentence:R-015/ea2c6eb6a090105f
+    to: not_built
+    reason: "The sentence on telemetry outages stands on no older formula; R-015.ready-without-telemetry states it and reads not checked (#471)."
+    decided_on: 2026-12-31
+  - id: sentence:R-015/ea2c6eb6a090105f#clause:R-015/telemetry_no_health_break
+    to: gone
+    reason: "The sentence on telemetry outages stands on no older formula; R-015.ready-without-telemetry states it and reads not checked (#471)."
+    decided_on: 2026-12-31
+  - id: sentence:R-016/6cfd32cc0962bfdd
+    to: not_built
+    reason: "The sentence on state held by one machine stands on no older formula; R-016.nothing-only-on-one-machine states it and reads not checked (#282)."
+    decided_on: 2026-12-31
+  - id: sentence:R-016/6cfd32cc0962bfdd#clause:R-016/no_irreplaceable_local_state
+    to: gone
+    reason: "The sentence on state held by one machine stands on no older formula; R-016.nothing-only-on-one-machine states it and reads not checked (#282)."
+    decided_on: 2026-12-31
+  - id: sentence:R-016/ea5c1023f3bc7f4a
+    to: not_built
+    reason: "The sentence on the rebuild sources stands on no older formula; R-016.rebuild-from-three-sources states it and reads not checked (#382)."
+    decided_on: 2026-12-31
+  - id: sentence:R-016/ea5c1023f3bc7f4a#clause:R-016/external_rebuild_sources_bounded
+    to: gone
+    reason: "The sentence on the rebuild sources stands on no older formula; R-016.rebuild-from-three-sources states it and reads not checked (#382)."
+    decided_on: 2026-12-31
+  - id: sentence:R-017/49df3301855793a4
+    to: not_built
+    reason: "The sentence on outside contributors stands on no older formula; R-017.strangers-kept-out states it and reads not checked (#267)."
+    decided_on: 2026-12-31
+  - id: sentence:R-017/49df3301855793a4#clause:R-017/collaborators_only_pr
+    to: gone
+    reason: "The sentence on outside contributors stands on no older formula; R-017.strangers-kept-out states it and reads not checked (#267)."
+    decided_on: 2026-12-31
+  - id: sentence:R-017/49df3301855793a4#clause:R-017/external_wf_approval_required
+    to: gone
+    reason: "The sentence on outside contributors stands on no older formula; R-017.strangers-kept-out states it and reads not checked (#267)."
+    decided_on: 2026-12-31
+  - id: sentence:R-017/836d04c23666b61a
+    to: not_built
+    reason: "The sentence on published secrets stands on no older formula; R-017.public-scan-blocks and R-017.plan-comments-counts-only state it."
+    decided_on: 2026-12-31
+  - id: sentence:R-017/836d04c23666b61a#clause:R-017/public_hygiene_clean
+    to: gone
+    reason: "The sentence on published secrets stands on no older formula; R-017.public-scan-blocks and R-017.plan-comments-counts-only state it."
+    decided_on: 2026-12-31

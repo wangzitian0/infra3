@@ -35,8 +35,6 @@ def r002_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
 def r015_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     return [
         ("V-M2-01", "no_authentik_deployed", z3.Not(w.authentik_deployed)),
-        ("V-M2-01", "no_cross_repo_ledger", z3.Not(w.app_releases_require_infra_ledger)),
-        ("V-M2-01", "telemetry_no_health_break", z3.Not(w.telemetry_outage_breaks_health)),
         ("V-M2-07", "sdk_no_code_rewrite", z3.Not(w.sdk_requires_app_code_rewrite)),
         (
             "V-M3-02",
@@ -96,26 +94,7 @@ def r016_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
             ]
             immunity_terms.append(z3.Not(z3.And(*step_terms)))
     return [
-        ("V-M2-04", "dokploy_only_in_stack_module", w.dokploy_provider_outside_stack_module == 0),
-        (
-            "V-M2-04",
-            "swap_touch_points_bounded",
-            w.component_swap_touch_points <= w.max_swap_touch_points,
-        ),
-        (
-            "V-M2-04",
-            "platform_exceptions_bounded",
-            w.platform_swap_exceptions <= w.max_platform_exceptions,
-        ),
-        (
-            "V-M2-04",
-            "external_rebuild_sources_bounded",
-            w.external_rebuild_source_count <= w.max_external_rebuild_sources,
-        ),
-        ("V-M2-04", "no_irreplaceable_local_state", z3.Not(w.irreplaceable_local_only_state)),
-        ("V-M2-07", "sidecar_configs_inlined", w.sidecar_configs_inlined_in_compose),
-        ("V-M2-07", "module_partition_clean", w.module_partition_clean),
-        ("V-M2-07", "module_encapsulation_clean", w.module_encapsulation_clean),
+        ("V-M2-04", "module_encapsulation_clean", w.module_encapsulation_clean),
         ("V-M2-07", "stratified_downward_fault_immunity", z3.And(*immunity_terms)),
         ("V-M2-10", "machines_have_converge_code", z3.Not(w.machine_without_converge_code)),
         ("V-M2-10", "planes_rebuild_demonstrated", w.plane_rebuild_demonstrated),
