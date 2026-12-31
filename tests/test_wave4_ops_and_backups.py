@@ -340,7 +340,7 @@ def test_availability_ledger_and_backup_roundtrip(tmp_path: Path) -> None:
     inc.write_text(json.dumps({"timestamp": now_iso, "duration_minutes": 60}) + "\n")
     from scripts.availability_ledger import compute_ledger
 
-    ledger = compute_ledger(ROOT / "formal/pinned/priors.yaml", inc)
+    ledger = compute_ledger(ROOT / "lib/pinned/priors.yaml", inc)
     assert ledger["annual_budget_hours"] == 43.8
     assert ledger["trailing_365d_downtime_hours"] == 1.0
     assert ledger["remaining_budget_hours"] == 42.8
@@ -1517,7 +1517,7 @@ def test_issue159_watchdog_e2e_closure_and_ledger_clipping(tmp_path: Path, monke
         encoding="utf-8",
     )
     led = al.compute_ledger(
-        ROOT / "formal/pinned/priors.yaml", inc, now=datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+        ROOT / "lib/pinned/priors.yaml", inc, now=datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
     )
     assert led["current_month_downtime_hours"] == 1.0
     assert led["trailing_365d_downtime_hours"] == 2.0

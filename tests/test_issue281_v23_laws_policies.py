@@ -675,7 +675,7 @@ def test_formal_urls_and_individual_prose_hygiene() -> None:
     ]
     assert object_lock_hits == [], object_lock_hits
 
-    for rel in ("formal/intent/confirmed.yaml", "formal/pinned/priors.yaml"):
+    for rel in ("formal/intent/confirmed.yaml", "lib/pinned/priors.yaml"):
         lines = (REPO_ROOT / rel).read_text(encoding="utf-8").splitlines()
         hits = [
             (idx + 1, line)
@@ -688,7 +688,7 @@ def test_formal_urls_and_individual_prose_hygiene() -> None:
     assert "65-day bucket lock" in bot_how and "unique immutable key" in bot_how
     assert "old version" not in bot_how.lower()
 
-    priors = yaml.safe_load((REPO_ROOT / "formal/pinned/priors.yaml").read_text(encoding="utf-8"))
+    priors = yaml.safe_load((REPO_ROOT / "lib/pinned/priors.yaml").read_text(encoding="utf-8"))
     basis = priors["measured_baselines"]["backup_staging_footprint"]["basis"]
     assert "200 GiB of empty headroom" in basis
 

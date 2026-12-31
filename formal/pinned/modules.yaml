@@ -88,6 +88,7 @@ units:
       - formal/pinned/
       - lib/__init__.py
       - lib/hygiene.py
+      - lib/pinned/
       - production.json
       - pyproject.toml
     provides:
@@ -101,7 +102,7 @@ units:
       compute: "Ephemeral GitHub Actions runners"
       secrets: "Four 1Password vaults; O(1) CI bootstrap contract; env -i verifier scrubbing"
       telemetry: "PR checks, sanitized tfcmt summaries, dated live_facts.json"
-      ci: "CODEOWNERS 13-path gate; pre-merge zero-write-creds ratchet"
+      ci: "CODEOWNERS 14-path gate; pre-merge zero-write-creds ratchet"
 
   - id: MOD-02
     module: MOD-02

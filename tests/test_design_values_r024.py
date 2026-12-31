@@ -53,8 +53,9 @@ def test_the_code_joins_no_machine_but_the_gateway_to_the_overlay() -> None:
         path = ROOT / name
         if not name or name.startswith((*own, "tests/", "docs/", "formal/")):
             continue
-        # The hygiene scan names the overlay only to reject its addresses; it is owner-locked.
-        if name == "lib/hygiene.py":
+        # The hygiene scan names the overlay only to reject its addresses, and the priors only
+        # state the vendor's plan caps; both are owner-locked.
+        if name in ("lib/hygiene.py", "lib/pinned/priors.yaml"):
             continue
         if name.endswith(".md") or path.is_symlink() or not path.is_file():
             continue

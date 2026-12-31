@@ -339,7 +339,7 @@ def render_wiki(
 
     sla = ref_priors["sla"]
     total_c_hr = d.baseline_expected_downtime_c_hr
-    lines.append("## Empirical Priors & External Citations (`formal/pinned/priors.yaml`)")
+    lines.append("## Empirical Priors & External Citations (`lib/pinned/priors.yaml`)")
     lines.append("")
     lines.append(
         f"Baseline expected downtime: `{total_c_hr / 100:.2f}` h/yr "
@@ -388,7 +388,7 @@ def render_wiki(
 
     caps = ref_priors.get("component_capabilities") or {}
     if caps:
-        lines.append("### Component Capability Intervals (`formal/pinned/priors.yaml`)")
+        lines.append("### Component Capability Intervals (`lib/pinned/priors.yaml`)")
         lines.append("")
         lines.append("| Capability | Component | Supported / Interval | Source |")
         lines.append("| --- | --- | --- | --- |")

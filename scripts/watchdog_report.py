@@ -282,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument(f, default=None, **kw)
     for f in ("--force-notify", "--dry-run", "--bootstrap-skip-if-unconfigured"):
         p.add_argument(f, action="store_true")
-    p.add_argument("--priors", type=Path, default=REPO_ROOT / "formal/pinned/priors.yaml")
+    p.add_argument("--priors", type=Path, default=REPO_ROOT / "lib/pinned/priors.yaml")
     args = p.parse_args(argv)
     try:
         req = resolve_request_options(args)
