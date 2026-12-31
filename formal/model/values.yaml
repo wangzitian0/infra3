@@ -57,7 +57,7 @@ units:
     status_view_needs_sign_in: true
     active_fault_shows_on_the_status_view: false
     status_view_shows_every_reading: false
-    monitor_that_dies_after_a_failure_is_alerted: false
+    monitor_that_dies_after_a_failure_is_alerted: true
     every_silence_counts_as_down: false
     normal_wait_counts_as_down: true
     backup_mail_test_period_days: 7

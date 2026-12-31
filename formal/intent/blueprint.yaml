@@ -198,7 +198,6 @@ nodes:
     module: MOD-08
     says: "A monitor that goes silent after it reported a failure is alerted as silent as soon as any silent monitor."
     formula: "monitor_that_dies_after_a_failure_is_alerted"
-    not_yet: "The alert for its death is taken for a repeat of the alert for its failure and waits up to 6 hours (wangzitian0/infra3#442)."
   MOD-08.status-view:
     kind: promise
     module: MOD-08
