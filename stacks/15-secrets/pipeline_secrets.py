@@ -261,17 +261,18 @@ def role_of(pair: str) -> str:
 
 def issue(args, settings, wanted: dict[str, set[str]], say) -> int:
     role = role_of(args.issue)
-    role_name, secret_name = f"{args.issue}_ROLE_ID", f"{args.issue}_SECRET_ID"
-    targets = sorted(env for env, names in wanted.items() if {role_name, secret_name} & names)
+    # The two halves of a pair, by the names that the workflows use.
+    halves = [f"{args.issue}_ROLE_ID", f"{args.issue}_SECRET_ID"]
+    targets = sorted(env for env, names in wanted.items() if names.intersection(halves))
     if not targets:
-        raise CannotTell(f"no job uses {secret_name}")
-    say(f"{role}: {role_name} and {secret_name} go to {', '.join(targets)}")
-    if unknown := sorted(set(args.overwrite) - {role_name, secret_name}):
+        raise CannotTell(f"no job uses {' or '.join(halves)}")
+    say(f"{role}: {' and '.join(halves)} go to {', '.join(targets)}")
+    if unknown := sorted(set(args.overwrite) - set(halves)):
         raise CannotTell(f"--overwrite of a name the pair does not write: {', '.join(unknown)}")
     # Read every target first: one that cannot be written must not leave half a pair.
     code = 0
     for environment in targets:
-        names = {role_name, secret_name} & wanted[environment]
+        names = wanted[environment].intersection(halves)
         held, record = present(environment), record_of(environment)
         if refused := guarded(names, held, record, args.overwrite):
             code = refuse(refused, environment, say)
@@ -291,7 +292,7 @@ def issue(args, settings, wanted: dict[str, set[str]], say) -> int:
     status, body = call("POST", f"{base}/secret-id", headers, {})
     if status != 200:
         raise CannotTell(f"issuing a secret id of {role} returned {status}")
-    pair = {role_name: role_id, secret_name: body["data"]["secret_id"]}
+    pair = dict(zip(halves, (role_id, body["data"]["secret_id"]), strict=True))
     for environment in targets:
         write(environment, {n: v for n, v in pair.items() if n in wanted[environment]}, say)
     say("the running services keep the old secret id until their next release")
