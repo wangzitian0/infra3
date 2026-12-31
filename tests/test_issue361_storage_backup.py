@@ -1476,13 +1476,14 @@ def test_restore_tfstate_decryption_and_load_empty_vs_nonempty(
         text=True,
     ).strip()
     try:
-        for _ in range(30):
-            rdy = subprocess.run(
-                ["docker", "exec", pg_cid, "pg_isready", "-U", "postgres"], capture_output=True
-            )
-            if rdy.returncode == 0:
+        # TCP only: the image's temporary init server listens on the Unix socket and then stops.
+        ready_cmd = ["docker", "exec", pg_cid, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+        for _ in range(120):
+            if subprocess.run(ready_cmd, capture_output=True).returncode == 0:
                 break
-            time.sleep(1)
+            time.sleep(0.25)
+        else:
+            raise AssertionError("postgres not ready")
         load_cmd = [
             "bash",
             str(SCRIPT),
@@ -1510,6 +1511,13 @@ def test_restore_tfstate_decryption_and_load_empty_vs_nonempty(
 
         # Re-running load against the now non-empty target MUST refuse with exit 2.
         refused = subprocess.run(load_cmd, env=env, capture_output=True, text=True)
-        assert refused.returncode == 2 and "refusing load" in refused.stderr
+        assert refused.returncode == 2
+        assert "refusing load: target database loaded_app holds 1 table(s)" in refused.stderr
+        # The bucket guard refuses on its own when no database is loaded.
+        pg_at = load_cmd.index("--pg-container")
+        s3_only = load_cmd[:pg_at] + load_cmd[pg_at + 4 :]
+        refused = subprocess.run(s3_only, env=env, capture_output=True, text=True)
+        assert refused.returncode == 2
+        assert "refusing load: target bucket load-test-382 is not empty" in refused.stderr
     finally:
         subprocess.run(["docker", "rm", "-fv", pg_cid], capture_output=True)
