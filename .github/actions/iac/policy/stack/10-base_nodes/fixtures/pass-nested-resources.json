@@ -9,11 +9,13 @@
      "name": "node",
      "values": {
       "ip_address": "prod00.in.example.com",
-      "resources": [
-       {
-        "type": "null_resource"
-       }
-      ]
+      "deploy": {
+       "resources": [
+        {
+         "type": "null_resource"
+        }
+       ]
+      }
      },
      "index": "prod00"
     }

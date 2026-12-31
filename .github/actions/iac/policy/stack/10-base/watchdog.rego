@@ -15,6 +15,7 @@ watchdogs contains res if {
 }
 
 deny contains msg if {
+	not plan.empty_plan
 	count(watchdogs) == 0
 	msg := "[watchdog-script] plan holds no infra3-watchdog Worker script"
 }
@@ -25,6 +26,7 @@ has_database if {
 }
 
 deny contains msg if {
+	not plan.empty_plan
 	not has_database
 	msg := "[watchdog-database] plan holds no D1 database for the watchdog"
 }
@@ -67,6 +69,7 @@ cron_periods := {cron_seconds(trim_space(schedule.cron)) |
 }
 
 deny contains msg if {
+	not plan.empty_plan
 	count(cron_periods) == 0
 	msg := "[watchdog-cron] plan holds no valid cron trigger for the watchdog"
 }

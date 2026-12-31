@@ -24,11 +24,13 @@
      "type": "cloudflare_zero_trust_tunnel_cloudflared_config",
      "name": "gateway00",
      "values": {
-      "resources": [
-       {
-        "type": "dokploy_project"
-       }
-      ]
+      "deploy": {
+       "resources": [
+        {
+         "type": "dokploy_project"
+        }
+       ]
+      }
      }
     },
     {
