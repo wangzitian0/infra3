@@ -372,7 +372,7 @@ units:
       network: "Pull-based encrypted SSH exports to the storage machine plus outbound locked R2/Drive upload and read-only GitHub API probe"
       storage: "Pull-based age-encrypted daily package into local locked RustFS, locked R2 bucket, and Google Drive, plus dokploy00 cold-rebuild raft snapshot (#295, #296, #361)"
       compute: "Scheduled batch jobs bounded outside production steady-state latency"
-      secrets: "Source hosts hold age public keys only; dokploy00 uses one-shot bao agent -exit-after-auth tmpfs snapshot token; live probe is read-only"
+      secrets: "Source hosts hold age public keys only; dokploy00 uses one-shot bao agent -exit-after-auth tmpfs snapshot token (#299); live probe is read-only"
       telemetry: "storage-backup heartbeat to Watchdog, backup staleness alerts, and dated formal/pinned/live_facts.json snapshots"
       ci: "Periodic systemd timers and manual audit invocation"
 
