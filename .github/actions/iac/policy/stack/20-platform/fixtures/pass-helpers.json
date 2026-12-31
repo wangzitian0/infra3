@@ -34,7 +34,8 @@
                     "deploy": {
                       "resources": [
                         {
-                          "limits": 1
+                          "type": "limits",
+                          "name": "cpu"
                         }
                       ]
                     }

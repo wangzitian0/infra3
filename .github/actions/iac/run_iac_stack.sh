@@ -156,9 +156,9 @@ verify_formal_plan() {
     PYTHONSAFEPATH=1 \
     PYTHONPATH="${formal_root}" \
     "$py_bin" -P -m formal.engine verify-plan --stack "$stack_rel" --plan-json "$plan_json" || rc=$?
-  # The policies (issue 496) run beside the older check: both must pass.
-  if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; then
-    verify_policy_plan "$stack_rel" "$plan_json" || rc=1
+  # The policies (issue 496) run beside the older check, whatever it says: both must pass.
+  if ! verify_policy_plan "$stack_rel" "$plan_json" && { [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; }; then
+    rc=1
   fi
   if [ "$rc" -eq 0 ]; then
     LAST_FORMAL_STATUS="PASS"
@@ -180,7 +180,7 @@ verify_formal_plan() {
 verify_policy_plan() {
   local policy_root="${INFRA3_POLICY_ROOT:-$SCRIPT_DIR/policy}" stack="$1" plan facts dir blob blobs
   # An out-of-tree copy with no policies beside it reads them from the tree, when it has them.
-  [ -d "$policy_root" ] || policy_root="${INFRA3_FORMAL_ROOT:-$REPO_ROOT}/.github/actions/iac/policy"
+  [ -n "${INFRA3_POLICY_ROOT:-}" ] || [ -d "$policy_root" ] || policy_root="${INFRA3_FORMAL_ROOT:-$REPO_ROOT}/.github/actions/iac/policy"
   [ -d "$policy_root/lib" ] || { echo "ERROR: plan policies missing: ${policy_root}" >&2; return 1; }
   stack="${stack%/}"
   stack="${stack#./}"

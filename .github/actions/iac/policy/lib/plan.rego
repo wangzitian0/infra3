@@ -20,7 +20,7 @@ _other_branch(path) if {
 
 address(res) := res.address if res.address
 
-address(res) := sprintf("%v.%v", [res.type, res.name]) if not res.address
+address(res) := sprintf("%v.%v", [object.get(res, "type", ""), object.get(res, "name", "")]) if not res.address
 
 changes := [rc |
 	some rc in input.resource_changes
