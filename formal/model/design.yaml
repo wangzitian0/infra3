@@ -1,7 +1,6 @@
 # The module design: what each module decides (wangzitian0/infra3#273).
-# From these values and the axioms alone, every formula of the covered milestone steps must follow,
-# so a change of design is judged before its code exists: `python3 -m formal.engine design`.
-# Where code exists, each value must equal what it shows. Agents write this file.
+# `formal/model/grounding.py` and `tests/test_design_values*.py` read these values; the code follows
+# them. New values go in `formal/model/values/`.
 schema_version: 1
 covers: [V-M3-00, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M3-07]
 units:

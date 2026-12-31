@@ -1,7 +1,0 @@
-schema_version: 1
-assumptions:
-  prod_data_reproducible_in_diurnal_cycle:
-    discharge: decision
-    how: "The owner says whether a day of production data may be lost and re-made."
-    issue: 267
-    since: 2026-12-29

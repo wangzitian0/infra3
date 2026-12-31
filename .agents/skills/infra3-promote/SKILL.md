@@ -21,7 +21,7 @@ Staging fails for a train with an app that `.github/actions/accept` does not tes
 ## Checks before preparing a promotion PR
 
 1. `python3 -m lib.names --check`
-2. `python3 -m formal.engine check`
+2. `python3 -I formal/engine/graph.py --check`
 3. Verify `scripts/ansible_pull_run.sh --resolve-only --source-dir . --host prod00` resolves the expected `iac` commit.
-4. Confirm `ci` succeeded on the commit pinned in `.iac`. Ordinary pull requests skip the `proof` tests, and hosts pull the pin with no check of their own:
+4. Confirm `ci` succeeded on the commit pinned in `.iac`. Hosts pull the pin with no check of their own:
    `gh api 'repos/wangzitian0/infra3/commits/<iac-sha>/check-runs?check_name=ci' --jq '.check_runs[] | "\(.status) \(.conclusion)"'`

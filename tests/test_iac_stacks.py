@@ -23,8 +23,8 @@ def _all_tf_text(rel_dir: str) -> str:
 
 
 def test_modules_stack_sdk_env_is_the_sdk_contract_and_escapes_dollars() -> None:
-    from formal.model.extractors.env_deploy import _env_keys, _parse
-    from formal.model.extractors.env_sdk import load_sdk_contract
+    from lib.repo_reading.env_deploy import _env_keys, _parse
+    from lib.repo_reading.env_sdk import load_sdk_contract
 
     sdk, errs = load_sdk_contract(ROOT)
     assert errs == [] and sdk is not None
@@ -484,47 +484,7 @@ def test_run_iac_stack_binds_apply_to_plan_sha256_and_destroy_targets(tmp_path: 
     assert "  move vault_policy.new (from vault_policy.old)" in p_im.stdout
     assert "secret-import-id" not in p_im.stdout + p_im.stderr
 
-    # 6. Formal plan check in run_iac_stack.sh blocks stateful mount deletion and path "*" policy.
-    kv_del_plan = {
-        "resource_changes": [
-            {
-                "address": "vault_mount.kv",
-                "mode": "managed",
-                "type": "vault_mount",
-                "name": "kv",
-                "change": {"actions": ["delete"], "before": {}, "after": None},
-            }
-        ]
-    }
-    state_file.write_text(json.dumps({"plan": kv_del_plan}), encoding="utf-8")
-    p_kv = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {}, plan_file)
-    assert p_kv.returncode != 0
-    assert "R-021 [V-M2-02]" in p_kv.stdout + p_kv.stderr
-
-    star_pol_plan = {
-        "resource_changes": [
-            {
-                "address": 'vault_policy.staging_apps["canary:staging"]',
-                "mode": "managed",
-                "type": "vault_policy",
-                "name": "staging_apps",
-                "index": "canary:staging",
-                "change": {
-                    "actions": ["update"],
-                    "before": {},
-                    "after": {
-                        "name": "infra3-staging-canary",
-                        "policy": 'path "*" {\n  capabilities = ["read"]\n}\n',
-                    },
-                },
-            }
-        ]
-    }
-    state_file.write_text(json.dumps({"plan": star_pol_plan}), encoding="utf-8")
-    p_star = _run_wrapper(bin_dir, "plan-summary", "stacks/15-secrets/prod", {}, plan_file)
-    assert p_star.returncode != 0
-    assert "R-011 [V-M2-01]" in p_star.stdout + p_star.stderr
-
+    # 6. An action sequence that the summary does not know stops the plan step.
     unknown_plan = {
         "resource_changes": [
             {"address": "vault_mount.kv", "change": {"actions": ["teleport"]}}
@@ -538,7 +498,7 @@ def test_run_iac_stack_binds_apply_to_plan_sha256_and_destroy_targets(tmp_path: 
 
 def test_apply_refuses_a_change_set_the_release_pr_did_not_record(tmp_path: Path) -> None:
     state_file, log_file, plan_file = (tmp_path / n for n in ("s.json", "tofu.log", "p.tfplan"))
-    # One change that the formal plan check accepts.
+    # One change to a policy, which the release PR did or did not record.
     policy = 'path "kv/data/canary/staging/*" {\n  capabilities = ["read"]\n}\n'
     after = {"name": "infra3-staging-canary", "policy": policy}
     resource = {
@@ -672,8 +632,6 @@ def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) ->
     copied = fake_runner_temp / "run_iac_stack.sh"
     shutil.copy2(ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh", copied)
     copied.chmod(0o755)
-    # The workflows keep the plan policies beside their copy of the wrapper.
-    shutil.copytree(ROOT / ".github" / "actions" / "iac" / "policy", fake_runner_temp / "policy")
 
     state_file = tmp_path / "state.json"
     log_file = tmp_path / "tofu.log"
@@ -701,60 +659,8 @@ def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) ->
     assert res.returncode == 0, res.stderr
     assert f"-chdir={ROOT / 'stacks/15-secrets/prod'}" in log_file.read_text(encoding="utf-8")
 
-    # Poisoned cwd/formal (detached .iac checkout) must not shadow INFRA3_FORMAL_ROOT.
-    detached_cwd = tmp_path / "detached_iac"
-    (detached_cwd / "formal" / "model").mkdir(parents=True)
-    (detached_cwd / "formal" / "__init__.py").write_text(
-        'raise RuntimeError("cwd shadowed INFRA3_FORMAL_ROOT")\n', encoding="utf-8"
-    )
-    (detached_cwd / "formal" / "model" / "__init__.py").write_text(
-        'raise RuntimeError("cwd shadowed INFRA3_FORMAL_ROOT")\n', encoding="utf-8"
-    )
-    plan_json_path = tmp_path / "noop_plan.json"
-    plan_json_path.write_text(
-        json.dumps({"resource_changes": [noop_kv]}), encoding="utf-8"
-    )
-    env_shadow = dict(env)
-    env_shadow["INFRA3_FORMAL_ROOT"] = str(ROOT)
-    env_shadow["INFRA3_FORMAL_PYTHON"] = sys.executable
-    res_shadow = subprocess.run(
-        [
-            "bash",
-            str(copied),
-            "verify-formal-plan",
-            "stacks/15-secrets/prod",
-            str(plan_json_path),
-        ],
-        cwd=str(detached_cwd),
-        env=env_shadow,
-        capture_output=True,
-        text=True,
-    )
-    assert res_shadow.returncode == 0, res_shadow.stdout + res_shadow.stderr
 
-    # Custom REPO_ROOT without lib/ or .venv (e.g. isolated stack test) resolves wrapper repo .venv.
-    bare_repo = tmp_path / "bare_repo"
-    (bare_repo / "stacks" / "99-enc").mkdir(parents=True)
-    res_bare = subprocess.run(
-        [
-            "bash",
-            str(ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"),
-            "verify-formal-plan",
-            "stacks/99-enc",
-            str(plan_json_path),
-        ],
-        env={"PATH": "/usr/bin:/bin", "REPO_ROOT": str(bare_repo)},
-        capture_output=True,
-        text=True,
-    )
-    assert res_bare.returncode == 0, res_bare.stdout + res_bare.stderr
-    assert "FORMAL_PLAN_CHECK: NOT_COVERED (stacks/99-enc)" in res_bare.stdout
-
-
-@pytest.mark.proof
-def test_15_secrets_stateful_mounts_prevent_destroy_and_exhaustive_check(tmp_path: Path) -> None:
-    from formal.engine import load_laws, load_ratchet, verify_repo
-    from lib.ssot import FACTS_PATH, load_facts
+def test_15_secrets_stateful_mounts_prevent_destroy() -> None:
 
     prod_ast = hcl2.loads((ROOT / "stacks/15-secrets/prod/main.tf").read_text(encoding="utf-8"))
     prod_res = _extract_resource_map(prod_ast)
@@ -779,44 +685,6 @@ def test_15_secrets_stateful_mounts_prevent_destroy_and_exhaustive_check(tmp_pat
     assert _unquote_hcl_str(
         prod_res[("vault_approle_auth_backend_role", "ci_monitoring")].get("token_type")
     ) == "batch"
-
-    # Negative check (a): removing prevent_destroy from vault_mount.kv fails R-021 [V-M2-02].
-    def _clone_stacks(dst: Path) -> None:
-        shutil.copytree(ROOT / "stacks", dst / "stacks")
-        (dst / "scripts").mkdir(parents=True)
-        shutil.copy2(
-            ROOT / "scripts" / "ansible_pull_run.sh", dst / "scripts" / "ansible_pull_run.sh"
-        )
-
-    facts, laws, ratchet = load_facts(FACTS_PATH), load_laws(), load_ratchet()
-    co_path = ROOT / ".github" / "CODEOWNERS"
-
-    case_a = tmp_path / "missing_pd"
-    _clone_stacks(case_a)
-    tf_a = case_a / "stacks/15-secrets/prod/main.tf"
-    tf_a.write_text(
-        tf_a.read_text(encoding="utf-8").replace(
-            "prevent_destroy = true", "prevent_destroy = false", 1
-        ),
-        encoding="utf-8",
-    )
-    vr_a = verify_repo(facts, laws, ratchet, codeowners_path=co_path, root=case_a)
-    assert any(
-        e.startswith("R-021 [V-M2-02]:") and "vault_mount.kv:missing_prevent_destroy" in e
-        for e in vr_a.hard_errors
-    ), f"expected R-021 [V-M2-02] failure for missing prevent_destroy, got {vr_a.hard_errors}"
-
-    # Negative check (b): unclassified resource type fails R-021 [V-M2-02].
-    case_b = tmp_path / "unclassified"
-    _clone_stacks(case_b)
-    (case_b / "stacks/15-secrets/prod/extra.tf").write_text(
-        'resource "aws_s3_bucket" "x" {}\n', encoding="utf-8"
-    )
-    vr_b = verify_repo(facts, laws, ratchet, codeowners_path=co_path, root=case_b)
-    assert any(
-        e.startswith("R-021 [V-M2-02]:") and "aws_s3_bucket.x:unclassified_resource_type" in e
-        for e in vr_b.hard_errors
-    ), f"expected R-021 [V-M2-02] failure for unclassified resource, got {vr_b.hard_errors}"
 
 
 def test_tf_encryption_migrates_and_encrypts_state_across_commits(tmp_path: Path) -> None:
@@ -1031,12 +899,11 @@ sys.exit(0)
     assert secret_val not in res.stdout + res.stderr
     recorded_tfcmt = tfcmt_log.read_text(encoding="utf-8")
     assert "-var target:stacks/15-secrets/prod" in recorded_tfcmt
-    assert "-var formal_status:PASS" in recorded_tfcmt
     assert "-var destroy_targets:none" in recorded_tfcmt
     assert "plan --patch --disable-label --" in recorded_tfcmt
 
-    # Formal plan check failure exits non-zero and posts a sanitized :x: comment.
-    bad_plan = {
+    # A PR plan that deletes passes and names the target in its comment: apply is what stops.
+    destroy_plan = {
         "resource_changes": [
             {
                 "address": "vault_mount.kv",
@@ -1047,18 +914,17 @@ sys.exit(0)
             }
         ]
     }
-    state_file.write_text(json.dumps({"plan": bad_plan}), encoding="utf-8")
+    state_file.write_text(json.dumps({"plan": destroy_plan}), encoding="utf-8")
     tfcmt_log.write_text("", encoding="utf-8")
-    bad_res = subprocess.run(
+    destroy_res = subprocess.run(
         ["bash", str(wrapper), "pr-plan", "stacks/15-secrets/prod"],
         env=env,
         capture_output=True,
         text=True,
     )
-    assert bad_res.returncode != 0
-    bad_tfcmt = tfcmt_log.read_text(encoding="utf-8")
-    assert "-var formal_status:FAIL" in bad_tfcmt
-    assert "-var destroy_targets:vault_mount.kv" in bad_tfcmt
+    assert destroy_res.returncode == 0, destroy_res.stdout + destroy_res.stderr
+    recorded = tfcmt_log.read_text(encoding="utf-8")
+    assert "-var destroy_targets:vault_mount.kv" in recorded
 
 
 def test_tfcmt_merge_to_apply_contracts() -> None:
@@ -1132,3 +998,90 @@ def test_wrapper_requires_its_own_state_encryption_key_and_never_falls_back(
         )
         assert p.returncode == 2 and "STATE_ENCRYPTION_KEY" in p.stderr, p.stderr
         assert p.stdout == "" and not called.exists()
+
+
+# Every action sequence in which OpenTofu drops an object from the stack.
+_DROPPING_ACTIONS = (
+    ["delete"],
+    ["forget"],
+    ["delete", "create"],
+    ["create", "delete"],
+    ["forget", "create"],
+)
+
+
+def _dropping_plan(tmp_path: Path, actions: list[str]) -> tuple[Path, Path, Path, str]:
+    state_file, log_file, plan_file = (tmp_path / n for n in ("s.json", "tofu.log", "p.tfplan"))
+    change = {"actions": actions, "before": {}, "after": None}
+    plan = {"resource_changes": [{"address": "vault_mount.kv", "change": change}]}
+    state_file.write_text(json.dumps({"plan": plan}), encoding="utf-8")
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    log_file.write_text("", encoding="utf-8")
+    bin_dir = _make_stub_tofu(tmp_path, state_file, log_file)
+    digest = hashlib.sha256(plan_file.read_bytes()).hexdigest()
+    return bin_dir, log_file, plan_file, digest
+
+
+@pytest.mark.parametrize("actions", _DROPPING_ACTIONS, ids=",".join)
+def test_wrapper_apply_refuses_an_unconfirmed_drop(tmp_path: Path, actions: list[str]) -> None:
+    bin_dir, log_file, plan_file, digest = _dropping_plan(tmp_path, actions)
+    res = _run_wrapper(
+        bin_dir, "apply", "stacks/15-secrets/prod", {"EXPECTED_PLAN_SHA256": digest}, plan_file
+    )
+    assert res.returncode != 0
+    assert "pass exact confirm_destroy_targets" in res.stderr, res.stderr
+    assert " apply " not in log_file.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("actions", _DROPPING_ACTIONS, ids=",".join)
+def test_foundation_apply_refuses_an_unconfirmed_drop(tmp_path: Path, actions: list[str]) -> None:
+    bin_dir, log_file, plan_file, digest = _dropping_plan(tmp_path, actions)
+    repo = tmp_path / "repo"
+    for rel in (
+        "stacks/00-foundation/run.sh",
+        ".github/actions/iac/run_iac_stack.sh",
+        "facts.yaml",
+    ):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, repo / rel)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t"]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "t", "--no-gpg-sign"]):
+        subprocess.run([*git, *args], check=True, capture_output=True)
+    head = subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    # The script's own python3 needs yaml; a symlink would leave the virtualenv behind.
+    python3 = bin_dir / "python3"
+    python3.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+    python3.chmod(0o755)
+
+    facts = yaml.safe_load((ROOT / "facts.yaml").read_text(encoding="utf-8"))
+    env = dict(os.environ)
+    env.pop("CONFIRM_DESTROY_TARGETS", None)
+    env.update(
+        PATH=f"{bin_dir}:{env['PATH']}",
+        INFRA3_OP_LOADED="1",  # never reach 1Password from a test
+        STATE_ENCRYPTION_KEY="a" * 32,
+        PVE_TOKEN_ID="id",
+        PVE_TOKEN_SECRET="secret",
+        TF_VAR_lan_gateway_ip=str(facts["networks"]["lan"]["reserved"]["router"]),
+    )
+    res = subprocess.run(
+        [
+            "bash",
+            str(repo / "stacks/00-foundation/run.sh"),
+            "apply",
+            "--plan-file",
+            str(plan_file),
+            "--confirm-approved-sha",
+            head,
+            "--expected-plan-sha256",
+            digest,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode != 0
+    assert "pass exact confirm_destroy_targets" in res.stderr, res.stderr
+    assert " apply " not in log_file.read_text(encoding="utf-8")

@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from formal.model.extractors.release_train import extract_release_train_facts
 from tests.pinned_copy import CANARY_IMAGE, pin_canary_to_production
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -696,11 +695,6 @@ def test_preview_refuses_a_service_name_that_compose_would_read_as_the_apps(tmp_
 
 
 def test_preview_workflow_uses_zero_secrets_and_no_tunnel() -> None:
-    rt = extract_release_train_facts(ROOT, ROOT / "production.json")
-    assert rt["preview_workflow_present"] is True
-    assert rt["dual_mode_triggers_all_envs"] is True
-    assert rt["errors"] == []
-
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8"))
     preview_job = wf["jobs"]["preview"]
     preview_blob = json.dumps(preview_job)

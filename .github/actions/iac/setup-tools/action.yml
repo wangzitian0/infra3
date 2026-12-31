@@ -1,5 +1,5 @@
 name: setup-iac-tools
-description: Install SHA-256 verified cloudflared, tfcmt and conftest binaries, and yamllint
+description: Install SHA-256 verified cloudflared and tfcmt binaries into /usr/local/bin
 
 inputs:
   cloudflared:
@@ -8,10 +8,6 @@ inputs:
     default: "true"
   tfcmt:
     description: "Install tfcmt CLI"
-    required: false
-    default: "true"
-  conftest:
-    description: "Install conftest and yamllint, which the plan check needs"
     required: false
     default: "true"
 
@@ -23,7 +19,6 @@ runs:
       env:
         INSTALL_CF: ${{ inputs.cloudflared }}
         INSTALL_TFCMT: ${{ inputs.tfcmt }}
-        INSTALL_CONFTEST: ${{ inputs.conftest }}
       run: |
         set -euo pipefail
         if [ "$INSTALL_CF" = "true" ]; then
@@ -38,17 +33,4 @@ runs:
           tar -xzf "$RUNNER_TEMP/tfcmt.tar.gz" -C "$RUNNER_TEMP" tfcmt
           sudo install -m 0755 "$RUNNER_TEMP/tfcmt" /usr/local/bin/tfcmt
           rm -f "$RUNNER_TEMP/tfcmt.tar.gz" "$RUNNER_TEMP/tfcmt"
-        fi
-        if [ "$INSTALL_CONFTEST" = "true" ]; then
-          curl -fsSL "https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/conftest_0.71.1_Linux_x86_64.tar.gz" -o "$RUNNER_TEMP/conftest.tar.gz"
-          echo "c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985  $RUNNER_TEMP/conftest.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/conftest.tar.gz" -C "$RUNNER_TEMP" conftest
-          sudo install -m 0755 "$RUNNER_TEMP/conftest" /usr/local/bin/conftest
-          rm -f "$RUNNER_TEMP/conftest.tar.gz" "$RUNNER_TEMP/conftest"
-          # The runner image ships its own yamllint, and pipx can neither replace it nor pin it.
-          python3 -m venv "$RUNNER_TEMP/yamllint-venv"
-          "$RUNNER_TEMP/yamllint-venv/bin/pip" install --quiet yamllint==1.38.0
-          # Take the place of whichever yamllint PATH finds first.
-          sudo ln -sf "$RUNNER_TEMP/yamllint-venv/bin/yamllint" "$(command -v yamllint || echo /usr/local/bin/yamllint)"
-          [ "$(yamllint --version)" = "yamllint 1.38.0" ] || { echo "FAIL: yamllint on PATH is not 1.38.0" >&2; exit 1; }
         fi

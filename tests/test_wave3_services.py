@@ -118,13 +118,9 @@ def test_ubuntu102_playbook_configures_otlp_heartbeat() -> None:
 
 
 def test_rustfs_mount_guard_subdir_and_no_create_host_path() -> None:
-    from formal.engine.priors import load_priors
-    from formal.model.extractors.compose_and_stack import extract_rustfs_and_driver_errors
-
     compose = yaml.safe_load((ROOT / "services/rustfs/compose.yaml").read_text(encoding="utf-8"))
     s3_img = compose["services"]["s3"]["image"]
     assert "@sha256:" in s3_img
-    assert extract_rustfs_and_driver_errors(ROOT, load_priors()) == []
     vols = compose["services"]["s3"]["volumes"]
     data_binds = [v for v in vols if isinstance(v, dict) and v.get("target") == "/data"]
     assert len(data_binds) == 1
@@ -224,4 +220,3 @@ def test_platform_vault_agent_network_isolation_and_clickhouse_auth() -> None:
     op_users = (ROOT / "services/analytics/op-users.xml").read_text(encoding="utf-8")
     assert 'from_env="CLICKHOUSE_PASSWORD"' in ch_users
     assert 'from_env="CLICKHOUSE_PASSWORD"' in op_users
-

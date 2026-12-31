@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import yaml
-
-from formal.model.extractors.release_train import extract_release_train_facts
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -78,47 +75,3 @@ def test_iac_concurrency_isolates_queued_production_runs() -> None:
     assert p_apply_1 == p_apply_2 == "iac-production-apply"
     assert p_plan != p_apply_1
     assert s_apply != p_apply_1
-
-
-def test_release_train_extractor_rejects_shared_top_level_or_missing_prod_concurrency(
-    tmp_path: Path,
-) -> None:
-    base = extract_release_train_facts(ROOT, ROOT / "production.json")
-    assert base["max_active_runs"] == 1
-    assert base["cancel_in_progress"] is False
-
-    # Case 1: reverting top-level concurrency.group to iac-${{ github.ref }} fails.
-    c1 = tmp_path / "case1"
-    (c1 / ".github" / "workflows").mkdir(parents=True)
-    iac_text = (ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8")
-    shutil.copy2(ROOT / "production.json", c1 / "production.json")
-    (c1 / ".github" / "workflows" / "iac.yml").write_text(
-        iac_text.replace(
-            "group: iac-${{ github.event_name == 'pull_request' && github.ref || "
-            "format('{0}-{1}', github.ref, github.run_id) }}",
-            "group: iac-${{ github.ref }}",
-        ),
-        encoding="utf-8",
-    )
-    r1 = extract_release_train_facts(c1, c1 / "production.json")
-    assert r1["max_active_runs"] > 1
-    assert any("github.run_id" in e for e in r1["errors"])
-
-    # Case 2: removing job-level concurrency from jobs.production fails.
-    c2 = tmp_path / "case2"
-    (c2 / ".github" / "workflows").mkdir(parents=True)
-    shutil.copy2(ROOT / "production.json", c2 / "production.json")
-    prod_block = (
-        "    concurrency:\n"
-        "      group: iac-production-${{ github.event_name == 'workflow_dispatch' && "
-        "inputs.action != 'apply' && format('plan-{0}', github.run_id) || 'apply' }}\n"
-        "      cancel-in-progress: false\n"
-    )
-    assert prod_block in iac_text
-    (c2 / ".github" / "workflows" / "iac.yml").write_text(
-        iac_text.replace(prod_block, "", 1),
-        encoding="utf-8",
-    )
-    r2 = extract_release_train_facts(c2, c2 / "production.json")
-    assert r2["max_active_runs"] > 1
-    assert any("production job must define concurrency.group" in e for e in r2["errors"])

@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml
 from jinja2 import Environment, select_autoescape
 
-from formal.model.extractors.ansible_hosts import extract_non_gw_tailscale_hits
+from lib.repo_reading.overlay import extract_non_gw_tailscale_hits
 from lib.repo_reading.public_dns import extract_vm_public_dns_coupling_errors
 from lib.ssot import load_facts
 from tests.test_design_values import ROOT, design_value
@@ -53,9 +53,9 @@ def test_the_code_joins_no_machine_but_the_gateway_to_the_overlay() -> None:
         path = ROOT / name
         if not name or name.startswith((*own, "tests/", "docs/", "formal/")):
             continue
-        # The hygiene scan names the overlay only to reject its addresses, and the priors only
-        # state the vendor's plan caps; both are owner-locked.
-        if name in ("lib/hygiene.py", "lib/pinned/priors.yaml"):
+        # The hygiene scan names the overlay only to reject its addresses, the priors only state
+        # the vendor's plan caps, and the overlay reader only searches for it.
+        if name in ("lib/hygiene.py", "lib/pinned/priors.yaml", "lib/repo_reading/overlay.py"):
             continue
         if name.endswith(".md") or path.is_symlink() or not path.is_file():
             continue

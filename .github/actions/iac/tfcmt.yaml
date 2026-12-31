@@ -21,7 +21,6 @@ templates:
     Unattended `push` auto-apply refuses deletions; explicit `workflow_dispatch` `confirm_destroy_targets` is required.
     {{end}}
   parse_error_body: |
-    - Formal plan check: `{{.Vars.formal_status}}`
     - Detailed output omitted (`Q39` public-repo policy). Inspect sanitized workflow summary or reproduce locally.
 
 terraform:
@@ -29,7 +28,6 @@ terraform:
     disable_label: true
     template: |
       {{template "plan_title" .}}
-      - Formal plan check: `{{.Vars.formal_status}}`
       - Destroy/replace targets: `{{.Vars.destroy_targets}}`
       - Plan changeset (`{{.Vars.target}}` head=`{{.Vars.pr_head_sha}}` iac=`{{.Vars.bind_sha}}`): `{{.Vars.changeset_sha256}}`
 
@@ -47,7 +45,6 @@ terraform:
   apply:
     template: |
       ## {{if eq .ExitCode 0}}:white_check_mark:{{else}}:x:{{end}} Apply: `{{.Vars.target}}`
-      - Formal plan check: `{{.Vars.formal_status}}`
 
       {{if and (eq .ExitCode 0) .Result}}<pre><code>{{ .Result }}</code></pre>{{end}}
     when_parse_error:

@@ -14,8 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from formal.model.extractors.rescue_boundary import _iac_reach_into_rescue
-
 ROOT = Path(__file__).resolve().parents[1]
 RUN_SH = ROOT / "stacks" / "00-foundation" / "run.sh"
 
@@ -111,24 +109,3 @@ def test_an_unreadable_switch_fails_and_says_which_grant_is_missing(
     assert "needs Sys.Audit on /" in run.stderr
     # The guests are still checked and reported.
     assert "PASS: PVE firewall & boot order active on vm" in run.stdout
-
-
-@pytest.mark.parametrize(
-    ("kind", "body", "outside"),
-    [
-        ("proxmox_virtual_environment_firewall_rules", 'node_name = "n"', True),
-        ("proxmox_virtual_environment_firewall_rules", "", True),
-        ("proxmox_virtual_environment_firewall_ipset", 'name = "x"', True),
-        ("proxmox_firewall_alias", "vm_id = null", True),
-        ("proxmox_virtual_environment_cluster_firewall", "enabled = true", True),
-        ("proxmox_virtual_environment_firewall_rules", 'node_name = "n"\n  vm_id = 101', False),
-        ("proxmox_virtual_environment_firewall_ipset", "container_id = 7", False),
-    ],
-)
-def test_host_and_datacenter_firewall_resources_are_outside_iac(
-    tmp_path: Path, kind: str, body: str, outside: bool
-) -> None:
-    tf = tmp_path / "stacks" / "x" / "main.tf"
-    tf.parent.mkdir(parents=True)
-    tf.write_text(f'resource "{kind}" "r" {{\n  {body}\n}}\n', encoding="utf-8")
-    assert bool(_iac_reach_into_rescue(tmp_path)) is outside

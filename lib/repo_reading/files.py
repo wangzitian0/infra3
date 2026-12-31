@@ -130,24 +130,3 @@ def extract_glue_to_compose_ratio_facts(
     }
 
 
-SCAN_TEXT_SUFFIXES = frozenset({".yml", ".yaml", ".tf", ".py", ".sh"})
-
-
-def find_substring_hits(
-    root: Path,
-    subdirs: tuple[str, ...],
-    tokens: tuple[str, ...],
-    *,
-    suffixes: frozenset[str] | None = None,
-    extra_files: tuple[str, ...] = (),
-    case_insensitive: bool = False,
-) -> list[str]:
-    hits: list[str] = []
-    for rel, text in iter_repo_text_files(
-        root, subdirs, suffixes=suffixes, extra_files=extra_files
-    ):
-        hay = text.lower() if case_insensitive else text
-        found = [t for t in tokens if (t.lower() if case_insensitive else t) in hay]
-        if found:
-            hits.append(f"{rel}:{found}")
-    return hits

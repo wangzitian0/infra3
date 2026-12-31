@@ -1,7 +1,0 @@
-schema_version: 1
-assumptions:
-  host_manual_edit_logged_to_drive:
-    discharge: inspection
-    how: "Compare the host change history with the private operations log."
-    issue: 267
-    since: 2026-12-29

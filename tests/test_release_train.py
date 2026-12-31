@@ -18,8 +18,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from formal.model.extractors.release_train import extract_release_train_facts
-
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = yaml.safe_load((ROOT / ".github" / "workflows" / "iac.yml").read_text("utf-8"))
 JOBS = WORKFLOW["jobs"]
@@ -734,37 +732,6 @@ def test_a_push_that_changes_what_a_release_deploys_is_previewed(
     assert f"nonprod_changed={str(previewed).lower()}" in output.read_text("utf-8").splitlines()
     if previewed:  # the workflow has to start for such a push at all
         assert any(fnmatch.fnmatch(path, p) for p in TRIGGERS["push"]["paths"]), path
-
-
-@pytest.mark.parametrize(
-    ("find", "replace", "target"),
-    [
-        ("    needs: [preview]\n", "    needs: [validate]\n", "workflows/iac.yml"),
-        ("if: needs.preview.outputs.manifest != ''", "if: always()", "workflows/iac.yml"),
-        (
-            "read\n    environment: preview\n",
-            "write\n    environment: preview\n",
-            "workflows/iac.yml",
-        ),
-        ("TRAIN_NO_DIFF", "SAME", "actions/iac/train.py"),
-    ],
-    ids=["mints-without-preview", "mints-after-red", "preview-writes", "mints-without-a-change"],
-)
-def test_the_formal_reading_follows_the_job_that_mints(
-    tmp_path: Path, find: str, replace: str, target: str
-) -> None:
-    shutil.copytree(ROOT / ".github", tmp_path / ".github")
-    path = tmp_path / ".github" / target
-    text = path.read_text(encoding="utf-8")
-    assert find in text
-    production = tmp_path / "production.json"
-
-    def reading() -> bool:
-        return extract_release_train_facts(tmp_path, production)["red_or_empty_preview_mints_train"]
-
-    assert reading() is False
-    path.write_text(text.replace(find, replace, 1), encoding="utf-8")
-    assert reading() is True
 
 
 def _pin_step() -> dict:

@@ -1,5 +1,0 @@
-pinned_clauses:
-  R-010:
-    zero_inbound_wan_ports: "99e5930dce24cd9a"
-    no_public_ipv6_ra: "3662d58382c784d2"
-    pool_outbound_tcp25_blocked: "761e15df7fbc4798"

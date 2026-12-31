@@ -1,7 +1,0 @@
-pinned_clauses:
-  R-015:
-    no_authentik_deployed: "bac605a69cc3e5d4"
-    sdk_no_code_rewrite: "9fb04f375e8ad75f"
-    portal_access_replaces_authentik: "c0f8293e05bac2ec"
-    env_optional_consumer_declared: "18eb9d4a21d32a60"
-    env_no_silent_fallback: "1a77c695a9ab42b4"

@@ -9,9 +9,8 @@ from pathlib import Path
 
 import yaml
 
-from formal.model.extractors.env_deploy import _deployments
-from formal.model.extractors.release_train import _check_manifest_digest_parity
 from lib.names import build_names_table
+from lib.repo_reading.env_deploy import _deployments
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -77,21 +76,3 @@ def test_issue316_adding_app_to_facts_and_services_auto_includes_in_both_stacks(
         found_apps = {k.removesuffix(f"_{env_sub}") for k in keys}
         assert expected_apps <= found_apps, f"missing apps in {stack}: {keys}"
         assert not any("finance_report" in k for k in keys)
-
-
-def test_issue316_release_train_parity_checks_evaluated_app_compose_files(tmp_path: Path) -> None:
-    ok, _full_dump, _rollback, errs = _check_manifest_digest_parity(ROOT, ROOT / "production.json")
-    assert ok, errs
-    assert not errs
-
-    # Mutate a copy where a pinned app's compose.yaml is absent: evaluated map omits it and fails.
-    shutil.copytree(ROOT / "stacks" / "30-apps", tmp_path / "stacks" / "30-apps")
-    shutil.copy2(ROOT / "names.json", tmp_path / "names.json")
-    shutil.copy2(ROOT / "production.json", tmp_path / "production.json")
-    rustfs_dst = tmp_path / "services" / "rustfs"
-    rustfs_dst.mkdir(parents=True)
-    shutil.copy2(ROOT / "services" / "rustfs" / "compose.yaml", rustfs_dst / "compose.yaml")
-    # Intentionally omit services/canary/compose.yaml.
-    ok_bad, _, _, bad_errs = _check_manifest_digest_parity(tmp_path, tmp_path / "production.json")
-    assert not ok_bad
-    assert any("services/canary/compose.yaml" in e for e in bad_errs)

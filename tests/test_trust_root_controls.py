@@ -1,76 +1,37 @@
-"""Controls on the trust root: scan targets, pinned inputs, CI path lists and CODEOWNERS locks.
-
-The directories are read from the imported packages and path constants, so the controls
-follow the code wherever it lives.
-"""
+"""Controls on the trust root: CODEOWNERS locks and the sources that the link check reads."""
 
 from __future__ import annotations
 
 import fnmatch
-import re
-import shutil
 import subprocess
 import tomllib
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import yaml
 
-from formal import engine, model
-from formal.engine import registry
-from formal.engine.paths import (
-    CODEOWNERS_PATH,
-    CONFIRMED_PATH,
-    EXPECTED_OWNER_HANDLE,
-    LIVE_FACTS_REL,
-    MILESTONES_PATH,
-    MODULES_PATH,
-    PRIORS_PATH,
-    RATCHET_PATH,
-    REPO_ROOT,
-)
-from formal.model import ci_gate_ir
-from formal.model.extractors.env_graph import load_env_contract, load_live_env_keys
-from formal.model.extractors.env_sdk import PIN_PATH, load_sdk_contract
-
-ENGINE_DIR = Path(engine.__file__).resolve().parent
-MODEL_DIR = Path(model.__file__).resolve().parent
-LAW_DIRS = tuple(
-    sorted(
-        {
-            p.parent
-            for p in (
-                CONFIRMED_PATH,
-                MILESTONES_PATH,
-                MODULES_PATH,
-                PRIORS_PATH,
-                RATCHET_PATH,
-                REPO_ROOT / LIVE_FACTS_REL,
-                REPO_ROOT / PIN_PATH,
-            )
-        }
-    )
-)
-FORMAL_DIRS = (ENGINE_DIR, MODEL_DIR, *LAW_DIRS)
-TOP_DIRS = sorted({d.relative_to(REPO_ROOT).parts[0] for d in FORMAL_DIRS})
+ROOT = Path(__file__).resolve().parents[1]
+OWNER = "@wangzitian0"
+ENGINE_DIR = ROOT / "formal" / "engine"
+LAW_DIRS = (ROOT / "formal" / "intent", ROOT / "formal" / "pinned", ROOT / "lib" / "pinned")
 
 
 def _tracked() -> list[str]:
     proc = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "ls-files"], capture_output=True, text=True, check=True
+        ["git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True, check=True
     )
     return proc.stdout.splitlines()
 
 
 def _under(directory: Path) -> list[str]:
-    prefix = directory.relative_to(REPO_ROOT).as_posix() + "/"
+    prefix = directory.relative_to(ROOT).as_posix() + "/"
     return [f for f in _tracked() if f.startswith(prefix)]
 
 
 def _owners(rel: str) -> list[str]:
     """Owners of one path; CODEOWNERS applies the last matching rule."""
     owners: list[str] = []
-    for line in CODEOWNERS_PATH.read_text(encoding="utf-8").splitlines():
+    for line in (ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8").splitlines():
         parts = line.split()
         if not parts or parts[0].startswith("#"):
             continue
@@ -82,100 +43,34 @@ def _owners(rel: str) -> list[str]:
     return owners
 
 
-def test_literal_scan_fails_when_it_finds_no_files(tmp_path: Path, monkeypatch) -> None:
-    assert registry.detect_untracked_ir_literals(())
-    monkeypatch.setattr(registry, "REPO_ROOT", tmp_path)
-    assert registry.detect_untracked_ir_literals()
-
-
-def test_literal_scan_covers_the_model_package(tmp_path: Path, monkeypatch) -> None:
-    copy = tmp_path / MODEL_DIR.relative_to(REPO_ROOT)
-    shutil.copytree(MODEL_DIR, copy, ignore=shutil.ignore_patterns("__pycache__"))
-    monkeypatch.setattr(registry, "REPO_ROOT", tmp_path)
-    assert registry.detect_untracked_ir_literals() == []
-    (copy / "extractors" / "planted.py").write_text(
-        'def bind(ir):\n    ir.scalar_bindings["planted_literal"] = True\n', encoding="utf-8"
-    )
-    assert any("planted_literal" in e for e in registry.detect_untracked_ir_literals())
-
-
-def test_a_missing_law_directory_is_an_error_in_every_pin_check(tmp_path: Path) -> None:
-    for rel in _tracked():
-        src = REPO_ROOT / rel
-        if src.is_file() and not src.is_symlink():
-            (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, tmp_path / rel)
-    today = datetime.now(UTC).date()
-
-    def errors() -> dict[str, list[str]]:
-        return {
-            "sdk_pin": load_sdk_contract(tmp_path)[1],
-            "env_contract": load_env_contract(tmp_path)[1],
-            "live_env_keys": load_live_env_keys(tmp_path, today)[2],
-        }
-
-    assert not any(errors().values()), errors()
-    for directory in LAW_DIRS:
-        shutil.rmtree(tmp_path / directory.relative_to(REPO_ROOT))
-    assert all(errors().values()), errors()
-
-
 @pytest.mark.parametrize("directory", (ENGINE_DIR, *LAW_DIRS), ids=lambda d: d.name)
 def test_locked_directories_own_present_and_new_files(directory: Path) -> None:
     files = _under(directory)
     assert files, f"no tracked files in {directory}"
-    new_file = (directory / "new_file.txt").relative_to(REPO_ROOT).as_posix()
+    new_file = (directory / "new_file.txt").relative_to(ROOT).as_posix()
     for rel in (*files, new_file):
-        assert _owners(rel) == [EXPECTED_OWNER_HANDLE], rel
+        assert _owners(rel) == [OWNER], rel
 
 
 def test_every_package_init_above_the_engine_is_committed_and_locked() -> None:
-    inits = [REPO_ROOT / "lib" / "__init__.py"]
-    inits += [p / "__init__.py" for p in ENGINE_DIR.parents if REPO_ROOT in p.parents]
+    inits = [ROOT / "lib" / "__init__.py"]
+    inits += [p / "__init__.py" for p in ENGINE_DIR.parents if ROOT in p.parents]
     tracked = set(_tracked())
     for init in inits:
-        rel = init.relative_to(REPO_ROOT).as_posix()
+        rel = init.relative_to(ROOT).as_posix()
         assert rel in tracked, f"{rel} is not committed"
-        assert _owners(rel) == [EXPECTED_OWNER_HANDLE], rel
+        assert _owners(rel) == [OWNER], rel
 
 
-def test_ci_path_lists_cover_the_formal_directories() -> None:
-    assert set(TOP_DIRS) <= set(ci_gate_ir._FORMAL_ROOT_PATHS)
-
-    workflows = REPO_ROOT / ".github" / "workflows"
-    snapshots = [
-        line.split()
-        for wf in sorted(workflows.glob("*.yml"))
-        for line in re.findall(r'cp -R (.+) "\$RUNNER_TEMP/formal_root/"', wf.read_text("utf-8"))
-    ]
-    assert snapshots, "no workflow copies the verifier snapshot"
-    for words in snapshots:
-        assert set(TOP_DIRS) <= set(words), words
-
-    iac = (workflows / "iac.yml").read_text(encoding="utf-8")
-    match = re.search(r"grep -qE '([^']+)'; then\s*\n\s*prod_pr_plan=\"true\"", iac)
-    assert match, "iac.yml has no production plan trigger"
-    trigger = re.compile(match.group(1))
-    for directory in FORMAL_DIRS:
-        missed = [rel for rel in _under(directory) if not trigger.search(rel)]
-        assert not missed, missed
-
-
-def test_packaging_and_plan_wrapper_name_the_engine_package() -> None:
-    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+def test_packaging_names_the_formal_package() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     include = project["tool"]["setuptools"]["packages"]["find"]["include"]
-    for package in (engine.__name__, model.__name__):
+    for package in ("formal", "lib"):
         assert any(fnmatch.fnmatchcase(package, pattern) for pattern in include), package
-    wrapper = REPO_ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"
-    assert f"-m {engine.__name__} verify-plan" in wrapper.read_text(encoding="utf-8")
 
 
-def test_link_check_reads_the_law_directories_and_fails_on_none() -> None:
-    import yaml
-
-    wf = yaml.safe_load(
-        (REPO_ROOT / ".github" / "workflows" / "link-check.yml").read_text("utf-8")
-    )
+def test_link_check_reads_the_source_directories_and_fails_on_none() -> None:
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "link-check.yml").read_text("utf-8"))
     steps = wf["jobs"]["check-links"]["steps"]
     (lychee,) = [
         s for s in steps if str(s.get("uses", "")).startswith("lycheeverse/lychee-action@")
@@ -184,11 +79,6 @@ def test_link_check_reads_the_law_directories_and_fails_on_none() -> None:
     assert opts["fail"] is True
     assert opts["failIfEmpty"] is True
     args = str(opts["args"])
-    for d in LAW_DIRS:
-        glob = f"{d.relative_to(REPO_ROOT).as_posix()}/*.yaml"
+    for d in (ROOT / "formal" / "intent", ROOT / "lib" / "pinned"):
+        glob = f"{d.relative_to(ROOT).as_posix()}/*.yaml"
         assert glob in args, f"link-check.yml args missing {glob!r}: {args!r}"
-
-
-def test_nothing_is_tracked_at_the_former_locations() -> None:
-    former = ("laws/", "lib/engine/", "lib/formal/")
-    assert [f for f in _tracked() if f.startswith(former)] == []

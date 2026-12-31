@@ -1,7 +1,0 @@
-pinned_clauses:
-  R-027:
-    ops00_physical_workstation: "37a09c3d0c87532c"
-    ops00_zero_host_ram_footprint: "73e4c0af96678078"
-    ops00_frees_at_least_16gb: "7d84abf66aaf3d68"
-    ops00_outside_iac_preserved: "a76d4420ef5de8ea"
-    ops00_ts_budget_preserved: "9a8ab7f594b507de"
