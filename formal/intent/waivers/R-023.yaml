@@ -1,0 +1,14 @@
+schema_version: 1
+waivers:
+  - id: clause:R-023/storage_warn_lead_time
+    to: gone
+    reason: "Replaced by the approved claim R-023.warn-before-cleanup: the same inequality, over design values that test_the_storage_lines_are_the_designed_ones ties to the code (#435)"
+    decided_on: 2026-12-31
+  - id: sentence:R-023/67e3bb95ed641700#clause:R-023/storage_warn_lead_time
+    to: gone
+    reason: "Replaced by the approved claim R-023.warn-before-cleanup: the same inequality, over design values that test_the_storage_lines_are_the_designed_ones ties to the code (#435)"
+    decided_on: 2026-12-31
+  - id: sentence:R-023/67e3bb95ed641700
+    to: not_built
+    reason: "R-023 sentence 1 is stated by the approved claim R-023.warn-before-cleanup; the older model keeps no formula for it (#435)"
+    decided_on: 2026-12-31

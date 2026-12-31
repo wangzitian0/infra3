@@ -9,8 +9,10 @@ from typing import Any
 import pytest
 import yaml
 
+from formal.engine.assumptions import load_assumptions
 from formal.engine.paths import FACTS_PATH, PRIORS_PATH, REPO_ROOT, load_facts
 from formal.engine.priors import load_priors
+from formal.engine.requirements import load_links
 from formal.model.extractors.infra_hcl import (
     STATEFUL_PROTECTED_RESOURCE_TYPES,
     STATELESS_RESOURCE_TYPES,
@@ -682,10 +684,7 @@ def test_formal_urls_and_individual_prose_hygiene() -> None:
         ]
         assert hits == [], (rel, hits)
 
-    assumptions = yaml.safe_load(
-        (REPO_ROOT / "formal/pinned/assumptions.yaml").read_text(encoding="utf-8")
-    )["assumptions"]
-    bot_how = assumptions["bot_memory_and_r2_versioned"]["how"]
+    bot_how = load_assumptions()["bot_memory_and_r2_versioned"].how
     assert "65-day bucket lock" in bot_how and "unique immutable key" in bot_how
     assert "old version" not in bot_how.lower()
 
@@ -694,12 +693,9 @@ def test_formal_urls_and_individual_prose_hygiene() -> None:
     assert "200 GiB of empty headroom" in basis
 
     # Verify required missing: notes and R-026 cl.10 24-hour lag decision.
-    links = yaml.safe_load(
-        (REPO_ROOT / "formal/model/requirement_links.yaml").read_text(encoding="utf-8")
-    )["links"]
     by_digest = {
-        (law, entry["sentence"]): entry
-        for law, entries in links.items()
+        (law, entry.sentence): entry.model_dump()
+        for law, entries in load_links().links.items()
         for entry in entries
     }
     for law, digest in (

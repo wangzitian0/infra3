@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  ts_node_count:
+    discharge: api_read
+    how: "Count persistent Tailscale nodes from the Tailscale devices API (#162)."
+    issue: 267
+    since: 2026-12-30

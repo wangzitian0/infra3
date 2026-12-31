@@ -1,0 +1,10 @@
+schema_version: 1
+waivers:
+  - id: clause:R-004/root_ssh_disabled
+    to: assumed
+    reason: "Reclassify untracked YAML proxy root_ssh_disabled in formal/model/ir.py as declared assumption (#162)"
+    decided_on: 2026-12-30
+  - id: clause:R-004/ts_node_count_bounded
+    to: assumed
+    reason: "Reclassify untracked YAML proxy ts_node_count in formal/model/ir.py as declared assumption (#162)"
+    decided_on: 2026-12-30

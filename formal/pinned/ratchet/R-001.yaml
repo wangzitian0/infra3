@@ -1,0 +1,10 @@
+pinned_clauses:
+  R-001:
+    no_owner_cred_on_machine: "3b5c538245916872"
+    ai_holds_infra_custody: "137af560fbed1b47"
+    no_fourth_entry_account: "53e70266363fbcae"
+    owner_pr_causal_closure: "a2135bbab3f7a07d"
+    owner_can_self_merge: "7daebb0a6dd397db"
+    bot_no_ai_or_prod_vault: "0f6e413efa64d7a9"
+    bot_no_prod_or_backup_r2: "4eda3d637a6b5892"
+    bot_no_ops_shared_chrome: "3d8dfa50fb446259"

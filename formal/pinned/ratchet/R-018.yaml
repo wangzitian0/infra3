@@ -1,0 +1,7 @@
+pinned_clauses:
+  R-018:
+    main_merge_no_prod_mutation: "c27bd01c4da77e63"
+    single_iac_pointer: "fd40d9aa2e2cdc5f"
+    no_unapproved_main_facts_read: "bb20a8222cc53090"
+    prod_train_tag_dual_approval: "6d5418807906b7c5"
+    cutover_public_routes_pinned_in_prod: "f37d45e836a9258b"

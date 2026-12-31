@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  owner_cred_on_any_machine:
+    discharge: inspection
+    how: "Search each server for a login of the owner account."
+    issue: 267
+    since: 2026-12-29

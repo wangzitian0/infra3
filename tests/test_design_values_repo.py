@@ -1,7 +1,7 @@
 """Design values about the repository itself: workflows, stacks, compose files and CI.
 
 Each test reads what production is built from and compares it with a value of
-formal/model/values.yaml, so no line of the proof graph keeps a verdict that the code has left.
+formal/model/values/, so no line of the proof graph keeps a verdict that the code has left.
 Where a test counts what is not on a reviewed list, a new name counts until someone reviews it.
 """
 

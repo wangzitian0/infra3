@@ -83,13 +83,13 @@ def test_all_survival_theorems_emit_deterministic_drop_witnesses() -> None:
         assert info["vacuous"] is False, tid
         assert info["dead_weight_laws"] == [], tid
         assert info["drop_witnesses"], f"{tid} missing drop-law counterexample witnesses"
-    w1 = render_wiki(
-        load_confirmed_laws(), load_proposals(), load_ratchet(), priors=priors, proof=pr
-    )
-    assert WIKI_PATH.is_file()
-    assert w1 == WIKI_PATH.read_text(encoding="utf-8")
-    assert "Drop-Law Counterexample Witness" in w1
-    assert "L0 -> L1 Derived Operational & Breaker Thresholds" in w1
+    pages = render_wiki(load_confirmed_laws(), load_proposals(), load_ratchet(), priors=priors)
+    for name, text in pages.items():
+        assert (WIKI_PATH.parent / name).read_text(encoding="utf-8") == text, name
+    assert {p.name for p in (WIKI_PATH.parent / "requirements").glob("*.md")} == {
+        f"{law['id']}.md" for law in load_confirmed_laws()
+    }
+    assert "L0 -> L1 Derived Operational & Breaker Thresholds" in pages["Requirements.md"]
     assert derive_l1_thresholds(priors).cold_restore_hours == 24
 
 

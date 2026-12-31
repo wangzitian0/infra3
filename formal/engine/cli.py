@@ -17,19 +17,19 @@ from formal.engine.laws import (
     validate_law_files,
 )
 from formal.engine.ledger import Obligation, compare, dump, ledger_at, load_waivers, merge_base
-from formal.engine.paths import DESIGN_PATH, FACTS_PATH, REPO_ROOT, WIKI_PATH, load_facts
+from formal.engine.paths import DESIGN_PATH, FACTS_PATH, REPO_ROOT, WIKI_DIR, load_facts
 from formal.engine.priors import load_priors
-from formal.engine.prove import ProofResult, prove_laws
+from formal.engine.prove import prove_laws
 from formal.engine.verify import VerifyResult, verify_repo, verify_stack_plan
-from formal.engine.wiki import render_wiki
+from formal.engine.wiki import render_wiki, wiki_summary
 
 
-def _run_prove_result() -> tuple[int, ProofResult | None]:
+def _run_prove() -> int:
     file_errs = validate_law_files()
     if file_errs:
         for err in file_errs:
             print(f"  ERROR (Law schema): {err}")
-        return 1, None
+        return 1
     laws = load_laws()
     facts = load_facts(FACTS_PATH)
     priors = load_priors()
@@ -44,12 +44,7 @@ def _run_prove_result() -> tuple[int, ProofResult | None]:
         print(f"  ADVISORY: {notice}")
     for err in pr.errors:
         print(f"  ERROR (Proof): {err}")
-    return (0 if pr.consistent and not pr.errors else 1), pr
-
-
-def _run_prove() -> int:
-    rc, _pr = _run_prove_result()
-    return rc
+    return 0 if pr.consistent and not pr.errors else 1
 
 
 def _verify_tree() -> VerifyResult:
@@ -177,27 +172,33 @@ def _run_verify_plan(stack: str, plan_json_path: Path) -> int:
     return 2 if res.status == "NOT_COVERED" else 1
 
 
-def _cmd_render_wiki(check_only: bool, *, proof: ProofResult | None = None) -> int:
-    rendered = render_wiki(
-        load_confirmed_laws(),
-        load_proposals(),
-        load_ratchet(),
-        priors=load_priors(),
-        proof=proof,
+def _cmd_render_wiki(check_only: bool) -> int:
+    pages = render_wiki(
+        load_confirmed_laws(), load_proposals(), load_ratchet(), priors=load_priors()
+    )
+    extra = sorted(
+        path for path in (WIKI_DIR / "requirements").glob("*.md")
+        if path.relative_to(WIKI_DIR).as_posix() not in pages
     )
     if check_only:
-        if not WIKI_PATH.is_file():
-            print(f"missing {WIKI_PATH}; run python3 -m formal.engine render-wiki")
+        stale = [
+            name
+            for name, text in pages.items()
+            if not (WIKI_DIR / name).is_file()
+            or (WIKI_DIR / name).read_text(encoding="utf-8") != text
+        ]
+        for name in [*stale, *(path.relative_to(WIKI_DIR).as_posix() for path in extra)]:
+            print(f"{WIKI_DIR / name} is out of date; run python3 -m formal.engine render-wiki")
+        if stale or extra:
             return 1
-        actual = WIKI_PATH.read_text(encoding="utf-8")
-        if actual != rendered:
-            print(f"{WIKI_PATH} is out of date; run python3 -m formal.engine render-wiki")
-            return 1
-        print(f"OK: {WIKI_PATH} matches formal/")
+        print(f"OK: {WIKI_DIR / 'Requirements.md'} and its pages match formal/")
         return 0
-    WIKI_PATH.parent.mkdir(parents=True, exist_ok=True)
-    WIKI_PATH.write_text(rendered, encoding="utf-8")
-    print(f"Generated {WIKI_PATH}")
+    for name, text in pages.items():
+        (WIKI_DIR / name).parent.mkdir(parents=True, exist_ok=True)
+        (WIKI_DIR / name).write_text(text, encoding="utf-8")
+    for path in extra:
+        path.unlink()
+    print(f"Generated {WIKI_DIR / 'Requirements.md'} and {len(pages) - 1} pages")
     return 0
 
 
@@ -235,7 +236,12 @@ def main(argv: list[str] | None = None) -> int:
     p_check.add_argument(
         "--ledger-out", type=Path, help="Write computed obligation ledger JSON to this path."
     )
-    sub.add_parser("render-wiki", help="Render docs/wiki/Requirements.md.")
+    p_wiki = sub.add_parser(
+        "render-wiki", help="Render docs/wiki/Requirements.md and docs/wiki/requirements/."
+    )
+    p_wiki.add_argument(
+        "--summary", action="store_true", help="Print the totals instead, which no page holds."
+    )
     sub.add_parser("ledger", help="Print one state for each obligation as JSON.")
     p_ratchet = sub.add_parser("ratchet", help="Fail when an obligation fell back since --base.")
     p_ratchet.add_argument(
@@ -261,6 +267,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd is None and args.check_wiki:
         return _cmd_render_wiki(check_only=True)
     if args.cmd == "render-wiki":
+        if args.summary:
+            print(
+                wiki_summary(
+                    load_confirmed_laws(), load_proposals(), load_ratchet(), priors=load_priors()
+                ),
+                end="",
+            )
+            return 0
         return _cmd_render_wiki(check_only=False)
     if args.cmd == "prove":
         return _run_prove()
@@ -274,14 +288,14 @@ def main(argv: list[str] | None = None) -> int:
         return _run_ledger()
     if args.cmd == "ratchet":
         return _run_ratchet(args.base)
-    rc_p, pr = _run_prove_result()
+    rc_p = _run_prove()
     rc_v, vr = _run_verify_result(
         getattr(args, "deploy", False), ledger_out=getattr(args, "ledger_out", None)
     )
     rc_w = 0
     want_wiki = bool(args.check_wiki or getattr(args, "sub_check_wiki", False))
     if args.cmd == "check" and want_wiki:
-        rc_w = _cmd_render_wiki(check_only=True, proof=pr) if rc_p == 0 else 1
+        rc_w = _cmd_render_wiki(check_only=True) if rc_p == 0 else 1
     rc_r = 0
     if args.cmd == "check" and (args.ratchet or args.ratchet_base):
         refs: list[str | None] = ([None] if args.ratchet else []) + list(args.ratchet_base)

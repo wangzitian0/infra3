@@ -1,0 +1,20 @@
+schema_version: 1
+links:
+  R-013:
+    # 1. Secrets have one source of truth by origin: externally issued secrets in four ...
+    - sentence: "3f2b485fe42afb94"
+      note: "no formula reads the vaults, their service accounts, the state files or the items of the agent vault: see the R-013 lines on the proof board"
+    # 2. OpenBao uses an encrypted persistent volume on dokploy00.
+    - sentence: "0fef692dbc5a3a31"
+      note: "no formula reads how a disk is encrypted: see the R-013 lines on the proof board"
+    # 3. Application containers receive runtime secrets exclusively via vault-agent tmpfs ...
+    - sentence: "c761b25535c4f550"
+      clauses:
+        - secrets_tmpfs_only
+        - env_sensitive_not_plain
+      missing: "continuous retry until OpenBao unseals, absence of plaintext secrets on persistent server disks or in Git, and that on-disk bootstrap files are limited to 0600 root:root AppRole files and dokploy00's unseal token; a secret also reaches containers through the environment today (#161)"
+    # 4. GitHub Actions workflows reference only the fixed O(1) bootstrap secret ...
+    - sentence: "b99e5234dae35d4c"
+      clauses:
+        - ci_secrets_ratchet_held
+        - ci_secrets_o1_bounded

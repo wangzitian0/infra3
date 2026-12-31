@@ -1,10 +1,12 @@
 """Derive each node of the proof graph from the nodes its kind may stand on.
 
-    python -I formal/engine/graph.py            # print the tallies
-    python -I formal/engine/graph.py --write    # write the board and formal/model/proof.json
-    python -I formal/engine/graph.py --check    # fail on a conflict, an unlisted gap, a stale file
+    python -I formal/engine/graph.py              # print the tallies
+    python -I formal/engine/graph.py --write      # write the board and its pages
+    python -I formal/engine/graph.py --check      # fail on a conflict, a new gap, a stale page
+    python -I formal/engine/graph.py --summary    # print the totals, which no committed page holds
 
-The board (`docs/wiki/Proof.md`) is the page the owner reads, so only this file writes it.
+The board (`docs/wiki/Proof.md` and `docs/wiki/proof/`) is what the owner reads, so only this file
+writes it.
 
 The kinds of node, and what each kind may stand on, are data: `formal/intent/kinds.yaml`. So are
 the nodes. Only `load` knows the files of this repository. This file imports nothing from the
@@ -17,7 +19,6 @@ from __future__ import annotations
 import argparse
 import ast
 import contextlib
-import json
 import keyword
 import math
 import operator
@@ -35,8 +36,12 @@ with contextlib.chdir(Path(__file__).resolve().parent):
     import z3
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = "formal/model/proof.json"
+# One file in each folder for each requirement, so that two changes write two files.
+APPROVED = "formal/intent/blueprint"
+PROPOSED = "formal/model/proposed"
+VALUES = "formal/model/values"
 BOARD = "docs/wiki/Proof.md"
+PAGES = "docs/wiki/proof"
 GOAL = "<goal>"
 ARITHMETIC = {
     ast.Add: operator.add,
@@ -67,6 +72,7 @@ class Node:
     whole: bool = True  # its parts are all of it; for a requirement, only the owner says so
     whole_proposed: bool = True  # the same, as the proposals have it
     notes: list[str] = field(default_factory=list)  # what is known not to be stated yet
+    home: str | None = None  # the requirement whose file states it, and whose page shows it
     expr: Any = None
     names: dict[str, str] = field(default_factory=dict)
 
@@ -201,6 +207,17 @@ def _sum(whole: bool, parts: list[str], out: dict[str, Verdict]) -> Verdict:
     return "open", why + ("" if whole else "; not approved as stated in full"), parts
 
 
+def _linked(node: Node, premises: dict[str, Any], below: dict[str, Node]) -> dict[str, Any]:
+    """The premises that share a name with the node, directly or through one another. The others
+    cannot take part in a proof about it, and reading them would let a line added for another
+    requirement change the words of this verdict."""
+    words, got = set(node.names), set()
+    while more := [j for j in premises if j not in got and words & set(below[j].names)]:
+        got.update(more)
+        words |= {w for j in more for w in below[j].names}
+    return {j: expr for j, expr in premises.items() if j in got}
+
+
 def _follow(node: Node, below: dict[str, Node], out: dict[str, Verdict]) -> Verdict:
     def exists(m: Node) -> bool:
         return m.since is None or node.at is None or node.at in m.since
@@ -208,22 +225,19 @@ def _follow(node: Node, below: dict[str, Node], out: dict[str, Verdict]) -> Verd
     usable = {j: m.expr for j, m in below.items() if exists(m)}
     if core := fighting(usable):
         return "conflict", "these cannot all be true: " + ", ".join(core), core
+    usable = _linked(node, usable, below)
     against = {GOAL: z3.Not(node.expr)}
     needed = fighting({**usable, **against})
     if needed is None:
-        words, reads = set(node.names), []  # every usable node its variables lead to
-        while more := [j for j in usable if j not in reads and words & set(below[j].names)]:
-            reads += more
-            words |= {w for j in more for w in below[j].names}
         silent = sorted(set(node.names) - {w for j in usable for w in below[j].names})
         if silent:
             why = "nothing it stands on speaks of " + ", ".join(silent)
         else:
             why = "what it stands on allows " + example(list(usable.values()), node)
-        later = {j: m.expr for j, m in below.items()}
+        later = _linked(node, {j: m.expr for j, m in below.items()}, below)
         if len(later) > len(usable) and fighting({**later, **against}) is not None:
             why += f"; a module delivered after {node.at} would close it"
-        return "gap", why, sorted(reads)
+        return "gap", why, sorted(usable)
     sound = {j: e for j, e in usable.items() if out[j][0] in {"given", "derived"}}
     core = fighting({**sound, **against})
     if core is None:
@@ -233,15 +247,35 @@ def _follow(node: Node, below: dict[str, Node], out: dict[str, Verdict]) -> Verd
     return "derived", "", [j for j in core if j != GOAL]
 
 
+def parts(folder: Path) -> list[tuple[str, Any]]:
+    """The files of one folder, each named for the requirement whose part it holds. Anything else
+    but a README is an error: a line in it would look stated and count nowhere."""
+    found = [p.name for p in folder.glob("*") if not p.name.startswith(".")]
+    if stray := sorted(n for n in found if not n.endswith(".yaml") and n != "README.md"):
+        raise ValueError(f"{folder.name}/ holds what nothing reads: {', '.join(stray)}")
+    return [(path.stem, read(path) or {}) for path in sorted(folder.glob("*.yaml"))]
+
+
 def load(root: Path) -> tuple[dict[str, Any], dict[str, Node]]:
     """The kinds and every node, from the files of this repository."""
     kinds = read(root / "formal/intent/kinds.yaml")["kinds"]
     gates = {g["id"]: g for g in read(root / "formal/intent/milestones.yaml")["gates"]}
     laws = read(root / "formal/intent/confirmed.yaml")["laws"]
     design = read(root / "formal/model/design.yaml")["units"]
-    newer = read(root / "formal/model/values.yaml")["units"] or {}
-    approved = read(root / "formal/intent/blueprint.yaml")
-    proposed = read(root / "formal/model/blueprint.proposed.yaml")
+    approved, proposed, newer = (parts(root / name) for name in (APPROVED, PROPOSED, VALUES))
+    if not approved:
+        raise ValueError(f"{APPROVED} holds no file")
+    confirmed = {law["id"] for law in laws if law.get("status") == "Confirmed"}
+    for stem, part in (*approved, *proposed, *newer):
+        if stem not in confirmed:
+            raise ValueError(f"{stem}.yaml is not named for a confirmed requirement")
+        said = {*(part.get("complete") or []), *(part.get("unstated") or {})}
+        if others := sorted(said - {stem}):
+            raise ValueError(f"{stem}.yaml speaks of {', '.join(others)}")
+    complete, complete_proposed = (
+        {law for _, part in source for law in part.get("complete") or []}
+        for source in (approved, proposed)
+    )
     nodes: dict[str, Node] = {}
 
     def add(node: Node) -> None:
@@ -271,22 +305,28 @@ def load(root: Path) -> tuple[dict[str, Any], dict[str, Node]]:
         if law.get("status") == "Confirmed":
             due = law["ratchet_at"]
             node = Node(law["id"], "requirement", law["title"], part_of=due, at=gates[due]["id"])
-            node.whole = law["id"] in (approved.get("complete") or [])
-            node.whole_proposed = node.whole or law["id"] in (proposed.get("complete") or [])
+            node.whole = law["id"] in complete
+            node.whole_proposed = node.whole or law["id"] in complete_proposed
+            node.home = node.id
             add(node)
-    for unit in (*design.values(), *newer.values()):
+    units = [(None, unit) for unit in design.values()]
+    units += [(stem, unit) for stem, part in newer for unit in (part.get("units") or {}).values()]
+    for home, unit in units:
         for word, value in unit.items():
             # The pair becomes formula text, so it may be nothing but a plain name and a constant.
             plain = isinstance(word, str) and word.isascii() and word.isidentifier()
             if not plain or keyword.iskeyword(word):
                 raise ValueError(f"the design value {word!r} needs a plain name")
             if isinstance(value, bool):
-                add(Node(word, "value", f"{word} is {value}", word if value else f"not {word}"))
+                text = word if value else f"not {word}"
+                add(Node(word, "value", f"{word} is {value}", text, home=home))
             elif isinstance(value, int | float) and math.isfinite(value):
-                add(Node(word, "value", f"{word} is {value}", f"{word} == {value!r}"))
+                add(Node(word, "value", f"{word} is {value}", f"{word} == {value!r}", home=home))
             else:
                 raise ValueError(f"the design value {word} is neither a number nor yes or no")
-    for source, is_approved in ((approved, True), (proposed, False)):
+    sources = [(stem, part, True) for stem, part in approved]
+    sources += [(stem, part, False) for stem, part in proposed]
+    for stem, source, is_approved in sources:
         for i, item in (source.get("nodes") or {}).items():
             kind = kinds.get(item["kind"]) or {}
             if kind.get("by", "owner") != "owner":
@@ -294,6 +334,8 @@ def load(root: Path) -> tuple[dict[str, Any], dict[str, Node]]:
             parent = nodes.get(item.get("of") or "")
             if item.get("of") and parent is None:
                 raise ValueError(f"{i} is part of {item['of']}, which does not exist")
+            if item.get("of") not in (None, stem):
+                raise ValueError(f"{i} is part of {item['of']}, and is stated in {stem}.yaml")
             module = item.get("module")
             since = frozenset(s for s in gates if module in delivered[s]) if module else None
             if module and not since:
@@ -303,10 +345,11 @@ def load(root: Path) -> tuple[dict[str, Any], dict[str, Node]]:
                 Node(
                     i, item["kind"], item["says"], text, item.get("of"),
                     parent.at if parent else None, since, is_approved, item.get("not_yet"),
+                    home=stem,
                 )
             )  # fmt: skip
-        for i, parts in (source.get("unstated") or {}).items():
-            nodes[i].notes += parts
+        for i, notes in (source.get("unstated") or {}).items():
+            nodes[i].notes += notes
     names: dict[str, str] = {}
     for node in nodes.values():
         if node.formula is not None:
@@ -330,6 +373,7 @@ def judge(root: Path) -> dict[str, Any]:
         row = {
             "id": i, "kind": node.kind, "says": node.says, "formula": node.formula,
             "of": node.part_of, "at": node.at, "not_yet": node.not_yet, "notes": node.notes,
+            "home": node.home,
             **dict(zip(keys, verdict, strict=True)),
             "unused": i in now and node.kind in stood_on and i not in used,
             "if_approved": dict(zip(keys, then[i], strict=True)) if then[i] != verdict else None,
@@ -349,12 +393,6 @@ def judge(root: Path) -> dict[str, Any]:
     }
 
 
-def render(result: dict[str, Any]) -> str:
-    head = {key: value for key, value in result.items() if key != "nodes"}
-    rows = ",\n".join(json.dumps(row, sort_keys=True) for row in result["nodes"])
-    return f'{json.dumps(head, sort_keys=True)[:-1]},\n"nodes": [\n{rows}\n]}}\n'
-
-
 def tallies(result: dict[str, Any]) -> list[tuple[str, int, int]]:
     """For each kind, from the sinks down: how many of its nodes hold, of how many."""
     out = []
@@ -366,21 +404,26 @@ def tallies(result: dict[str, Any]) -> list[tuple[str, int, int]]:
     return out
 
 
-def board(result: dict[str, Any]) -> str:
-    """The page the owner reads: every line they decide, with its verdict."""
-    kinds, rows = result["kinds"], result["nodes"]
-
+def table(head: list[str], body: list[list[str]]) -> list[str]:
     def text(value: Any) -> str:
         return str(value).replace("|", "\\|").replace("\n", " ")
 
-    def table(head: list[str], body: list[list[str]]) -> list[str]:
-        lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
-        return [*lines, *("| " + " | ".join(map(text, cells)) + " |" for cells in body), ""]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    return [*lines, *("| " + " | ".join(map(text, cells)) + " |" for cells in body), ""]
 
-    def verdict(found: dict[str, Any]) -> str:
-        if found["state"] == "given":
-            return "a premise"
-        return " ".join(x for x in (f"**{found['state']}**", found.get("why", "")) if x)
+
+def verdict(found: dict[str, Any]) -> str:
+    if found["state"] == "given":
+        return "a premise"
+    return " ".join(x for x in (f"**{found['state']}**", found.get("why", "")) if x)
+
+
+def written(lines: list[str]) -> str:
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def page(top: dict[str, Any], mine: list[dict[str, Any]], homes: dict[str, str]) -> str:
+    """The lines of one requirement, each with its verdict."""
 
     def now(row: dict[str, Any]) -> str:
         known = f" Known: {row['not_yet']}" if "not_yet" in row else ""
@@ -389,20 +432,58 @@ def board(result: dict[str, Any]) -> str:
     def line(row: dict[str, Any], last: str) -> list[str]:
         return [f"`{row['id']}`", row["kind"], row["says"], f"`{row.get('formula', '')}`", last]
 
+    name = top["id"]
+    head = ["Line", "Kind", "Says", "Formula"]
+    lines = [
+        f"# {name} · {top['says']}",
+        "",
+        "Written by `python -I formal/engine/graph.py --write`. Do not edit. "
+        f"[Board](../Proof.md) · "
+        f"[Older model](../requirements/{name}.md)",
+        "",
+        f"Due at `{top['at']}`. Now: {verdict(top)}",
+        "",
+    ]
+    if later := top.get("if_approved"):
+        lines += [f"If the proposals pass: {verdict(later)}", ""]
+    if waiting := [row for row in mine if row["state"] == "proposed"]:
+        lines += ["## Waiting for the owner", ""]
+        lines += table(
+            [*head, "If approved"],
+            [line(row, verdict(row.get("if_approved") or row)) for row in waiting],
+        )
+    if approved := [row for row in mine if row["state"] != "proposed"]:
+        lines += ["## Approved lines", ""]
+        lines += table([*head, "Now"], [line(row, now(row)) for row in approved])
+    uses = {j for row in mine for j in (row.get("if_approved") or row).get("uses", [])}
+    uses |= {j for row in mine for j in row.get("uses", [])}
+    if others := sorted((homes[j], j) for j in uses if homes.get(j, name) != name):
+        lines += ["## Lines of other requirements that these stand on", ""]
+        lines += [f"- `{j}` of [{other}]({other}.md)" for other, j in others] + [""]
+    if top.get("notes"):
+        lines += ["## Not stated", "", *(f"- {note}" for note in top["notes"])]
+    return written(lines)
+
+
+def pages(result: dict[str, Any]) -> dict[str, str]:
+    """What the owner reads: an index, and a page for each requirement. A page holds what its own
+    requirement states, and no page holds a total: so changes to two requirements never write the
+    same line."""
+    kinds, rows = result["kinds"], result["nodes"]
     stated = [row for row in rows if kinds[row["kind"]]["by"] == "owner" and "formula" in row]
-    waiting = [row for row in stated if row["state"] == "proposed"]
-    intro = (
-        "Written by `python -I formal/engine/graph.py --write`. Do not edit. What the states mean: "
-        "`formal/intent/GOAL.md`. What checks the sources: [Grounding](Grounding.md)."
-    )
+    homes = {row["id"]: row["home"] for row in stated}
+    tops = [row for row in rows if row.get("home") == row["id"]]
+    mine = {top["id"]: [row for row in stated if row["home"] == top["id"]] for top in tops}
+    out = {f"{PAGES}/{t['id']}.md": page(t, mine[t["id"]], homes) for t in tops}
     lines = [
         "# Proof board",
         "",
-        intro,
+        "Written by `python -I formal/engine/graph.py --write`. Do not edit. Each requirement has "
+        "its own page, with its lines and their verdicts. What the states mean: "
+        "`formal/intent/GOAL.md`. The totals, and what checks "
+        "the sources, are in the summary of the "
+        "[latest run on main](../../../../actions/workflows/ci.yml?query=branch%3Amain).",
         "",
-        *table(
-            ["Kind", "Hold", "Of"], [[k, str(good), str(of)] for k, good, of in tallies(result)]
-        ),
     ]
     if result["conflict"]:
         fight = ", ".join(result["conflict"])
@@ -410,34 +491,19 @@ def board(result: dict[str, Any]) -> str:
     elif result["conflict_if_approved"]:
         fight = ", ".join(result["conflict_if_approved"])
         lines += [f"Approving every proposal would make these fight: {fight}.", ""]
-    lines += [
-        f"## Waiting for the owner: {len(waiting)} proposed lines",
-        "",
-        *table(
-            ["Line", "Kind", "Says", "Formula", "If approved"],
-            [line(row, verdict(row.get("if_approved") or row)) for row in waiting],
-        ),
-        "## Approved lines",
-        "",
-        *table(
-            ["Line", "Kind", "Says", "Formula", "Now"],
-            [line(row, now(row)) for row in stated if row["state"] != "proposed"],
-        ),
-    ]
-    for kind, spec in kinds.items():  # the kinds that sum their parts
-        mine = [row for row in rows if row["kind"] == kind and "formula" not in row]
-        if spec["from"] and mine:
-            lines += [f"## Each {kind}", ""]
-            lines += table(
-                [kind.capitalize(), "Says", "Due at", "Now", "If the proposals pass", "Not stated"],
-                [
-                    [
-                        f"`{row['id']}`", row["says"], f"`{row['at']}`", verdict(row),
-                        verdict(row.get("if_approved") or row), "; ".join(row.get("notes", [])),
-                    ]
-                    for row in mine
-                ],
-            )  # fmt: skip
+    lines += ["## Requirements, by the step they are due at", ""]
+    for step in [row for row in rows if any(t["at"] == row["id"] for t in tops)]:
+        lines += [f"### `{step['id']}` {step['says']}", ""]
+        for top in (t for t in tops if t["at"] == step["id"]):
+            name = top["id"]
+            waiting = sum(row["state"] == "proposed" for row in mine[name])
+            said = [f"[{name}](proof/{name}.md) {top['says']}", verdict(top)]
+            if later := top.get("if_approved"):
+                said.append(f"if the proposals pass: {verdict(later)}")
+            if waiting:
+                said.append(f"lines waiting for the owner: {waiting}")
+            # The blank line lets git merge changes to neighbouring entries.
+            lines += ["- " + " · ".join(said), ""]
     lines += ["## Kinds of node", ""]
     lines += table(
         ["Kind", "Stands on", "Decided by", "Grounded by"],
@@ -449,19 +515,38 @@ def board(result: dict[str, Any]) -> str:
             for kind, spec in kinds.items()
         ],
     )  # fmt: skip
-    return "\n".join(lines).rstrip("\n") + "\n"
+    return {BOARD: written(lines), **out}
+
+
+def summary(result: dict[str, Any]) -> str:
+    """The totals, for the summary of a CI run. No committed page holds them: every change would
+    write the same line."""
+    rows = result["nodes"]
+    lines = ["## Proof graph", ""]
+    lines += table(["Kind", "Hold", "Of"], [[k, good, of] for k, good, of in tallies(result)])
+    waiting = sum(row["state"] == "proposed" for row in rows)
+    lines += [f"Lines waiting for the owner: {waiting}.", ""]
+    steps = [row for row in rows if row["kind"] == "milestone"]
+    lines += table(
+        ["Step", "Says", "Now"], [[f"`{s['id']}`", s["says"], verdict(s)] for s in steps]
+    )
+    return written(lines)
 
 
 def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     args = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     args.add_argument("--write", action="store_true")
     args.add_argument("--check", action="store_true")
+    args.add_argument("--summary", action="store_true")
     options = args.parse_args(argv)
     try:
         result = judge(root)
     except (ValueError, KeyError, SyntaxError, TypeError) as exc:
         print(f"ERROR: {type(exc).__name__}: {exc}")
         return 1
+    if options.summary:
+        print(summary(result), end="")
+        return 0
     rows = result["nodes"]
     failures = [
         f"{row['id']}: {row['state']}: {row['why']}"
@@ -476,13 +561,24 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         for row in rows
         if row["state"] == "derived" and "not_yet" in row
     ]
-    for name, content in ((OUT, render(result)), (BOARD, board(result))):
+    made = pages(result)
+    extra = sorted(
+        name
+        for path in (root / PAGES).glob("*.md")
+        if (name := path.relative_to(root).as_posix()) not in made
+    )
+    for name, content in made.items():
         target = root / name
         if options.write:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
         elif options.check and (not target.is_file() or target.read_text("utf-8") != content):
             failures.append(f"{name} is stale: run with --write")
+    if options.write:
+        for name in extra:
+            (root / name).unlink()
+    elif options.check:
+        failures += [f"{name} is stale: no requirement has it" for name in extra]
     wrote = options.write  # writing succeeds whatever the verdicts are; `--check` is the gate
     for kind, good, of in tallies(result):
         print(f"{kind}: {good} of {of} hold")

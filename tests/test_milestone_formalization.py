@@ -8,7 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from formal.engine.laws import load_laws, load_ratchet, spec_gates_by_law
+from formal.engine.laws import (
+    load_confirmed_laws,
+    load_laws,
+    load_proposals,
+    load_ratchet,
+    spec_gates_by_law,
+)
 from formal.engine.milestones import (
     REQUIRED_V22_GATES,
     load_milestones,
@@ -21,6 +27,7 @@ from formal.engine.modules import (
     validate_modules_doc,
 )
 from formal.engine.paths import FACTS_PATH, REPO_ROOT, load_facts
+from formal.engine.priors import load_priors
 from formal.engine.registry import SPECS, ensure_formal_registered
 from formal.engine.verify import verify_repo
 from tests.pinned_copy import pin_canary_to_production
@@ -171,7 +178,7 @@ def test_m3_gates_fail_on_break_it_mutations(tmp_path: Path) -> None:
 
 def test_issue294_step_never_reads_delivered_without_approval_ancestors_and_live_reading() -> None:
     from formal.engine.ledger import Obligation
-    from formal.engine.wiki import _reads
+    from formal.engine.wiki import _reads, wiki_summary
 
     proved = [
         Obligation(
@@ -205,10 +212,12 @@ def test_issue294_step_never_reads_delivered_without_approval_ancestors_and_live
         _reads([], approved=True, ancestor_reads=("delivered",), live_facts={"f1"}) == "open"
     )
 
-    wiki_text = (REPO_ROOT / "docs" / "wiki" / "Requirements.md").read_text(encoding="utf-8")
+    summary = wiki_summary(
+        load_confirmed_laws(), load_proposals(), load_ratchet(), priors=load_priors()
+    )
     m3_rows = [
         ln
-        for ln in wiki_text.splitlines()
+        for ln in summary.splitlines()
         if ln.startswith("| `V-M3-") and ln.count("|") >= 8
     ]
     assert len(m3_rows) >= 8, m3_rows

@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  host_outbound_cf:
+    discharge: host_probe
+    how: "Check that the cloudflared service of the L1 host is active and connected."
+    issue: 267
+    since: 2026-12-29

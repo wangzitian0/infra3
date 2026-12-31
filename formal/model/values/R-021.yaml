@@ -1,0 +1,4 @@
+units:
+  MOD-08:
+    # No code follows this value yet; issue #300 brings the alert and its test.
+    alert_missing_cold_copy_hours: 27

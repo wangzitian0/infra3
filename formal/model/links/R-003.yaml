@@ -1,0 +1,20 @@
+schema_version: 1
+links:
+  R-003:
+    # 1. Annual allowed downtime is capped at 43.80 hours (99.50% availability out of ...
+    - sentence: "82b68eb4cc5538e1"
+      clauses:
+        - baseline_within_budget
+      missing: "the monthly availability ledger that records overrides"
+    # 2. The sum of the 8 empirical outage priors in formal/pinned/priors.yaml (16.55 ...
+    - sentence: "c78559a42de3966c"
+      clauses:
+        - baseline_within_budget
+        - drift_2x_within_budget
+        - fiber_shock_within_budget
+    # 3. Any availability measure with recurring cost or maintenance overhead that saves ...
+    - sentence: "d61bed335522ecc9"
+      clauses:
+        - costly_mitigation_saves_floor
+        - rejected_mitigations_pruned
+      missing: "a costly measure with another benefit than less downtime is not rejected"

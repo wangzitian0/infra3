@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  judicial_identity_count:
+    discharge: inspection
+    how: "List the accounts that hold the agent role."
+    issue: 267
+    since: 2026-12-29

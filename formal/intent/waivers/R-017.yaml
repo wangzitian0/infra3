@@ -1,0 +1,34 @@
+schema_version: 1
+waivers:
+  - id: clause:R-017/collaborators_only_pr
+    to: gone
+    reason: "The value was typed in, not read. The need stays as R-017.strangers-kept-out, which reads not checked (#267)."
+    decided_on: 2026-12-31
+  - id: clause:R-017/external_wf_approval_required
+    to: gone
+    reason: "The value was typed in, not read. The need stays as R-017.strangers-kept-out, which reads not checked (#267)."
+    decided_on: 2026-12-31
+  - id: clause:R-017/public_hygiene_clean
+    to: gone
+    reason: "The same scan runs as its own step of the required check ci, which is what R-017.public-scan-blocks reads."
+    decided_on: 2026-12-31
+  - id: sentence:R-017/49df3301855793a4
+    to: not_built
+    reason: "The sentence on outside contributors stands on no older formula; R-017.strangers-kept-out states it and reads not checked (#267)."
+    decided_on: 2026-12-31
+  - id: sentence:R-017/49df3301855793a4#clause:R-017/collaborators_only_pr
+    to: gone
+    reason: "The sentence on outside contributors stands on no older formula; R-017.strangers-kept-out states it and reads not checked (#267)."
+    decided_on: 2026-12-31
+  - id: sentence:R-017/49df3301855793a4#clause:R-017/external_wf_approval_required
+    to: gone
+    reason: "The sentence on outside contributors stands on no older formula; R-017.strangers-kept-out states it and reads not checked (#267)."
+    decided_on: 2026-12-31
+  - id: sentence:R-017/836d04c23666b61a
+    to: not_built
+    reason: "The sentence on published secrets stands on no older formula; R-017.public-scan-blocks and R-017.plan-comments-counts-only state it."
+    decided_on: 2026-12-31
+  - id: sentence:R-017/836d04c23666b61a#clause:R-017/public_hygiene_clean
+    to: gone
+    reason: "The sentence on published secrets stands on no older formula; R-017.public-scan-blocks and R-017.plan-comments-counts-only state it."
+    decided_on: 2026-12-31

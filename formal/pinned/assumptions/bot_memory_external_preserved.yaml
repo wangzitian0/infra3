@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  bot_memory_external_preserved:
+    discharge: drill
+    how: "Run the V-M2-08 rebuild drill and compare the bot memory."
+    issue: 267
+    since: 2026-12-29

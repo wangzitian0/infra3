@@ -1,0 +1,6 @@
+pinned_clauses:
+  R-009:
+    home_independent_of_vps: "951f001ed4d7586b"
+    vps_offline_autonomy_days: "a985c07b7b906511"
+    vps_federation_disabled: "059d408506dcc8a6"
+    vps_cutover_offline_autonomy: "20ce205fc282b43e"

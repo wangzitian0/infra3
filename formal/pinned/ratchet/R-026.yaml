@@ -1,0 +1,26 @@
+true_by_model:
+  - R-026/usable_ram_matches_prior
+  - R-026/cluster_vcpu_matches_prior
+  - R-026/vps_min_restore_drills_ge_2
+pinned_clauses:
+  R-026:
+    usable_ram_matches_prior: "e71bfce9cb0e8201"
+    cluster_vcpu_matches_prior: "f2ad29b7246d9758"
+    max_vm_vcpu_le_cluster: "ceca05fa56b02f48"
+    prod_weight_gt_nonprod: "d54f82f63008ff7d"
+    net_gw_no_balloon: "4a2a9a0d0804a170"
+    net_gw_swap_zero: "88f4c11e2a11b247"
+    stateful_no_balloon: "3b57853893b32585"
+    burst_balloon_enabled: "3420c945176737f7"
+    burst_swap_ge_2: "c073c0e3bf35e070"
+    burst_no_container_overcommit: "6a9fc7eda269be0a"
+    no_dual_layer_overcommit: "b5c597cab62ddd64"
+    pool_ram_budget_positive: "589b9b151a8d813c"
+    min_ram_le_two_thirds: "3e3b002fc4dca5b1"
+    max_ram_le_four_thirds: "6c9eb36a64104d39"
+    disk_within_thin_pool_limit: "559e46bf48e62735"
+    vps_min_restore_drills_ge_2: "8e5484c557b4d629"
+    vps_restore_drills_ge_min: "d73831681b6aeb0e"
+    all_disks_discard_enabled: "5bd4356c7e92c1e1"
+    data_db_no_container_swap: "24c83f5c5868ed63"
+    prod_s3_dedicated_disk_isolated: "4f097ecaa3ecd093"

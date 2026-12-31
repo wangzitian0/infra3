@@ -1,0 +1,6 @@
+schema_version: 1
+waivers:
+  - id: clause:R-008/web_desktop_and_tty
+    to: assumed
+    reason: "Reclassify untracked YAML proxy web_desktop_and_tty_available in formal/model/ir.py as declared assumption (#162)"
+    decided_on: 2026-12-30

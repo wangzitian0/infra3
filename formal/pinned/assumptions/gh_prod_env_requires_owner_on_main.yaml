@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  gh_prod_env_requires_owner_on_main:
+    discharge: api_read
+    how: "Read the production environment protection from the GitHub API."
+    issue: 267
+    since: 2026-12-29

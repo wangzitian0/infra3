@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  ts_gw_reaches_host_or_ops:
+    discharge: api_read
+    how: "Read the Tailscale policy from its API and test the two paths in it."
+    issue: 267
+    since: 2026-12-29

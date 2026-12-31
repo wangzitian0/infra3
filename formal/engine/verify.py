@@ -492,11 +492,11 @@ def clause_pins() -> dict[str, dict[str, str]]:
 
 
 def clause_pin_errors(pinned: dict[str, dict[str, str]]) -> list[str]:
-    """Compare the clauses in code with the owner-locked pins in formal/pinned/ratchet.yaml."""
+    """Compare the clauses in code with the owner-locked pins in formal/pinned/ratchet/."""
     have = {f"{lid}:{t}": d for lid, tags in clause_pins().items() for t, d in tags.items()}
     want = {f"{lid}:{t}": d for lid, tags in pinned.items() for t, d in tags.items()}
     return [
-        f"CLAUSE_PIN: {c} differs from formal/pinned/ratchet.yaml "
+        f"CLAUSE_PIN: {c} differs from formal/pinned/ratchet/ "
         f"(code {have.get(c)}, pin {want.get(c)})"
         for c in sorted(have.keys() | want.keys())
         if have.get(c) != want.get(c)
@@ -514,7 +514,7 @@ def solved_pin_errors(
         for gate, tag, expr in rows
     }
     return [
-        f"CLAUSE_PIN: {lid}:{tag} as solved differs from formal/pinned/ratchet.yaml"
+        f"CLAUSE_PIN: {lid}:{tag} as solved differs from formal/pinned/ratchet/"
         for lid, tags in sorted(pinned.items())
         for tag, digest in sorted(tags.items())
         if solved.get(f"{lid}:{tag}") != digest
@@ -524,11 +524,11 @@ def solved_pin_errors(
 def open_clause_errors(listed: set[str], undecided: set[str], decided: set[str]) -> list[str]:
     """Compare the clauses that no fact decides with the owner-locked list of them."""
     errors = [
-        f"UNDECIDED: {c}: no fact decides it; list it under undecided_clauses in ratchet.yaml"
+        f"UNDECIDED: {c}: no fact decides it; list it under undecided_clauses in ratchet/"
         for c in sorted(undecided - listed)
     ]
     errors.extend(
-        f"UNDECIDED: {c} now reads decided; take it off undecided_clauses in ratchet.yaml"
+        f"UNDECIDED: {c} now reads decided; take it off undecided_clauses in ratchet/"
         for c in sorted(listed & decided)
     )
     return errors
@@ -695,7 +695,7 @@ def verify_repo(
                 )
                 result.hard_errors.extend(
                     f"PROVED_BY_MODEL: {lid}/{tag} holds by the axioms alone, so no code plays a "
-                    "part; drop the axiom, or list it under true_by_model in ratchet.yaml"
+                    "part; drop the axiom, or list it under true_by_model in ratchet/"
                     for tag in sorted(alone)
                     if f"{lid}/{tag}" not in by_model
                 )

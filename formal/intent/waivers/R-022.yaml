@@ -1,0 +1,54 @@
+schema_version: 1
+waivers:
+  - id: clause:R-022/inactive_vps_no_false_prod_alert
+    to: gone
+    reason: "Replaced by the approved claim R-022.external-quiet: a count of zero watched external machines, unconditional, that test_no_home_monitor_watches_a_machine_outside_the_home ties to the code (#436)"
+    decided_on: 2026-12-30
+  - id: sentence:R-022/0f3899e908bd650f#clause:R-022/inactive_vps_no_false_prod_alert
+    to: gone
+    reason: "Replaced by the approved claim R-022.external-quiet: a count of zero watched external machines, unconditional, that test_no_home_monitor_watches_a_machine_outside_the_home ties to the code (#436)"
+    decided_on: 2026-12-30
+  - id: clause:R-022/hb_closed_loop_k_under_cron
+    to: gone
+    reason: "Module design, not a need: the owner took it out of R-022, answering the R-022 message (#436)"
+    decided_on: 2026-12-31
+  - id: clause:R-022/d1_three_table_decouples_kv_pool
+    to: gone
+    reason: "The store and its tables are module design (owner, on the R-022 message); the need it carried, no use of the other tenants' key-value quota, is the claim R-022.tenant-quota-left-alone (#436)"
+    decided_on: 2026-12-31
+  - id: clause:R-022/sla_hundred_year_footprint_within_d1
+    to: gone
+    reason: "Module design, not a need: the owner took it out of R-022, answering the R-022 message (#436)"
+    decided_on: 2026-12-31
+  - id: clause:R-022/schedule_table_governs_ephemeral_reports
+    to: gone
+    reason: "The schedule table is module design (owner, on the R-022 message); the need it carried, a report job that cannot write the repository, is the claim R-022.report-job-read-only (#436)"
+    decided_on: 2026-12-31
+  - id: clause:R-022/monitor_daily_writes_within_quota
+    to: gone
+    reason: "Module design, not a need: the owner took it out of R-022, answering the R-022 message (#436)"
+    decided_on: 2026-12-31
+  - id: clause:R-022/monitor_daily_invocations_within_quota
+    to: gone
+    reason: "Module design, not a need: the owner took it out of R-022, answering the R-022 message (#436)"
+    decided_on: 2026-12-31
+  - id: clause:R-022/monitor_daily_reads_within_quota
+    to: gone
+    reason: "Module design, not a need: the owner took it out of R-022, answering the R-022 message (#436)"
+    decided_on: 2026-12-31
+  - id: clause:R-022/watchdog_cron_triggers_within_quota
+    to: gone
+    reason: "Module design, not a need: the owner took it out of R-022, answering the R-022 message (#436)"
+    decided_on: 2026-12-31
+  - id: clause:R-022/watchdog_subrequests_within_quota
+    to: gone
+    reason: "Module design, not a need: the owner took it out of R-022, answering the R-022 message (#436)"
+    decided_on: 2026-12-31
+  - id: clause:R-022/probe_debounce_ge_derived_k
+    to: gone
+    reason: "Module design, not a need: the owner took it out of R-022, answering the R-022 message (#436)"
+    decided_on: 2026-12-31
+  - id: clause:R-022/dag_root_cause_suppresses_cascades
+    to: gone
+    reason: "Module design, not a need: the owner took it out of R-022, answering the R-022 message (#436)"
+    decided_on: 2026-12-31

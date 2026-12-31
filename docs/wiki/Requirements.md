@@ -2,625 +2,61 @@
 
 # Formal Requirements Matrix (`R-*` × `MOD-*` × `V-*`)
 
-This page is deterministically generated from `formal/intent/confirmed.yaml`, `formal/model/proposals.yaml`, `formal/pinned/priors.yaml`, and `formal/pinned/ratchet.yaml`. The status board also judges the files of this repository.
-
-## Requirements
-
-Sentences: 99. Confirmed by a judged story: 0. Formulas miss a part: 38. Without a formula: 11. Linked by an agent only: 50.
-Stories: 0 judged, 20 waiting.
-
-### Stories waiting for the owner
-
-Say for each one whether the situation is allowed. The verdict shown is what the formulas
-say today.
-
-| Story | Requirement | Situation | Formulas say |
-| --- | --- | --- | --- |
-| `S-010-1` | `R-010` | The home router forwards one port from the internet to a service. | reject |
-| `S-010-2` | `R-010` | The home router forwards no port at all. | pass |
-| `S-009-1` | `R-009` | The rented VPS is unreachable for 7 days and nothing at home needs it. | pass |
-| `S-009-2` | `R-009` | A home application cannot start while the rented VPS is unreachable. | reject |
-| `S-009-3` | `R-009` | Home was only shown to run for 3 days without the rented VPS. | reject |
-| `S-012-1` | `R-012` | A compose file reaches the database through a fixed internal IP address. | reject |
-| `S-012-2` | `R-012` | One internal name has a public DNS record. | reject |
-| `S-015-1` | `R-015` | The portal moves behind Cloudflare Access, and the old login service keeps running. | reject |
-| `S-015-2` | `R-015` | The portal is behind Cloudflare Access only, and the old login service is gone. | pass |
-| `S-018-1` | `R-018` | Production serves a public route from an image tag that can move. | reject |
-| `S-020-1` | `R-020` | Staging is seeded with a full copy of the production database. | reject |
-| `S-020-2` | `R-020` | A production release hook writes data on its own, besides applying the approved manifest. | reject |
-| `S-020-3` | `R-020` | Resetting staging takes 400 seconds. | reject |
-| `S-021-1` | `R-021` | The daily backup runs every 24 hours, and a missing one raises an alert only after 72 hours. | reject |
-| `S-021-2` | `R-021` | A backup stays locked for 2 days, finding it corrupt takes a day and restoring takes another. | reject |
-| `S-025-1` | `R-025` | Hand-written control scripts grow to five times the size of the service manifests. | reject |
-| `S-025-2` | `R-025` | Hand-written control scripts are twice the size of the service manifests. | pass |
-| `S-025-3` | `R-025` | This repository keeps its own copy of the test steps of an application. | reject |
-| `S-026-1` | `R-026` | The old VPS is wiped after a single restore drill. | reject |
-| `S-026-2` | `R-026` | The old VPS is wiped after two restore drills have passed. | pass |
-
-### Sentences and formulas that differ
-
-What the formulas of a sentence leave out, or ask beyond it.
-
-| Requirement | Sentence | Left out | Note |
-| --- | --- | --- | --- |
-| `R-001` | `$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of … | custody of Cloudflare, R2, Tailscale, Drive and ops00: the sensor reads code-owner paths only |  |
-| `R-001` | `$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$… | no access to the host node, the staging vault or ops00 beyond its shared browser |  |
-| `R-002` | `ubuntu102` can be rolled back to a clean state; the rollback touches … | that a rollback leaves `ubuntu102` in a clean state and touches only its own disk (the one formula is an unverified boolean assumption that the memory kept outside survives) |  |
-| `R-002` | The digital worker's memory kept outside that disk has a history that … | no formula reads a history or a revert: the one here is an unverified assumption about unique object keys and a bucket lock on the bot's R2 bucket (#60) | that assumption is one way of keeping history; the sentence leaves the means open |
-| `R-002` | A rollback of `ubuntu102` completes within `300` seconds.… | the `300`-second bound: the formula still compares the rollback with the derived `3s * 3 = 9s`, and no fact gives a measured rollback time |  |
-| `R-002` | `staging-reset` restores `ubuntu100` within `300` seconds or reports f… | that a reset over its limit reports failure, and any measured restore time |  |
-| `R-003` | Annual allowed downtime is capped at `43.80` hours (`99.50%` availabil… | the monthly availability ledger that records overrides |  |
-| `R-003` | Any availability measure with recurring cost or maintenance overhead t… | a costly measure with another benefit than less downtime is not rejected |  |
-| `R-004` | `$HOST_NODE_NAME` runs two host-direct outbound rescue channels bypass… | both channels exist while the gateway is up, the five Access apps and who reaches what |  |
-| `R-004` | When `gateway00` is down and either single rescue channel fails, `$AI_… | which accounts reach the host, ops00, the router and the access points |  |
-| `R-004` | Rescue connectors enforce local `access.required: true` with `audTag` … | PermitOpen, the Tailscale host flags, and root SSH itself: its sensor reads LAN reservations |  |
-| `R-005` | Owner intent: the rest of the network and firewall, and each new conta… | the whole sentence | Owner intent about what IaC takes over. No formula judges it yet. |
-| `R-008` | Corporate workstations without VPN access reach designated internal co… | the named surfaces sit behind Access: only the bypass pattern is bounded |  |
-| `R-010` | A scan from the public internet finds no open port on the home network… | a scan and IPv6: the formula reads a count of port forwards that is assumed to be `0`, outside IaC |  |
-| `R-011` | `staging` and `.bot` vault, R2, and Access tokens hold zero read, writ… | the bot tokens reach neither Dokploy nor the OpenBao production paths |  |
-| `R-012` | `facts.yaml` is the sole human-edited inventory for machines, subnets,… | address constants in code, playbooks and port tables: only compose files are read |  |
-| `R-012` | `lib/names.py` provides the global bijective name codec `encode(app, e… | adding a standard app edits only facts.yaml, its service directory and 1Password |  |
-| `R-012` | Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DO… | only the gateway DNS and Tailscale Split DNS resolve the private names |  |
-| `R-013` | Secrets have one source of truth by origin: externally issued secrets … | the whole sentence | no formula reads the vaults, their service accounts, the state files or the items of the agent vault: see the R-013 lines on the proof board |
-| `R-013` | OpenBao uses an encrypted persistent volume on `dokploy00`.… | the whole sentence | no formula reads how a disk is encrypted: see the R-013 lines on the proof board |
-| `R-013` | Application containers receive runtime secrets exclusively via `vault-… | continuous retry until OpenBao unseals, absence of plaintext secrets on persistent server disks or in Git, and that on-disk bootstrap files are limited to 0600 root:root AppRole files and dokploy00's unseal token; a secret also reaches containers through the environment today (#161) |  |
-| `R-015` | Business applications and `infra2-sdk` require zero code changes acros… | only that the shared module passes the settings the vendored contract requires: no formula reads what an upgrade changes in an application |  |
-| `R-015` | No sensitive value is set in the deployment platform's plain-text envi… | a sensitive value under a name that the vendored schema does not mark sensitive: it is not met today, `VAULT_SECRET_ID` is set in plain text (#161) |  |
-| `R-015` | Every setting that a deployment requires is provided before it goes li… | that the secret store holds the value before the deployment goes live (#241) |  |
-| `R-015` | A missing key fails at once: no other key and no empty value silently … | shell and JavaScript are not read, and it is not met today: six keys have a stand-in and four compose files pass an empty key on (#469) |  |
-| `R-015` | Application repositories release immutable `vX.Y.Z` versions independe… | the whole sentence | no formula reads how an application releases: see the R-015 lines on the proof board |
-| `R-015` | Shared platform telemetry outages (`otlp`, `analytics`) degrade applic… | the whole sentence | no formula stops the telemetry collector and reads health: see the R-015 lines on the proof board |
-| `R-016` | The entire infrastructure must be rebuildable from bare metal using at… | the whole sentence | no formula counts the sources a rebuild reads: see the R-016 lines on the proof board |
-| `R-016` | No persistent server stores irreplaceable state solely on local VM dis… | the whole sentence | no formula reads what is on a disk: see the R-016 lines on the proof board |
-| `R-016` | Owner intent: PVE is installed on site, the Cloudflare and Tailscale d… | PVE is installed by hand and ops00 by script: only converge code per machine is read |  |
-| `R-017` | `$INFRA_REPO` stays public with mandatory workflow approval for outsid… | the whole sentence | no formula reads the repository settings: see the R-017 lines on the proof board |
-| `R-017` | Tracked files, Wiki pages, and PR `tofu plan` comments (resource count… | the whole sentence | the public scan runs as its own step of the required check (`python3 -m formal.engine.hygiene`), not as a formula |
-| `R-019` | OpenBao and dependent services retry unsealing autonomously until netw… | no 1Password call while the WAN is down |  |
-| `R-020` | Every service deploys through one declarative `modules/stack` invocati… | every service deploys through the module: only stray Dokploy declarations are refused |  |
-| `R-021` | Rejecting cross-site WAN write coupling on diurnal-reproducible worklo… | the 48h loss bound that counts the alert and the run, the 72h return from the cold copy, and the 1h bound while the management plane survives (formal/intent/blueprint.yaml states them) |  |
-| `R-021` | Persistent VMs (`keep: true`) enforce dual deletion protection in both… | a disposable VM can be rebuilt from code |  |
-| `R-021` | Encrypted backups are written to an R2 account that only the owner con… | the backups are encrypted, reside in an owner-only R2 account under a lock neither machine tokens nor $AI_EMAIL can remove or shorten, and retain >= 30 days; that hot copies are kept >= 3 days |  |
-| `R-021` | Backup volumes verify the mount point before writing keeping `200 GiB`… | that 200 GiB remains free empty headroom rather than total disk size (the formula compares configured host_backup_disk_gib against the derived minimum) |  |
-| `R-022` | Active dependency-DAG boundary nodes — foundational roots with no lowe… | something monitors the two rescue daemons: the formula only says that both run |  |
-| `R-022` | Every monitored signal evaluates strictly to `OK`, `FAULT`, or `UNKNOW… | the status view asks for sign-in |  |
-| `R-022` | The out-of-band watchdog accumulates availability downtime (`R-003`) w… | the watchdog leaves the other tenants' key-value quota alone, and the report job cannot write the repository | the bucket formula asks for one-hour buckets and capped counts, which no sentence states |
-| `R-022` | Notification routing physically isolates `production` real-time fault … |  | the weekly mail formula also asks a daily send cap, which no sentence states |
-| `R-022` | The monitoring is read-only: it can change neither what it watches nor… | the formula only looks for deploy and cloud token names: it asks neither that the account which reads cannot write nor that alerts have a path of their own |  |
-| `R-022` | Every application that the infrastructure deploys, staging included, h… | the whole sentence | no formula of the older model; the claim R-022.deployed-apps-alerted states it |
-| `R-023` | A disk warning precedes the automatic cleanup line by the planned reac… | the whole sentence | Stated by the approved claim R-023.warn-before-cleanup (formal/intent/blueprint.yaml); no formula here (wangzitian0/infra3#435). |
-| `R-023` | Every pool VM sends a health report every minute, and `3` reports miss… | that a report arrives, the one-minute interval, and the alert when `3` reports are missing in a row or one is incomplete (the formula reads that every managed host installs the guard, and that the guard writes a report with every field on its own disk when the probe runs it with its own flags) | The formula also asks for a restart policy on every long-running service and for fault checks on disk, failed units and OOM kills, which no sentence states (wangzitian0/infra3#419). It does not read: continuous export by the deployed unit, or finding unhealthy or OOM-killed containers (the probe's docker stub lists none). |
-| `R-023` | The digital worker (`ubuntu102`) cannot spend past a hard limit that i… | a limit at any vendor that is not a model provider: the one formula is an unverified boolean assumption, and its inspection reads the model provider consoles only |  |
-| `R-024` | Tailscale remains strictly restricted to the declared rescue/managemen… | no workload VM runs Tailscale: the node count is derived from the inventory, not measured |  |
-| `R-025` | Platform orchestration reuses open-source tools, managed cloud primiti… | open-source tools and managed services are reused |  |
-| `R-026` | No VM may enable dynamic memory overcommit simultaneously at both the … |  | Asks more: container overcommit is refused even without a balloon. |
-| `R-026` | Elastic burst roles (`nonprod_app`, `bot_sandbox`) require VM swap (`>… |  | Asks more: ballooning is required, and the sentence only permits it. |
-| `R-026` | User-upload buckets keep an encrypted append-only copy, lagging the so… | encrypted append-only upload copies lagging the source by at most 24 hours with a daily object list under keep/, crawl buckets on RustFS with T-1 backups, one app at a time |  |
-
-### Formulas that no sentence states
-
-Each one needs a sentence, or has to go.
-
-| Formula | Note |
-| --- | --- |
-| `R-001/no_fourth_entry_account` | Only the deprecated R-006 states that there is no fourth entry account. |
-| `R-008/no_fourth_entry_account` | Only the deprecated R-006 states that there is no fourth entry account. |
-| `R-010/pool_outbound_tcp25_blocked` | The owner dropped the outbound `TCP 25` sentence (wangzitian0/infra3#419); no sentence asks to block outbound mail. |
-| `R-011/no_reverse_prod_to_nonprod` | No sentence says production or data hosts may not open a path to non-production. |
-| `R-011/no_inbound_to_bot_sandbox` | No sentence says nothing may open a connection into the bot sandbox. |
-| `R-011/vps_canary_allowlist` | No sentence sets an allow list for flows from the canary VPS into the home network. |
-| `R-011/m3_migration_ssh_one_way` | Only the title of step V-M3-00 says the migration SSH runs one way. |
-| `R-017/no_retired_runner` | Only the deprecated R-007 and AGENTS.md say the in-home runner is retired. |
-| `R-021/worm_retention_gt_weekly_alert` | No sentence compares lock retention with the weekly stale alert. |
-| `R-023/storage_halt_le_thin_max` | The storage sentence no longer compares the cleanup line with `thin_pool_max_pct` (wangzitian0/infra3#419). |
-| `R-023/host_storage_guard_active` | The owner dropped image pruning and the mountpoint check from the storage sentence as means (wangzitian0/infra3#419). The formula also reads the one-minute timer of the guard. It does not state that the deployed guard unit verifies mountpoints (the probe passes its own flags). |
-| `R-023/host_kernel_arp_isolation` | The owner dropped the ARP settings from the wording as a means (wangzitian0/infra3#419). The old sentence also named PVE `ipfilter`/`macfilter`, which no formula of R-023 states; R-011 keeps `ipfilter`. |
-| `R-026/prod_s3_dedicated_disk_isolated` | No sentence asks for a dedicated production object storage disk of 300 GiB. |
-
-## Module design
-
-`formal/model/design.yaml` states what each module decides. A formula follows when the
-axioms and those values alone prove it, so a change of design is judged before its code
-exists: `python3 -m formal.engine design --design <file>`.
-
-Formulas of the covered steps: 16 follow from the design, 0 do not. Only the code can show 1.
-
-| Step | Formula | From the design | With the code | Rests on |
-| --- | --- | --- | --- | --- |
-| `V-M3-00` | `R-011/m3_migration_ssh_one_way` | follows | proved | `m3_migration_one_way_ssh_only` |
-| `V-M3-01` | `R-012/compose_zero_hardcoded_internal_ips` | follows | proved | `compose_hardcoded_internal_ip_count` |
-| `V-M3-02` | `R-015/portal_access_replaces_authentik` | follows | proved | `authentik_deployed`, `portal_uses_cloudflare_access` |
-| `V-M3-03` | `R-021/daily_alert_gt_period_plus_run` | follows | proved | `alert_daily_backup_stale_hours`, `code_prod_backup_max_run_hours`, `code_prod_backup_period_hours` |
-| `V-M3-03` | `R-021/daily_alert_le_2x_period` | follows | proved | `alert_daily_backup_stale_hours`, `code_prod_backup_period_hours` |
-| `V-M3-03` | `R-021/nonprod_rpo_within_weekly` | follows | proved | `code_nonprod_backup_period_hours` |
-| `V-M3-03` | `R-021/prod_rpo_within_diurnal` | follows | proved | `code_prod_backup_period_hours` |
-| `V-M3-03` | `R-021/weekly_alert_gt_period_plus_run` | follows | proved | `alert_weekly_backup_stale_hours`, `code_nonprod_backup_max_run_hours`, `code_nonprod_backup_period_hours` |
-| `V-M3-03` | `R-021/weekly_alert_le_2x_period` | follows | proved | `alert_weekly_backup_stale_hours`, `code_nonprod_backup_period_hours` |
-| `V-M3-03` | `R-021/worm_retention_gt_verify_plus_restore` | follows | proved | `code_auto_integrity_verify_hours`, `worm_retention_days` |
-| `V-M3-03` | `R-021/worm_retention_gt_weekly_alert` | follows | proved | `alert_weekly_backup_stale_hours`, `worm_retention_days` |
-| `V-M3-03` | `R-026/prod_s3_dedicated_disk_isolated` | follows | proved | `prod_s3_dedicated_disk_gib` |
-| `V-M3-04` | `R-020/staging_seed_benchmark_and_reset_ready` | follows | proved | `staging_benchmark_hook_wired`, `staging_holds_full_prod_dump`, `staging_reset_sec` |
-| `V-M3-05` | `R-018/cutover_public_routes_pinned_in_prod` | follows | proved | `public_routes_pinned_in_production` |
-| `V-M3-06` | `R-009/vps_cutover_offline_autonomy` | follows | assumed | `home_runtime_depends_on_vps`, `vps_offline_days` |
-| `V-M3-07` | `R-025/no_duplicate_app_test_glue` | follows | proved | `infra_duplicates_app_test_glue` |
-| - | `R-025/glue_to_compose_ratio_le_bound` | it counts the lines of the scripts and Compose files that exist | - | - |
-
-## Milestone acceptance
-
-The owner approves what a step has to show by dating its list in
-`formal/intent/acceptance.yaml`. An unapproved step reads assumed at best.
-
-| Step | Approved | It has to show | State |
-| --- | --- | --- | --- |
-| `V-M3-00` | - | no requirement sentence says what this step shows | - |
-| `V-M3-01` | not yet | `R-012` Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with `0` public DNS rec<br>`R-012` `facts.yaml` is the sole human-edited inventory for machines, subnets, environments, apps, shared po | assumed |
-| `V-M3-02` | not yet | `R-015` Legacy self-hosted `authentik` identity middleware is retired in favor of Cloudflare Access; `0` tra | assumed |
-| `V-M3-03` | not yet | `R-021` Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_ba<br>`R-021` Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock tha | assumed |
-| `V-M3-04` | not yet | `R-020` All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `sta | assumed |
-| `V-M3-05` | not yet | `R-018` `production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/produ<br>`R-020` All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `sta<br>`R-021` Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_ba<br>`R-021` Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock tha | assumed |
-| `V-M3-06` | not yet | `R-009` Disconnecting external VPS links for `>= 7` consecutive days must leave home apps, deployments, L4 w<br>`R-018` `production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/produ | assumed |
-| `V-M3-07` | not yet | `R-025` Unique imperative control-plane glue across `scripts/`, `.github/actions/`, and `stacks/` (`*.{sh,py<br>`R-025` Platform orchestration reuses open-source tools, managed cloud primitives, and upstream application <br>`R-009` Disconnecting external VPS links for `>= 7` consecutive days must leave home apps, deployments, L4 w<br>`R-021` Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock tha | assumed |
-
-## Assumptions
-
-Open: 35. Overdue: 0. Never confirmed: 35. No longer assumed: 4.
-After the due date the assumption reads "cannot tell", and a promotion fails if a P0
-requirement rests on it.
-
-| Assumed fact | Ends by | How | Issue | Last confirmed | Due |
-| --- | --- | --- | --- | --- | --- |
-| `access_browser_app_count` | api_read | Count the browser applications in the Cloudflare Access apps API. | #267 | never | 2027-03-29 |
-| `backup_mount_verified_before_write` | repository | Add the mount guard to the backup script and test it (#116). | #267 | never | 2027-03-29 |
-| `bot_access_prod_or_backup_r2` | api_read | List the bucket scopes of the bot's R2 tokens in the Cloudflare API. | #267 | never | 2027-03-29 |
-| `bot_identity_count` | inspection | List the accounts that hold the bot role. | #267 | never | 2027-03-29 |
-| `bot_memory_and_r2_versioned` | host_probe | Write each probe object under a unique immutable key in the bot bucket and verify the 65-day bucket lock rejects overwrite or delete (R2 has no S3 versioning, #60). | #267 | never | 2027-03-29 |
-| `bot_memory_external_preserved` | drill | Run the V-M2-08 rebuild drill and compare the bot memory. | #267 | never | 2027-03-29 |
-| `burst_container_dynamic_overcommit` | host_probe | Read the cgroup limits of the containers on the burst guest. | #267 | never | 2027-03-29 |
-| `cf_local_audtag_enforced` | host_probe | Read the audTag rule in the cloudflared config of the L1 host. | #267 | never | 2027-03-29 |
-| `deploy_uses_cf_tcp_tunnel_forwarder` | host_probe | Read the last production deploy run and find the tunnel forwarder step. | #267 | never | 2027-03-29 |
-| `home_lan_device_reaches_ops` | host_probe | Connect from a home LAN device to the workstation VM and expect a refusal. | #267 | never | 2027-03-29 |
-| `host_accepts_public_ipv6_ra` | host_probe | Read accept_ra of the public interface on the L1 host. | #267 | never | 2027-03-29 |
-| `host_manual_edit_logged_to_drive` | inspection | Compare the host change history with the private operations log. | #267 | never | 2027-03-29 |
-| `host_outbound_cf` | host_probe | Check that the cloudflared service of the L1 host is active and connected. | #267 | never | 2027-03-29 |
-| `host_outbound_ts` | host_probe | Check that the tailscaled service of the L1 host is active and connected. | #267 | never | 2027-03-29 |
-| `host_rollback_timer_minutes` | drill | Make a harmless host edit and let the rollback timer undo it. | #267 | never | 2027-03-29 |
-| `inbound_wan_port_count` | inspection | Open the port forwarding table of the home router. | #267 | never | 2027-03-29 |
-| `judicial_identity_count` | inspection | List the accounts that hold the agent role. | #267 | never | 2027-03-29 |
-| `l4_upstream_hard_quota_enforced` | inspection | Read the spend caps in each model provider console. | #267 | never | 2027-03-29 |
-| `owner_cred_on_any_machine` | inspection | Search each server for a login of the owner account. | #267 | never | 2027-03-29 |
-| `owner_identity_count` | inspection | List the accounts that hold the owner role. | #267 | never | 2027-03-29 |
-| `owner_in_bypass_actors` | api_read | Read the bypass actors of the main ruleset. | #267 | never | 2027-03-29 |
-| `owner_pr_includes_causal_closure` | inspection | Read the last owner-reviewed pull requests for cause and effect. | #267 | never | 2027-03-29 |
-| `prod_data_reproducible_in_diurnal_cycle` | decision | The owner says whether a day of production data may be lost and re-made. | #267 | never | 2027-03-29 |
-| `reject_wan_write_coupling` | decision | The owner says whether a production write may wait for an offsite copy. | #267 | never | 2027-03-29 |
-| `staging_access_prod_or_backup_r2` | api_read | List the bucket scopes of the staging R2 tokens in the Cloudflare API. | #267 | never | 2027-03-29 |
-| `ts_gw_reaches_host_or_ops` | api_read | Read the Tailscale policy from its API and test the two paths in it. | #267 | never | 2027-03-29 |
-| `vps_restore_drills_before_wipe` | drill | Run and record the V-M3-07 restore drills before the VPS is wiped. | #267 | never | 2027-03-29 |
-| `workstation_fw_restricted_to_host` | host_probe | Read the firewall file of the workstation VM on the L1 host. | #267 | never | 2027-03-29 |
-| `worm_lock_enabled` | api_read | Read the lock rules of the backup bucket from the R2 API. | #267 | never | 2027-03-29 |
-| `worm_machine_token_can_delete` | host_probe | Try to delete a probe object with the backup token in a locked test bucket. | #267 | never | 2027-03-29 |
-| `iac_token_scoped_to_pool` | api_read | Read the Proxmox API token ACL grants and confirm pool-only scope (#162). | #267 | never | 2027-03-30 |
-| `root_ssh_disabled` | host_probe | Run sshd -T on the L1 host and gateway00 confirming PermitRootLogin no (#162). | #267 | never | 2027-03-30 |
-| `ts_node_count` | api_read | Count persistent Tailscale nodes from the Tailscale devices API (#162). | #267 | never | 2027-03-30 |
-| `vps_offline_days` | drill | Run an isolated VPS disconnect drill confirming home autonomy >= 7 days (#162). | #267 | never | 2027-03-30 |
-| `web_desktop_and_tty_available` | host_probe | Probe the L1 browser desktop and web TTY endpoints through Access (#162). | #267 | never | 2027-03-30 |
-
-## Status Board
-
-One state for each clause. `python3 -m formal.engine ledger` prints the same as JSON.
-
-proved: 128 · assumed: 40 · not built: 5 · cannot tell: 4 · broken: 0
-
-### By milestone step
-
-| Step | Title | proved | assumed | not built | cannot tell | broken | Reads | Waits for |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `V-M1-01` | Bare-metal host, dual rescue doors, and out-of-pool ops00 baseline | 20 | 12 | 0 | 0 | 0 | assumed | - |
-| `V-M2-01` | Pool bridge, template, state buckets, and inventory governance | 37 | 22 | 0 | 0 | 0 | assumed | - |
-| `V-M2-02` | Foundation pool VMs, gateway00 firewall, and bot_os golden snapshot | 7 | 1 | 0 | 0 | 0 | assumed | - |
-| `V-M2-03` | dokploy00 OpenBao auto-unseal retries and Swarm address | 3 | 0 | 0 | 0 | 0 | assumed | - |
-| `V-M2-04` | Hosted runner Access TCP, provider encapsulation, and rebuild sources | 1 | 0 | 0 | 0 | 0 | assumed | - |
-| `V-M2-05` | 10-base edge routing, 15-secrets isolation, and CI secret convergence | 4 | 0 | 2 | 2 | 0 | open | - |
-| `V-M2-06` | Shared telemetry, per-env RustFS, and memory swap bounds | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05` |
-| `V-M2-07` | Three-environment serial release train and module contract closure | 14 | 0 | 0 | 0 | 0 | waiting | `V-M2-05` |
-| `V-M2-08` | Immutable backup lock target and bot externalized reversion drill | 0 | 2 | 0 | 1 | 0 | open | `V-M2-05` |
-| `V-M2-09` | Single-page status summary, out-of-band watchdog, and runtime breakers | 25 | 1 | 0 | 1 | 0 | open | `V-M2-05`, `V-M2-08` |
-| `V-M2-10` | Cold-boot drills, three-plane rebuild, and agent-run To Do routine: barrier for M3 | 1 | 0 | 3 | 0 | 0 | open | `V-M2-05`, `V-M2-08`, `V-M2-09` |
-| `V-M3-00` | One-way home-to-VPS SSH migration transport | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-01` | Service compose migration free of hardcoded internal IPs | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-02` | Portal migrated to Cloudflare Access with zero authentik | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-03` | Dedicated production RustFS storage and T-1 offsite backups | 8 | 1 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-04` | Staging small-seed benchmark and reset SLA readiness | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-05` | Production cutover routes pinned with immutable digests | 1 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-06` | Old VPS stopped and 7-day home autonomy soak | 0 | 1 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M3-07` | Dual restore drills and glue-to-compose ceiling before VPS wipe | 2 | 0 | 0 | 0 | 0 | waiting | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M4-01` | Untrusted VPS federation via one-way WireGuard | 0 | 0 | 0 | 0 | 0 | - | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M4-02` | Physical Mac mini replacing ops00 VM | 0 | 0 | 0 | 0 | 0 | - | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M4-03` | Large online objects direct to Cloudflare R2 | 0 | 0 | 0 | 0 | 0 | - | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-| `V-M4-04` | Fixed egress VM and second host subnet expansion slot | 0 | 0 | 0 | 0 | 0 | - | `V-M2-05`, `V-M2-08`, `V-M2-09`, `V-M2-10` |
-
-### Not proved
-
-| Step | Obligation | State | Rests on, or why |
-| --- | --- | --- | --- |
-| `V-M1-01` | `clause:R-001/no_owner_cred_on_machine` | assumed | `owner_cred_on_any_machine` |
-| `V-M1-01` | `clause:R-001/owner_can_self_merge` | assumed | `owner_in_bypass_actors` |
-| `V-M1-01` | `clause:R-001/owner_pr_causal_closure` | assumed | `owner_pr_includes_causal_closure` |
-| `V-M1-01` | `clause:R-004/cf_local_audtag_enforced` | assumed | `cf_local_audtag_enforced` |
-| `V-M1-01` | `clause:R-004/gw_down_channel_survival` | assumed | `host_outbound_cf`, `host_outbound_ts` |
-| `V-M1-01` | `clause:R-004/root_ssh_disabled` | assumed | `root_ssh_disabled` |
-| `V-M1-01` | `clause:R-004/ts_node_count_bounded` | assumed | `ts_node_count` |
-| `V-M1-01` | `clause:R-008/rescue_browser_app_count` | assumed | `access_browser_app_count` |
-| `V-M1-01` | `clause:R-008/web_desktop_and_tty` | assumed | `web_desktop_and_tty_available` |
-| `V-M1-01` | `clause:R-010/no_public_ipv6_ra` | assumed | `host_accepts_public_ipv6_ra` |
-| `V-M1-01` | `clause:R-010/zero_inbound_wan_ports` | assumed | `inbound_wan_port_count` |
-| `V-M1-01` | `clause:R-022/l1_rescue_roots_monitored_out_of_band` | assumed | `host_outbound_cf`, `host_outbound_ts` |
-| `V-M2-01` | `clause:R-001/bot_no_prod_or_backup_r2` | assumed | `bot_access_prod_or_backup_r2` |
-| `V-M2-01` | `clause:R-005/host_manual_edit_logged` | assumed | `host_manual_edit_logged_to_drive` |
-| `V-M2-01` | `clause:R-005/host_rollback_timer_cap` | assumed | `host_rollback_timer_minutes` |
-| `V-M2-01` | `clause:R-005/host_rollback_timer_pos` | assumed | `host_rollback_timer_minutes` |
-| `V-M2-01` | `clause:R-005/iac_token_scoped_to_pool` | assumed | `iac_token_scoped_to_pool` |
-| `V-M2-01` | `clause:R-005/workstation_fw_restricted` | assumed | `workstation_fw_restricted_to_host` |
-| `V-M2-01` | `clause:R-009/vps_offline_autonomy_days` | assumed | `vps_offline_days` |
-| `V-M2-01` | `clause:R-011/bot_no_prod_or_backup_r2` | assumed | `bot_access_prod_or_backup_r2` |
-| `V-M2-01` | `clause:R-011/bot_no_prod_s3_multihop` | assumed | `bot_access_prod_or_backup_r2` |
-| `V-M2-01` | `clause:R-011/home_lan_no_ops` | assumed | `home_lan_device_reaches_ops` |
-| `V-M2-01` | `clause:R-011/nonprod_no_prod_s3_multihop` | assumed | `staging_access_prod_or_backup_r2` |
-| `V-M2-01` | `clause:R-011/pool_no_home_lan_multihop` | assumed | `ts_gw_reaches_host_or_ops` |
-| `V-M2-01` | `clause:R-011/staging_no_prod_or_backup_r2` | assumed | `staging_access_prod_or_backup_r2` |
-| `V-M2-01` | `clause:R-011/ts_gw_no_host_or_ops` | assumed | `ts_gw_reaches_host_or_ops` |
-| `V-M2-01` | `clause:R-021/backup_mount_verified` | assumed | `backup_mount_verified_before_write` |
-| `V-M2-01` | `clause:R-021/deploy_zero_trust_auth` | assumed | `deploy_uses_cf_tcp_tunnel_forwarder` |
-| `V-M2-01` | `clause:R-021/reject_wan_write_coupling` | assumed | `reject_wan_write_coupling` |
-| `V-M2-01` | `clause:R-021/worm_lock_enabled` | assumed | `worm_lock_enabled` |
-| `V-M2-01` | `clause:R-021/worm_token_no_delete` | assumed | `worm_machine_token_can_delete` |
-| `V-M2-01` | `clause:R-026/burst_no_container_overcommit` | assumed | `burst_container_dynamic_overcommit` |
-| `V-M2-01` | `clause:R-026/no_dual_layer_overcommit` | assumed | `burst_container_dynamic_overcommit` |
-| `V-M2-01` | `clause:R-026/vps_restore_drills_ge_min` | assumed | `vps_restore_drills_before_wipe` |
-| `V-M2-02` | `clause:R-024/ts_max_nodes_le_3` | assumed | `ts_node_count` |
-| `V-M2-05` | `clause:R-005/iac_declares_no_rescue_reach` | not built | not built: no live reading of IaC credential grants yet |
-| `V-M2-05` | `clause:R-005/iac_grants_exclude_rescue` | not built | not built: no live reading of IaC credential grants yet |
-| `V-M2-05` | `clause:R-013/ci_secrets_o1_bounded` | cannot tell | no fact decides it |
-| `V-M2-05` | `clause:R-017/pre_merge_zero_write_creds` | cannot tell | no fact decides it |
-| `V-M2-08` | `clause:R-002/bot_memory_external` | assumed | `bot_memory_external_preserved` |
-| `V-M2-08` | `clause:R-002/bot_memory_versioned` | assumed | `bot_memory_and_r2_versioned` |
-| `V-M2-08` | `clause:R-002/bot_rollback_le_derived` | cannot tell | no fact decides it |
-| `V-M2-09` | `clause:R-003/costly_mitigation_saves_floor` | cannot tell | no fact decides it |
-| `V-M2-09` | `clause:R-023/l4_upstream_hard_quota` | assumed | `l4_upstream_hard_quota_enforced` |
-| `V-M2-10` | `clause:R-016/machines_have_converge_code` | not built | not built: no recorded rebuild of the three planes |
-| `V-M2-10` | `clause:R-016/planes_rebuild_demonstrated` | not built | not built: no recorded rebuild of the three planes |
-| `V-M2-10` | `clause:R-020/agent_runs_todo_routine` | not built | not built: no recorded routine of the agent using the To Do app |
-| `V-M3-03` | `clause:R-021/prod_rpo_within_diurnal` | assumed | `prod_data_reproducible_in_diurnal_cycle`, `reject_wan_write_coupling` |
-| `V-M3-06` | `clause:R-009/vps_cutover_offline_autonomy` | assumed | `vps_offline_days` |
-
-Assumed literals: 39, of which 4 have a live reading. Judged as of 2026-12-26; `python3 -m formal.engine check` uses today's date.
-
-| Live reading | Observed on |
-| --- | --- |
-| `gh_prod_env_requires_owner_on_main` | 2026-12-26 |
-| `gh_ruleset_requires_ci_and_iac_gate` | 2026-12-26 |
-| `repo_secrets_hold_prod_creds` | 2026-12-26 |
-| `ruleset_requires_codeowner` | 2026-12-26 |
+The older model, being retired: the [proof board](Proof.md) replaces it. Each requirement has its own page. The totals and what each milestone step reads are in the summary of the [latest run on main](../../../../actions/workflows/ci.yml?query=branch%3Amain).
 
 ## Confirmed & Deprecated Laws (`formal/intent/confirmed.yaml`)
 
-### `R-001` Separation of Powers and Anti-Self-Lockout Sovereignty (`Confirmed`, P0, `V-M1-01`: assumed)
+- [`R-001`](requirements/R-001.md) Separation of Powers and Anti-Self-Lockout Sovereignty (`Confirmed`)
 
-Depends on: - · Enforced by: MOD-01, MOD-07
-Verification: predicate `r001_sovereignty` · Repo check: unified Z3 spec
-Omission witness (without `R-001`): `ai_holds_infra_custody=False`, `bot_access_ai_or_prod_vault=False`, `bot_access_ops_shared_chrome=False`, `bot_access_prod_or_backup_r2=False`, `entry_only_identity_count=0` (+3 more)
-Sources: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+- [`R-002`](requirements/R-002.md) Full-Plane Rapid Reversion SLA (`Confirmed`)
 
-1. `$OWNER_GITHUB` and `$OWNER_EMAIL` credentials, browser cookies, and private keys must never reside on any server, including `$HOST_NODE_NAME` and `ops00`.
-2. `$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of Cloudflare, R2, Tailscale, Google Drive cold backups, and `ops00`, isolating infrastructure risk from `$OWNER_EMAIL` personal accounts. The one exception is the locked backup R2 account, its lock rules and the offline recovery keys, which stay with `$OWNER_EMAIL` alone.
-3. `$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$R2_BOT_BUCKET`, `$BOT_DOMAIN`, and non-protected GitHub branches, and must hold zero access to `$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$HOST_NODE_NAME`, or `ops00` shared Chrome (`:9222`).
-4. Every pull request or escalation requiring `$OWNER_GITHUB` approval must include a concise background summary and its formal impact closure (`R_delta -> MOD_delta -> V_delta`).
-5. Repository rulesets on `$INFRA_REPO` must grant `$OWNER_GITHUB` bypass rights so owner-authored pull requests cannot deadlock on self-review.
+- [`R-003`](requirements/R-003.md) Downtime Budget, Empirical Priors, and Anti-Overengineering Floor (`Confirmed`)
 
-### `R-002` Full-Plane Rapid Reversion SLA (`Confirmed`, P0, `V-M2-08`: open)
+- [`R-004`](requirements/R-004.md) Dual Outbound Rescue Channels and Local Fail-Closed Auth (`Confirmed`)
 
-Depends on: R-001 · Enforced by: MOD-07, MOD-08
-Verification: predicate `r002_reversion_sla` · Repo check: unified Z3 spec
-Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_snapshot_rollback_sec=0`, `derived_rollback_sla_sec=9`, `derived_staging_reset_sla_sec=300` (+1 more)
-Priors: measured_baselines
-Sources: https://pve.proxmox.com/pve-docs/qm.1.html
+- [`R-005`](requirements/R-005.md) Rescue Base Excluded from IaC and Manual Auto-Rollback Lock (`Confirmed`)
 
-1. `ubuntu102` can be rolled back to a clean state; the rollback touches only its own disk, and the digital worker's memory kept outside that disk is unaffected.
-2. The digital worker's memory kept outside that disk has a history that it can be reverted to.
-3. A rollback of `ubuntu102` completes within `300` seconds.
-4. `staging-reset` restores `ubuntu100` within `300` seconds or reports failure.
+- [`R-006`](requirements/R-006.md) Retire Dedicated Fourth Entry Google Account (`Deprecated`)
 
-### `R-003` Downtime Budget, Empirical Priors, and Anti-Overengineering Floor (`Confirmed`, P0, `V-M2-09`: open)
+- [`R-007`](requirements/R-007.md) Prohibit Persistent In-Pool CI Deployment Runners (`Deprecated`)
 
-Depends on: - · Enforced by: MOD-08
-Verification: predicate `r003_downtime_budget` · Repo check: unified Z3 spec
-Omission witness (without `R-003`): `annual_downtime_budget_c_hr=1`, `baseline_expected_downtime_c_hr=1`, `black_swan_fiber_c_hr=2000`, `mitigation_downtime_only=False`, `mitigation_has_cost=False` (+3 more)
-Priors: sla, outage_priors, rejected_mitigations
-Sources: https://controlplane.com/blog/post/cloud-outage-tracker, https://www.tomshardware.com/news/backblaze-ssd-annual-stats-for-2022
+- [`R-008`](requirements/R-008.md) Zero-Client Browser Rescue, Mobile Terminal, and VPN-Free Corporate Access (`Confirmed`)
 
-1. Annual allowed downtime is capped at `43.80` hours (`99.50%` availability out of `8760` hours), measured monthly by an availability ledger that records observed overrides.
-2. The sum of the 8 empirical outage priors in `formal/pinned/priors.yaml` (`16.55` h/yr baseline) must remain `<= 43.80` h/yr both under a `2x` baseline drift (`33.10` h/yr) and under a single `20.00`-hour fiber-cut shock (`36.55` h/yr).
-3. Any availability measure with recurring cost or maintenance overhead that saves less than `4.40` h/yr (`10%` of budget) must be rejected (pruning UPS `0.01h`, NVMe RAID1 `0.24h`, NIC auto-reset `1.00h`, smart power plug `2.00h`, and auto-prod-rollback `2.00h`).
+- [`R-009`](requirements/R-009.md) Single-Center Home Autonomy and Decoupled External VPS (`Confirmed`)
 
-### `R-004` Dual Outbound Rescue Channels and Local Fail-Closed Auth (`Confirmed`, P0, `V-M1-01`: assumed)
+- [`R-010`](requirements/R-010.md) Zero Inbound WAN Exposure and No Public IPv6 RA (`Confirmed`)
 
-Depends on: R-001 · Enforced by: MOD-02, MOD-03
-Verification: predicate `r004_dual_rescue` · Repo check: unified Z3 spec
-Omission witness (without `R-004`): `cf_local_audtag_enforced=False`, `cf_up=False`, `gw_up=False`, `rescue_via_cf=False`, `rescue_via_ts=False` (+4 more)
-Priors: tailscale_free_plan
-Sources: https://tailscale.com/pricing, https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/, https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
+- [`R-011`](requirements/R-011.md) Cross-Subnet, Cross-Role, and Credential Isolation (`Confirmed`)
 
-1. `$HOST_NODE_NAME` runs two host-direct outbound rescue channels bypassing `gateway00`: `$RESCUE_TUNNEL_NAME` (5 HTTPS Access apps for `$AI_EMAIL`: `$RESCUE_PVE_URL`, `$RESCUE_OPS_URL`, `$RESCUE_ONT_URL`, `$RESCUE_AP1_URL`, `$RESCUE_AP2_URL`) and Tailscale (`$OWNER_EMAIL` and `$AI_EMAIL` to `$TS_HOST_IP` and `$TS_OPS_IP`).
-2. When `gateway00` is down and either single rescue channel fails, `$AI_EMAIL` (via the surviving channel) and `$OWNER_EMAIL` (when Tailscale survives) must retain access to `$HOST_NODE_NAME`, `ops00`, and `$ONT_LAN_IP`/AP admin surfaces.
-3. Rescue connectors enforce local `access.required: true` with `audTag` verification (returning `403` even if edge Access policy is deleted), `$HOST_NODE_NAME` disables `root` SSH in favor of `$HOST_SSH_USER` and `PermitOpen`-restricted `$ROUTERFWD_SSH_USER`, and Tailscale runs on `<= 3` nodes (`$HOST_NODE_NAME`, `ops00`, `gateway00`) with host flags `--accept-dns=false --accept-routes=false --auto-update=false`.
+- [`R-012`](requirements/R-012.md) Single Source of Truth, Private Internal DNS, and Bijective Naming (`Confirmed`)
 
-### `R-005` Rescue Base Excluded from IaC and Manual Auto-Rollback Lock (`Confirmed`, P0, `V-M2-01`: assumed)
+- [`R-013`](requirements/R-013.md) Four-Vault Secret SSOT and tmpfs Injection (`Confirmed`)
 
-Depends on: R-004 · Enforced by: MOD-02, MOD-03
-Verification: predicate `r005_rescue_outside_iac` · Repo check: unified Z3 spec
-Omission witness (without `R-005`): `host_manual_edit_logged_to_drive=False`, `host_rollback_max_minutes=10`, `host_rollback_timer_minutes=11`, `iac_declares_rescue_reach=False`, `iac_grants_exclude_rescue=False` (+3 more)
-Sources: https://pve.proxmox.com/wiki/User_Management, https://pve.proxmox.com/wiki/Firewall, https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html
+- [`R-014`](requirements/R-014.md) Prohibit Connect Server and Fifth Bootstrap Vault on Deploy Controller (`Deprecated`)
 
-1. `$HOST_NODE_NAME` networking (`host.fw`), dual rescue channels, and out-of-pool `ops00` at `$OPS_LAN_IP` (`<ops00-vmid>.fw` allowing inbound `$HOST_LAN_IP` `TCP 22/8443` and `ICMP` only), and the datacenter firewall settings (`cluster.fw`, including its on/off switch, which also decides how the host itself is filtered) stay excluded from automated IaC management. Automation never writes the switch; it only reads that it is on (`stacks/00-foundation/run.sh verify-firewalls`, and after each apply of that stack).
-2. Owner intent: IaC must not even be able to touch the rescue layer (board `V-M2-05`). IaC holds no credential that can change the rescue layer (the host, both rescue channels, `ops00`), so exclusion never rests on code that merely leaves it out: OpenTofu virtualization API tokens can change only what is in the `infra3` resource pool, with zero permission to alter host networking or out-of-pool `ops00`; outside the pool they only read audit data and attach machines to the host's existing bridges.
-3. Owner intent: the rest of the network and firewall, and each new container or machine, is taken over by IaC (board `R-016` `V-M2-10`). All other network and firewall configuration, including that of every new container and machine, is IaC-managed. One exception today: the internal bridge is not part of the rescue layer, but it is managed by hand for now; managing it with IaC through an SDN simple zone is untested.
-4. Before any manual network, firewall, or rescue edit on `$HOST_NODE_NAME`, an unconfirmed `10`-minute `systemd-run --on-active=10m` rollback timer must be armed first and the operation logged (timestamp, summary, verification) in `$GDRIVE_OPS_LOG_DOC`.
+- [`R-015`](requirements/R-015.md) App SDK Environment Contract Compatibility and Legacy Auth Retirement (`Confirmed`)
 
-### `R-006` Retire Dedicated Fourth Entry Google Account (`Deprecated`, P0, `V-M1-01`: assumed)
+- [`R-016`](requirements/R-016.md) Three-Source Zero-State Rebuild and Downward Fault Immunity (`Confirmed`)
 
-Depends on: R-001 · Enforced by: MOD-01
-Tombstone: superseded by `R-001`
-Sources: https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/
+- [`R-017`](requirements/R-017.md) Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root (`Confirmed`)
 
-1. Creating or referencing a dedicated browser-entry-only Google account is prohibited (`entry_only_identity_count == 0`); browser Access rescue and admin surfaces authenticate through `$AI_EMAIL`, while distinct operational worker accounts may scale independently.
+- [`R-018`](requirements/R-018.md) Single Production Pointer, Tagging, and Zero Production Touch on Merge to main (`Confirmed`)
 
-### `R-007` Prohibit Persistent In-Pool CI Deployment Runners (`Deprecated`, P0, `V-M2-01`: assumed)
+- [`R-019`](requirements/R-019.md) Unattended Cold-Boot Self-Healing (`Confirmed`)
 
-Depends on: R-017 · Enforced by: MOD-01, MOD-03, MOD-04
-Tombstone: superseded by `R-017`
-Sources: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
+- [`R-020`](requirements/R-020.md) Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks (`Confirmed`)
 
-1. Persistent CI or deployment runner VMs (`runner00`) inside `$INTERNAL_LAN_CIDR` are prohibited; CI and remote deployments execute exclusively from GitHub-hosted runners via `$CF_ACCESS_TEAM` service tokens.
+- [`R-021`](requirements/R-021.md) Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups (`Confirmed`)
 
-### `R-008` Zero-Client Browser Rescue, Mobile Terminal, and VPN-Free Corporate Access (`Confirmed`, P0, `V-M1-01`: assumed)
+- [`R-022`](requirements/R-022.md) Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain (`Confirmed`)
 
-Depends on: R-004 · Enforced by: MOD-02
-Verification: predicate `r008_zero_client_browser_ops` · Repo check: unified Z3 spec
-Omission witness (without `R-008`): `access_browser_app_count=0`, `access_bypass_outside_vnc_ws=False`, `entry_only_identity_count=0`, `min_rescue_browser_apps=5`, `web_desktop_and_tty_available=False`
-Sources: https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/, https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/use-cases/ssh/, https://tsl0922.github.io/ttyd/
+- [`R-023`](requirements/R-023.md) Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps (`Confirmed`)
 
-1. Operators on any phone or laptop with zero local VPN client can reach `$RESCUE_PVE_URL`, `$RESCUE_OPS_URL` (KasmVNC desktop and portrait `/tty/` terminal), `$RESCUE_ONT_URL`, `$RESCUE_AP1_URL`, and `$RESCUE_AP2_URL` strictly via browser HTTPS through `$CF_ACCESS_TEAM`.
-2. Corporate workstations without VPN access reach designated internal control surfaces (Dokploy, SigNoz, OpenPanel, Homer, Prefect) and `ubuntu102` SSH strictly behind authenticated Cloudflare Access applications, never unauthenticated bypass policies.
-3. If a PVE browser console WebSocket path requires an Access bypass, the bypass pattern is restricted solely to `^/api2/json/nodes/[^/]+/(qemu|lxc)/[0-9]+/vncwebsocket$`.
+- [`R-024`](requirements/R-024.md) Zero-Intrusion Internal VM Expansion and Single-Layer Control (`Confirmed`)
 
-### `R-009` Single-Center Home Autonomy and Decoupled External VPS (`Confirmed`, P0, `V-M3-06`: waiting)
+- [`R-025`](requirements/R-025.md) Control-Plane Custom Glue Ceiling and Open-Source Reuse (`Confirmed`)
 
-Depends on: R-003 · Enforced by: MOD-02
-Verification: predicate `r009_single_center_vps_decoupled` · Repo check: unified Z3 spec
-Omission witness (without `R-009`): `home_runtime_depends_on_vps=True`, `vps_federation_enabled_in_facts=False`, `vps_min_offline_autonomy_days=7`, `vps_offline_days=0`
-Priors: sla
-Sources: https://controlplane.com/blog/post/cloud-outage-tracker
-
-1. `$HOST_NODE_NAME` independently hosts all `production`, `staging`, shared telemetry, L4 `bot_os`, and monitoring workloads without runtime dependency on any external VPS (`vps00`).
-2. Disconnecting external VPS links for `>= 7` consecutive days must leave home apps, deployments, L4 workflows, and out-of-band monitoring operational with `0` degraded home runtime dependencies.
-3. No enabled firewall flow connects home workload, data, gateway, or sandbox VMs to `external_vps` machines for steady-state runtime traffic (deployment control and gated M3 migration flows remain explicit).
-4. Cross-site VPS federation and canary interfaces stay modular and disabled by default in `facts.yaml` until `R-028` is ratified.
-
-### `R-010` Zero Inbound WAN Exposure and No Public IPv6 RA (`Confirmed`, P0, `V-M1-01`: assumed)
-
-Depends on: R-004 · Enforced by: MOD-03
-Verification: predicate `r010_wan_boundary` · Repo check: unified Z3 spec
-Omission witness (without `R-010`): `host_accepts_public_ipv6_ra=False`, `inbound_wan_port_count=1`, `pool_outbound_tcp25_allowed=False`
-Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
-
-1. A scan from the public internet finds no open port on the home network, over IPv4 or IPv6.
-2. `$HOST_NODE_NAME` must disable accepting public IPv6 Router Advertisements (`accept_ra = 0`).
-
-### `R-011` Cross-Subnet, Cross-Role, and Credential Isolation (`Confirmed`, P0, `V-M2-01`: assumed)
-
-Depends on: R-001 · Enforced by: MOD-03, MOD-04, MOD-05
-Verification: predicate `r011_isolation` · Repo check: unified Z3 spec
-Omission witness (without `R-011`): `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=False`, `bot_reaches_prod_multihop=False`, `bot_reaches_prod_s3_multihop=True`, `gw_inner_ipfilter_enabled=False` (+14 more)
-Sources: https://pve.proxmox.com/wiki/Firewall, https://tailscale.com/kb/1337/policy-syntax
-
-1. Pool VMs inside `$INTERNAL_LAN_CIDR` (single-hop, multi-hop pivot, or spoofed IP) are blocked from initiating connections to any `$HOME_LAN_CIDR` address, and household LAN devices are blocked from directly reaching `$OPS_LAN_IP`.
-2. Non-gateway pool VMs enable `ipfilter: true`; `gateway00` keeps `ipfilter: false` on internal `vmbr1` while enforcing `$GATEWAY_LAN_IP` source filtering on `vmbr0`; Tailscale ACLs deny `tag:gateway` access to `tag:pve-host` (`22`/`8006`) and `tag:ops` (`22`).
-3. `nonprod_app` (`ubuntu100`) and `bot_sandbox` (`ubuntu102`) have zero single-hop or multi-hop pivot path (via command-execution `TCP 22` SSH or Dokploy control ports on `deploy_ctrl`/`nonprod_app` hosts) to `prod_app` (`prod00`) or production object storage (`data00:9000`); write-only telemetry/analytics egress allows `ubuntu100 -> data00:4318,3000` and `ubuntu102 -> data00:4318` (accepting application-layer receiver risk outside L3/L4 flow rules).
-4. `bot_sandbox` (`ubuntu102`) has zero single-hop or multi-hop pivot path (via `TCP 22` SSH or Dokploy control ports) to OpenBao (`dokploy00:8200`) or Dokploy (`dokploy00:3000`).
-5. `staging` and `.bot` vault, R2, and Access tokens hold zero read, write, or deploy access to `$OP_VAULT_PROD_NAME`, OpenBao `production/*` paths, `dokploy00:3000`, `$R2_STATE_PROD_BUCKET`, `$R2_BACKUPS_BUCKET`, or `$LEGACY_R2_BUCKETS`.
-
-### `R-012` Single Source of Truth, Private Internal DNS, and Bijective Naming (`Confirmed`, P0, `V-M1-01`: assumed)
-
-Depends on: - · Enforced by: MOD-03, MOD-04, MOD-05, MOD-06, MOD-07
-Verification: predicate `r012_ssot_and_private_dns` · Repo check: unified Z3 spec
-Omission witness (without `R-012`): `compose_hardcoded_internal_ip_count=0`, `derived_files_parity_checked=False`, `internal_dns_public_records=1`, `names_bijective=False`, `single_editable_facts_source=False`
-
-1. `facts.yaml` is the sole human-edited inventory for machines, subnets, environments, apps, shared ports, and flows, prohibiting parallel hardcoded address or port constant tables in code or playbooks.
-2. Derived multi-copy artifacts (`names.json` and `docs/wiki/Requirements.md`) are generated one-way and verified for exact parity in CI; the Claude Code entry points `.claude/skills` and `CLAUDE.md` are symlinks to `.agents/skills` and `AGENTS.md`, verified in CI, so no second copy exists.
-3. `lib/names.py` provides the global bijective name codec `encode(app, env, version, kind)` and `decode(name, kind)` across `preview`, `staging`, and `production` with zero collisions and `100%` invertibility per resource kind separator grammar, so adding a standard app edits only `facts.yaml`, `services/<app>/`, and 1Password.
-4. Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with `0` public DNS records, resolved privately only by `gateway00` local DNS and Tailscale Split DNS.
-
-### `R-013` Four-Vault Secret SSOT and tmpfs Injection (`Confirmed`, P0, `V-M2-03`: assumed)
-
-Depends on: R-001 · Enforced by: MOD-01, MOD-04
-Verification: predicate `r013_secrets_and_op_quota` · Repo check: unified Z3 spec
-Omission witness (without `R-013`): `ci_secrets_o1_bounded=False`, `ci_secrets_ratchet_held=False`, `secrets_tmpfs_only=False`
-Priors: onepassword_individual_quota
-Sources: https://developer.1password.com/docs/service-accounts/rate-limits/, https://openbao.org/docs/agent-and-proxy/agent/
-
-1. Secrets have one source of truth by origin: externally issued secrets in four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) with strict `1:1` Service Accounts, and secrets the platform generates or rotates in OpenBao, never in `.tfstate` and never written back to 1Password; zero reusable Tailscale auth keys stored in 1Password.
-2. OpenBao uses an encrypted persistent volume on `dokploy00`.
-3. Application containers receive runtime secrets exclusively via `vault-agent` `tmpfs` mounts (retrying continuously until OpenBao unseals); no plaintext application secret is kept on a persistent server disk or in Git, and the only credentials on a server disk are `0600 root:root` bootstrap files (a host's AppRole `role_id`/`secret_id`, and on `dokploy00` the 1Password Service Account token used to unseal).
-4. GitHub Actions workflows reference only the fixed `O(1)` bootstrap secret allowlist declared in `formal/pinned/modules.yaml`, never per-app credentials, cross-stack IDs, or notification webhooks (ratcheted down from baseline debt during #135).
-
-### `R-014` Prohibit Connect Server and Fifth Bootstrap Vault on Deploy Controller (`Deprecated`, P1, `V-M2-03`: assumed)
-
-Depends on: R-013 · Enforced by: MOD-01, MOD-04
-Tombstone: superseded by `R-013`
-Sources: https://developer.1password.com/docs/service-accounts/rate-limits/
-
-1. Deploying a `1password/connect` container or fifth bootstrap vault on `dokploy00` is prohibited.
-
-### `R-015` App SDK Environment Contract Compatibility and Legacy Auth Retirement (`Confirmed`, P0, `V-M2-07`: waiting)
-
-Depends on: R-012 · Enforced by: MOD-06
-Verification: predicate `r015_sdk_contract_compat` · Repo check: unified Z3 spec
-Omission witness (without `R-015`): `authentik_deployed=False`, `portal_uses_cloudflare_access=False`, `sdk_requires_app_code_rewrite=False`
-Sources: https://12factor.net/config, https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/
-
-1. Business applications and `infra2-sdk` require zero code changes across infrastructure upgrades.
-2. No sensitive value is set in the deployment platform's plain-text environment. A name that the infra2-sdk `shared_env.yaml` schema v3 marks sensitive is one such value (vendored at `services/canary/`, hashes pinned in `formal/pinned/env_sdk_pin.yaml`).
-3. Every setting that a deployment requires is provided before it goes live.
-4. A missing key fails at once: no other key and no empty value silently takes its place.
-5. Application repositories release immutable `vX.Y.Z` versions independently via a self-contained Compose and SDK environment contract check with zero cross-repo ledger coupling.
-6. Legacy self-hosted `authentik` identity middleware is retired in favor of Cloudflare Access; `0` tracked configs, Compose stacks, or OpenTofu modules may deploy or reference `authentik`.
-7. Shared platform telemetry outages (`otlp`, `analytics`) degrade application observability without breaking application `/health` readiness responses.
-
-### `R-016` Three-Source Zero-State Rebuild and Downward Fault Immunity (`Confirmed`, P0, `V-M2-10`: open)
-
-Depends on: R-012, R-013 · Enforced by: MOD-04
-Verification: predicate `r016_replaceability_and_rebuild` · Repo check: unified Z3 spec
-Omission witness (without `R-016`): `machine_without_converge_code=False`, `module_encapsulation_clean=False`, `plane_rebuild_demonstrated=False`
-Sources: https://docs.docker.com/reference/compose-file/configs/, https://opentofu.org/docs/language/modules/develop/
-
-1. The entire infrastructure must be rebuildable from bare metal using at most `3` external authorities that survive the loss of `$AI_EMAIL`: GitHub (`$INFRA_REPO`), keys the owner keeps offline, and the locked backups in the owner-only R2 account.
-2. No persistent server stores irreplaceable state solely on local VM disks outside declarative IaC and the `3` external rebuild sources.
-3. Owner intent: PVE is installed on site, the Cloudflare and Tailscale doors open, `ops00` is set up by script, and the rest is IaC (board `V-M2-10`). The bootstrap chain is scripted, not IaC: `$OWNER_GITHUB` installs PVE on site, Cloudflare makes the host reachable from the web, Tailscale gives SSH from other machines, and `ops00` is built by the `cornerstone` repository (environment install and skill sync only) plus a separate VM build step; apart from the `R-005` host-script exception, everything after it, including every new container and machine, is IaC.
-4. Owner intent: rescue by hand from a clear document, management `100%` by script, business `100%` by IaC (board `V-M2-10`). Rebuild follows three planes: the rescue plane is restored by hand plus scripts with no IaC, following one clear document that names the link to open at each step (held privately, `R-017`); the management plane is restored `100%` by scripts, keeping IaC where it already is IaC; the business plane is `100%` IaC with no manual operation.
-5. The repository respects the declared module encapsulation boundaries in `formal/pinned/modules.yaml` and satisfies stratified downward fault immunity (`upper/parallel crash + fault => lower Healthy and Convergeable`) across `unit_run_dep`, `unit_converge_dep`, and `unit_can_damage`.
-
-### `R-017` Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root (`Confirmed`, P0, `V-M1-01`: assumed)
-
-Depends on: R-001 · Enforced by: MOD-01
-Verification: predicate `r017_public_repo_trust_root` · Repo check: unified Z3 spec
-Omission witness (without `R-017`): `actions_sha_pinned=False`, `ai_can_weaken_own_gate=True`, `gh_prod_env_requires_owner_on_main=True`, `pr_plan_gate_blocks_broken_plan=False`, `pre_merge_write_debt_bounded=False` (+4 more)
-Priors: github_public_repo_governance
-Sources: https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment, https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners, https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository
-
-1. `$INFRA_REPO` stays public with mandatory workflow approval for outside contributors and 6-month-renewed collaborator-only interaction limits.
-2. The GitHub `production` environment locks deployments to `main` under Single-Approval Merge-to-Apply (`main` ruleset requiring `@wangzitian0` `CODEOWNERS` review and required status checks `ci` and `iac_gate`, where `iac_gate` fails closed whenever stack or formal plan dependencies change without a green `plan_production_pr` run), and repository-level Secrets hold zero `production` credentials.
-3. Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts.
-4. Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs.
-5. `.github/CODEOWNERS` locks the exact 12-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/formal/__init__.py`, `/formal/engine/`, `/formal/intent/`, `/formal/pinned/`, `/lib/__init__.py`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`.
-6. The formal plan verifier executes under `env -i` with zero inherited CI/cloud secret environment variables, and pre-merge workflow jobs hold zero write-capable credentials (ratcheted down from baseline debt during #135).
-
-### `R-018` Single Production Pointer, Tagging, and Zero Production Touch on Merge to main (`Confirmed`, P0, `V-M1-01`: assumed)
-
-Depends on: R-001, R-017 · Enforced by: MOD-01, MOD-04, MOD-06
-Verification: predicate `r018_single_iac_promotion` · Repo check: unified Z3 spec
-Omission witness (without `R-018`): `main_merge_mutates_prod=True`, `prod_uses_train_tag_and_dual_approval=False`, `public_routes_pinned_in_production=False`, `single_iac_pointer=False`, `unapproved_main_facts_read=False`
-Sources: https://docs.ansible.com/ansible/latest/cli/ansible-pull.html, https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment
-
-1. Merging code, Compose files, flow tables, or playbooks to `$INFRA_REPO` `main` must never automatically mutate `production`-pinned nodes (`gateway00`, `dokploy00`, `data00`, `prod00`, `vps00`).
-2. `production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/production.json`'s 40-char `.iac` commit SHA (an ancestor of `main`) and `sha256` image digests via `ansible-pull --full --clean` (without `-o` or `--verify-commit`).
-3. Promoting or rolling back (via `git revert` into `train-X.Y.Z+1`) uses Single-Approval Merge-to-Apply: `$OWNER_GITHUB` `CODEOWNERS` approval on the `/production.json` PR `head` SHA is the sole human approval that advances production host `ansible-pull` timers to `.iac` and triggers single-lane `jobs.production` (`environment: production` locked to `main`), which re-plans live state before `apply` and aborts unless every stack matches the `github-actions[bot]` changeset digest recorded on that exact PR `head` SHA (`train-X.Y.Z` minted by `preview`; a successful apply is recorded separately).
-
-### `R-019` Unattended Cold-Boot Self-Healing (`Confirmed`, P1, `V-M2-10`: open)
-
-Depends on: R-013 · Enforced by: MOD-02, MOD-04
-Verification: predicate `r019_cold_boot_self_healing` · Repo check: unified Z3 spec
-Omission witness (without `R-019`): `all_vms_onboot_and_ordered=False`, `ont_cold_sync_derived_sec=120`, `openbao_boot_retries_until_wan=False`, `post_wan_recovery_ceiling_sec=15`, `post_wan_unseal_lag_sec=16` (+1 more)
-Priors: measured_baselines, component_capabilities
-Sources: https://pve.proxmox.com/pve-docs/qm.1.html
-
-1. Every pool VM enables `on_boot = true` and follows monotonic `boot_order` (`gateway00 < dokploy00 < data00 < prod00 <= nonprod/bot`).
-2. OpenBao and dependent services retry unsealing autonomously until network connectivity returns after power loss, bounding post-WAN-restoration discovery lag within `post_wan_recovery_ceiling_sec` (`<= 15s`) without burning 1Password API calls while WAN is down.
-3. Unseal retry horizon strictly exceeds `ont_optical_cold_sync` (`60s * 2 = 120s`); multi-cycle cold-boot drill counts live in `V-M2-10` verification fixtures rather than physical axioms.
-
-### `R-020` Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks (`Confirmed`, P1, `V-M2-07`: waiting)
-
-Depends on: R-012, R-018 · Enforced by: MOD-04, MOD-06
-Verification: predicate `r020_declarative_release_train` · Repo check: unified Z3 spec
-Omission witness (without `R-020`): `agent_todo_routine_demonstrated=False`, `derived_staging_reset_sla_sec=300`, `dokploy_provider_outside_stack_module=1`, `dual_mode_triggers_all_envs=False`, `preview_ephemeral_destroyed_after_run=False` (+9 more)
-Priors: measured_baselines
-Sources: https://docs.github.com/en/actions/using-jobs/using-concurrency, https://docs.docker.com/reference/compose-file/services/#image
-
-1. Every service deploys through one declarative `modules/stack` invocation, and `preview`, `staging`, and `production` each support both passive event/batch scheduling and active on-demand dispatch.
-2. `preview` advances strictly serially (`active_runs <= 1`, `cancel-in-progress: false`) from `train_prev -> train_next`, running upstream `app_verify` on ephemeral empty stores, destroying temporary containers and volumes afterward regardless of outcome (`> 2h` orphan sweep), and minting immutable `train-X.Y.Z` tags only after all-green runs (`diff == 0` exits without minting; red apps pin back to `last_green >= prod_pin`).
-3. Owner intent: the real `M2` goal is that the agent uses the To Do app itself and checks monitoring (board `V-M2-10`). The `M2` goal is that the agent itself, as a standard routine, creates, reads, updates and deletes items in the deployed To Do app (`canary`), uploads a file to it, and checks that monitoring recorded the run. In `production` it writes only through its own test account and only what that account made (`AGENTS.md`, Production reservation); release hooks against `production` stay read-only.
-4. All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `staging` holds representative small-sample seeds (`staging-reset <= 300s`, never full production dumps) and runs `app_benchmark`, while on `production` only the named `stack_converge` task on `Hook(production, deploy, op)` may mutate state to apply the approved manifest and every `pre`, `post`, and `audit` hook task satisfies `writes == false`.
-
-### `R-021` Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups (`Confirmed`, P0, `V-M3-03`: waiting)
-
-Depends on: R-003, R-013 · Enforced by: MOD-05, MOD-08
-Verification: predicate `r021_worm_backup_protection` · Repo check: unified Z3 spec
-Omission witness (without `R-021`): `alert_daily_backup_stale_hours=1`, `alert_weekly_backup_stale_hours=1`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
-Priors: replication_topologies, component_capabilities, measured_baselines
-Sources: https://developers.cloudflare.com/r2/buckets/bucket-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
-
-1. Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_batch` with a cold (off-site) period `<= 24h` for prod and `<= 168h` for non-prod: if the physical machine is destroyed, at most `48h` of production data are lost and production is back from the cold copy within `72h`; if production data is damaged while the management plane survives, at most `1h` of data is lost; staleness alerts satisfy `period + max_run < alert <= 2 * period`.
-2. Persistent VMs (`keep: true`) enforce dual deletion protection in both OpenTofu (`prevent_destroy = true`) and Proxmox (`protection = true`), while disposable VMs (`keep: false`) remain rebuildable from code.
-3. Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock that neither machine tokens nor `$AI_EMAIL` can remove or shorten, with retention `>= 30` days and strictly exceeding automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`); hot copies are kept `>= 3` days.
-4. Backup volumes verify the mount point before writing keeping `200 GiB` of empty headroom, object stores and Docker drivers fall inside verified `component_capabilities` intervals, and missing native provider auth headers require `cloudflared access tcp` compensation.
-
-### `R-022` Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain (`Confirmed`, P1, `V-M2-09`: open)
-
-Depends on: R-001, R-003, R-004, R-009, R-017 · Enforced by: MOD-08
-Verification: predicate `r022_topological_monitoring_and_watchdog` · Repo check: unified Z3 spec
-Omission witness (without `R-022`): `alert_channels_isolated_by_env_and_kind=False`, `alert_fallback_channel_independent=False`, `derived_human_intercept_sec=600`, `derived_operator_recovery_budget_sec=1800`, `diurnal_cycle_hours=24` (+27 more)
-Priors: sla, resend_free_email_quotas, measured_baselines, replication_topologies
-Sources: https://resend.com/pricing
-
-1. Active dependency-DAG boundary nodes — foundational roots with no lower runtime dependencies and top-level deployed services (`production.json`, platform endpoints, and `public_routes`) with no upper consumers — must carry active health monitors, while unactivated external nodes (`R-009`) never trigger home production alerts.
-2. Every architecture module (`MOD-01`..`MOD-08`) must expose at least one health or governance signal connected to the monitoring pipeline so no module fails silently in a local-only file.
-3. Monitoring evaluators may run in upper internal strata provided every monitor sharing a fault domain with its targets emits a dead-man's heartbeat to an independent external watchdog (terminating in a cross-cloud check), bounding worst-case `P0` fault detection plus derived human interception within the derived single-incident recovery budget.
-4. Every monitored signal evaluates strictly to `OK`, `FAULT`, or `UNKNOWN` — missing fields, unreported signals, and stale snapshots evaluate to non-green `UNKNOWN` — and a single authenticated status view aggregates active tri-state readings without binding to a specific dashboard component.
-5. The out-of-band watchdog accumulates availability downtime (`R-003`) without backdating across normal quiet intervals, does not use up the key-value quota that other tenants of its account rely on, and keeps the scheduled report workflow strictly read-only on Git contents.
-6. Notification routing physically isolates `production` real-time fault transitions, non-production alerts, and periodic summary reports by `env` and message kind, proves backup email channel liveness via a scheduled weekly Resend heartbeat (`[1d, 7d]` cadence, surfacing delivery failure immediately), and keeps public surfaces to sanitized enum values.
-7. The monitoring is read-only: it can change neither what it watches nor the data it reads, and its alerts go out by a path of their own.
-8. Every application that the infrastructure deploys, staging included, has the infrastructure's default alert, raised when the application is down as a whole; no alert tuned to one application is required.
-
-### `R-023` Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps (`Confirmed`, P1, `V-M2-09`: open)
-
-Depends on: R-002 · Enforced by: MOD-07, MOD-08
-Verification: predicate `r023_circuit_breakers` · Repo check: unified Z3 spec
-Omission witness (without `R-023`): `code_storage_halt_pct=86`, `container_autostart_and_liveness_guard=False`, `host_kernel_arp_isolation_configured=False`, `host_storage_guard_active=False`, `l4_upstream_hard_quota_enforced=False` (+1 more)
-Priors: measured_baselines, proxmox_memory_and_lvm_thin
-Sources: https://pve.proxmox.com/pve-docs/pve-admin-guide.html, https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
-
-1. A disk warning precedes the automatic cleanup line by the planned reaction time at the planned daily growth (`alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= storage_halt_pct`).
-2. Every pool VM sends a health report every minute, and `3` reports missing in a row, or an incomplete report, raise an alert.
-3. The digital worker (`ubuntu102`) cannot spend past a hard limit that its vendors enforce.
-
-### `R-024` Zero-Intrusion Internal VM Expansion and Single-Layer Control (`Confirmed`, P1, `V-M2-02`: assumed)
-
-Depends on: R-012 · Enforced by: MOD-03, MOD-07, MOD-08
-Verification: predicate `r024_zero_intrusion_vm_expansion` · Repo check: unified Z3 spec
-Omission witness (without `R-024`): `bot_sandbox_installs_tailscale=False`, `internal_vm_single_control_via_gateway=False`, `new_internal_vm_installs_tailscale=False`, `new_internal_vm_modifies_public_dns=False`, `ts_max_nodes=3` (+1 more)
-Priors: tailscale_free_plan
-Sources: https://tailscale.com/pricing
-
-1. Adding an internal pool VM requires zero Tailscale installation and zero public DNS record changes, routing exclusively through `gateway00` and `*.$INTERNAL_DOMAIN`.
-2. The `bot_sandbox` host (`ubuntu102`) never installs or runs `tailscale`/`tailscaled`, keeping its network path inside the pool firewall envelope.
-3. Tailscale remains strictly restricted to the declared rescue/management node set (`<= 3` nodes) without expanding onto workload or sandbox VMs.
-
-### `R-025` Control-Plane Custom Glue Ceiling and Open-Source Reuse (`Confirmed`, P1, `V-M3-07`: waiting)
-
-Depends on: R-003 · Enforced by: MOD-06
-Verification: predicate `r025_control_plane_glue_ratio` · Repo check: unified Z3 spec
-Omission witness (without `R-025`): `control_plane_glue_lines=52`, `declarative_compose_lines=1`, `infra_duplicates_app_test_glue=False`, `max_glue_to_compose_ratio=4`
-Sources: https://docs.docker.com/reference/compose-file/, https://opentofu.org/docs/language/modules/
-
-1. Unique imperative control-plane glue across `scripts/`, `.github/actions/`, and `stacks/` (`*.{sh,py}`, deduplicating byte-identical `CODEOWNERS` wrapper mirrors) must remain at most `4:1` in line count relative to declarative service manifests and inlined sidecar configs (`services/**/*.{yaml,yml,xml}`).
-2. Platform orchestration reuses open-source tools, managed cloud primitives, and upstream application verification tasks (`Hook(env, event, phase) -> Task[]`) without duplicating application-specific test glue inside `$INFRA_REPO`.
-
-### `R-026` Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover (`Confirmed`, P1, `V-M2-01`: assumed)
-
-Depends on: R-009, R-021 · Enforced by: MOD-05, MOD-06
-Verification: predicate `r026_single_layer_overcommit` · Repo check: unified Z3 spec
-Omission witness (without `R-026`): `all_disks_discard_enabled=False`, `burst_balloon=False`, `burst_container_dynamic_overcommit=False`, `burst_swap_gb=0`, `data_ctrl_balloon=False` (+19 more)
-Priors: proxmox_memory_and_lvm_thin
-Sources: https://pve.proxmox.com/wiki/Dynamic_Memory_Management, https://pve.proxmox.com/pve-docs/pve-admin-guide.html
-
-1. Define host usable RAM constant `HOST_USABLE_RAM_GB = 60` (`60.51 GiB` measured) and single-cluster width constant `HOST_CLUSTER_VCPU = 8`.
-2. Total vCPU overcommit is permitted provided every VM satisfies `vcpu <= HOST_CLUSTER_VCPU` and `prod_app`/`net_gateway` carry strictly higher CPU weight than all lower tiers.
-3. No VM may enable dynamic memory overcommit simultaneously at both the host balloon driver layer and the guest container `cgroup v2` layer.
-4. The `net_gateway` role locks `min_ram == max_ram` on the host, disables ballooning, and sets VM `swap == 0`.
-5. Stateful roles (`prod_app`, `shared_data`, `deploy_ctrl`) lock `min_ram == max_ram` on the host, disable ballooning, permit memory bounding only at the inner container layer, and disable swap on database containers (`memswap_limit == mem_limit`).
-6. Elastic burst roles (`nonprod_app`, `bot_sandbox`) require VM swap (`>= 2 GiB`) and permit host ballooning with `min_ram < max_ram`.
-7. Net pool guaranteed RAM floor: define `POOL_RAM_BUDGET_GB = HOST_USABLE_RAM_GB - HOST_RESERVED_RAM_GB - OPS00_RAM_GB` (every size comes from `facts.yaml`); the sum of all pool VM `min_ram` values must satisfy `<= floor(POOL_RAM_BUDGET_GB * 2 / 3)`.
-8. Net pool overcommit RAM ceiling: the sum of all pool VM `max_ram` values must satisfy `<= floor(POOL_RAM_BUDGET_GB * 4 / 3)`.
-9. Thin-pool disk limit: total virtual disks plus `ops00` and the host backup volume must not exceed `85%` of thin-pool capacity (sizes in `facts.yaml`), and every virtual disk enables `discard`.
-10. User-upload buckets keep an encrypted append-only copy, lagging the source by at most 24 hours, with a daily object list, under the `keep/` prefix of the locked backup bucket while crawl buckets use home RustFS plus encrypted `T-1` offsite backups, and VPS cutover migrates apps sequentially while retaining old VPS copies until `>= 2` restore drills pass.
+- [`R-026`](requirements/R-026.md) Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover (`Confirmed`)
 
 ## Proposal Inbox (`formal/model/proposals.yaml`, non-blocking)
 
@@ -701,54 +137,6 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `cloudflare_account_scoped_tunnel_rbac` | `cloudflare_iam` | no (needs compensation) | https://developers.cloudflare.com/fundamentals/api/reference/permissions/ |
 | `dokploy_readonly_api_key` | `dokploy` | no (needs compensation), `[0.31.9, 1.0.0)` | https://github.com/Dokploy/dokploy/releases |
 
-## Universal Survival Theorems (`Fault & Laws & Not(Survival) == UNSAT`)
-
-| Theorem | Scope | Premise | Proof | Active Laws in Core | Drop-Law Counterexample Witness |
-| --- | --- | --- | --- | --- | --- |
-| `F-R003-PRIORS-SHOCK-AND-PRUNING` | enforced | SAT | PROVEN (UNSAT) | `R-003` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=1655`, `black_swan_fiber_c_hr=2000` (+5 more) |
-| `F-R026-CONCURRENT-BURST-NO-DOUBLE-PAGING` | enforced | SAT | PROVEN (UNSAT) | `R-026` | drop `R-026`: `all_disks_discard_enabled=False`, `burst_balloon=True`, `burst_container_dynamic_overcommit=False` (+21 more) |
-| `F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED` | enforced | SAT | PROVEN (UNSAT) | `R-016` | drop `R-016`: `machine_without_converge_code=False`, `module_encapsulation_clean=False`, `plane_rebuild_demonstrated=False` |
-| `F-MONITOR-UPPER-CRASH-NO-SILENT-FAILURE` | enforced | SAT | PROVEN (UNSAT) | `R-022` | drop `R-022`: `alert_channels_isolated_by_env_and_kind=False`, `alert_fallback_channel_independent=False`, `derived_human_intercept_sec=600` (+30 more) |
-| `F-R004-SINGLE-DOOR-AND-GW-DOWN` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_up=True`, `gw_up=False` (+7 more) |
-| `F-R004-EDGE-ACCESS-DELETED` | enforced | SAT | PROVEN (UNSAT) | `R-004` | drop `R-004`: `cf_local_audtag_enforced=False`, `cf_rescue_unauthed_exposed=True`, `cf_up=True` (+7 more) |
-| `F-R008-ZERO-CLIENT-MOBILE-RESCUE-NO-VPN` | enforced | SAT | PROVEN (UNSAT) | `R-004`, `R-008` | drop `R-004`: `access_browser_app_count=5`, `browser_rescue_locally_verified=False`, `cf_local_audtag_enforced=False` (+12 more); drop `R-008`: `access_browser_app_count=0`, `access_bypass_outside_vnc_ws=False`, `browser_rescue_locally_verified=True` (+5 more) |
-| `F-R009-VPS-SEVEN-DAY-DISCONNECT-AUTONOMY` | enforced | SAT | PROVEN (UNSAT) | `R-003`, `R-009` | drop `R-003`: `annual_downtime_budget_c_hr=4380`, `baseline_expected_downtime_c_hr=2191`, `black_swan_fiber_c_hr=2000` (+9 more); drop `R-009`: `annual_downtime_budget_c_hr=4380`, `home_runtime_depends_on_vps=True`, `total_expected_downtime_c_hr=5190` (+3 more) |
-
-## Three-Hop Impact Closure
-
-| Target Law | `R_delta` | `MOD_delta` | `V_delta` |
-| --- | --- | --- | --- |
-| `R-001` | R-001, R-002, R-004, R-005, R-006, R-007, R-008, R-010, R-011, R-013, R-014, R-016, R-017, R-018, R-019, R-020, R-021, R-022, R-023, R-026, R-027, R-028, R-029, R-030 | MOD-01, MOD-02, MOD-03, MOD-04, MOD-05, MOD-06, MOD-07, MOD-08 | V-M1-01, V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-08, V-M2-09, V-M2-10, V-M3-00, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M3-07, V-M4-01, V-M4-02, V-M4-03, V-M4-04 |
-| `R-002` | R-002, R-023 | MOD-07, MOD-08 | V-M2-02, V-M2-06, V-M2-07, V-M2-08, V-M2-09, V-M2-10, V-M3-06, V-M3-07 |
-| `R-003` | R-003, R-009, R-021, R-022, R-025, R-026, R-029 | MOD-02, MOD-05, MOD-06, MOD-08 | V-M1-01, V-M2-01, V-M2-02, V-M2-06, V-M2-07, V-M2-08, V-M2-09, V-M2-10, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M3-07, V-M4-03 |
-| `R-004` | R-004, R-005, R-008, R-010, R-022, R-027, R-028 | MOD-02, MOD-03, MOD-04, MOD-06, MOD-08 | V-M1-01, V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-08, V-M2-09, V-M2-10, V-M3-00, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06, V-M3-07, V-M4-01, V-M4-02 |
-| `R-005` | R-005, R-027 | MOD-02, MOD-03 | V-M1-01, V-M2-01, V-M2-02, V-M2-05, V-M2-10, V-M3-00, V-M4-02 |
-| `R-006` | R-006 | MOD-01 | V-M1-01, V-M2-01, V-M2-04, V-M2-05 |
-| `R-007` | R-007 | MOD-01, MOD-03, MOD-04 | V-M1-01, V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-07, V-M2-10, V-M3-00 |
-| `R-008` | R-008 | MOD-02 | V-M1-01, V-M2-01, V-M2-05, V-M2-10 |
-| `R-009` | R-009, R-022, R-026, R-029 | MOD-02, MOD-05, MOD-06, MOD-08 | V-M1-01, V-M2-01, V-M2-02, V-M2-06, V-M2-07, V-M2-08, V-M2-09, V-M2-10, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M3-07, V-M4-03 |
-| `R-010` | R-010, R-028 | MOD-03, MOD-04, MOD-06 | V-M1-01, V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-10, V-M3-00, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06, V-M4-01 |
-| `R-011` | R-011, R-028, R-030 | MOD-03, MOD-04, MOD-05, MOD-06 | V-M1-01, V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-10, V-M3-00, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M4-01, V-M4-04 |
-| `R-012` | R-012, R-015, R-016, R-020, R-024, R-030 | MOD-03, MOD-04, MOD-05, MOD-06, MOD-07, MOD-08 | V-M1-01, V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-08, V-M2-09, V-M2-10, V-M3-00, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M3-07, V-M4-04 |
-| `R-013` | R-013, R-014, R-016, R-019, R-021, R-026, R-029 | MOD-01, MOD-02, MOD-04, MOD-05, MOD-06, MOD-08 | V-M1-01, V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-08, V-M2-09, V-M2-10, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M3-07, V-M4-03 |
-| `R-014` | R-014 | MOD-01, MOD-04 | V-M1-01, V-M2-01, V-M2-03, V-M2-04, V-M2-05, V-M2-07 |
-| `R-015` | R-015 | MOD-06 | V-M2-01, V-M2-06, V-M2-07, V-M2-10, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06 |
-| `R-016` | R-016 | MOD-04 | V-M2-01, V-M2-03, V-M2-04, V-M2-05, V-M2-07, V-M2-10 |
-| `R-017` | R-007, R-017, R-018, R-020, R-022 | MOD-01, MOD-03, MOD-04, MOD-06, MOD-08 | V-M1-01, V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-08, V-M2-09, V-M2-10, V-M3-00, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06, V-M3-07 |
-| `R-018` | R-018, R-020 | MOD-01, MOD-04, MOD-06 | V-M1-01, V-M2-01, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-10, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06 |
-| `R-019` | R-019 | MOD-02, MOD-04 | V-M1-01, V-M2-01, V-M2-03, V-M2-04, V-M2-05, V-M2-07, V-M2-10 |
-| `R-020` | R-020 | MOD-04, MOD-06 | V-M2-01, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-10, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06 |
-| `R-021` | R-021, R-026, R-029 | MOD-05, MOD-06, MOD-08 | V-M2-01, V-M2-02, V-M2-06, V-M2-07, V-M2-08, V-M2-09, V-M2-10, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M3-07, V-M4-03 |
-| `R-022` | R-022 | MOD-08 | V-M1-01, V-M2-08, V-M2-09, V-M2-10, V-M3-06, V-M3-07 |
-| `R-023` | R-023 | MOD-07, MOD-08 | V-M2-02, V-M2-06, V-M2-08, V-M2-09, V-M2-10, V-M3-06, V-M3-07 |
-| `R-024` | R-024 | MOD-03, MOD-07, MOD-08 | V-M1-01, V-M2-02, V-M2-05, V-M2-06, V-M2-08, V-M2-09, V-M2-10, V-M3-00, V-M3-06, V-M3-07 |
-| `R-025` | R-025 | MOD-06 | V-M2-06, V-M2-07, V-M2-10, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06, V-M3-07 |
-| `R-026` | R-026, R-029 | MOD-05, MOD-06 | V-M2-01, V-M2-02, V-M2-06, V-M2-07, V-M2-10, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M4-03 |
-| `R-027` | R-027 | MOD-02 | V-M1-01, V-M2-01, V-M2-10, V-M4-02 |
-| `R-028` | R-028 | MOD-03, MOD-04, MOD-06 | V-M1-01, V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-06, V-M2-07, V-M2-10, V-M3-00, V-M3-01, V-M3-02, V-M3-04, V-M3-05, V-M3-06, V-M4-01 |
-| `R-029` | R-029 | MOD-05, MOD-06 | V-M2-06, V-M2-07, V-M2-10, V-M3-01, V-M3-02, V-M3-03, V-M3-04, V-M3-05, V-M3-06, V-M4-03 |
-| `R-030` | R-030 | MOD-03, MOD-04 | V-M1-01, V-M2-01, V-M2-02, V-M2-03, V-M2-04, V-M2-05, V-M2-07, V-M2-10, V-M3-00, V-M4-04 |
-
 ## Architectural Modules & Stratified Poset (`formal/pinned/modules.yaml`)
 
 | Unit | Module | Stratum | Plane | Provides | Consumes | Enforces | Owned Paths |
@@ -777,28 +165,30 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `M3` | `active` | Production Migration & Old-VPS Retirement | Migrate live VPS workloads and production data one by one to the home host with checksum parity, soak observation, and dual restore drills before retiring the old VPS. |
 | `M4` | `proposal` | Threshold-Triggered Expansion Proposals | Hold optional horizontal-scale and federation designs dormant until monitored thresholds justify ratifying their proposal laws. |
 
-| Gate | Phase | Exec After | Delivers Modules | Verifies Laws | Status |
-| --- | --- | --- | --- | --- | --- |
-| `V-M1-01` | `M1` | - | `MOD-01`, `MOD-02`, `MOD-03` | `R-001`, `R-004`, `R-008`, `R-010`, `R-012`, `R-017`, `R-018`, `R-022` | assumed |
-| `V-M2-01` | `M2` | `V-M1-01` | `MOD-01`, `MOD-02`, `MOD-04` | `R-001`, `R-005`, `R-009`, `R-011`, `R-013`, `R-015`, `R-019`, `R-021`, `R-026` | assumed |
-| `V-M2-02` | `M2` | `V-M2-01` | `MOD-03`, `MOD-07` | `R-005`, `R-021`, `R-024`, `R-026` | assumed |
-| `V-M2-03` | `M2` | `V-M2-02` | `MOD-04` | `R-013`, `R-019` | assumed |
-| `V-M2-04` | `M2` | `V-M2-02`, `V-M2-03` | `MOD-01`, `MOD-04` | `R-016` | assumed |
-| `V-M2-05` | `M2` | `V-M2-01`, `V-M2-02`, `V-M2-03`, `V-M2-04` | `MOD-01`, `MOD-03`, `MOD-04` | `R-005`, `R-008`, `R-013`, `R-017` | open |
-| `V-M2-06` | `M2` | `V-M2-05` | `MOD-05`, `MOD-06`, `MOD-07` | `R-026` | waiting |
-| `V-M2-07` | `M2` | `V-M2-04`, `V-M2-05`, `V-M2-06` | `MOD-04`, `MOD-06` | `R-002`, `R-015`, `R-016`, `R-020` | waiting |
-| `V-M2-08` | `M2` | `V-M2-07` | `MOD-07`, `MOD-08` | `R-002` | open |
-| `V-M2-09` | `M2` | `V-M2-06`, `V-M2-07`, `V-M2-08` | `MOD-07`, `MOD-08` | `R-003`, `R-022`, `R-023` | open |
-| `V-M2-10` | `M2` | `V-M2-01`, `V-M2-02`, `V-M2-03`, `V-M2-04`, `V-M2-05`, `V-M2-06`, `V-M2-07`, `V-M2-08`, `V-M2-09` | `MOD-02`, `MOD-03`, `MOD-06`, `MOD-07`, `MOD-08` | `R-016`, `R-019`, `R-020` | open |
-| `V-M3-00` | `M3` | `V-M2-10` | `MOD-03` | `R-011` | waiting |
-| `V-M3-01` | `M3` | `V-M3-00` | `MOD-06` | `R-012` | waiting |
-| `V-M3-02` | `M3` | `V-M3-01` | `MOD-06` | `R-015` | waiting |
-| `V-M3-03` | `M3` | `V-M3-01` | `MOD-05` | `R-021`, `R-026` | waiting |
-| `V-M3-04` | `M3` | `V-M3-02`, `V-M3-03` | `MOD-06` | `R-020` | waiting |
-| `V-M3-05` | `M3` | `V-M3-04` | `MOD-06` | `R-018` | waiting |
-| `V-M3-06` | `M3` | `V-M3-05` | `MOD-06`, `MOD-08` | `R-009` | waiting |
-| `V-M3-07` | `M3` | `V-M3-06` | `MOD-08` | `R-025` | waiting |
-| `V-M4-01` | `M4` | `V-M2-10` | `MOD-03`, `MOD-04`, `MOD-06` | `R-028` | proposal |
-| `V-M4-02` | `M4` | `V-M2-10` | `MOD-02` | `R-027` | proposal |
-| `V-M4-03` | `M4` | `V-M2-10` | `MOD-05`, `MOD-06` | `R-029` | proposal |
-| `V-M4-04` | `M4` | `V-M2-10` | `MOD-03`, `MOD-04` | `R-030` | proposal |
+| Gate | Phase | Exec After | Delivers Modules |
+| --- | --- | --- | --- |
+| `V-M1-01` | `M1` | - | `MOD-01`, `MOD-02`, `MOD-03` |
+| `V-M2-01` | `M2` | `V-M1-01` | `MOD-01`, `MOD-02`, `MOD-04` |
+| `V-M2-02` | `M2` | `V-M2-01` | `MOD-03`, `MOD-07` |
+| `V-M2-03` | `M2` | `V-M2-02` | `MOD-04` |
+| `V-M2-04` | `M2` | `V-M2-02`, `V-M2-03` | `MOD-01`, `MOD-04` |
+| `V-M2-05` | `M2` | `V-M2-01`, `V-M2-02`, `V-M2-03`, `V-M2-04` | `MOD-01`, `MOD-03`, `MOD-04` |
+| `V-M2-06` | `M2` | `V-M2-05` | `MOD-05`, `MOD-06`, `MOD-07` |
+| `V-M2-07` | `M2` | `V-M2-04`, `V-M2-05`, `V-M2-06` | `MOD-04`, `MOD-06` |
+| `V-M2-08` | `M2` | `V-M2-07` | `MOD-07`, `MOD-08` |
+| `V-M2-09` | `M2` | `V-M2-06`, `V-M2-07`, `V-M2-08` | `MOD-07`, `MOD-08` |
+| `V-M2-10` | `M2` | `V-M2-01`, `V-M2-02`, `V-M2-03`, `V-M2-04`, `V-M2-05`, `V-M2-06`, `V-M2-07`, `V-M2-08`, `V-M2-09` | `MOD-02`, `MOD-03`, `MOD-06`, `MOD-07`, `MOD-08` |
+| `V-M3-00` | `M3` | `V-M2-10` | `MOD-03` |
+| `V-M3-01` | `M3` | `V-M3-00` | `MOD-06` |
+| `V-M3-02` | `M3` | `V-M3-01` | `MOD-06` |
+| `V-M3-03` | `M3` | `V-M3-01` | `MOD-05` |
+| `V-M3-04` | `M3` | `V-M3-02`, `V-M3-03` | `MOD-06` |
+| `V-M3-05` | `M3` | `V-M3-04` | `MOD-06` |
+| `V-M3-06` | `M3` | `V-M3-05` | `MOD-06`, `MOD-08` |
+| `V-M3-07` | `M3` | `V-M3-06` | `MOD-08` |
+| `V-M4-01` | `M4` | `V-M2-10` | `MOD-03`, `MOD-04`, `MOD-06` |
+| `V-M4-02` | `M4` | `V-M2-10` | `MOD-02` |
+| `V-M4-03` | `M4` | `V-M2-10` | `MOD-05`, `MOD-06` |
+| `V-M4-04` | `M4` | `V-M2-10` | `MOD-03`, `MOD-04` |
+
+No requirement sentence says what these steps show: `V-M3-00`.

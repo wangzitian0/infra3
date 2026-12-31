@@ -1,0 +1,14 @@
+schema_version: 1
+stories:
+  - id: S-015-1
+    law: R-015
+    sentence: "71f85753c2e4be02"
+    story: The portal moves behind Cloudflare Access, and the old login service keeps running.
+    given: {portal_uses_cloudflare_access: true, authentik_deployed: true}
+    verdict: reject
+  - id: S-015-2
+    law: R-015
+    sentence: "71f85753c2e4be02"
+    story: The portal is behind Cloudflare Access only, and the old login service is gone.
+    given: {portal_uses_cloudflare_access: true, authentik_deployed: false}
+    verdict: pass

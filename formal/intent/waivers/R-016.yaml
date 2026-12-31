@@ -1,0 +1,46 @@
+schema_version: 1
+waivers:
+  - id: clause:R-016/swap_touch_points_bounded
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): how a part is swapped, where the deployment tool appears and which unit a file belongs to are means."
+    decided_on: 2026-12-31
+  - id: clause:R-016/platform_exceptions_bounded
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): how a part is swapped, where the deployment tool appears and which unit a file belongs to are means."
+    decided_on: 2026-12-31
+  - id: clause:R-016/dokploy_only_in_stack_module
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): how a part is swapped, where the deployment tool appears and which unit a file belongs to are means. module_encapsulation_clean still keeps the provider out of other modules."
+    decided_on: 2026-12-31
+  - id: clause:R-016/sidecar_configs_inlined
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): how a part is swapped, where the deployment tool appears and which unit a file belongs to are means."
+    decided_on: 2026-12-31
+  - id: clause:R-016/module_partition_clean
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): how a part is swapped, where the deployment tool appears and which unit a file belongs to are means."
+    decided_on: 2026-12-31
+  - id: clause:R-016/external_rebuild_sources_bounded
+    to: gone
+    reason: "The value was typed in, not read. The need stays as R-016.rebuild-from-three-sources, which reads not checked (#382)."
+    decided_on: 2026-12-31
+  - id: clause:R-016/no_irreplaceable_local_state
+    to: gone
+    reason: "The value was typed in, not read. The need stays as R-016.nothing-only-on-one-machine, which reads not checked (#282)."
+    decided_on: 2026-12-31
+  - id: sentence:R-016/6cfd32cc0962bfdd
+    to: not_built
+    reason: "The sentence on state held by one machine stands on no older formula; R-016.nothing-only-on-one-machine states it and reads not checked (#282)."
+    decided_on: 2026-12-31
+  - id: sentence:R-016/6cfd32cc0962bfdd#clause:R-016/no_irreplaceable_local_state
+    to: gone
+    reason: "The sentence on state held by one machine stands on no older formula; R-016.nothing-only-on-one-machine states it and reads not checked (#282)."
+    decided_on: 2026-12-31
+  - id: sentence:R-016/ea5c1023f3bc7f4a
+    to: not_built
+    reason: "The sentence on the rebuild sources stands on no older formula; R-016.rebuild-from-three-sources states it and reads not checked (#382)."
+    decided_on: 2026-12-31
+  - id: sentence:R-016/ea5c1023f3bc7f4a#clause:R-016/external_rebuild_sources_bounded
+    to: gone
+    reason: "The sentence on the rebuild sources stands on no older formula; R-016.rebuild-from-three-sources states it and reads not checked (#382)."
+    decided_on: 2026-12-31

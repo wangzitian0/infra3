@@ -1,0 +1,6 @@
+pinned_clauses:
+  R-019:
+    openbao_retries_until_wan: "737693580427efa6"
+    unseal_horizon_gt_ont_sync: "8e55f771af8f3eaf"
+    post_wan_unseal_lag_within_ceiling: "956414d7e2aef9a7"
+    all_vms_onboot_and_ordered: "847691b709a320ef"

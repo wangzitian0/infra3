@@ -26,6 +26,7 @@ from formal.engine.paths import (
     PROPOSALS_PATH,
     RATCHET_PATH,
     is_strict_int,
+    load_parts,
     load_yaml_file,
 )
 from formal.engine.priors import known_prior_refs, load_priors, validate_priors
@@ -178,8 +179,20 @@ def load_laws(
     return [*load_confirmed_laws(confirmed_path), *load_proposals(proposals_path)]
 
 
-def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
+def _ratchet_document(path: Path) -> Any:
+    """`ratchet.yaml` and, under `ratchet/`, the pins of one requirement in each file."""
     data = load_yaml_file(path)
+    parts = path.with_suffix("")
+    if not isinstance(data, dict) or not parts.is_dir():
+        return data
+    pins = load_parts(parts)
+    if both := sorted(set(data) & set(pins)):
+        raise ValueError(f"{path.name} and {parts.name}/ both state {', '.join(both)}")
+    return {**data, **pins}
+
+
+def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
+    data = _ratchet_document(path)
     if not isinstance(data, dict):
         raise ValueError(f"{path} must be a YAML mapping")
     out: dict[str, Any] = {
@@ -212,9 +225,9 @@ def validate_law_files(
         checks.append((proposals_path, ProposalsFileModel))
     for path, model_cls in checks:
         try:
-            raw = load_yaml_file(path)
+            raw = _ratchet_document(path) if model_cls is RatchetModel else load_yaml_file(path)
             model_cls.model_validate(raw)
-        except (OSError, yaml.YAMLError, ValidationError) as exc:
+        except (OSError, yaml.YAMLError, ValueError) as exc:  # ValidationError is one
             errors.append(f"{path.name}: {exc}")
     if modules_path.is_file() or modules_path == MODULES_PATH:
         errors.extend(validate_modules_file(modules_path))

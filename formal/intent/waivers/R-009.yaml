@@ -1,0 +1,14 @@
+schema_version: 1
+waivers:
+  - id: clause:R-009/vps_cutover_offline_autonomy
+    to: assumed
+    reason: "Reclassify untracked YAML proxy vps_offline_days in formal/model/ir.py as declared assumption (#162)"
+    decided_on: 2026-12-30
+  - id: clause:R-009/vps_offline_autonomy_days
+    to: assumed
+    reason: "Reclassify untracked YAML proxy vps_offline_days in formal/model/ir.py as declared assumption (#162)"
+    decided_on: 2026-12-30
+  - id: design:R-009/vps_cutover_offline_autonomy
+    to: assumed
+    reason: "Reclassify untracked YAML proxy vps_offline_days in formal/model/ir.py as declared assumption (#162)"
+    decided_on: 2026-12-30

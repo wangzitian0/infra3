@@ -1,0 +1,35 @@
+schema_version: 1
+links:
+  R-015:
+    # 1. Business applications and infra2-sdk require zero code changes across ...
+    - sentence: "1e3da0c5cfe6584a"
+      clauses:
+        - sdk_no_code_rewrite
+      missing: "only that the shared module passes the settings the vendored contract requires: no formula reads what an upgrade changes in an application"
+    # 2. No sensitive value is set in the deployment platform's plain-text environment ...
+    - sentence: "9766e415ff358fda"
+      clauses:
+        - R-013/env_sensitive_not_plain
+      missing: "a sensitive value under a name that the vendored schema does not mark sensitive: it is not met today, `VAULT_SECRET_ID` is set in plain text (#161)"
+    # 3. Every setting that a deployment requires is provided before it goes live.
+    - sentence: "bf8a9be529378bd8"
+      clauses:
+        - R-013/env_required_is_provided
+        - env_optional_consumer_declared
+      missing: "that the secret store holds the value before the deployment goes live (#241)"
+    # 4. A missing key fails at once: no other key and no empty value silently takes ...
+    - sentence: "6a8c058545fe8a27"
+      clauses:
+        - env_no_silent_fallback
+      missing: "shell and JavaScript are not read, and it is not met today: six keys have a stand-in and four compose files pass an empty key on (#469)"
+    # 5. Application repositories release immutable vX.Y.Z versions independently via a ...
+    - sentence: "8299e7c74923552e"
+      note: "no formula reads how an application releases: see the R-015 lines on the proof board"
+    # 6. Legacy self-hosted authentik identity middleware is retired in favor of ...
+    - sentence: "71f85753c2e4be02"
+      clauses:
+        - no_authentik_deployed
+        - portal_access_replaces_authentik
+    # 7. Shared platform telemetry outages (otlp, analytics) degrade application ...
+    - sentence: "ea2c6eb6a090105f"
+      note: "no formula stops the telemetry collector and reads health: see the R-015 lines on the proof board"

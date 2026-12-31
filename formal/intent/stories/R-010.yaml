@@ -1,0 +1,14 @@
+schema_version: 1
+stories:
+  - id: S-010-1
+    law: R-010
+    sentence: "3518a4618f38c289"
+    story: The home router forwards one port from the internet to a service.
+    given: {inbound_wan_port_count: 1}
+    verdict: reject
+  - id: S-010-2
+    law: R-010
+    sentence: "3518a4618f38c289"
+    story: The home router forwards no port at all.
+    given: {inbound_wan_port_count: 0}
+    verdict: pass

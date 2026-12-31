@@ -1,0 +1,104 @@
+nodes:
+  MOD-01.bootstrap-secrets-only:
+    kind: promise
+    module: MOD-01
+    says: "GitHub Actions workflows reference only the secrets on the bootstrap list."
+    formula: "workflow_secrets_outside_the_bootstrap_list == 0"
+    not_yet: "The workflows reference 20 secrets that are not on the list, 10 of them the login of one application (wangzitian0/infra3#135)."
+
+  MOD-01.no-vault-writer:
+    kind: promise
+    module: MOD-01
+    says: "No tracked code writes to the password manager."
+    formula: "code_that_writes_to_the_password_manager == 0"
+
+  MOD-04.no-secret-made-into-state:
+    kind: promise
+    module: MOD-04
+    says: "No resource or data source of the OpenTofu stacks puts a new secret into state."
+    formula: "stack_declarations_that_put_a_new_secret_into_state == 0"
+    not_yet: "OpenTofu makes the deploy SSH key and four Access service tokens and reads the tunnel token, and keeps all six in state (wangzitian0/infra3#468)."
+
+  MOD-04.no-secret-in-container-environment:
+    kind: promise
+    module: MOD-04
+    says: "No compose file gives a container a secret through its environment."
+    formula: "secrets_given_to_a_container_through_its_environment == 0"
+    not_yet: "Four services get VAULT_SECRET_ID through the environment, which Docker and Dokploy write to disk (wangzitian0/infra3#161)."
+
+  R-013.one-source-by-origin:
+    kind: claim
+    of: R-013
+    says: "Every secret has one source of truth, set by where it comes from: a password vault for one issued outside, OpenBao for one that the platform generates or rotates."
+    formula: "every_secret_is_kept_in_the_store_of_its_origin"
+    not_yet: "No check reads which store holds which secret (wangzitian0/infra3#470)."
+
+  R-013.vaults-apart:
+    kind: claim
+    of: R-013
+    says: "Externally issued secrets are in four vaults (agents, production, staging, digital worker), and each is read by its own service account only."
+    formula: "each_vault_is_read_by_its_own_account_only"
+    not_yet: "No check reads the vaults and their service accounts (wangzitian0/infra3#470)."
+
+  R-013.generated-not-in-state:
+    kind: claim
+    of: R-013
+    says: "No secret that OpenTofu makes or reads from a provider is in a state file."
+    formula: "stack_declarations_that_put_a_new_secret_into_state == 0"
+
+  R-013.passed-secrets-not-in-state:
+    kind: claim
+    of: R-013
+    says: "No secret made elsewhere on the platform reaches a state file through a variable or an environment block."
+    formula: "no_platform_secret_reaches_state_through_an_input"
+    not_yet: "No check follows where the value of a variable comes from; AppRole secret IDs reach state this way today (wangzitian0/infra3#468)."
+
+  R-013.code-writes-no-vault:
+    kind: claim
+    of: R-013
+    says: "No code here writes to the password manager."
+    formula: "code_that_writes_to_the_password_manager == 0"
+
+  R-013.nothing-copied-back:
+    kind: claim
+    of: R-013
+    says: "No secret that the platform generates is copied back to the password manager, by hand or from outside this repository."
+    formula: "nobody_copies_a_generated_secret_back"
+    not_yet: "No check reads what is written to the vaults from outside this repository (wangzitian0/infra3#470)."
+
+  R-013.no-reusable-join-key:
+    kind: claim
+    of: R-013
+    says: "The password manager holds no reusable key that joins a machine to the network."
+    formula: "the_password_manager_holds_no_reusable_join_key"
+    not_yet: "No check reads the vault items (wangzitian0/infra3#470)."
+
+  R-013.store-disk-encrypted:
+    kind: claim
+    of: R-013
+    says: "The volume that holds the secret store on dokploy00 is encrypted."
+    formula: "the_secret_store_volume_is_encrypted"
+    not_yet: "No check reads how that disk is encrypted (wangzitian0/infra3#470)."
+
+  R-013.no-secret-through-the-environment:
+    kind: claim
+    of: R-013
+    says: "No secret reaches a server disk through the environment of a container."
+    formula: "secrets_given_to_a_container_through_its_environment == 0"
+
+  R-013.no-other-plaintext-on-disk:
+    kind: claim
+    of: R-013
+    says: "No other plaintext application secret is kept on a persistent server disk or in Git, and the only credentials on a server disk are the root-only bootstrap files."
+    formula: "no_other_plaintext_secret_is_on_a_disk"
+    not_yet: "No check reads what lies on the disks (wangzitian0/infra3#470)."
+
+  R-013.pipelines-bootstrap-only:
+    kind: claim
+    of: R-013
+    says: "GitHub Actions workflows use only the fixed bootstrap keys: no password of one application, no identifier of one stack and no notification webhook."
+    formula: "workflow_secrets_outside_the_bootstrap_list == 0"
+
+unstated:
+  R-013:
+    - "means: delivery through vault-agent tmpfs mounts that retry until OpenBao unseals; secrets_tmpfs_only of the older model checks the mounts."

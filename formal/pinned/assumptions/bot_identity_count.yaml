@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  bot_identity_count:
+    discharge: inspection
+    how: "List the accounts that hold the bot role."
+    issue: 267
+    since: 2026-12-29

@@ -1,0 +1,6 @@
+pinned_clauses:
+  R-029:
+    direct_r2_presigned_enabled: "3bdf6f7524985d90"
+    large_object_threshold_le_100mb: "26f00684c9e963ac"
+    no_home_uplink_hairpin: "f81c5a93e7fb3472"
+    r2_creds_tmpfs_and_env_isolated: "49473cfa9a232d9b"

@@ -1,0 +1,24 @@
+schema_version: 1
+links:
+  R-023:
+    # 1. A disk warning precedes the automatic cleanup line by the planned reaction time ...
+    - sentence: "67e3bb95ed641700"
+      note: "Stated by the approved claim R-023.warn-before-cleanup (formal/intent/blueprint/R-023.yaml); no formula here (wangzitian0/infra3#435)."
+    # 2. Every pool VM sends a health report every minute, and `3` reports missing in ...
+    - sentence: "c0eaa0004645724b"
+      clauses:
+        - container_autostart_and_liveness
+      missing: "that a report arrives, the one-minute interval, and the alert when `3` reports are missing in a row or one is incomplete (the formula reads that every managed host installs the guard, and that the guard writes a report with every field on its own disk when the probe runs it with its own flags)"
+      note: "The formula also asks for a restart policy on every long-running service and for fault checks on disk, failed units and OOM kills, which no sentence states (wangzitian0/infra3#419). It does not read: continuous export by the deployed unit, or finding unhealthy or OOM-killed containers (the probe's docker stub lists none)."
+    # 3. The digital worker (ubuntu102) cannot spend past a hard limit that its vendors ...
+    - sentence: "b53e5be4376ea29d"
+      clauses:
+        - l4_upstream_hard_quota
+      missing: "a limit at any vendor that is not a model provider: the one formula is an unverified boolean assumption, and its inspection reads the model provider consoles only"
+unstated:
+  - clause: R-023/storage_halt_le_thin_max
+    note: "The storage sentence no longer compares the cleanup line with `thin_pool_max_pct` (wangzitian0/infra3#419)."
+  - clause: R-023/host_storage_guard_active
+    note: "The owner dropped image pruning and the mountpoint check from the storage sentence as means (wangzitian0/infra3#419). The formula also reads the one-minute timer of the guard. It does not state that the deployed guard unit verifies mountpoints (the probe passes its own flags)."
+  - clause: R-023/host_kernel_arp_isolation
+    note: "The owner dropped the ARP settings from the wording as a means (wangzitian0/infra3#419). The old sentence also named PVE `ipfilter`/`macfilter`, which no formula of R-023 states; R-011 keeps `ipfilter`."

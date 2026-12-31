@@ -1,0 +1,24 @@
+schema_version: 1
+links:
+  R-005:
+    # 1. $HOST_NODE_NAME networking (host.fw), dual rescue channels, and out-of-pool ...
+    - sentence: "36e035bc32bede77"
+      clauses:
+        - rescue_outside_iac
+        - workstation_fw_restricted
+    # 2. Owner intent: IaC must not even be able to touch the rescue layer (board ...
+    - sentence: "2b18ebae5f813841"
+      clauses:
+        - iac_token_scoped_to_pool
+        - iac_declares_no_rescue_reach
+        - iac_grants_exclude_rescue
+    # 3. Owner intent: the rest of the network and firewall, and each new container or ...
+    - sentence: "865b26569e26d9aa"
+      clauses: []
+      note: "Owner intent about what IaC takes over. No formula judges it yet."
+    # 4. Before any manual network, firewall, or rescue edit on $HOST_NODE_NAME, an ...
+    - sentence: "b5ea16fcc100fe4c"
+      clauses:
+        - host_rollback_timer_pos
+        - host_rollback_timer_cap
+        - host_manual_edit_logged

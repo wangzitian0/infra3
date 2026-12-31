@@ -1,0 +1,26 @@
+schema_version: 1
+waivers:
+  - id: clause:R-013/no_connect_server
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): a choice made for the password vault's quota, not a need."
+    decided_on: 2026-12-31
+  - id: clause:R-013/runtime_op_qps_zero
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): a choice made for the password vault's quota, not a need."
+    decided_on: 2026-12-31
+  - id: clause:R-013/daily_op_cli_bound
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): a choice made for the password vault's quota, not a need."
+    decided_on: 2026-12-31
+  - id: clause:R-013/daily_op_http_fanout_bound
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): a choice made for the password vault's quota, not a need."
+    decided_on: 2026-12-31
+  - id: clause:R-013/unseal_calls_per_hr_bound
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): a choice made for the password vault's quota, not a need."
+    decided_on: 2026-12-31
+  - id: clause:R-013/no_reusable_ts_auth_key
+    to: gone
+    reason: "The value was typed in, not read. The need stays as R-013.no-reusable-join-key, which reads not checked (#470)."
+    decided_on: 2026-12-31

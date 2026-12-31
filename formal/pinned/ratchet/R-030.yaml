@@ -1,0 +1,6 @@
+pinned_clauses:
+  R-030:
+    egress_vm_slot_reserved_disjoint: "93daa93966650ca7"
+    node2_subnet_reserved_disjoint: "e688476a06080ea2"
+    egress_vm_outbound_via_vps_only: "0617161ab4766eea"
+    egress_vm_no_prod_ctrl_or_lan: "d094c8073b9c1537"
