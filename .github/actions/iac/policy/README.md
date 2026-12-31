@@ -12,11 +12,12 @@ Conftest policies over `tofu show -json`, run beside `formal.engine verify-plan`
 | `stack/<name>/fixtures/` | Plans: `pass-*.json` and `fail-<code>--*.json` |
 
 `<name>` is the stack directory without `stacks/`, with `/` written as `_`:
-`30-apps/production` is `30-apps_production`. A stack with no directory has no policy yet.
+`30-apps/production` is `30-apps_production`. A stack not ported yet holds only `NOT_PORTED`; a
+stack that `verify-plan` covers and that has no directory fails the check.
 
 ## Port a stack
 
-Add `stack/<name>/`. Nothing else changes: the wrapper, the workflows and the test find it.
+Remove `stack/<name>/NOT_PORTED` and fill the directory. Nothing else changes: the wrapper, the workflows and the test find it.
 
 1. Read the stack's branch in `formal/model/extractors/plan_*.py` and its rows in
    `formal/engine/verify.py` (`COVERED_PLAN_STACKS`), and every test that expects `FAIL` for it.

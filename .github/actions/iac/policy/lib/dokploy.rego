@@ -113,6 +113,15 @@ yaml_errors contains msg if {
 
 _parses(text) if _ = yaml.unmarshal(text)
 
+# OPA reads the first document only, so a second one would go unread. A `---` or `...` at the
+# start of a line is always a marker: one may open the file, no other line may hold one.
+yaml_errors contains msg if {
+	some res in composes
+	body := regex.replace(compose_file(res), `^\x{FEFF}?(([ \t]*(#[^\r\n]*)?|%[^\r\n]*)\r?\n)*---`, "")
+	regex.match(`(^|[\n\r\x{85}\x{2028}\x{2029}])(---|\.\.\.)([ \t\n\r\x{85}\x{2028}\x{2029}]|$)`, body)
+	msg := sprintf("[yaml-documents] %s: compose file holds more than one document", [res.address])
+}
+
 # Every environment key that a service of the compose file declares.
 service_env_keys(res) := {key |
 	doc := yaml.unmarshal(compose_file(res))

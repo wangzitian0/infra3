@@ -45,5 +45,7 @@ runs:
           tar -xzf "$RUNNER_TEMP/conftest.tar.gz" -C "$RUNNER_TEMP" conftest
           sudo install -m 0755 "$RUNNER_TEMP/conftest" /usr/local/bin/conftest
           rm -f "$RUNNER_TEMP/conftest.tar.gz" "$RUNNER_TEMP/conftest"
-          pipx install yamllint==1.38.0
+          # The runner image ships its own yamllint, and a plain install keeps that one.
+          pipx install --force yamllint==1.38.0
+          [ "$(yamllint --version)" = "yamllint 1.38.0" ] || { echo "FAIL: yamllint on PATH is not 1.38.0" >&2; exit 1; }
         fi

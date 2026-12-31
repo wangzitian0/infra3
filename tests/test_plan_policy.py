@@ -12,14 +12,18 @@ from pathlib import Path
 import pytest
 import yaml
 
-from formal.engine.verify import verify_stack_plan
+from formal.engine.verify import COVERED_PLAN_STACKS, verify_stack_plan
 
 ROOT = Path(__file__).resolve().parents[1]
 WRAPPER = ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh"
 POLICY = WRAPPER.parent / "policy"
-STACKS = sorted(path.name for path in (POLICY / "stack").iterdir() if path.is_dir())
+DIRS = sorted(path for path in (POLICY / "stack").iterdir() if path.is_dir())
+STACKS = [path.name for path in DIRS if not (path / "NOT_PORTED").exists()]
 CODE = re.compile(r"^\[([a-z-]+)\]")
 RULE = re.compile(r"^[a-z_]+(\([^)]*\))?( contains [^\n]+)? if \{$", re.M)
+
+
+SETUP = WRAPPER.parent / "setup-tools" / "action.yml"
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -67,8 +71,91 @@ def _run_check(stack: str, plan: Path, **env: str) -> subprocess.CompletedProces
     )  # fmt: skip
 
 
-def test_a_ported_stack_exists() -> None:
+def test_every_covered_stack_has_a_directory() -> None:
+    assert [_stack_dir(path.name) for path in DIRS] == sorted(COVERED_PLAN_STACKS)
     assert "20-platform" in STACKS
+    for path in DIRS:
+        if path.name not in STACKS:
+            assert [p.name for p in path.iterdir()] == ["NOT_PORTED"], path.name
+
+
+def test_a_stack_without_a_directory_fails_and_an_unported_one_says_so(tmp_path: Path) -> None:
+    policy = tmp_path / "policy"
+    shutil.copytree(POLICY, policy)
+    plan = POLICY / "stack" / "20-platform" / "fixtures" / "pass-compose.json"
+    env = {"INFRA3_POLICY_ROOT": str(policy)}
+
+    shutil.rmtree(policy / "stack" / "20-platform")
+    done = _run_check("stacks/20-platform", plan, **env)
+    assert done.returncode != 0, done.stdout
+    assert "no plan policy directory" in done.stderr
+
+    done = _run_check("stacks/99-unknown", plan, **env)
+    assert done.returncode == 0, done.stderr
+    assert "POLICY_PLAN_CHECK: NOT_COVERED (stacks/99-unknown)" in done.stdout
+
+    (policy / "stack" / "20-platform").mkdir()
+    (policy / "stack" / "20-platform" / "NOT_PORTED").write_text("", "utf-8")
+    done = _run_check("stacks/20-platform", plan, **env)
+    assert done.returncode == 0, done.stderr
+    assert "POLICY_PLAN_CHECK: NOT_PORTED (stacks/20-platform)" in done.stdout
+
+    (policy / "stack" / "20-platform" / "a.rego").write_text("package main\n", "utf-8")
+    done = _run_check("stacks/20-platform", plan, **env)
+    assert done.returncode != 0, done.stdout
+
+
+def test_a_copy_of_the_wrapper_alone_does_not_read_the_policies_of_the_tree(
+    tmp_path: Path,
+) -> None:
+    copied = tmp_path / "run_iac_stack.sh"
+    shutil.copy2(WRAPPER, copied)
+    plan = POLICY / "stack" / "20-platform" / "fixtures" / "pass-compose.json"
+    done = subprocess.run(
+        ["bash", str(copied), "verify-formal-plan", "stacks/20-platform", str(plan)],
+        env={**os.environ, "REPO_ROOT": str(ROOT)}, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert done.returncode != 0, done.stdout
+    assert "plan policies missing" in done.stderr
+
+
+def _fake(directory: Path, name: str, body: str) -> None:
+    (directory / name).write_text(f"#!/bin/bash\n{body}\n", "utf-8")
+    (directory / name).chmod(0o755)
+
+
+@pytest.mark.parametrize("tool", ["conftest", "yamllint"])
+def test_a_policy_tool_sees_no_secret_of_the_job(tool: str, tmp_path: Path) -> None:
+    real = shutil.which(tool)
+    _fake(tmp_path, tool, f'env >> "$HOME/seen"\nexec "{real}" "$@"')
+    plan = POLICY / "stack" / "20-platform" / "fixtures" / "pass-compose.json"
+    done = _run_check(
+        "stacks/20-platform", plan,
+        PATH=f"{tmp_path}:{os.environ['PATH']}", HOME=str(tmp_path),
+        STATE_ENCRYPTION_KEY="canary-secret", TF_ENCRYPTION="canary-secret",
+    )  # fmt: skip
+    assert done.returncode == 0, done.stdout + done.stderr
+    seen = (tmp_path / "seen").read_text("utf-8")
+    assert "PATH=" in seen
+    assert "canary-secret" not in seen
+
+
+@pytest.mark.parametrize("version, passes", [("1.38.0", True), ("1.35.1", False)])
+def test_the_install_step_refuses_another_yamllint(
+    version: str, passes: bool, tmp_path: Path
+) -> None:
+    (step,) = yaml.safe_load(SETUP.read_text("utf-8"))["runs"]["steps"]
+    for name in ("curl", "sha256sum", "tar", "sudo", "rm", "pipx"):
+        _fake(tmp_path, name, "exit 0")
+    _fake(tmp_path, "yamllint", f"echo yamllint {version}")
+    env = {
+        "PATH": f"{tmp_path}:{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path),
+        "INSTALL_CF": "false", "INSTALL_TFCMT": "false", "INSTALL_CONFTEST": "true",
+    }  # fmt: skip
+    done = subprocess.run(
+        ["bash", "-c", step["run"]], env=env, capture_output=True, text=True, check=False
+    )
+    assert (done.returncode == 0) is passes, done.stderr
 
 
 @pytest.mark.parametrize("workflow, job", [("iac.yml", "production"), ("iac-plan.yml", "plan")])
