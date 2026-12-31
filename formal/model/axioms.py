@@ -328,7 +328,7 @@ def operations_and_causal_axioms(
     max_touch = _law_param(laws, "R-016", "max_component_swap_touch_points", 2)
     max_exc = _law_param(laws, "R-016", "max_platform_swap_exceptions", 3)
     max_src = _law_param(laws, "R-016", "max_external_rebuild_sources", 3)
-    max_glue_ratio = _law_param(laws, "R-025", "max_glue_to_compose_ratio", 3)
+    max_glue_ratio = _law_param(laws, "R-025", "max_glue_to_compose_ratio", 4)
     co_tenant_reserved_crons = _law_param(laws, "R-022", "co_tenant_reserved_cron_triggers", 1)
     horizon_years = _law_param(laws, "R-022", "sla_projection_horizon_years", 100)
     max_row_bytes = _law_param(laws, "R-022", "max_sla_hourly_row_bytes", 96)

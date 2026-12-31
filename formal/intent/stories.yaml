@@ -98,15 +98,15 @@ stories:
     verdict: reject
   - id: S-025-1
     law: R-025
-    sentence: "7220faa725c78e74"
-    story: Hand-written control scripts grow to four times the size of the service manifests.
-    given: {control_plane_glue_lines: 4000, declarative_compose_lines: 1000, max_glue_to_compose_ratio: 3}
+    sentence: "f1898a00a407ae85"
+    story: Hand-written control scripts grow to five times the size of the service manifests.
+    given: {control_plane_glue_lines: 5000, declarative_compose_lines: 1000, max_glue_to_compose_ratio: 4}
     verdict: reject
   - id: S-025-2
     law: R-025
-    sentence: "7220faa725c78e74"
+    sentence: "f1898a00a407ae85"
     story: Hand-written control scripts are twice the size of the service manifests.
-    given: {control_plane_glue_lines: 2000, declarative_compose_lines: 1000, max_glue_to_compose_ratio: 3}
+    given: {control_plane_glue_lines: 2000, declarative_compose_lines: 1000, max_glue_to_compose_ratio: 4}
     verdict: pass
   - id: S-025-3
     law: R-025

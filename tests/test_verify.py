@@ -1153,7 +1153,7 @@ def test_r017_and_r025_hygiene_pin_and_glue_breakages_fail_closed(tmp_path: Path
     dup_sh = mutated / "scripts" / "app_verify_custom.sh"
     dup_sh.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
     gr = extract_glue_to_compose_ratio_facts(mutated, app_task_owners_ok=True)
-    assert gr["glue_lines"] > gr["compose_lines"] * 3 and gr["duplicates_app_glue"] is True
+    assert gr["glue_lines"] > gr["compose_lines"] * 4 and gr["duplicates_app_glue"] is True
 
     ci_yml.write_text(
         orig_ci.replace(pinned.group(0), "actions/checkout@v4", 1),

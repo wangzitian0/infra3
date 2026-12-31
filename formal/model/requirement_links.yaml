@@ -507,7 +507,7 @@ links:
       missing: "no workload VM runs Tailscale: the node count is derived from the inventory, not measured"
   R-025:
     # 1. Unique imperative control-plane glue across scripts/, .github/actions/, and ...
-    - sentence: "7220faa725c78e74"
+    - sentence: "f1898a00a407ae85"
       clauses:
         - glue_to_compose_ratio_le_bound
     # 2. Platform orchestration reuses open-source tools, managed cloud primitives, and ...

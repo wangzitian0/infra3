@@ -37,7 +37,7 @@ steps:
   - step: V-M3-07
     approved_on: null
     shows:
-      - R-025/7220faa725c78e74  # imperative glue stays within its ratio
+      - R-025/f1898a00a407ae85  # imperative glue stays within its ratio
       - R-025/ee99cd79ded47825  # no copy of the applications' test glue
       - R-009/87cc10932aab6f4e  # before the VPS is wiped: home ran without it
       - R-021/3f59edfe31037dc7  # before the VPS is wiped: backups are locked

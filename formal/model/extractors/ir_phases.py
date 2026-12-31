@@ -506,7 +506,7 @@ def bind_runtime_and_monitoring_ir(
         b["infra_duplicates_app_test_glue"] = gr["duplicates_app_glue"]
         max_ratio = int(
             ((by_id.get("R-025") or {}).get("params") or {}).get(
-                "max_glue_to_compose_ratio", 3
+                "max_glue_to_compose_ratio", 4
             )
         )
         ratio_str = f"{gr['glue_lines']}/{gr['compose_lines']}"
