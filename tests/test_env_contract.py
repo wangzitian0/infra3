@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from pathlib import Path
 
+import hcl2
 import pytest
 import yaml
 import z3
@@ -245,3 +247,20 @@ def test_r015_clause_states_its_key_count_and_the_known_sensitive_gap() -> None:
     assert ("VAULT_SECRET_ID",) in edges["env_plain"]
     assert ("VAULT_SECRET_ID",) not in edges["env_sens"]
     assert "`VAULT_SECRET_ID`" in clause
+
+
+def test_the_evaluator_is_given_the_apps_that_the_release_pin_names() -> None:
+    compose = yaml.safe_load((REPO_ROOT / "services/otlp/compose.yaml").read_text(encoding="utf-8"))
+    environment = compose["services"]["alert-bridge"]["environment"]
+    assert environment["EXPECTED_PROD_APP_CONTAINERS"] == "${EXPECTED_PROD_APP_CONTAINERS:-}"
+    with (REPO_ROOT / "stacks/20-platform/main.tf").open(encoding="utf-8") as file:
+        stack = hcl2.load(file)
+    [names] = [
+        json.dumps(block["expected_prod_app_containers"])
+        for block in stack["locals"]
+        if "expected_prod_app_containers" in block
+    ]
+    assert "local.prod_pin.apps" in names and "local.names.instances" in names
+    [module] = [m for m in stack["module"] if '"platform"' in m]
+    wired = json.dumps(module['"platform"'])
+    assert '"EXPECTED_PROD_APP_CONTAINERS": "${local.expected_prod_app_containers}"' in wired

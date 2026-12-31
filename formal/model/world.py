@@ -284,7 +284,6 @@ class World:
     container_autostart_and_liveness_guard: z3.BoolRef
     host_kernel_arp_isolation_configured: z3.BoolRef
     l4_upstream_hard_quota_enforced: z3.BoolRef
-    derived_retry_breaker_k: z3.ArithRef
     sdk_requires_app_code_rewrite: z3.BoolRef
     app_releases_require_infra_ledger: z3.BoolRef
     authentik_deployed: z3.BoolRef
@@ -310,7 +309,6 @@ class World:
     unmonitored_dag_root_count: z3.ArithRef
     unmonitored_dag_terminal_count: z3.ArithRef
     unmonitored_module_count: z3.ArithRef
-    vps_offline_triggers_home_prod_alert: z3.BoolRef
     in_domain_monitor_unguarded_count: z3.ArithRef
     oob_deadman_chain_live_verified: z3.BoolRef
     p0_worst_case_detect_sec: z3.ArithRef
@@ -320,22 +318,10 @@ class World:
     single_status_surface_present: z3.BoolRef
     sla_ledger_backdates_coalesce_window: z3.BoolRef
     alert_channels_isolated_by_env_and_kind: z3.BoolRef
-    monitor_probe_debounce_count: z3.ArithRef
     im_channel_alerts_only_on_real_fault: z3.BoolRef
-    monitor_suppresses_dag_child_cascades: z3.BoolRef
     alert_fallback_channel_independent: z3.BoolRef
     monitor_holds_prod_write_creds: z3.BoolRef
-    monitor_uses_d1_backend: z3.BoolRef
-    monitor_quota_tier_is_d1: z3.BoolRef
-    monitor_kv_bound_to_worker: z3.BoolRef
-    d1_three_table_schema_complete: z3.BoolRef
-    watchdog_cron_interval_sec: z3.ArithRef
-    watchdog_hb_interval_sec: z3.ArithRef
-    watchdog_hb_miss_multiplier: z3.ArithRef
-    watchdog_hb_stale_sec: z3.ArithRef
-    min_k_hb_stale_sec: z3.ArithRef
     sla_bucket_width_sec: z3.ArithRef
-    monitored_sla_source_count: z3.ArithRef
     sla_dark_hour_expected: z3.ArithRef
     sla_dark_hour_received: z3.ArithRef
     sla_dark_hour_healthy: z3.ArithRef
@@ -343,26 +329,10 @@ class World:
     sla_burst_expected: z3.ArithRef
     sla_burst_received: z3.ArithRef
     sla_burst_healthy: z3.ArithRef
-    d1_sla_hourly_row_bytes: z3.ArithRef
-    max_sla_hourly_row_bytes: z3.ArithRef
-    watchdog_workflow_writes_git_contents: z3.BoolRef
-    sla_hundred_year_projected_bytes: z3.ArithRef
-    d1_single_db_byte_quota: z3.ArithRef
-    monitor_daily_writes: z3.ArithRef
-    monitor_platform_daily_write_quota: z3.ArithRef
-    monitor_daily_reads: z3.ArithRef
-    monitor_platform_daily_read_quota: z3.ArithRef
-    watchdog_cron_trigger_count: z3.ArithRef
-    monitor_platform_cron_quota: z3.ArithRef
-    watchdog_max_subrequests_per_run: z3.ArithRef
-    monitor_platform_subrequest_quota: z3.ArithRef
     email_heartbeat_period_sec: z3.ArithRef
     email_heartbeat_failure_surfaces_fault: z3.BoolRef
     email_daily_send_cap: z3.ArithRef
     resend_daily_email_quota: z3.ArithRef
-    schedule_table_tracks_report_cadences: z3.BoolRef
-    monitor_daily_invocations: z3.ArithRef
-    monitor_platform_daily_invocation_quota: z3.ArithRef
     monitor_public_surface_leaks_raw_detail: z3.BoolRef
     home_inband_monitor_down: z3.BoolRef
     p0_fault_silently_missed: z3.BoolRef

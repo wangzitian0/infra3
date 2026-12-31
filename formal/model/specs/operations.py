@@ -215,14 +215,6 @@ def r022_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ),
         ("V-M2-09", "dag_roots_monitored", w.unmonitored_dag_root_count == 0),
         ("V-M2-09", "dag_terminals_monitored", w.unmonitored_dag_terminal_count == 0),
-        (
-            "V-M2-09",
-            "inactive_vps_no_false_prod_alert",
-            z3.Implies(
-                z3.Not(w.vps_federation_enabled_in_facts),
-                z3.Not(w.vps_offline_triggers_home_prod_alert),
-            ),
-        ),
         ("V-M2-09", "all_eight_modules_monitored", w.unmonitored_module_count == 0),
         (
             "V-M2-09",
@@ -253,17 +245,7 @@ def r022_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
             "channels_isolated_by_env_and_kind",
             w.alert_channels_isolated_by_env_and_kind,
         ),
-        (
-            "V-M2-09",
-            "probe_debounce_ge_derived_k",
-            w.monitor_probe_debounce_count >= w.derived_retry_breaker_k,
-        ),
         ("V-M2-09", "im_alerts_only_on_real_fault", w.im_channel_alerts_only_on_real_fault),
-        (
-            "V-M2-09",
-            "dag_root_cause_suppresses_cascades",
-            w.monitor_suppresses_dag_child_cascades,
-        ),
         ("V-M2-09", "heterogeneous_delivery_fallback", w.alert_fallback_channel_independent),
         (
             "V-M2-09",
@@ -272,37 +254,8 @@ def r022_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ),
         (
             "V-M2-09",
-            "monitor_daily_writes_within_quota",
-            w.monitor_daily_writes <= w.monitor_platform_daily_write_quota,
-        ),
-        (
-            "V-M2-09",
-            "monitor_daily_invocations_within_quota",
-            w.monitor_daily_invocations <= w.monitor_platform_daily_invocation_quota,
-        ),
-        (
-            "V-M2-09",
             "public_fallback_enum_sanitized",
             z3.Not(w.monitor_public_surface_leaks_raw_detail),
-        ),
-        (
-            "V-M2-09",
-            "d1_three_table_decouples_kv_pool",
-            z3.And(
-                w.monitor_uses_d1_backend,
-                z3.Not(w.monitor_kv_bound_to_worker),
-                w.d1_three_table_schema_complete,
-            ),
-        ),
-        (
-            "V-M2-09",
-            "hb_closed_loop_k_under_cron",
-            z3.And(
-                w.watchdog_hb_interval_sec >= 1,
-                w.watchdog_hb_miss_multiplier >= w.derived_retry_breaker_k,
-                w.watchdog_hb_stale_sec >= w.min_k_hb_stale_sec,
-                w.watchdog_hb_stale_sec < w.watchdog_cron_interval_sec,
-            ),
         ),
         (
             "V-M2-09",
@@ -320,37 +273,6 @@ def r022_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
         ),
         (
             "V-M2-09",
-            "sla_hundred_year_footprint_within_d1",
-            z3.And(
-                w.monitored_sla_source_count >= 1,
-                w.d1_sla_hourly_row_bytes >= 1,
-                w.d1_sla_hourly_row_bytes <= w.max_sla_hourly_row_bytes,
-                w.sla_hundred_year_projected_bytes <= w.d1_single_db_byte_quota,
-            ),
-        ),
-        (
-            "V-M2-09",
-            "monitor_daily_reads_within_quota",
-            w.monitor_daily_reads <= w.monitor_platform_daily_read_quota,
-        ),
-        (
-            "V-M2-09",
-            "watchdog_cron_triggers_within_quota",
-            z3.And(
-                w.watchdog_cron_trigger_count >= 1,
-                w.watchdog_cron_trigger_count <= w.monitor_platform_cron_quota,
-            ),
-        ),
-        (
-            "V-M2-09",
-            "watchdog_subrequests_within_quota",
-            z3.And(
-                w.watchdog_max_subrequests_per_run >= 1,
-                w.watchdog_max_subrequests_per_run <= w.monitor_platform_subrequest_quota,
-            ),
-        ),
-        (
-            "V-M2-09",
             "weekly_email_channel_heartbeat_active",
             z3.And(
                 w.email_heartbeat_period_sec >= w.diurnal_cycle_hours * 3600,
@@ -358,14 +280,6 @@ def r022_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
                 w.email_heartbeat_failure_surfaces_fault,
                 w.email_daily_send_cap >= 1,
                 w.email_daily_send_cap <= w.resend_daily_email_quota,
-            ),
-        ),
-        (
-            "V-M2-09",
-            "schedule_table_governs_ephemeral_reports",
-            z3.And(
-                w.schedule_table_tracks_report_cadences,
-                z3.Not(w.watchdog_workflow_writes_git_contents),
             ),
         ),
     ]
@@ -484,10 +398,7 @@ def operations_theorems(
     )
     w_mon = build_world("t_mon_", facts=facts, ctx=ctx)
     ax_mon = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w_mon, facts, priors, laws))]
-    mon_survival = z3.And(
-        z3.Not(w_mon.p0_fault_silently_missed),
-        z3.Not(w_mon.vps_offline_triggers_home_prod_alert),
-    )
+    mon_survival = z3.Not(w_mon.p0_fault_silently_missed)
     return {
         "F-STRATA-UPPER-CRASH-LOWER-UNAFFECTED": prove_non_vacuous(
             [*ax, *law_assertions(w, confirmed, {"R-016"}), *fault_assertions],
@@ -498,11 +409,11 @@ def operations_theorems(
         "F-MONITOR-UPPER-CRASH-NO-SILENT-FAILURE": prove_non_vacuous(
             [
                 *ax_mon,
-                *law_assertions(w_mon, confirmed, {"R-009", "R-022"}),
+                *law_assertions(w_mon, confirmed, {"R-022"}),
                 ("home_inband_down", w_mon.home_inband_monitor_down),
             ],
-            ("neg_no_silent_or_vps_false_alarm", z3.Not(mon_survival)),
-            required_laws={"R-009", "R-022"},
+            ("neg_no_silent_failure", z3.Not(mon_survival)),
+            required_laws={"R-022"},
             world=w_mon,
         ),
     }

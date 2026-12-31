@@ -428,50 +428,48 @@ links:
         - l1_rescue_roots_monitored_out_of_band
         - dag_roots_monitored
         - dag_terminals_monitored
-        - inactive_vps_no_false_prod_alert
       missing: "something monitors the two rescue daemons: the formula only says that both run"
     # 2. Every architecture module (MOD-01..MOD-08) must expose at least one health or ...
     - sentence: "4d625025b341f075"
       clauses:
         - all_eight_modules_monitored
     # 3. Monitoring evaluators may run in upper internal strata provided every monitor ...
-    - sentence: "5933b99a0dfeb5c5"
+    - sentence: "840be8b3c003285c"
       clauses:
         - in_domain_monitors_heartbeat_guarded
         - oob_deadman_chain_verified
         - p0_detect_positive
         - p0_detect_plus_human_le_recovery
-        - hb_closed_loop_k_under_cron
     # 4. Every monitored signal evaluates strictly to OK, FAULT, or UNKNOWN — missing ...
     - sentence: "875c545e3a0aa643"
       clauses:
         - tri_state_missing_or_stale_never_green
         - single_status_surface_aggregated
       missing: "the status view asks for sign-in"
-    # 5. Out-of-band watchdog state persists exclusively in a dedicated Cloudflare D1 ...
-    - sentence: "3c11dd2b184ad7a1"
+    # 5. The out-of-band watchdog accumulates availability downtime without backdating ...
+    - sentence: "e24c6d56a035588c"
       clauses:
-        - d1_three_table_decouples_kv_pool
         - sla_hourly_bucket_accounting
-        - sla_hundred_year_footprint_within_d1
         - sla_ledger_no_coalesce_backdating
-        - schedule_table_governs_ephemeral_reports
-    # 6. Notification routing physically isolates production real-time root-cause fault ...
-    - sentence: "1c6ab4b575513916"
+      missing: "the watchdog leaves the other tenants' key-value quota alone, and the report job cannot write the repository"
+      note: "the bucket formula asks for one-hour buckets and capped counts, which no sentence states"
+    # 6. Notification routing physically isolates production real-time fault transitions ...
+    - sentence: "8a723f2b263a6317"
       clauses:
         - channels_isolated_by_env_and_kind
         - weekly_email_channel_heartbeat_active
         - heterogeneous_delivery_fallback
-        - probe_debounce_ge_derived_k
-        - dag_root_cause_suppresses_cascades
         - im_alerts_only_on_real_fault
-        - monitor_zero_prod_write_creds
-        - monitor_daily_writes_within_quota
-        - monitor_daily_invocations_within_quota
-        - monitor_daily_reads_within_quota
-        - watchdog_cron_triggers_within_quota
-        - watchdog_subrequests_within_quota
         - public_fallback_enum_sanitized
+      note: "the weekly mail formula also asks a daily send cap, which no sentence states"
+    # 7. The monitoring cannot change the data it reads, and its alerts go out by a path ...
+    - sentence: "71f7b11d4ff15f24"
+      clauses:
+        - monitor_zero_prod_write_creds
+      missing: "the formula only looks for deploy and cloud token names: it asks neither that the account which reads cannot write nor that alerts have a path of their own"
+    # 8. Every application that the infrastructure deploys, staging included, has the ...
+    - sentence: "cb207f22b06da0c2"
+      note: "no formula of the older model; the claim R-022.deployed-apps-alerted states it"
   R-023:
     # 1. A disk warning precedes the automatic cleanup line by the planned reaction time ...
     - sentence: "67e3bb95ed641700"

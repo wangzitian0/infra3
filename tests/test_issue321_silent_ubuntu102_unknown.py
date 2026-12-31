@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from tests.test_design_values import BASH, GUARD, design_value
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -167,3 +171,30 @@ def test_run_cycle_fresh_ubuntu102_unit_failure_still_pages_staging_p1(
     env_name, card = delivered[0]
     assert env_name == "staging"
     assert "P1: host/ubuntu102" in card["header"]["title"]["content"]
+
+
+def test_a_report_from_a_podman_vm_says_what_it_did_not_read(tmp_path: Path) -> None:
+    # Nothing but these is on PATH: a real podman is out of reach.
+    for tool in ("awk", "dirname", "grep", "id", "mkdir", "python3", "sort", "timeout"):
+        found = shutil.which(tool)
+        assert found, tool
+        (tmp_path / tool).symlink_to(found)
+    (tmp_path / "podman").write_text(
+        """#!/bin/sh
+case "$*" in
+*Status*) printf 'sick\\trunning\\tUp 1 hour (unhealthy)\\n';;
+"ps --format"*) echo sick;;
+ps*) echo c1;;
+inspect*) echo false;;
+esac
+""",
+        encoding="utf-8",
+    )
+    (tmp_path / "podman").chmod(0o755)
+    command = [BASH, str(GUARD), "--no-backup", "--mock-pct", "20", "--host-name", "stub"]
+    command += ["--snapshot-out", str(tmp_path / "report.json")]
+    subprocess.run(command, env={"PATH": str(tmp_path)}, check=True, timeout=60)
+    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    # A container is unhealthy here: an empty list would say that it was read and is well.
+    marked = report["unhealthy_containers"] != []
+    assert marked is design_value("report_marks_unread_containers_as_missing")

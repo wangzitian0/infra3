@@ -329,16 +329,11 @@ def operations_and_causal_axioms(
     max_exc = _law_param(laws, "R-016", "max_platform_swap_exceptions", 3)
     max_src = _law_param(laws, "R-016", "max_external_rebuild_sources", 3)
     max_glue_ratio = _law_param(laws, "R-025", "max_glue_to_compose_ratio", 4)
-    co_tenant_reserved_crons = _law_param(laws, "R-022", "co_tenant_reserved_cron_triggers", 1)
-    horizon_years = _law_param(laws, "R-022", "sla_projection_horizon_years", 100)
-    max_row_bytes = _law_param(laws, "R-022", "max_sla_hourly_row_bytes", 96)
-    annual_hours = int(priors["sla"]["annual_hours_c_hr"]) // 100
     cycles = priors["replication_topologies"]["workload_cycles"]
     caps = priors["component_capabilities"]
     d = derive_l1_thresholds(priors)
     provider_supports_cf = bool(caps["dokploy_provider_native_cf_headers"]["supported"])
     ops = priors["measured_baselines"]["operations"]
-    cf_q = priors["vendor_and_platform_priors"]["cloudflare_free_monitoring_quotas"]
     human_intercept_sec = derived_operation_bound_sec(ops["human_async_interception"])
     op_recovery_sec = derived_operation_bound_sec(ops["operator_config_error_recovery"])
     return [
@@ -366,7 +361,6 @@ def operations_and_causal_axioms(
             ),
         ),
         w.cold_restore_derived_hours == d.cold_restore_hours,
-        w.derived_retry_breaker_k == d.retry_breaker_k,
         w.derived_min_backup_disk_gib == d.min_backup_disk_gib,
         w.diurnal_cycle_hours == cycles["diurnal_settlement_hours"],
         w.weekly_cycle_hours == cycles["weekly_nonprod_cycle_hours"],
@@ -407,35 +401,10 @@ def operations_and_causal_axioms(
         w.unmonitored_module_count >= 0,
         w.in_domain_monitor_unguarded_count >= 0,
         w.p0_worst_case_detect_sec >= 0,
-        w.monitor_probe_debounce_count >= 0,
-        w.monitor_daily_writes >= 0,
-        w.monitor_daily_reads >= 0,
-        w.monitor_daily_invocations >= 0,
         w.derived_human_intercept_sec == human_intercept_sec,
         w.derived_operator_recovery_budget_sec == op_recovery_sec,
-        w.monitor_platform_daily_invocation_quota == int(cf_q["workers_daily_invocations"]),
-        w.monitor_platform_daily_write_quota
-        == z3.If(
-            w.monitor_quota_tier_is_d1,
-            int(cf_q["d1_daily_rows_written"]),
-            int(cf_q["kv_daily_writes"]),
-        ),
-        w.monitor_platform_daily_read_quota
-        == z3.If(
-            w.monitor_quota_tier_is_d1,
-            int(cf_q["d1_daily_rows_read"]),
-            int(cf_q["kv_daily_reads"]),
-        ),
-        w.d1_single_db_byte_quota == int(cf_q["d1_max_single_db_bytes"]),
-        w.monitor_platform_cron_quota
-        == int(cf_q["workers_max_cron_triggers"]) - co_tenant_reserved_crons,
-        w.monitor_platform_subrequest_quota == int(cf_q["workers_max_subrequests_per_invocation"]),
         w.resend_daily_email_quota
         == int(priors["vendor_and_platform_priors"]["resend_free_email_quotas"]["daily_emails"]),
-        w.min_k_hb_stale_sec == w.watchdog_hb_interval_sec * int(d.retry_breaker_k),
-        w.max_sla_hourly_row_bytes == max_row_bytes,
-        w.sla_hundred_year_projected_bytes
-        == w.monitored_sla_source_count * (horizon_years * annual_hours * max_row_bytes),
         w.p0_fault_silently_missed
         == z3.Or(
             w.unmonitored_dag_root_count > 0,
@@ -451,9 +420,6 @@ def operations_and_causal_axioms(
                     w.in_domain_monitor_unguarded_count > 0,
                     z3.Not(w.oob_deadman_chain_live_verified),
                     z3.Not(w.alert_fallback_channel_independent),
-                    w.monitor_daily_writes > w.monitor_platform_daily_write_quota,
-                    w.monitor_daily_reads > w.monitor_platform_daily_read_quota,
-                    w.watchdog_hb_stale_sec >= w.watchdog_cron_interval_sec,
                     z3.Not(w.email_heartbeat_failure_surfaces_fault),
                 ),
             ),
