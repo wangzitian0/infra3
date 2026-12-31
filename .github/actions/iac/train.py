@@ -2,7 +2,8 @@
 """The release train: one manifest format, and the only code that issues or reads it (R-018, R-020).
 
 A train is an annotated tag `train-X.Y.Z` on the commit that `preview` verified. Its message is the
-manifest, in the shape of `production.json`: {"train", "iac", "apps"}.
+manifest, in the shape of `production.json`: {"train", "iac", "apps"}. The apps and digests are what
+the files of that commit state (`train_apps`), so the message alone is never trusted.
 
   issue                  `train` job: mint the next train for the $MANIFEST that preview verified
   at <commit>            `staging` job: print the train that is issued for a commit
@@ -18,12 +19,16 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
 
 TRAIN_RE = re.compile(r"train-(\d+)\.(\d+)\.(\d+)")
 APPLIED = "applied/"  # applied/train-X.Y.Z: the release commit of a successful production apply
 MAIN = "refs/remotes/origin/main"
+# The last train that the old `production` job tagged; every later one carries a manifest.
+LAST_WITHOUT_MANIFEST = (0, 2, 15)
+ACCEPT_STEP = "Accept the staging release through its public link"
 
 
 class ApiError(RuntimeError):
@@ -60,6 +65,37 @@ def check_manifest(doc: object) -> dict:
     return doc
 
 
+def app_image(compose: object, name: str) -> tuple[str, str, str]:
+    """(repository, version, digest) that `services.app` of a compose document pins."""
+    services = compose.get("services") if isinstance(compose, dict) else None
+    service = services.get("app") if isinstance(services, dict) else None
+    image = str(service.get("image") or "").strip() if isinstance(service, dict) else ""
+    pinned = re.fullmatch(r"(.+):(v\d+\.\d+\.\d+)@(sha256:[0-9a-f]{64})", image)
+    if not pinned:
+        raise ValueError(f"services/{name}/compose.yaml services.app must pin :vX.Y.Z@sha256")
+    return pinned.group(1), pinned.group(2), pinned.group(3)
+
+
+def train_apps(read: Callable[[str], str | None]) -> dict:
+    """The apps of a train, from the files of one commit (`read(path)`: text, or None).
+
+    An app is in a train when it is released from a repository (facts.yaml `repo`), has a preview
+    instance (a `staging` environment) and has a compose file.
+    """
+    import yaml  # only the callers that derive the apps need it
+
+    apps = {}
+    for name, spec in sorted(yaml.safe_load(read("facts.yaml") or "")["apps"].items()):
+        if "repo" not in spec or "staging" not in (spec.get("envs") or []):
+            continue
+        text = read(f"services/{name}/compose.yaml")
+        if text is None:
+            continue
+        _, version, digest = app_image(yaml.safe_load(text), name)
+        apps[name] = {"version": version, "images": {"app": digest}}
+    return apps
+
+
 def read_release(path: str) -> dict:
     return check_manifest(json.loads(Path(path).read_text(encoding="utf-8")))
 
@@ -92,10 +128,19 @@ def is_ancestor(commit: str, of: str) -> bool:
     return subprocess.run(["git", "merge-base", "--is-ancestor", commit, of]).returncode == 0
 
 
+def file_at(commit: str, path: str) -> str | None:
+    done = subprocess.run(["git", "show", f"{commit}:{path}"], capture_output=True, text=True)
+    return done.stdout if done.returncode == 0 else None
+
+
+def number_of(train: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in TRAIN_RE.fullmatch(train).groups())
+
+
 def trains() -> list[str]:
     """Every train tag, oldest number first."""
     names = [n for n in git("tag", "--list", "train-*").split() if TRAIN_RE.fullmatch(n)]
-    return sorted(names, key=lambda n: [int(part) for part in TRAIN_RE.fullmatch(n).groups()])
+    return sorted(names, key=number_of)
 
 
 def manifest_of(train: str) -> dict | None:
@@ -162,7 +207,7 @@ def issue() -> None:
                 print(f"TRAIN_STALE: {last} is on a newer commit; no train for {head}")
                 output("")
                 return
-            number = [int(part) for part in TRAIN_RE.fullmatch(last).groups()]
+            number = number_of(last)
         name = f"train-{number[0]}.{number[1]}.{number[2] + 1}"
         manifest = check_manifest({"train": name, **candidate})
         message = json.dumps(manifest, indent=2) + "\n"
@@ -184,19 +229,56 @@ def at(commit: str) -> None:
     fail(f"no release train is issued for {commit}; run `preview` on this commit first")
 
 
+def listed(path: str, key: str) -> list[dict]:
+    """Every page of a list of the Actions API."""
+    items: list[dict] = []
+    for page in range(1, 100):
+        got = api(f"{path}&per_page=100&page={page}")[key]
+        items += got
+        if len(got) < 100:
+            return items
+    raise ApiError(f"{path} does not end")
+
+
+def acceptance(job: dict, jobs: list[dict], two_jobs: bool) -> str | None:
+    """How acceptance ended for one execution of the `staging` job."""
+    if not two_jobs:
+        steps = [s["conclusion"] for s in job["steps"] if s["name"] == ACCEPT_STEP]
+        return steps[0] if steps else None
+    # A commit whose workflow accepts in a job of its own. That job was not tied to the deploy, so
+    # only a run that was never re-run says which deployment it tested.
+    other = [j for j in jobs if j["name"] == "staging-accept" and j["run_attempt"] == 1]
+    if job["run_attempt"] != 1 or len(other) != 1:
+        return None
+    return other[0]["conclusion"]
+
+
 def staging_run(commit: str) -> str | None:
-    """A run of iac.yml on main, for this commit, in which staging deployed and was accepted."""
-    runs = api(f"actions/workflows/iac.yml/runs?branch=main&head_sha={commit}&per_page=100")
-    for run in runs["workflow_runs"]:
+    """The run in which staging last deployed this commit, if that deployment was accepted.
+
+    Only the latest execution of the `staging` job counts: a later one that failed, or has not
+    finished, withdraws an earlier success.
+    """
+    two_jobs = "\n  staging-accept:\n" in (file_at(commit, ".github/workflows/iac.yml") or "")
+    latest: tuple[tuple[str, int], bool, str] | None = None
+    path = f"actions/workflows/iac.yml/runs?branch=main&head_sha={commit}"
+    for run in listed(path, "workflow_runs"):
         if (run["head_sha"], run["head_branch"]) != (commit, "main"):
             continue
         if run["event"] not in ("push", "workflow_dispatch"):
             continue
-        jobs = api(f"actions/runs/{run['id']}/jobs?filter=all&per_page=100")["jobs"]
-        passed = {job["name"] for job in jobs if job["conclusion"] == "success"}
-        if {"staging", "staging-accept"} <= passed:
-            return run["html_url"]
-    return None
+        jobs = listed(f"actions/runs/{run['id']}/jobs?filter=all", "jobs")
+        for job in jobs:
+            if job["name"] != "staging" or not job["steps"]:  # it never started
+                continue
+            accepted = acceptance(job, jobs, two_jobs)
+            if job["conclusion"] == "success" and accepted == "skipped":  # a plan deploys nothing
+                continue
+            key = (job["started_at"], job["id"])
+            passed = job["conclusion"] == "success" and accepted == "success"
+            if latest is None or key > latest[0]:
+                latest = (key, passed, run["html_url"])
+    return latest[2] if latest and latest[1] else None
 
 
 def applied(tag: str, release: dict) -> bool:
@@ -218,6 +300,8 @@ def verify_release(path: str) -> None:
         fail(f"there is no train {name}; only `preview` issues trains")
     manifest = manifest_of(name)
     if manifest is None:
+        if number_of(name) > LAST_WITHOUT_MANIFEST:
+            fail(f"{name} holds no manifest, and only trains up to train-0.2.15 predate them")
         # The old `production` job tagged each release after it had applied it.
         if not applied(name, release):
             fail(f"{name} holds no manifest, so only the release that it tagged can be used again")
@@ -226,14 +310,19 @@ def verify_release(path: str) -> None:
     if manifest != release:
         differ = ", ".join(key for key in manifest if manifest[key] != release[key])
         fail(f"the release differs from the manifest of {name} in: {differ}")
+    pinned = train_apps(lambda file: file_at(release["iac"], file))
+    if pinned != release["apps"]:
+        names = sorted({*pinned, *release["apps"]})
+        differ = ", ".join(n for n in names if pinned.get(n) != release["apps"].get(n))
+        fail(f"{name} does not hold what the files at {release['iac']} pin, for: {differ}")
     if applied(APPLIED + name, release):
         print(f"PASS: {name} returns to an applied release")
         return
     run = staging_run(release["iac"])
     if run is None:
         fail(
-            f"staging has not verified {release['iac']}: no iac.yml run on main for it has both "
-            "`staging` and `staging-accept` successful"
+            f"staging has not verified {release['iac']}: its latest staging deployment of that "
+            "commit on main is missing, or did not pass acceptance"
         )
     print(f"PASS: {name} ({release['iac']}) was verified by staging in {run}")
 
