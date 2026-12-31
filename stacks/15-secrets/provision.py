@@ -44,7 +44,6 @@ STORES = {
 }
 # Accounts in a shared service. Code does not make them yet, so a missing one is reported.
 OBJECT_STORE = ("S3_ACCESS_KEY", "S3_SECRET_KEY")
-GENERATED = ("AUTH_TOKEN_SECRET",)
 # Built-in targets for platform and backup secrets that no app manifest describes (#528).
 PORTAL_PROD_GENERATED = ("OTLP_CLICKHOUSE_READER_PASSWORD", "SIGNOZ_JWT_SECRET")
 PORTAL_PROD_PAIRS = (
@@ -197,6 +196,12 @@ def desired(
         name: bool(field.get("required") or env in field.get("required_in", ()))
         for name, field in fields.items()
     }
+    if any("source" in f for f in manifest["fields"]):
+        unsourced = sorted(
+            n for n, f in fields.items() if not source[n] and (f.get("sensitive") or needed[n])
+        )
+        if unsourced:
+            raise CannotTell(f"no source declared in manifest for: {', '.join(unsourced)}")
     read_by_app = set(re.findall(r"\b[A-Z][A-Z0-9_]+\b", compose))
     unknown = sorted(external.keys() - fields.keys() - current.keys() - read_by_app)
     if unknown:
@@ -204,8 +209,7 @@ def desired(
     want = Desired(current, base, copied, overwrite)
     default = {
         key: (
-            re.search(rf"{key}:-([A-Za-z0-9_]+)", compose)
-            or [None, (app or "").replace("-", "_")]
+            re.search(rf"{key}:-([A-Za-z0-9_]+)", compose) or [None, (app or "").replace("-", "_")]
         )[1]
         for key in ("POSTGRES_USER", "POSTGRES_DB")
     }
@@ -217,21 +221,18 @@ def desired(
             )
             want.store(*STORES[store], user, db)
     for name, field_source in source.items():
-        # A random object store key is useless until its account exists, so none is made.
-        if name in want.covered or name in OBJECT_STORE:
-            continue
-        if name in GENERATED or field_source == "generated":
+        if field_source == "generated" and name not in want.covered and name not in OBJECT_STORE:
             want.keep_or_create(name, lambda: secrets.token_hex(32))
     for primary, fallback in fallback_pairs:
-        if want.data.get(primary):
-            want.covered.add(primary)
-        elif want.data.get(fallback):
-            want.covered.add(fallback)
+        if want.data.get(primary) or want.data.get(fallback):
+            want.covered.add(primary if want.data.get(primary) else fallback)
         elif primary not in external:
             want.keep_or_create(primary, lambda: secrets.token_hex(24))
-    if "APP_PUBLIC_URL" in fields:
-        domain = names.encode(app, env, None, "domain", facts=facts)
-        want.follow("APP_PUBLIC_URL", f"https://{domain}")
+    url_value = f"https://{names.encode(app, env, None, 'domain', facts=facts)}" if app else ""
+    for name, field_source in source.items():
+        if field_source != "platform":
+            continue
+        want.follow(name, url_value) if name == "APP_PUBLIC_URL" and app else want.covered.add(name)
 
     made_here = set(want.covered)
     for name in sorted(external.keys() & made_here):
@@ -240,15 +241,11 @@ def desired(
         if "'" in value or "\x00" in value:
             raise CannotTell(f"{name} holds a character that the app's env file cannot carry")
         want.follow(name, value)
+    for name in OBJECT_STORE if spec.get("bucket") else ():
+        if name not in want.covered:
+            want.require(name, True)
     for name, field_source in source.items():
-        if field_source == "external" and name not in want.covered:
-            want.require(name, needed[name])
-    if spec.get("bucket"):
-        for name in OBJECT_STORE:
-            if name not in want.covered:
-                want.require(name, True)
-    for name, field_source in source.items():
-        if field_source == "service" and name not in want.covered:
+        if field_source in ("external", "service") and name not in want.covered:
             want.require(name, needed[name])
     return want
 
