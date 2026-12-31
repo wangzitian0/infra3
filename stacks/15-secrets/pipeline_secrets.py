@@ -2,17 +2,23 @@
 """Fill the GitHub environment secrets from their sources, and name what changed by hand (#241).
 
 The workflows say which secrets each environment needs; no second list is kept. A value that a
-person holds arrives as SRC_<NAME>; `op run --env-file` supplies it, one file per environment.
-An AppRole pair is issued by the secret store and written to every environment that uses it.
-GitHub returns no secret value, so each write records the time that GitHub gives the secret in
-the environment variable SECRETS_SYNC_RECORD: a later time means a change by hand. Only names
-are printed, never a value. Without --apply nothing is written.
+person holds arrives as SRC_<NAME>; `op run --env-file` supplies it, one file per environment,
+and the file names its environment in SYNC_ENV. An AppRole pair is issued by the secret store and
+written to every environment that uses it.
 
-  --env NAME          compare one environment; with --apply write every supplied SRC_ value
+GitHub returns no secret value, so a wrong write cannot be undone. Each write records the time
+that GitHub gives the secret, in the environment variable SECRETS_SYNC_RECORD: a later time means
+a change by hand. A held value is replaced without --overwrite NAME only when this script wrote it
+and nobody has touched it since. Only names are printed, never a value. Without --apply or --adopt
+nothing is written.
+
+  --env NAME          compare one environment
+    --apply           write every supplied SRC_ value
+    --adopt           write no secret; record the present times, so later changes by hand show
   --issue STAGING_X   issue the AppRole pair STAGING_X_ROLE_ID/SECRET_ID (also PROD_X, VAULT);
                       needs BAO_ADDR and BAO_TOKEN
 
-Exit 0: nothing to do, or done. 1: there is something for a person or --apply to do.
+Exit 0: nothing to do, or done. 1: there is something for a person, --apply or --adopt to do.
 3: cannot tell.
 """
 
@@ -34,27 +40,65 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bao import CannotTell, call  # noqa: E402
 
 RECORD = "SECRETS_SYNC_RECORD"
+# A record that starts like this was taken by --adopt: the script has not written that value.
+SEEN = "seen "
 # GitHub gives each run this one itself.
 BUILT_IN = {"GITHUB_TOKEN"}
+# `secrets.NAME` or `secrets['NAME']`; anything else between the brackets is computed.
+SECRET = re.compile(r"\bsecrets(?:\.([A-Za-z_]\w*)|\[\s*'([A-Za-z_]\w*)'\s*\])")
+COMPUTED = re.compile(r"\bsecrets\[(?!\s*'[A-Za-z_]\w*'\s*\])")
+
+
+def strings(node):
+    """Every text in a parsed workflow, keys included."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield from strings(key)
+            yield from strings(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from strings(item)
+    elif isinstance(node, str):
+        yield node
+
+
+def names_in(node) -> set[str]:
+    found: set[str] = set()
+    for text in strings(node):
+        if COMPUTED.search(text):
+            raise CannotTell("a workflow computes a secret name; the needed names are unknown")
+        # GitHub reads a secret name without regard to case and stores it in upper case.
+        found.update((dotted or quoted).upper() for dotted, quoted in SECRET.findall(text))
+    return found - BUILT_IN
 
 
 def needed(workflows: Path) -> dict[str, set[str]]:
     """The secrets that the jobs of each environment name."""
     wanted: dict[str, set[str]] = {}
-    for path in sorted(workflows.glob("*.yml")):
-        for job in yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs", {}).values():
+    for path in sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")]):
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        shared = names_in(document.get("env"))
+        for job in document.get("jobs", {}).values():
             environment = job.get("environment")
             if isinstance(environment, dict):
                 environment = environment.get("name")
-            if environment:
-                names = set(re.findall(r"\bsecrets\.([A-Z][A-Z0-9_]*)", yaml.safe_dump(job)))
-                wanted.setdefault(environment, set()).update(names - BUILT_IN)
+            if not environment:
+                continue
+            if "${{" in environment:
+                raise CannotTell(f"{path.name} computes an environment; its secrets are unknown")
+            wanted.setdefault(environment, set()).update(shared | names_in(job))
     return wanted
 
 
 def gh(*args: str, stdin: str | None = None) -> str:
+    # gh takes the repository from this checkout, never from GH_REPO, and gets no source value.
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key != "GH_REPO" and not key.startswith(("SRC_", "BAO_"))
+    }
     done = subprocess.run(
-        ["gh", *args], input=stdin, capture_output=True, text=True, check=False, cwd=ROOT
+        ["gh", *args], input=stdin, capture_output=True, text=True, check=False, cwd=ROOT, env=env
     )
     if done.returncode != 0:
         # The arguments hold names only; a value goes through stdin.
@@ -63,11 +107,18 @@ def gh(*args: str, stdin: str | None = None) -> str:
 
 
 def listed(environment: str, kind: str) -> list[dict]:
-    path = f"repos/{{owner}}/{{repo}}/environments/{environment}/{kind}?per_page=100"
-    body = json.loads(gh("api", path))
-    if body["total_count"] != len(body[kind]):
-        raise CannotTell(f"{environment} holds more {kind} than one page lists")
-    return body[kind]
+    """Every secret or variable of an environment; GitHub pages variables by 30 at most."""
+    items: list[dict] = []
+    page = 1
+    while True:
+        path = f"repos/{{owner}}/{{repo}}/environments/{environment}/{kind}"
+        body = json.loads(gh("api", f"{path}?per_page=30&page={page}"))
+        items += body[kind]
+        if len(items) >= body["total_count"]:
+            return items
+        if not body[kind]:
+            raise CannotTell(f"{environment} lists fewer {kind} than it says it holds")
+        page += 1
 
 
 def present(environment: str) -> dict[str, str]:
@@ -82,6 +133,11 @@ def record_of(environment: str) -> dict[str, str]:
     return {}
 
 
+def keep(environment: str, entries: dict[str, str]) -> None:
+    body = json.dumps(record_of(environment) | entries, sort_keys=True)
+    gh("variable", "set", RECORD, "--env", environment, "--body", body)
+
+
 def write(environment: str, values: dict[str, str], say) -> None:
     """Set each secret through stdin and record the time GitHub gave it."""
     done: list[str] = []
@@ -90,13 +146,33 @@ def write(environment: str, values: dict[str, str], say) -> None:
             gh("secret", "set", name, "--env", environment, stdin=value)
             done.append(name)
     finally:
-        # A run that stops half way still records what it wrote.
+        # A run that stops half way still says and records what it wrote.
         if done:
-            times = present(environment)
-            record = record_of(environment) | {name: times[name] for name in done}
-            body = json.dumps(record, sort_keys=True)
-            gh("variable", "set", RECORD, "--env", environment, "--body", body)
             say(f"{environment}: written: {', '.join(done)}")
+            times = present(environment)
+            keep(environment, {name: times[name] for name in done})
+
+
+def findings(names: set[str], held: dict[str, str], record: dict[str, str]) -> dict[str, list]:
+    return {
+        "missing": sorted(names - held.keys()),
+        "changed by hand since the last record": sorted(
+            name
+            for name in held.keys() & record.keys()
+            if record[name].removeprefix(SEEN) != held[name]
+        ),
+        "no record yet, so a change by hand would not show": sorted(
+            held.keys() & names - record.keys()
+        ),
+        "held, but no job uses it": sorted(held.keys() - names),
+    }
+
+
+def report(found: dict[str, list], say) -> bool:
+    for title, listing in found.items():
+        if listing:
+            say(f"{title}: {', '.join(listing)}")
+    return any(found.values())
 
 
 def compare(args, settings, wanted: dict[str, set[str]], say) -> int:
@@ -106,36 +182,53 @@ def compare(args, settings, wanted: dict[str, set[str]], say) -> int:
     supplied = {
         key.removeprefix("SRC_"): value for key, value in settings.items() if key.startswith("SRC_")
     }
-    if empty := sorted(f"SRC_{name}" for name, value in supplied.items() if not value):
+    # gh drops trailing line ends, so a value of only those would store an empty secret.
+    if empty := sorted(f"SRC_{name}" for name, value in supplied.items() if not value.strip()):
         raise CannotTell(f"supplied but empty: {', '.join(empty)}")
     if unknown := sorted(supplied.keys() - names):
         raise CannotTell(f"no job of {args.env} uses: {', '.join(unknown)}; check the spelling")
+    if unnamed := sorted(set(args.overwrite) - supplied.keys()):
+        raise CannotTell(f"--overwrite without a supplied source: {', '.join(unnamed)}")
+    # Two environments can need the very same names, so the source file says which it is for.
+    if args.apply and settings.get("SYNC_ENV") != args.env:
+        raise CannotTell(f"the sources must set SYNC_ENV={args.env}")
 
     held, record = present(args.env), record_of(args.env)
     say(f"environment: {args.env}")
-    findings = {
-        "missing": sorted(names - held.keys()),
-        "changed by hand since the last sync": sorted(
-            name for name in held.keys() & record.keys() if held[name] != record[name]
-        ),
-        "never written by this script": sorted(held.keys() & names - record.keys()),
-        "held, but no job uses it": sorted(held.keys() - names),
-    }
-    for title, found in findings.items():
-        if found:
-            say(f"{title}: {', '.join(found)}")
+    pending = report(findings(names, held, record), say)
     if unsupplied := sorted(names - supplied.keys()):
         say(f"no source supplied: {', '.join(unsupplied)}")
 
-    if not args.apply:
-        pending = any(findings.values())
+    if args.adopt:
+        seen = {
+            name: SEEN + held[name]
+            for name in held.keys() & names
+            if record.get(name, "").removeprefix(SEEN) != held[name]
+        }
+        if seen:
+            keep(args.env, seen)
+            say(f"recorded, nothing else written: {', '.join(sorted(seen))}")
+    elif args.apply:
+        if not supplied:
+            raise CannotTell("nothing was supplied to write; give SRC_<NAME>")
+        # GitHub shows no value, so a replaced one is gone for good.
+        guarded = sorted(
+            name
+            for name in supplied.keys() & held.keys()
+            if record.get(name) != held[name] and name not in args.overwrite
+        )
+        if guarded:
+            say(
+                "refused, this script did not write what is there: "
+                f"{', '.join(guarded)}; name each with --overwrite NAME"
+            )
+            return 1
+        write(args.env, supplied, say)
+    else:
         say("something to do" if pending else "nothing to do")
         return 1 if pending else 0
-    if not supplied:
-        raise CannotTell("nothing was supplied to write; give SRC_<NAME>")
-    write(args.env, supplied, say)
-    left = sorted(names - held.keys() - supplied.keys())
-    return 1 if left else 0
+    left = findings(names, present(args.env), record_of(args.env))
+    return 1 if any(left.values()) else 0
 
 
 def role_of(pair: str) -> str:
@@ -161,9 +254,10 @@ def issue(args, settings, wanted: dict[str, set[str]], say) -> int:
         raise CannotTell(f"not set: {', '.join(missing)}")
     base = f"{settings['BAO_ADDR'].rstrip('/')}/v1/auth/approle/role/{role}"
     headers = {"X-Vault-Token": settings["BAO_TOKEN"]}
-    # Read every target first: a token that cannot list them must not leave half a pair.
+    # Read every target first: one that cannot be read must not leave half a pair.
     for environment in targets:
         present(environment)
+        record_of(environment)
     status, body = call("GET", f"{base}/role-id", headers)
     if status != 200:
         raise CannotTell(f"reading the role id of {role} returned {status}")
@@ -183,8 +277,13 @@ def main(argv: list[str] | None = None, settings=None, say=print) -> int:
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--env", help="a GitHub environment")
     target.add_argument("--issue", metavar="PAIR", help="VAULT, PROD_<APP> or STAGING_<APP>")
-    parser.add_argument("--apply", action="store_true", help="write; without it only report")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--apply", action="store_true", help="write; without it only report")
+    action.add_argument("--adopt", action="store_true", help="record the present times only")
+    parser.add_argument("--overwrite", action="append", default=[], metavar="NAME")
     args = parser.parse_args(argv)
+    if args.issue and (args.adopt or args.overwrite):
+        parser.error("--issue takes only --apply")
     settings = os.environ if settings is None else settings
     try:
         wanted = needed(ROOT / ".github" / "workflows")
