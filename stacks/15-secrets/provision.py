@@ -45,6 +45,15 @@ OBJECT_STORE = ("S3_ACCESS_KEY", "S3_SECRET_KEY")
 GENERATED = ("AUTH_TOKEN_SECRET",)
 
 
+def with_password(url: str, password: str) -> str:
+    """The same URL, host and database included, carrying another password."""
+    parts = urllib.parse.urlsplit(url)
+    userinfo, _, address = parts.netloc.rpartition("@")
+    user = userinfo.partition(":")[0]
+    netloc = f"{user}:{urllib.parse.quote(password, safe='')}@{address}"
+    return urllib.parse.urlunsplit(parts._replace(netloc=netloc))
+
+
 class Desired:
     """The entry that the sources ask for, and what a person still has to decide."""
 
@@ -86,10 +95,14 @@ class Desired:
         carried = urllib.parse.unquote(carried) if carried else None
         # What the URL already carries is the password: a new one would lock the app out.
         self.keep_or_create(password, lambda: carried or secrets.token_hex(24))
-        self.keep_or_create(url, lambda: template.format(user=user, db=db, pw=self.data[password]))
-        if held and carried != self.data[password]:
+        secret = self.data[password]
+        self.keep_or_create(
+            url,
+            lambda: template.format(user=user, db=db, pw=urllib.parse.quote(secret, safe="")),
+        )
+        if held and carried != secret:
             if url in self.overwrite:
-                self.data[url] = template.format(user=user, db=db, pw=self.data[password])
+                self.data[url] = with_password(held, secret)
                 self.updated.append(url)
             else:
                 self.conflicts.append(url)
@@ -156,22 +169,27 @@ class Entry:
         self.meta_url = f"{address}/v1/kv/metadata/{path}"
         self.headers = {"X-Vault-Token": token}
 
-    def read(self, version: int | None = None) -> tuple[dict, int]:
-        url = self.data_url if version is None else f"{self.data_url}?version={version}"
-        status, body = call("GET", url, self.headers)
-        if status == 404 and version is None:
-            return {}, 0
+    def read(self, version: int) -> dict | None:
+        """The data of one version, or None when that version is gone."""
+        status, body = call("GET", f"{self.data_url}?version={version}", self.headers)
+        if status == 404:
+            return None
         if status != 200:
-            raise CannotTell(f"reading the entry returned {status}")
-        return body["data"]["data"], body["data"]["metadata"]["version"]
+            raise CannotTell(f"reading version {version} of the entry returned {status}")
+        return body["data"]["data"]
 
-    def custom_metadata(self) -> dict:
+    def state(self) -> tuple[dict, int, dict]:
+        """The latest data, its version and the custom metadata; all empty for a new entry."""
         status, body = call("GET", self.meta_url, self.headers)
         if status == 404:
-            return {}
+            return {}, 0, {}
         if status != 200:
             raise CannotTell(f"reading the entry's metadata returned {status}")
-        return body["data"].get("custom_metadata") or {}
+        version = body["data"]["current_version"]
+        data = self.read(version) if version else {}
+        if data is None:
+            raise CannotTell(f"the latest version {version} is deleted; restore it first")
+        return data, version, body["data"].get("custom_metadata") or {}
 
     def write(self, data: dict, cas: int) -> int:
         body = {"data": data, "options": {"cas": cas}}
@@ -180,9 +198,8 @@ class Entry:
             raise CannotTell(f"writing the entry returned {status}")
         return answer["data"]["version"]
 
-    def record(self, metadata: dict, version: int) -> None:
-        body = {"custom_metadata": {**metadata, "synced_version": str(version)}}
-        status, _ = call("POST", self.meta_url, self.headers, body)
+    def record(self, metadata: dict) -> None:
+        status, _ = call("POST", self.meta_url, self.headers, {"custom_metadata": metadata})
         if status not in (200, 204):
             raise CannotTell(f"recording the written version returned {status}")
 
@@ -201,12 +218,18 @@ def run(args, settings, say) -> int:
         if key.startswith("EXTERNAL_") and value
     }
 
-    current, version = entry.read()
-    metadata = entry.custom_metadata() if version else {}
+    current, version, metadata = entry.state()
     synced = int(metadata.get("synced_version") or 0) or None
     base = None
     if synced:
-        base = current if synced == version else entry.read(synced)[0]
+        base = current if synced == version else entry.read(synced)
+        if base is None:
+            say(f"version {synced}, the last one this script wrote, is gone")
+            if not args.accept_hand_edits:
+                say("refused: changes by hand cannot be named; --accept-hand-edits adopts them")
+                return 1
+    outside = set(filter(None, metadata.get("from_outside", "").split(","))) | external.keys()
+    outside |= {f["env"] for f in manifest["fields"] if f.get("source") == "external"}
     hand = sorted(
         name
         for name in set(current) | set(base or {})
@@ -248,14 +271,28 @@ def run(args, settings, say) -> int:
     if hand and not (args.accept_hand_edits or args.revert_hand_edits):
         say("refused: decide with --accept-hand-edits or --revert-hand-edits")
         return 1
+    # An accepted edit of a copied value would be undone by the next run that has the source.
+    unsourced = sorted((set(hand) & outside) - external.keys())
+    if args.accept_hand_edits and unsourced:
+        say(f"refused: change {', '.join(unsourced)} at its source and supply it here")
+        return 1
     if want.conflicts:
         say("refused: fix the source, or name each value to replace with --overwrite NAME")
         return 1
     if writes:
         version = entry.write(want.data, version)
-    if want.data and synced != version:
-        entry.record(metadata, version)
+    record = {
+        **metadata,
+        "synced_version": str(version),
+        "from_outside": ",".join(sorted(outside & set(want.data))),
+    }
+    recorded = bool(want.data) and record != metadata
+    if recorded:
+        entry.record(record)
+    if writes:
         say(f"written: version {version}")
+    elif recorded:
+        say(f"recorded: version {version} is the new starting point")
     else:
         say("nothing to change")
     return 1 if want.missing else 0

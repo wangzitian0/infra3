@@ -33,15 +33,15 @@ class Bao:
     def __init__(self, data=None, cas_fails=False):
         self.versions = [dict(data)] if data else []
         self.meta, self.cas_fails, self.writes = {}, cas_fails, 0
+        self.gone = set()
 
     def call(self, method, url, headers, body=None):
         base, _, query = url.partition("?version=")
         if base == DATA and method == "GET":
-            number = int(query) if query else len(self.versions)
-            if not number:
+            number = int(query)
+            if number in self.gone:
                 return 404, {}
-            found = dict(self.versions[number - 1])
-            return 200, {"data": {"data": found, "metadata": {"version": number}}}
+            return 200, {"data": {"data": dict(self.versions[number - 1])}}
         if base == DATA:
             if self.cas_fails or body["options"]["cas"] != len(self.versions):
                 return 400, {}
@@ -49,7 +49,10 @@ class Bao:
             self.versions.append(body["data"])
             return 200, {"data": {"version": len(self.versions)}}
         if base == META and method == "GET":
-            return 200, {"data": {"custom_metadata": self.meta or None}}
+            if not self.versions:
+                return 404, {}
+            current = len(self.versions)
+            return 200, {"data": {"current_version": current, "custom_metadata": self.meta or None}}
         if base == META:
             self.meta = body["custom_metadata"]
             return 204, {}
@@ -119,7 +122,7 @@ def test_adopting_a_hand_filled_store_replaces_no_value(run):
     assert code == 1 and bao.writes == 0 and "not yet adopted" in said
     assert run(bao, "--apply")[0] == 0
     assert all(bao.data[name] == value for name, value in STORE.items())
-    assert bao.meta == {"synced_version": str(len(bao.versions))}
+    assert bao.meta == {"synced_version": str(len(bao.versions)), "from_outside": "LLM_API_KEY"}
     code, said = run(bao)
     assert code == 0 and "nothing to do" in said
     assert "no declared source, kept: NOTIFY_URLS" in said
@@ -207,3 +210,39 @@ def test_the_released_manifest_of_the_canary_leads_to_every_store_password(monke
     settings = {"BAO_ADDR": "http://bao", "BAO_TOKEN": "t"}
     assert provision.main(["--app", "canary", "--env", "staging", "--apply"], settings) == 1
     assert {"POSTGRES_PASSWORD", "DATABASE_URL", "REDIS_PASSWORD", "REDIS_URL"} <= set(bao.data)
+
+
+def test_replacing_the_password_of_a_url_keeps_its_host_and_database(run):
+    stale = "postgresql://todo:stale-secret@canary-postgres:5432/todo?sslmode=disable"
+    bao = Bao({**STORE, "DATABASE_URL": stale, "POSTGRES_PASSWORD": "a@b:c/d-secret"})
+    assert run(bao, "--apply", "--overwrite", "DATABASE_URL")[0] == 0
+    assert bao.data["DATABASE_URL"] == (
+        "postgresql://todo:a%40b%3Ac%2Fd-secret@canary-postgres:5432/todo?sslmode=disable"
+    )
+    assert run(bao)[0] == 0
+
+
+def test_a_hand_change_of_a_copied_value_needs_its_source_to_be_accepted(run):
+    bao = Bao(STORE)
+    run(bao, "--apply", LLM_API_KEY="llm-secret")
+    bao.hand_edit(LLM_API_KEY="urgent-secret")
+    code, said = run(bao, "--apply", "--accept-hand-edits")
+    assert code == 1 and "change LLM_API_KEY at its source" in said
+    assert run(bao, "--apply", "--accept-hand-edits", LLM_API_KEY="urgent-secret")[0] == 0
+    assert run(bao, "--apply", LLM_API_KEY="urgent-secret")[0] == 0
+    assert bao.data["LLM_API_KEY"] == "urgent-secret"
+
+
+def test_a_lost_last_written_version_or_a_deleted_latest_one_is_not_passed_over(run):
+    bao = Bao(STORE)
+    run(bao, "--apply")
+    synced = len(bao.versions)
+    bao.hand_edit(REDIS_PASSWORD="hand-secret", REDIS_URL="redis://:hand-secret@redis:6379/0")
+    bao.gone = {synced}
+    writes = bao.writes
+    code, said = run(bao, "--apply")
+    assert code == 1 and "is gone" in said and bao.writes == writes
+    assert run(bao, "--apply", "--accept-hand-edits")[0] == 0
+    bao.gone = {len(bao.versions)}
+    code, said = run(bao, "--apply")
+    assert code == 3 and "is deleted" in said and bao.writes == writes
