@@ -1001,6 +1001,13 @@ async function runWatchdog(env, options) {
   const prevIds = Array.isArray(cronMeta.failing_ids) ? cronMeta.failing_ids : [];
   const renotifyMs = Number(env.WATCHDOG_RENOTIFY_SECONDS || 21600) * 1000;
   const activeAlerts = { ...(cronMeta.active_alerts || {}) };
+  // Any beat after a silence was told ends it, healthy or not, so the next one is new (#442).
+  for (const item of hbFailures) {
+    const told = activeAlerts[item.id];
+    if (!told || !item.id.endsWith(":heartbeat-stale")) continue;
+    const seenSec = Number(hbRecords[item.url]?.last_seen_sec || 0);
+    if (seenSec >= Math.floor(Number(told.last_sent_ms || 0) / 1000)) delete activeAlerts[item.id];
+  }
   const failures = opts.forceNotify
     ? allCurrent
     : allCurrent.filter((item) => {

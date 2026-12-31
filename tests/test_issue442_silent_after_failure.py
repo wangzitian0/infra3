@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from tests.design_fakes import outside_watchdog
 
 PRELUDE = """
@@ -37,6 +39,14 @@ def test_a_monitor_that_beats_once_and_dies_again_is_paged_again() -> None:
     # The ok beat closes the alert. No check runs before the monitor is silent again.
     told = told_after("await beat(); await check(300); await beat(); await check(300);")
     assert told == [["heartbeat_stale"], ["heartbeat_stale"]]
+
+
+@pytest.mark.parametrize("between", ["failing", "{ ...failing, liveness: true }"])
+def test_a_beat_that_is_not_healthy_also_ends_a_silence(between: str) -> None:
+    # The alert stays open for want of a healthy beat, yet the next silence is a new one.
+    steps = f"await beat(); await check(300); await beat({between}); await check(300);"
+    told = told_after(f"{steps} await check(300);")
+    assert told == [["heartbeat_stale"], ["heartbeat_stale"], []]
 
 
 def test_a_pipeline_fault_that_flaps_between_two_checks_is_not_sent_again() -> None:
