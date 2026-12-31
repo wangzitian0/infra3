@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "formal" / "pinned" / "live_facts.json"
 ENV_KEYS_OUT = ROOT / "formal" / "pinned" / "live_env_keys.json"
 OWNER = "wangzitian0"
+OWNER_USER_ID = 8103666
 REPO = f"repos/{OWNER}/infra3"
 REQUIRED_MAIN_CHECKS = frozenset({"ci", "iac_gate"})
 GH_ENVS = ("production", "production-plan", "staging", "preview", "watchdog")
@@ -67,9 +68,11 @@ def main_requires_checks(
 def main_grants_admin_bypass(rulesets: list[dict[str, Any]]) -> bool:
     return any(
         isinstance(actor, dict)
-        and actor.get("actor_type") == "RepositoryRole"
-        and actor.get("actor_id") == 5
         and actor.get("bypass_mode") in {"always", "pull_request"}
+        and (
+            (actor.get("actor_type") == "RepositoryRole" and actor.get("actor_id") == 5)
+            or (actor.get("actor_type") == "User" and actor.get("actor_id") == OWNER_USER_ID)
+        )
         for rs in rulesets
         if _is_active_default_branch_ruleset(rs)
         for actor in (rs.get("bypass_actors") or ())
@@ -77,17 +80,14 @@ def main_grants_admin_bypass(rulesets: list[dict[str, Any]]) -> bool:
 
 
 def production_locked_to_owner_on_main(
-    env: dict[str, Any],
+    _env: dict[str, Any] | None,
     policies: dict[str, Any],
     rulesets: list[dict[str, Any]] | None = None,
 ) -> bool:
-    del env
     branches = [(p["type"], p["name"]) for p in policies["branch_policies"]]
     if branches != [("branch", "main")]:
         return False
-    if rulesets is not None:
-        return main_requires_codeowner(rulesets)
-    return False
+    return rulesets is not None and main_requires_codeowner(rulesets)
 
 
 def probe_gh_env_key_names() -> dict[str, list[str]]:
@@ -117,21 +117,13 @@ def write_env_keys(today: str, root: Path = ROOT, out: Path = ENV_KEYS_OUT) -> d
     )
 
     env_key_names = probe_gh_env_key_names()
-    env_lines = ",\n".join(
-        f"    {json.dumps(env)}: {json.dumps(names)}"
-        for env, names in sorted(env_key_names.items())
-    )
-    out.write_text(
-        "{\n"
-        '  "schema_version": 1,\n'
-        f'  "observed_on": {json.dumps(today)},\n'
-        '  "source": "GitHub API: environments/*/secrets names only (zero values)",\n'
-        '  "github_environment_secrets": {\n'
-        f"{env_lines}\n"
-        "  }\n"
-        "}\n",
-        "utf-8",
-    )
+    doc = {
+        "schema_version": 1,
+        "observed_on": today,
+        "source": "GitHub API: environments/*/secrets names only (zero values)",
+        "github_environment_secrets": dict(sorted(env_key_names.items())),
+    }
+    out.write_text(json.dumps(doc, indent=2) + "\n", "utf-8")
     refs, _fallbacks = extract_wf_secret_refs(root / ".github" / "workflows")
     orphan_keys, missing_keys = compute_gh_env_key_diffs(env_key_names, refs)
     print(f"env_keys_out = {out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}")
@@ -194,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
     readings = {
         "gh_prod_env_requires_owner_on_main": (
             production_locked_to_owner_on_main(
-                gh(env), gh(f"{env}/deployment-branch-policies"), rulesets
+                {}, gh(f"{env}/deployment-branch-policies"), rulesets
             ),
             "GitHub API: environments/production branch policy + main ruleset CODEOWNERS",
         ),
