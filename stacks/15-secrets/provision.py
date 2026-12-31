@@ -45,6 +45,34 @@ STORES = {
 # Accounts in a shared service. Code does not make them yet, so a missing one is reported.
 OBJECT_STORE = ("S3_ACCESS_KEY", "S3_SECRET_KEY")
 GENERATED = ("AUTH_TOKEN_SECRET",)
+# Built-in targets for platform and backup secrets that no app manifest describes (#528).
+PORTAL_PROD_GENERATED = ("OTLP_CLICKHOUSE_READER_PASSWORD", "SIGNOZ_JWT_SECRET")
+PORTAL_PROD_PAIRS = (
+    ("OTLP_CLICKHOUSE_PASSWORD", "CLICKHOUSE_PASSWORD"),
+    ("ANALYTICS_PG_PASSWORD", "POSTGRES_PASSWORD"),
+    ("ANALYTICS_REDIS_PASSWORD", "REDIS_PASSWORD"),
+    ("ANALYTICS_CLICKHOUSE_PASSWORD", "CLICKHOUSE_PASSWORD"),
+    ("ANALYTICS_COOKIE_SECRET", "COOKIE_SECRET"),
+)
+BACKUP_HOST_SPECS = {
+    "dokploy00": (
+        "backup/production/dokploy00",
+        (
+            "BACKUP_AGE_PUBKEY",
+            "OWNER_R2_ACCESS_KEY",
+            "OWNER_R2_SECRET_KEY",
+            "OWNER_R2_BUCKET",
+            "OWNER_R2_S3_ENDPOINT",
+        ),
+    ),
+}
+APPROLE_SPECS = {
+    "dokploy00": (
+        ("snapshot-role_id", "snapshot-secret_id", "infra3-openbao-snapshot"),
+        ("backup-env-role_id", "backup-env-secret_id", "infra3-backup-production-dokploy00"),
+        ("trigger-role_id", "trigger-secret_id", "infra3-snapshot-trigger"),
+    ),
+}
 # The custom metadata keys of this script; other keys stay as they are.
 OURS = re.compile(r"synced_version|next_version|next_digest|(next_)?source\d+|outside\d+")
 
@@ -148,9 +176,19 @@ class Desired:
 
 
 def desired(
-    app, env, facts, manifest, compose, current, base, copied, external, overwrite
+    app,
+    env,
+    facts,
+    manifest,
+    compose,
+    current,
+    base,
+    copied,
+    external,
+    overwrite,
+    fallback_pairs=(),
 ) -> Desired:
-    spec = facts["apps"][app]
+    spec = facts["apps"].get(app, {}) if app else {}
     fields = {field["env"]: field for field in manifest["fields"]}
     source = {name: field.get("source") for name, field in fields.items()}
     needed = {
@@ -163,7 +201,10 @@ def desired(
         raise CannotTell(f"not a variable of this app: {', '.join(unknown)}; check the spelling")
     want = Desired(current, base, copied, overwrite)
     default = {
-        key: (re.search(rf"{key}:-([A-Za-z0-9_]+)", compose) or [None, app.replace("-", "_")])[1]
+        key: (
+            re.search(rf"{key}:-([A-Za-z0-9_]+)", compose)
+            or [None, (app or "").replace("-", "_")]
+        )[1]
         for key in ("POSTGRES_USER", "POSTGRES_DB")
     }
     for store in spec.get("stores", ()):
@@ -179,6 +220,13 @@ def desired(
             continue
         if name in GENERATED or field_source == "generated":
             want.keep_or_create(name, lambda: secrets.token_hex(32))
+    for primary, fallback in fallback_pairs:
+        if want.data.get(primary):
+            want.covered.add(primary)
+        elif want.data.get(fallback):
+            want.covered.add(fallback)
+        elif primary not in external:
+            want.keep_or_create(primary, lambda: secrets.token_hex(24))
     if "APP_PUBLIC_URL" in fields:
         domain = names.encode(app, env, None, "domain", facts=facts)
         want.follow("APP_PUBLIC_URL", f"https://{domain}")
@@ -266,13 +314,131 @@ def last_written(
     return data, synced, unpack("source", metadata)
 
 
-def run(args, settings, say) -> int:
-    facts = yaml.safe_load((ROOT / "facts.yaml").read_text(encoding="utf-8"))
+def target_spec(args, facts: dict) -> tuple[str, dict, str, tuple]:
+    """Return (kv_path, manifest, compose_text, fallback_pairs) for an app or backup host."""
+    if args.backup_host:
+        path, keys = BACKUP_HOST_SPECS[args.backup_host]
+        fields = [{"env": k, "source": "external", "required": True} for k in keys]
+        return path, {"fields": fields}, "", ()
     service = ROOT / "services" / args.app
+    if args.app == "portal" and args.env == "production" and not args.manifest:
+        fields = [
+            {"env": k, "source": "generated", "required": True} for k in PORTAL_PROD_GENERATED
+        ]
+        fields.append({"env": "GH_ADMIN_RO_TOKEN", "source": "external", "required": True})
+        compose = "\n".join(
+            (ROOT / "services" / name / "compose.yaml").read_text(encoding="utf-8")
+            for name in ("otlp", "analytics")
+        )
+        path = names.encode(args.app, args.env, None, "secret_path:app", facts=facts)
+        return path, {"fields": fields}, compose, PORTAL_PROD_PAIRS
     manifest_path = Path(args.manifest or service / "env.manifest.json")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     compose = (service / "compose.yaml").read_text(encoding="utf-8")
     path = names.encode(args.app, args.env, None, "secret_path:app", facts=facts)
+    return path, manifest, compose, ()
+
+
+def _read_approle_file(path: Path, ssh_host: str | None) -> tuple[int, str] | None:
+    if not ssh_host:
+        if not path.is_file():
+            return None
+        return path.stat().st_mode & 0o777, path.read_text(encoding="utf-8").strip()
+    import shlex
+    import subprocess
+
+    q = shlex.quote(str(path))
+    cmd = f"sudo -n sh -c 'test -f {q} || exit 44; stat -c %a {q}; cat {q}'"
+    done = subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", ssh_host, cmd],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode == 44:
+        return None
+    if done.returncode != 0:
+        raise CannotTell(f"cannot read {path} on {ssh_host} (rc={done.returncode})")
+    mode_s, _, content = done.stdout.partition("\n")
+    return int(mode_s.strip(), 8), content.strip()
+
+
+def _write_approle_file(path: Path, content: str, ssh_host: str | None) -> None:
+    if not ssh_host:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        path.chmod(0o600)
+        return
+    import shlex
+    import subprocess
+
+    q = shlex.quote(str(path))
+    cmd = f"sudo -n sh -c 'umask 077; cat > {q} && chown root:root {q} && chmod 0600 {q}'"
+    done = subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", ssh_host, cmd],
+        input=content,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        raise CannotTell(f"cannot write {path} on {ssh_host} (rc={done.returncode})")
+
+
+def run_approles(args, settings, say) -> int:
+    address = settings["BAO_ADDR"].rstrip("/")
+    headers = {"X-Vault-Token": settings["BAO_TOKEN"]}
+    approle_dir = Path(args.approle_dir)
+    ssh_host = args.ssh_host
+    pairs = APPROLE_SPECS[args.approle_host]
+    bad: list[tuple[str, str, str, str]] = []
+    missing_names: list[str] = []
+    for role_file, secret_file, role in pairs:
+        st, body = call("GET", f"{address}/v1/auth/approle/role/{role}/role-id", headers)
+        if st != 200:
+            raise CannotTell(f"reading role_id of {role} returned {st}")
+        expected_rid = str(body["data"]["role_id"])
+        rf = _read_approle_file(approle_dir / role_file, ssh_host)
+        sf = _read_approle_file(approle_dir / secret_file, ssh_host)
+        ok = rf is not None and sf is not None and rf[0] == 0o600 and sf[0] == 0o600
+        if ok:
+            ok = rf[1] == expected_rid and bool(sf[1])
+        if ok:
+            lst, _ = call(
+                "POST",
+                f"{address}/v1/auth/approle/login",
+                {},
+                {"role_id": rf[1], "secret_id": sf[1]},
+            )
+            ok = lst == 200
+        if not ok:
+            bad.append((role_file, secret_file, role, expected_rid))
+            missing_names.extend((role_file, secret_file))
+    say(f"approle dir: {approle_dir}" + (f" ({ssh_host})" if ssh_host else ""))
+    if not bad:
+        say("nothing to do")
+        return 0
+    say(f"missing or invalid: {', '.join(missing_names)}")
+    if not args.apply:
+        say("something to do")
+        return 1
+    written: list[str] = []
+    for role_file, secret_file, role, expected_rid in bad:
+        st, body = call("POST", f"{address}/v1/auth/approle/role/{role}/secret-id", headers, {})
+        if st != 200:
+            raise CannotTell(f"issuing secret_id of {role} returned {st}")
+        _write_approle_file(approle_dir / role_file, expected_rid, ssh_host)
+        _write_approle_file(approle_dir / secret_file, str(body["data"]["secret_id"]), ssh_host)
+        written.extend((role_file, secret_file))
+    say(f"written: {', '.join(written)}")
+    return 0
+
+
+def run(args, settings, say) -> int:
+    if args.approle_host:
+        return run_approles(args, settings, say)
+    facts = yaml.safe_load((ROOT / "facts.yaml").read_text(encoding="utf-8"))
+    path, manifest, compose, fallback_pairs = target_spec(args, facts)
     entry = Entry(settings["BAO_ADDR"].rstrip("/"), settings["BAO_TOKEN"], path)
     external = {
         key.removeprefix("EXTERNAL_"): value
@@ -305,7 +471,7 @@ def run(args, settings, say) -> int:
     still = set() if base is None else copied - set([] if args.revert_hand_edits else hand)
     want = desired(
         args.app,
-        args.env,
+        args.env or "production",
         facts,
         manifest,
         compose,
@@ -314,6 +480,7 @@ def run(args, settings, say) -> int:
         still,
         external,
         set(args.overwrite),
+        fallback_pairs=fallback_pairs,
     )
     declared = {f["env"] for f in manifest["fields"] if f.get("source") == "external"}
     service_issued = {f["env"] for f in manifest["fields"] if f.get("source") == "service"}
@@ -385,8 +552,13 @@ def run(args, settings, say) -> int:
 
 def main(argv: list[str] | None = None, settings=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--app", required=True)
-    parser.add_argument("--env", required=True, choices=["staging", "production"])
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--app")
+    target.add_argument("--backup-host", choices=sorted(BACKUP_HOST_SPECS))
+    target.add_argument("--approle-host", choices=sorted(APPROLE_SPECS))
+    parser.add_argument("--env", choices=["staging", "production"])
+    parser.add_argument("--approle-dir", default="/etc/openbao/approle")
+    parser.add_argument("--ssh-host", default=None)
     parser.add_argument("--apply", action="store_true", help="write; without it only report")
     parser.add_argument("--manifest", help="default: services/<app>/env.manifest.json")
     parser.add_argument("--overwrite", action="append", default=[], metavar="NAME")
@@ -394,6 +566,8 @@ def main(argv: list[str] | None = None, settings=None) -> int:
     hand.add_argument("--accept-hand-edits", action="store_true")
     hand.add_argument("--revert-hand-edits", action="store_true")
     args = parser.parse_args(argv)
+    if args.app and not args.env:
+        parser.error("--env is required with --app")
     settings = os.environ if settings is None else settings
     missing = [name for name in ("BAO_ADDR", "BAO_TOKEN") if not settings.get(name)]
     if missing:
