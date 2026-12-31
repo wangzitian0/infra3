@@ -333,8 +333,9 @@ def extract_host_backup_timer_errors(root: Path) -> list[str]:
         errs.append("missing scripts/storage_backup.sh")
     else:
         sb_raw = sb_sh.read_text(encoding="utf-8")
-        has_timeout = (
-            'TimeoutStartSec=%sh' in sb_raw and '"$PROD_BACKUP_MAX_RUN_HOURS"' in sb_raw
+        has_timeout = any(
+            "TimeoutStartSec=%sh" in line and '"$PROD_BACKUP_MAX_RUN_HOURS"' in line
+            for line in sb_raw.splitlines()
         )
         if "OnCalendar=daily" not in sb_raw or not has_timeout:
             errs.append(

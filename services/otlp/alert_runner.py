@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import shlex
 import socket
 import sys
@@ -889,6 +890,14 @@ def check_cold_backup_health(
     ]
 
 
+def _is_bucket_resource_key(rk: str, bucket: str) -> bool:
+    prefix = "com.cloudflare.edge.r2.bucket."
+    if not rk.startswith(prefix) or "*" in rk:
+        return False
+    pat = r"(?:[0-9a-f]{32}_[a-z0-9-]+_)?" + re.escape(bucket)
+    return bool(re.fullmatch(pat, rk[len(prefix):]))
+
+
 def check_governance_drift(
     cfg: dict[str, str],
     *,
@@ -929,6 +938,8 @@ def check_governance_drift(
                         ds, dt = http_fn(f"{base}/rulesets/{it['id']}", headers=hdr, timeout=10.0)
                         if ds == 200 and dt:
                             active.append(json.loads(dt))
+                        else:
+                            problems.append(f"gh_ruleset_{it.get('id')}:http_{ds}")
                 def_rs = [
                     r
                     for r in active
@@ -1006,26 +1017,60 @@ def check_governance_drift(
             tok_url = "https://api.cloudflare.com/client/v4/user/tokens?per_page=100"
             ts, ttxt = http_fn(tok_url, headers={"Authorization": f"Bearer {cf_tok}"}, timeout=10.0)
             tdoc = json.loads(ttxt) if ts == 200 and ttxt else {}
-            tp = int(((tdoc.get("result_info") or {}).get("total_pages")) or 1)
-            if ts != 200 or not tdoc.get("success") or tp > 1:
-                problems.append(f"cf_r2_token_isolation:http_{ts}:pages_{tp}")
+            result = (tdoc.get("result") or ()) if isinstance(tdoc, dict) else ()
+            info = (tdoc.get("result_info") or {}) if isinstance(tdoc, dict) else {}
+            truncated = isinstance(info, dict) and (
+                int(info.get("total_pages") or 1) > 1
+                or int(info.get("count") or 0) > len(result)
+            )
+            if ts != 200 or not isinstance(tdoc, dict) or not tdoc.get("success") or truncated:
+                problems.append(f"cf_r2_token_isolation:http_{ts}:truncated_{truncated}")
             else:
-                prod_bkt = (cfg.get("COLD_R2_BUCKET") or "infra3-cold-backups").strip()
-                by_name = {}
-                for it in tdoc.get("result") or ():
+                b_prod = (cfg.get("R2_STATE_PROD_BUCKET") or "infra3-state-prod").strip()
+                b_cold = (cfg.get("COLD_R2_BUCKET") or "infra3-cold-backups").strip()
+                b_nonprod = (cfg.get("R2_STATE_NONPROD_BUCKET") or "infra3-state-nonprod").strip()
+                b_bot = (cfg.get("R2_BOT_BUCKET") or "infra3-bot").strip()
+                by_name: dict[str, dict[str, Any]] = {}
+                dups: set[str] = set()
+                for it in result:
                     if isinstance(it, dict) and it.get("status") == "active":
-                        by_name.setdefault(str(it.get("name") or ""), []).append(it)
-                for tn in ("infra3-r2-state-nonprod", "infra3-bot-memory-rw"):
-                    for it in by_name.get(tn, ()):
-                        for pol in it.get("policies") or ():
-                            if not isinstance(pol, dict) or pol.get("effect") != "allow":
-                                continue
-                            for rk in (pol.get("resources") or ()):
-                                rks = str(rk)
-                                bad_wild = rks == "*" or rks.endswith(".*")
-                                bad_prod = bool(prod_bkt) and rks.endswith(f"_default_{prod_bkt}")
-                                if bad_wild or bad_prod:
-                                    problems.append(f"cf_r2_token_isolation:{tn}")
+                        tn = str(it.get("name") or "")
+                        if tn in by_name:
+                            dups.add(tn)
+                        else:
+                            by_name[tn] = it
+                specs = (
+                    ("infra3-r2-state-nonprod", b_nonprod, (b_prod, b_cold)),
+                    ("infra3-bot-memory-rw", b_bot, (b_prod, b_cold)),
+                )
+                for tn, must_have, forbidden in specs:
+                    if tn in dups or not (tok := by_name.get(tn)):
+                        tag = "duplicate" if tn in dups else "missing"
+                        problems.append(f"cf_r2_token_isolation:{tag}:{tn}")
+                        continue
+                    pols = [p for p in (tok.get("policies") or ()) if isinstance(p, dict)]
+                    allow = [p for p in pols if p.get("effect", "allow") != "deny"]
+                    allow_keys = [str(rk) for p in allow for rk in (p.get("resources") or {})]
+                    all_keys = [str(rk) for p in pols for rk in (p.get("resources") or {})]
+                    pgs = {
+                        str(pg.get("name"))
+                        for p in allow
+                        for pg in (p.get("permission_groups") or ())
+                        if isinstance(pg, dict)
+                    }
+                    if any(
+                        _is_bucket_resource_key(rk, fb) or fb in rk
+                        for fb in forbidden
+                        if fb
+                        for rk in all_keys
+                    ):
+                        problems.append(f"cf_r2_token_isolation:cross_bucket:{tn}")
+                    if not allow_keys or not all(
+                        _is_bucket_resource_key(rk, must_have) for rk in allow_keys
+                    ):
+                        problems.append(f"cf_r2_token_isolation:wildcard_or_unscoped:{tn}")
+                    if "Workers R2 Storage Write" in pgs:
+                        problems.append(f"cf_r2_token_isolation:acct_write:{tn}")
         except Exception as exc:
             problems.append(f"cf_gov_error:{type(exc).__name__}")
     if not problems:
@@ -1155,7 +1200,13 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
     if now_ts - int(aux_cache.get("updated_at") or 0) >= AUX_CHECK_INTERVAL_SEC:
         req_aux = any(
             bool((cfg.get(k) or "").strip())
-            for k in ("COLD_R2_BUCKET", "GH_ADMIN_RO_TOKEN", "CF_WATCHDOG_RO_TOKEN")
+            for k in (
+                "COLD_R2_BUCKET",
+                "COLD_R2_S3_ENDPOINT",
+                "GH_ADMIN_RO_TOKEN",
+                "CF_WATCHDOG_RO_TOKEN",
+                "CF_ACCOUNT_ID",
+            )
         )
         aux_faults = [
             *check_cold_backup_health(cfg, now_ts=now_ts, require_complete=req_aux),
