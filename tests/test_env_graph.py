@@ -42,8 +42,6 @@ def _tree(tmp_path: Path, *, live: dict[str, list[str]], workflow: str) -> Path:
             }
         ),
     )
-    empty_contract = "schema_version: 1\nallow: []\naliases: []\n"
-    _write(tmp_path, "formal/pinned/env_contract.yaml", empty_contract)
     return tmp_path
 
 
@@ -192,7 +190,7 @@ def test_secret_that_cannot_be_named_is_an_error(tmp_path: Path, expr: str) -> N
 
 def test_stale_reading_leaves_the_gates_that_rest_on_it_unproved(tmp_path: Path) -> None:
     root = _tree(tmp_path, live={"staging": []}, workflow="jobs:\n  s:\n    environment: staging\n")
-    gates = {("R-013", "V-M2-05"), ("R-015", "V-M2-01")}
+    gates = {("R-013", "V-M2-05")}
     for day, pending in ((TODAY + timedelta(days=30), set()), (TODAY + timedelta(days=31), gates)):
         ir = RepoIR(facts={}, priors={})
         extract_env_graph(ir, root, as_of=day)
@@ -209,10 +207,10 @@ def test_stale_reading_cannot_produce_a_pass(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr("formal.model.modules_ir.extract_env_graph", later)
     vr = verify_repo(load_facts(), load_laws(), load_ratchet())
     assert vr.hard_errors == []
-    rest_on_reading = ("R-013 [V-M2-05]", "R-015 [V-M2-01]")
+    rest_on_reading = ("R-013 [V-M2-05]",)
     checks = (*vr.passed_checks, *vr.assumed_checks)
     assert not [c for c in checks if c.startswith(rest_on_reading)]
-    assert any("live_env_keys" in c for c in vr.pending_findings if c.startswith("R-015"))
+    assert any("live_env_keys" in c for c in vr.pending_findings if c.startswith("R-013"))
 
 
 def test_env_facts_stay_out_of_unrelated_gates_unless_an_axiom_reads_them() -> None:

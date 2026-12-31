@@ -29,8 +29,8 @@ from formal.engine.paths import (
     RATCHET_PATH,
     REPO_ROOT,
 )
-from formal.model import ci_gate_ir, modules_ir
-from formal.model.extractors.env_graph import load_env_contract, load_live_env_keys
+from formal.model import ci_gate_ir
+from formal.model.extractors.env_graph import load_live_env_keys
 from formal.model.extractors.env_sdk import PIN_PATH, load_sdk_contract
 
 ENGINE_DIR = Path(engine.__file__).resolve().parent
@@ -110,7 +110,6 @@ def test_a_missing_law_directory_is_an_error_in_every_pin_check(tmp_path: Path) 
     def errors() -> dict[str, list[str]]:
         return {
             "sdk_pin": load_sdk_contract(tmp_path)[1],
-            "env_contract": load_env_contract(tmp_path)[1],
             "live_env_keys": load_live_env_keys(tmp_path, today)[2],
         }
 
@@ -140,7 +139,6 @@ def test_every_package_init_above_the_engine_is_committed_and_locked() -> None:
 
 
 def test_ci_path_lists_cover_the_formal_directories() -> None:
-    assert set(TOP_DIRS) <= set(modules_ir._PARTITION_ROOTS)
     assert set(TOP_DIRS) <= set(ci_gate_ir._FORMAL_ROOT_PATHS)
 
     workflows = REPO_ROOT / ".github" / "workflows"

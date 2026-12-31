@@ -25,11 +25,8 @@ def r001_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
 @register_spec("R-017", "r017_public_repo_trust_root")
 def r017_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     return [
-        ("V-M1-01", "collaborators_only_pr", w.collaborators_only_pr),
-        ("V-M1-01", "external_wf_approval_required", w.external_wf_approval_required),
         ("V-M1-01", "gh_prod_env_owner_on_main", w.gh_prod_env_requires_owner_on_main),
         ("V-M1-01", "no_repo_prod_secrets", z3.Not(w.repo_secrets_hold_prod_creds)),
-        ("V-M1-01", "public_hygiene_clean", w.public_hygiene_clean),
         ("V-M1-01", "actions_sha_pinned", w.actions_sha_pinned),
         ("V-M1-01", "no_retired_runner", z3.Not(w.retired_runner_present)),
         ("V-M1-01", "ai_cannot_weaken_own_gate", z3.Not(w.ai_can_weaken_own_gate)),

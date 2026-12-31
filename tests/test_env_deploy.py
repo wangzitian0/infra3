@@ -70,7 +70,6 @@ def _tree(tmp: Path, *, sdk: str = "", extra: str = "", more: str = "") -> Path:
         "stacks/30-apps/staging/main.tf": _STACK % {"sdk": sdk, "extra": extra},
         "services/app/compose.yaml": _COMPOSE % {"more": more},
         ".github/workflows/iac.yml": "jobs: {}\n",
-        "formal/pinned/env_contract.yaml": "schema_version: 1\nallow: []\naliases: []\n",
         "formal/pinned/live_env_keys.json": json.dumps(
             {
                 "schema_version": 1,

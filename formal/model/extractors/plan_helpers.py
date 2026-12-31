@@ -166,35 +166,22 @@ def extract_compose_service_env_keys(
 
 def seed_plan_module_facts(
     ir: RepoIR,
-    norm_stack: str,
     active: list[dict[str, Any]],
     encap_errs: list[str],
     *,
-    compose_bodies: list[str] | None = None,
+    payloads_checked: bool = False,
 ) -> None:
-    """Derive plan-level module partition, encapsulation, and inline-config booleans."""
-    from formal.engine.modules import load_modules, resolve_path_owner
-
-    mods = load_modules()
-    owner, _winners = resolve_path_owner(f"{norm_stack}/", mods)
-    b = ir.scalar_bindings
-    bad_inline = False
-    if compose_bodies is not None:
-        bad_inline = any("/etc/dokploy/configs/" in body for body in compose_bodies)
-    else:
+    """Derive the plan-level module encapsulation boolean."""
+    if not payloads_checked:
         for res in active:
             if res["type"] == "dokploy_compose":
-                _env_map, body, schema_errs = extract_dokploy_compose_payload(
+                _env_map, _body, schema_errs = extract_dokploy_compose_payload(
                     res["address"],
                     res["values"] or {},
                     unknown_keys=res.get("unknown_keys") or frozenset(),
                 )
                 encap_errs.extend(schema_errs)
-                if "/etc/dokploy/configs/" in body:
-                    bad_inline = True
-    b["module_partition_clean"] = owner is not None
-    b["module_encapsulation_clean"] = not encap_errs
-    b["sidecar_configs_inlined_in_compose"] = not bad_inline
+    ir.scalar_bindings["module_encapsulation_clean"] = not encap_errs
 
 
 def check_plan_access(res: dict[str, Any], bad_access: list[str]) -> None:

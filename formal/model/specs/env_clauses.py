@@ -42,36 +42,8 @@ def env_secret_clauses(w: World) -> list[Clause]:
 
 
 def env_contract_clauses(w: World) -> list[Clause]:
-    e, (b, v) = w.env, _bv(w)
+    e, (_, v) = w.env, _bv(w)
     return [
-        # I2: a produced variable is consumed,
-        # unless formal/pinned/env_contract.yaml declares why not.
-        (
-            "V-M2-01",
-            "env_producer_has_consumer",
-            z3.ForAll([b, v], z3.Implies(e.prod(b, v), z3.Or(e.cons(b, v), e.allow(b, v)))),
-        ),
-        # I2 (degraded features): an optional consumer with no producer must be declared too.
-        (
-            "V-M2-01",
-            "env_optional_consumer_declared",
-            z3.ForAll(
-                [b, v],
-                z3.Implies(
-                    z3.And(e.cons(b, v), z3.Not(e.prod(b, v)), z3.Not(e.req(b, v))),
-                    e.allow(b, v),
-                ),
-            ),
-        ),
         # I5: no variable is read with a silent fallback to another name or to the empty string.
         ("V-M2-01", "env_no_silent_fallback", z3.ForAll([v], z3.Not(e.fallback(v)))),
-        # I6: a banned alias name appears on no boundary (one canonical name per meaning).
-        (
-            "V-M2-01",
-            "env_no_alias_names",
-            z3.ForAll(
-                [b, v],
-                z3.Implies(e.alias(v), z3.Not(z3.Or(e.prod(b, v), e.cons(b, v)))),
-            ),
-        ),
     ]

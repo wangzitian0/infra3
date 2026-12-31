@@ -50,7 +50,7 @@ def test_modules_yaml_covers_all_eight_modules_and_valid_poset() -> None:
 
 
 @pytest.mark.proof
-def test_r016_partition_and_stratified_poset_breakages_fail_closed(tmp_path: Path) -> None:
+def test_r016_stratified_poset_breakages_fail_closed(tmp_path: Path) -> None:
     from formal.engine.registry import RepoIR
     from formal.model.modules_ir import extract_module_contracts
 
@@ -63,17 +63,6 @@ def test_r016_partition_and_stratified_poset_breakages_fail_closed(tmp_path: Pat
     _copy_minimal_repo(tmp_path)
 
     # First verify each R-016 mutation in isolation against extract_module_contracts.
-    stray = tmp_path / "scripts" / "stray_unowned_helper.sh"
-    stray.write_text("#!/bin/sh\n", encoding="utf-8")
-    ir_unowned = RepoIR(facts=copy.deepcopy(facts), priors=priors)
-    extract_module_contracts(ir_unowned, root=tmp_path, laws=laws)
-    assert ir_unowned.scalar_bindings["module_partition_clean"] is False
-    assert (
-        "unowned:scripts/stray_unowned_helper.sh"
-        in ir_unowned.fail_context[("R-016", "V-M2-07")]
-    )
-    stray.unlink()
-
     bad_dep = tmp_path / "stacks" / "10-base" / "bad_dep.tf"
     bad_dep.write_text(
         'provider "vault" {\n  address = "http://bao.in.zitian.party:8200"\n}\n',
@@ -111,8 +100,7 @@ def test_r016_partition_and_stratified_poset_breakages_fail_closed(tmp_path: Pat
     extract_module_contracts(ir_obs, root=tmp_path, laws=laws)
     assert ("MOD-06.prod", "MOD-05.obs") in ir_obs.unit_edges_by_kind["unit_run_dep"]
 
-    # Re-apply all 4 non-overlapping mutations together for a single end-to-end verify_repo check.
-    stray.write_text("#!/bin/sh\n", encoding="utf-8")
+    # Re-apply the non-overlapping mutations together for a single end-to-end verify_repo check.
     bad_dep.write_text(
         'provider "vault" {\n  address = "http://bao.in.zitian.party:8200"\n}\n',
         encoding="utf-8",
@@ -125,7 +113,6 @@ def test_r016_partition_and_stratified_poset_breakages_fail_closed(tmp_path: Pat
     vr = verify_repo(facts, laws, ratchet, root=tmp_path)
     r16 = [e for e in vr.hard_errors if e.startswith("R-016 [V-M2-07]:")]
     assert r16, vr.hard_errors
-    assert "unowned:scripts/stray_unowned_helper.sh" in r16[0], r16[0]
     assert any(
         edge in r16[0]
         for edge in (

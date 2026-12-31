@@ -85,10 +85,14 @@ def test_live_repo_verify_passes() -> None:
         "R-011 [V-M3-00]:",
         "R-012 [V-M1-01]:",
         "R-012 [V-M3-01]:",
+        "R-013 [V-M2-01]:",
         "R-013 [V-M2-03]:",
+        "R-015 [V-M2-01]:",
         "R-015 [V-M2-07]:",
         "R-015 [V-M3-02]:",
+        "R-016 [V-M2-04]:",
         "R-016 [V-M2-07]:",
+        "R-017 [V-M1-01]:",
         "R-018 [V-M1-01]:",
         "R-018 [V-M3-05]:",
         "R-019 [V-M2-01]:",
@@ -113,10 +117,6 @@ def test_live_repo_verify_passes() -> None:
         "R-009 [V-M3-06]:",
         "R-010 [V-M1-01]:",
         "R-011 [V-M2-01]:",
-        "R-013 [V-M2-01]:",
-        "R-015 [V-M2-01]:",
-        "R-016 [V-M2-04]:",
-        "R-017 [V-M1-01]:",
         "R-021 [V-M2-01]:",
         "R-021 [V-M3-03]:",
         "R-022 [V-M1-01]:",
@@ -194,7 +194,7 @@ def test_r003_priors_mutations_fail_closed(tmp_path: Path) -> None:
 
 
 @pytest.mark.proof
-def test_r013_and_r019_unseal_schedule_mutations_fail_closed(tmp_path: Path) -> None:
+def test_r019_unseal_schedule_mutations_fail_closed(tmp_path: Path) -> None:
     laws = load_laws()
     facts = load_facts(FACTS_PATH)
     ratchet = load_ratchet()
@@ -221,8 +221,7 @@ def test_r013_and_r019_unseal_schedule_mutations_fail_closed(tmp_path: Path) -> 
         )
         return r
 
-    # Axiomatized R-013 [V-M2-03] (>10 calls/hr) and R-019 [V-M2-03] (excessive/zero WAN probe)
-    # paired across disjoint laws in two end-to-end verify_repo() solves.
+    # R-019 [V-M2-03] (excessive or zero WAN probe) in two end-to-end verify_repo() solves.
     r_cap300 = _make_unseal_root("bad_q_300", mult=2, cap=300)
     timers_300 = extract_dokploy_unseal_timers(r_cap300)
     assert timers_300 is not None and timers_300["UNSEAL_BACKOFF_CAP_SEC"] == 300
@@ -232,10 +231,6 @@ def test_r013_and_r019_unseal_schedule_mutations_fail_closed(tmp_path: Path) -> 
             f"bad_combo_{idx}", probe=bad_probe, mult=bad_mult, cap=bad_cap
         )
         vr_combo = verify_repo(facts, laws, ratchet, _CO_PATH, root=r_combo)
-        assert any(
-            e.startswith("R-013 [V-M2-03]:") and "backoff quota breach" in e
-            for e in vr_combo.hard_errors
-        ), vr_combo.hard_errors
         assert any(
             e.startswith("R-019 [V-M2-03]:") and "post_wan_unseal_lag_within_ceiling" in e
             for e in vr_combo.hard_errors
@@ -250,7 +245,7 @@ def test_r013_and_r019_unseal_schedule_mutations_fail_closed(tmp_path: Path) -> 
 
     # This small root lacks other artifacts, so compare with the errors of a valid schedule.
     baseline = set(vr_alt.hard_errors)
-    # Domain-invalid unseal.env values scope strictly to R-013/R-019 [V-M2-03] (no 36-gate blowup).
+    # Domain-invalid unseal.env values scope strictly to R-019 [V-M2-03] (no 36-gate blowup).
     for idx, kw in enumerate(({"probe": -1}, {"initial": 0}, {"mult": 0}, {"cap": 0})):
         r_dom = _make_unseal_root(f"bad_dom_{idx}", **kw)
         assert extract_dokploy_unseal_fact(r_dom)[0] == "FAIL", kw
@@ -258,9 +253,7 @@ def test_r013_and_r019_unseal_schedule_mutations_fail_closed(tmp_path: Path) -> 
             vr_dom = verify_repo(facts, laws, ratchet, _CO_PATH, root=r_dom)
             new_errors = [e for e in vr_dom.hard_errors if e not in baseline]
             assert new_errors, kw
-            assert all(
-                e.startswith(("R-013 [V-M2-03]:", "R-019 [V-M2-03]:")) for e in new_errors
-            ), new_errors
+            assert all(e.startswith("R-019 [V-M2-03]:") for e in new_errors), new_errors
 
 
 @pytest.mark.proof
@@ -1129,7 +1122,7 @@ def test_r022_runner_worker_and_report_breakages_fail_closed(tmp_path: Path) -> 
 
 @pytest.mark.proof
 def test_r017_and_r025_hygiene_pin_and_glue_breakages_fail_closed(tmp_path: Path) -> None:
-    """Deliberate mutations to R-017 action pins/hygiene and R-025 glue ratio fail closed."""
+    """Deliberate mutations to R-017 action pins and R-025 glue ratio fail closed."""
     from formal.model.extractors.common import extract_glue_to_compose_ratio_facts
 
     mutated, prod_path, _prod_tag, _pinned_digest = _copy_pinned_repo(tmp_path)
@@ -1147,7 +1140,7 @@ def test_r017_and_r025_hygiene_pin_and_glue_breakages_fail_closed(tmp_path: Path
     werrs: list[str] = []
     assert _check_workflows_hygiene(mutated, werrs)[0] is False and werrs
 
-    # Apply all 4 non-overlapping R-017 / R-025 mutations together after checking extractors.
+    # Apply the non-overlapping R-017 / R-025 mutations together after checking extractors.
     bloat_sh = mutated / "stacks" / "bloat_glue.sh"
     bloat_sh.write_text("#!/usr/bin/env bash\n" + ("echo glue\n" * 2000), encoding="utf-8")
     dup_sh = mutated / "scripts" / "app_verify_custom.sh"
@@ -1162,17 +1155,11 @@ def test_r017_and_r025_hygiene_pin_and_glue_breakages_fail_closed(tmp_path: Path
     werrs_v4: list[str] = []
     assert _check_workflows_hygiene(mutated, werrs_v4)[0] is False and werrs_v4
 
-    leak_doc = mutated / "docs" / "leak.md"
-    leak_doc.parent.mkdir(parents=True, exist_ok=True)
-    leak_doc.write_text("/" + "home/alice/secret\n", encoding="utf-8")
-    assert validate_public_hygiene(mutated, facts=facts)
-
     vr_combo = verify_repo(facts, laws, ratchet, production_path=prod_path, root=mutated)
     for prefix, tag in (
         ("R-025 [V-M3-07]:", "glue_to_compose_ratio_le_bound"),
         ("R-025 [V-M3-07]:", "no_duplicate_app_test_glue"),
         ("R-017 [V-M1-01]:", "actions_sha_pinned"),
-        ("R-017 [V-M1-01]:", "public_hygiene_clean"),
     ):
         assert any(e.startswith(prefix) and tag in e for e in vr_combo.hard_errors), (
             prefix,

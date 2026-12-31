@@ -18,10 +18,7 @@ from formal.engine import (
     verify_repo,
 )
 from formal.engine.paths import REPO_ROOT
-from formal.model.extractors.compose_and_stack import (
-    extract_module_stack_facts,
-    load_r015_ratified_sdk_keys,
-)
+from formal.model.extractors.compose_and_stack import extract_module_stack_facts
 from formal.model.extractors.env_deploy import _env_keys, _parse
 from formal.model.extractors.env_sdk import load_sdk_contract
 from formal.model.specs.rescue_net import zero_client_browser_rescue_ok
@@ -34,11 +31,6 @@ def test_batch4_counterexample_traps_caught() -> None:
     cases = [
         ("b4_t1_", "r008_zero_client_browser_ops", lambda w: w.entry_only_identity_count >= 1),
         ("b4_t2_", "r009_single_center_vps_decoupled", lambda w: w.home_runtime_depends_on_vps),
-        (
-            "b4_t3_",
-            "r016_replaceability_and_rebuild",
-            lambda w: w.dokploy_provider_outside_stack_module > 0,
-        ),
     ]
     for prefix, pred, trap in cases:
         w = build_world(prefix)
@@ -53,18 +45,10 @@ def test_batch4_params_bounds_enforced_by_pydantic() -> None:
     by_id = {law["id"]: law for law in bad_laws}
     by_id["R-008"]["params"]["rescue_browser_app_count"] = 4
     by_id["R-009"]["params"]["min_vps_offline_autonomy_days"] = 3
-    by_id["R-015"]["params"]["sdk_contract_env_var_count"] = 8
-    by_id["R-016"]["params"]["max_component_swap_touch_points"] = 3
-    by_id["R-016"]["params"]["max_platform_swap_exceptions"] = 4
-    by_id["R-016"]["params"]["max_external_rebuild_sources"] = 4
     errs = validate_laws(bad_laws, facts=load_facts(FACTS_PATH), priors=load_priors())
     for key in (
         "rescue_browser_app_count",
         "min_vps_offline_autonomy_days",
-        "sdk_contract_env_var_count",
-        "max_component_swap_touch_points",
-        "max_platform_swap_exceptions",
-        "max_external_rebuild_sources",
     ):
         assert any(key in e for e in errs), f"missing validation error for {key}"
 
@@ -114,11 +98,8 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
     # Full live verify_repo assertions live in tests/test_verify.py::test_live_repo_verify_passes.
     sdk, sdk_errs = load_sdk_contract(REPO_ROOT)
     assert sdk_errs == [] and sdk is not None
-    ratified_keys, r015_errs = load_r015_ratified_sdk_keys()
-    assert r015_errs == []
     must_sdk_keys = sorted(
-        ratified_keys
-        | {n for n, f in sdk.fields.items() if f["required"] or f["group"] == "runtime_identity"}
+        n for n, f in sdk.fields.items() if f["required"] or f["group"] == "runtime_identity"
     )
     declared_sdk_keys, _ = _env_keys(
         _parse(REPO_ROOT / "modules" / "stack" / "variables.tf"), ("sdk_env",)
@@ -195,25 +176,25 @@ def test_r006_r008_r009_r015_r016_hcl2_and_strict_ast_checks(tmp_path: Path) -> 
     (mod_dir / "main.tf").write_text(f"locals {{\n{env_no_port}\n}}\n")
     assert extract_module_stack_facts(tmp_path)["sdk_missing"] == ["PORT"]
 
-    # Dropping a ratified R-015 key (S3_ENDPOINT) from variables.tf must fail R-015 even if
+    # Dropping a required SDK key (DATABASE_URL) from variables.tf must fail R-015 even if
     # rendered_env matches variables.tf.
     (mod_dir / "variables.tf").write_text(
         'variable "compose_stacks" {\n'
         "  type = map(object({\n"
         "    sdk_env = optional(object({\n"
-        + "\n".join(f"      {t} = optional(string)" for t in must_sdk_keys if t != "S3_ENDPOINT")
+        + "\n".join(f"      {t} = optional(string)" for t in must_sdk_keys if t != "DATABASE_URL")
         + "\n    }))\n"
         "  }))\n"
         "}\n"
     )
-    env_no_s3 = "\n".join(f'  {t} = "x"' for t in must_sdk_keys if t != "S3_ENDPOINT")
+    env_no_url = "\n".join(f'  {t} = "x"' for t in must_sdk_keys if t != "DATABASE_URL")
     (mod_dir / "main.tf").write_text(
-        f'provider "dokploy" {{}}\nlocals {{\n  rendered_env = {{\n{env_no_s3}\n  }}\n}}\n'
+        f'provider "dokploy" {{}}\nlocals {{\n  rendered_env = {{\n{env_no_url}\n  }}\n}}\n'
     )
-    mod_no_s3 = extract_module_stack_facts(tmp_path)
+    mod_no_url = extract_module_stack_facts(tmp_path)
     assert any(
-        "omits required SDK keys" in e and "S3_ENDPOINT" in e for e in mod_no_s3["sdk_errs"]
-    ), mod_no_s3
+        "omits required SDK keys" in e and "DATABASE_URL" in e for e in mod_no_url["sdk_errs"]
+    ), mod_no_url
 
     # A key declared in variables.tf sdk_env but omitted from rendered_env must fail R-015.
     (mod_dir / "variables.tf").write_text(

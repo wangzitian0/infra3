@@ -87,22 +87,25 @@ COVERED_PLAN_STACKS: dict[str, tuple[tuple[str, str], ...]] = {
     "stacks/10-base": (
         ("R-005", "V-M2-02"),
         ("R-008", "V-M2-05"),
+        ("R-016", "V-M2-04"),
         ("R-016", "V-M2-07"),
         ("R-021", "V-M2-02"),
         ("R-022", "V-M2-09"),
     ),
-    "stacks/10-base/nodes": (("R-016", "V-M2-07"),),
+    "stacks/10-base/nodes": (("R-016", "V-M2-04"), ("R-016", "V-M2-07")),
     "stacks/15-secrets/prod": (
         ("R-011", "V-M2-01"),
         ("R-021", "V-M2-02"),
     ),
-    "stacks/20-platform": (("R-016", "V-M2-07"),),
+    "stacks/20-platform": (("R-016", "V-M2-04"), ("R-016", "V-M2-07")),
     "stacks/30-apps/production": (
         ("R-011", "V-M2-01"),
+        ("R-016", "V-M2-04"),
         ("R-016", "V-M2-07"),
     ),
     "stacks/30-apps/staging": (
         ("R-011", "V-M2-01"),
+        ("R-016", "V-M2-04"),
         ("R-016", "V-M2-07"),
     ),
 }
@@ -379,7 +382,7 @@ def _bind_core(w: World, ir: RepoIR) -> list[tuple[str, z3.BoolRef]]:
             tracked.append((f"no_{kind}(home_lan->{name})", z3.Not(edge_fn(lan, node))))
             if kind != "ssh_edge" or name not in net_gws:
                 tracked.append((f"no_{kind}({name}->home_lan)", z3.Not(edge_fn(node, lan))))
-    if "module_partition_clean" in ir.scalar_bindings:
+    if "module_encapsulation_clean" in ir.scalar_bindings:
         neg_unit_terms: list[z3.BoolRef] = []
         for ukind in UNIT_EDGE_KINDS:
             u_edge_fn = getattr(w, ukind)
@@ -650,13 +653,6 @@ def verify_repo(
         result.hard_errors.extend(solved_pin_errors(compiled, w.prefix, pinned))
     for raw_lit_err in detect_untracked_ir_literals():
         result.hard_errors.append(f"ASSUMED_BYPASS: {raw_lit_err}")
-    max_allow = int(ratchet.get("max_env_allow", 0))
-    if len(ir.env_edges_by_kind["env_allow"]) > max_allow:
-        result.hard_errors.append(
-            f"ENV_ALLOW_RATCHET: {len(ir.env_edges_by_kind['env_allow'])} "
-            f"formal/pinned/env_contract.yaml allow entries exceed ratchet ceiling {max_allow}"
-        )
-
     by_model = set(ratchet.get("true_by_model") or ())
     undecided: set[str] = set()
     decided: set[str] = set()

@@ -25,7 +25,6 @@ from formal.model.extractors.breakers import extract_circuit_breaker_facts
 from formal.model.extractors.common import (
     extract_glue_to_compose_ratio_facts,
     find_authentik_hits,
-    find_substring_hits,
 )
 from formal.model.extractors.compose_and_stack import (
     extract_compose_db_swap_errors,
@@ -89,45 +88,20 @@ def bind_operations_and_lifecycle_ir(
 ) -> float | int | None:
     """Bind secrets, capacity, staging reset, module stack, and cold-boot facts into `ir`."""
     b = ir.scalar_bindings
-    connect_hits = find_substring_hits(
-        root,
-        ("hosts", "services", "scripts", "stacks", "modules"),
-        ("1password/connect",),
-        case_insensitive=True,
-    )
-    b["connect_server_deployed"] = bool(connect_hits)
-    ir.assume(
-        "reusable_ts_auth_key_in_op",
-        False,
-        "1Password vault item contents verified out-of-band (R-013)",
-    )
-    ir.assume(
-        "runtime_op_qps",
-        0,
-        "steady-state runtime 1Password CLI absence pending runtime probe (R-013)",
-    )
-    ir.assume(
-        "daily_op_cli_calls",
-        200,
-        "account-wide 24h 1Password CLI call volume pending runtime telemetry (R-013)",
-    )
     has_sec_compose = (root / "services").is_dir() and any(
         [*((root / "services").rglob("compose.yaml")), *((root / "services").rglob("compose.yml"))]
     )
     if not has_sec_compose and root != REPO_ROOT:
-        ir.pending_gates[("R-013", "V-M2-01")] = "services/*/compose.yaml not yet present"
+        ir.pending_gates[("R-013", "V-M2-03")] = "services/*/compose.yaml not yet present"
         secret_mount_errs: list[str] = []
     else:
         secret_mount_errs = extract_non_tmpfs_secret_mount_errors(root)
         b["secrets_tmpfs_only"] = not secret_mount_errs
-    if connect_hits or secret_mount_errs:
-        ir.fail_context[("R-013", "V-M2-01")] = (
-            f"1password/connect={connect_hits} secret_mounts={secret_mount_errs}"
-        )
+    if secret_mount_errs:
+        ir.fail_context[("R-013", "V-M2-03")] = f"secret_mounts={secret_mount_errs}"
     dokploy_refusal_errs = extract_prod_dokploy_refusal_errors(root)
     for err in dokploy_refusal_errs:
         record_ir_error(ir, "R-011", "V-M2-01", f"staging secret/control escalation: {err}")
-    ir.fail_context.setdefault(("R-013", "V-M2-03"), "R-013 backoff quota breach")
     dk_status, dk_detail = extract_dokploy_unseal_fact(root)
     dk_timers = extract_dokploy_unseal_timers(root) if dk_status == "PASS" else None
     if dk_timers is not None:
@@ -139,17 +113,12 @@ def bind_operations_and_lifecycle_ir(
         b["unseal_backoff_initial_sec"] = init_sec
         b["unseal_backoff_multiplier"] = mult_val
         b["unseal_backoff_cap_sec"] = cap_sec
-        ir.fail_context[("R-013", "V-M2-03")] = (
-            f"R-013 backoff quota breach (initial={init_sec}, mult={mult_val}, cap={cap_sec})"
-        )
         ir.fail_context[("R-019", "V-M2-03")] = (
             f"R-019 post-WAN recovery breach (UNSEAL_WAN_PROBE_INTERVAL_SEC={probe_sec})"
         )
     if dk_status == "PENDING":
-        ir.pending_gates[("R-013", "V-M2-03")] = dk_detail
         ir.pending_gates[("R-019", "V-M2-03")] = dk_detail
     elif dk_status == "FAIL":
-        record_ir_error(ir, "R-013", "V-M2-03", dk_detail)
         record_ir_error(ir, "R-019", "V-M2-03", dk_detail)
 
     extract_capacity(ir)
@@ -182,16 +151,6 @@ def bind_operations_and_lifecycle_ir(
     )
     auth_hits = find_authentik_hits(root)
     b["authentik_deployed"] = bool(auth_hits)
-    ir.assume(
-        "app_releases_require_infra_ledger",
-        False,
-        "upstream application repositories release vX.Y.Z tags independently (R-015)",
-    )
-    ir.assume(
-        "telemetry_outage_breaks_health",
-        False,
-        "application /health decoupling from OTLP verified by app_verify smoke (R-015)",
-    )
     if auth_hits:
         ir.fail_context[("R-015", "V-M2-01")] = f"retired authentik reference(s): {auth_hits}"
     mod = extract_module_stack_facts(root)
@@ -219,30 +178,6 @@ def bind_operations_and_lifecycle_ir(
                     f"Dokploy declared outside modules/stack/: {mod['leaks']}; {detail}"
                 )
             record_ir_error(ir, "R-016", "V-M2-04", detail)
-        b["sidecar_configs_inlined_in_compose"] = bool(mod["cfg_ok"])
-        if not mod["cfg_ok"]:
-            ir.fail_context[("R-016", "V-M2-07")] = "modules/stack/*.tf missing inline configs/$$"
-    ir.assume(
-        "component_swap_touch_points",
-        2,
-        "two-touch component swap audit verified by architecture review (R-016)",
-    )
-    ir.assume(
-        "platform_swap_exceptions",
-        3,
-        "declared platform swap exception count (OpenBao, Traefik, OpenPanel) (R-016)",
-    )
-    ir.assume(
-        "external_rebuild_source_count",
-        3,
-        "bare-metal rebuild authority count (GitHub, 1Password, Drive/R2) (R-016)",
-    )
-    ir.assume(
-        "irreplaceable_local_only_state",
-        False,
-        "absence of unbacked local VM state verified by V-M2-10 rebuild drill (R-016)",
-    )
-
     bo_errs = [
         f"{n}: missing positive int boot_order"
         for n, s in sorted(machines.items())

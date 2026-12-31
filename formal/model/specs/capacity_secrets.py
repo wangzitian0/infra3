@@ -63,21 +63,7 @@ def r012_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
 @register_spec("R-013", "r013_secrets_and_op_quota")
 def r013_spec(w: World) -> list[tuple[str, str, z3.BoolRef]]:
     return [
-        ("V-M2-01", "no_connect_server", z3.Not(w.connect_server_deployed)),
-        ("V-M2-01", "no_reusable_ts_auth_key", z3.Not(w.reusable_ts_auth_key_in_op)),
-        ("V-M2-01", "runtime_op_qps_zero", w.runtime_op_qps == 0),
-        ("V-M2-01", "daily_op_cli_bound", w.daily_op_cli_calls <= w.op_system_max_cli_per_day),
-        (
-            "V-M2-01",
-            "daily_op_http_fanout_bound",
-            w.daily_op_cli_calls * w.op_cli_http_fanout <= w.op_account_daily_http_limit,
-        ),
-        ("V-M2-01", "secrets_tmpfs_only", w.secrets_tmpfs_only),
-        (
-            "V-M2-03",
-            "unseal_calls_per_hr_bound",
-            w.unseal_calls_per_hour <= w.op_host_unseal_max_per_hr,
-        ),
+        ("V-M2-03", "secrets_tmpfs_only", w.secrets_tmpfs_only),
         ("V-M2-05", "ci_secrets_ratchet_held", w.ci_secrets_ratchet_held),
         ("V-M2-05", "ci_secrets_o1_bounded", w.ci_secrets_o1_bounded),
         *env_secret_clauses(w),
@@ -149,23 +135,6 @@ def capacity_secrets_theorems(
 ) -> dict[str, dict[str, Any]]:
     confirmed = [law for law in laws if law.get("status") == "Confirmed"]
     out: dict[str, dict[str, Any]] = {}
-
-    op_q = priors["vendor_and_platform_priors"]["onepassword_individual_quota"]
-    w5 = build_world("t_r13_", facts=facts, ctx=ctx)
-    ax5 = [(f"ax_{i}", a) for i, a in enumerate(build_axioms(w5, facts, priors, laws))]
-    out["F-R013-COLD-BOOT-OUTAGE-QUOTA"] = prove_non_vacuous(
-        [*ax5, *law_assertions(w5, confirmed, {"R-013"})],
-        (
-            "neg_quota",
-            z3.Or(
-                w5.unseal_11th_call_elapsed_sec <= 3600,
-                w5.unseal_calls_per_hour > op_q["host_unseal_max_cli_calls_per_hr"],
-                w5.daily_op_cli_calls * w5.op_cli_http_fanout > w5.op_account_daily_http_limit,
-            ),
-        ),
-        required_laws={"R-013"},
-        world=w5,
-    )
 
     sla = priors["sla"]
     baseline_sum = sum(effective_outage_c_hr(item) for item in priors["outage_priors"])

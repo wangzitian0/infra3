@@ -1,15 +1,13 @@
-"""Shared Stage 1 repo file walkers, CODEOWNERS parser, hygiene cache, and R-025 ratio."""
+"""Shared Stage 1 repo file walkers, CODEOWNERS parser, and R-025 ratio."""
 
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 from pathlib import Path
 from typing import Any
 
-from formal.engine.hygiene import validate_public_hygiene
 from formal.model.extractors.env_sdk import VENDORED_FILES
 
 SCAN_TEXT_SUFFIXES = frozenset({".yml", ".yaml", ".tf", ".py", ".sh"})
@@ -168,90 +166,3 @@ def extract_glue_to_compose_ratio_facts(
         "duplicates_app_glue": (not app_task_owners_ok) or bool(dup_files),
         "dup_files": dup_files,
     }
-
-
-_HYGIENE_CACHE: dict[tuple[str, bool, str, str], list[str]] = {}
-_HYGIENE_CLEAN_DIGESTS: set[tuple[str, str]] = set()
-
-
-def check_cached_public_hygiene(root: Path, facts: dict[str, Any]) -> list[str]:
-    """Run formal.engine.hygiene.validate_public_hygiene cached by pruned tree SHA-256 digest."""
-    resolved_root = root.resolve()
-    is_git = (root / ".git").exists()
-    hasher = hashlib.sha256()
-    symlinks_contained = True
-
-    def _hash_symlink(full: Path, rel: str) -> None:
-        nonlocal symlinks_contained
-        try:
-            target = os.readlink(full)
-        except OSError:
-            symlinks_contained = False
-            return
-        hasher.update(b"L\0")
-        hasher.update(rel.encode("utf-8"))
-        hasher.update(b"\0")
-        hasher.update(target.encode("utf-8", errors="surrogateescape"))
-        hasher.update(b"\0")
-        if symlinks_contained:
-            try:
-                if not full.exists():
-                    symlinks_contained = False
-                else:
-                    rel_target = full.resolve(strict=True).relative_to(resolved_root)
-                    if any(part in _HYGIENE_SKIP_PARTS for part in rel_target.parts):
-                        symlinks_contained = False
-            except (OSError, ValueError):
-                symlinks_contained = False
-
-    for dirpath, dirs, files in os.walk(root):
-        base = Path(dirpath)
-        kept_dirs: list[str] = []
-        for d in sorted(dirs):
-            if d in _HYGIENE_SKIP_PARTS:
-                continue
-            full_d = base / d
-            if os.path.islink(full_d):
-                _hash_symlink(full_d, full_d.relative_to(root).as_posix())
-            else:
-                kept_dirs.append(d)
-        dirs[:] = kept_dirs
-        for fname in sorted(files):
-            full_f = base / fname
-            rel = full_f.relative_to(root).as_posix()
-            if os.path.islink(full_f):
-                _hash_symlink(full_f, rel)
-                continue
-            try:
-                if not full_f.is_file():
-                    continue
-                data = full_f.read_bytes()
-            except OSError:
-                continue
-            hasher.update(b"F\0")
-            hasher.update(rel.encode("utf-8"))
-            hasher.update(b"\0")
-            hasher.update(str(len(data)).encode("ascii"))
-            hasher.update(b"\0")
-            hasher.update(data)
-            hasher.update(b"\0")
-
-    facts_sig = json.dumps(
-        [facts.get("domain"), facts.get("domain_alias"), facts.get("networks")],
-        sort_keys=True,
-        default=str,
-    )
-    digest = hasher.hexdigest()
-    if not symlinks_contained:
-        return validate_public_hygiene(root, facts=facts)
-    share_clean = not is_git
-    if share_clean and (facts_sig, digest) in _HYGIENE_CLEAN_DIGESTS:
-        return []
-    key = (str(resolved_root), is_git, facts_sig, digest)
-    if key not in _HYGIENE_CACHE:
-        errs = validate_public_hygiene(root, facts=facts)
-        _HYGIENE_CACHE[key] = errs
-        if not errs and share_clean:
-            _HYGIENE_CLEAN_DIGESTS.add((facts_sig, digest))
-    return list(_HYGIENE_CACHE[key])
-

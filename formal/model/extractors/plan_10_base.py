@@ -227,7 +227,7 @@ def extract_10_base_plan_ir(
             ir.assume("email_heartbeat_period_sec", 604800, plan_reason)
             ir.assume("email_heartbeat_failure_surfaces_fault", True, plan_reason)
             ir.assume("email_daily_send_cap", 100, plan_reason)
-    seed_plan_module_facts(ir, "stacks/10-base", active, encap_errs)
+    seed_plan_module_facts(ir, active, encap_errs)
     if not wd_plan_ok:
         ir.fail_context[("R-022", "V-M2-09")] = (
             "10-base plan disables or omits watchdog state backend, Worker script "

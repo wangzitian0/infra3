@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from formal.engine.modules import load_modules, resolve_path_owner
+from formal.engine.modules import load_modules
 from formal.engine.paths import REPO_ROOT
 from formal.engine.registry import RepoIR
 from formal.model.extractors.env_graph import extract_env_graph
@@ -49,27 +48,6 @@ _UNBUILT_MECHANISM_TOKENS = (
 _ISSUE_REF_RE = re.compile(r"#\d+")
 _OPERATIONAL_CODE_DIRS = ("hosts", "stacks", "scripts", "services")
 
-_PARTITION_ROOTS = (
-    "stacks",
-    "modules",
-    "services",
-    "hosts",
-    "scripts",
-    ".github",
-    ".agents",
-    ".claude",
-    "formal",
-    "lib",
-)
-_PARTITION_FILES = (
-    "AGENTS.md",
-    "CLAUDE.md",
-    "RUNBOOK.md",
-    "facts.yaml",
-    "names.json",
-    "production.json",
-    "pyproject.toml",
-)
 _TIER_TO_UNIT = {
     "prod_app": "MOD-06.prod",
     "shared_data": "MOD-05.store",
@@ -95,59 +73,10 @@ _STACK_UNITS = (
 )
 
 
-def _iter_operational_files(root: Path) -> list[str]:
-    """Return sorted repo-relative POSIX paths under operational directories and root files."""
-    if (root / ".git").exists():
-        proc = subprocess.run(
-            ["git", "-C", str(root), "ls-files"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode == 0:
-            tracked = proc.stdout.splitlines()
-            return sorted(
-                p
-                for p in tracked
-                if p in _PARTITION_FILES
-                or any(p.startswith(f"{r}/") for r in _PARTITION_ROOTS)
-            )
-    found: list[str] = []
-    for rel in _PARTITION_FILES:
-        if (root / rel).is_file():
-            found.append(rel)
-    for sub in _PARTITION_ROOTS:
-        base = root / sub
-        if not base.is_dir():
-            continue
-        for p in sorted(base.rglob("*")):
-            if not p.is_file():
-                continue
-            parts = p.relative_to(root).parts
-            if "__pycache__" in parts or ".terraform" in parts:
-                continue
-            if p.suffix == ".pyc":
-                continue
-            found.append(p.relative_to(root).as_posix())
-    return sorted(set(found))
-
-
 def _add_edge(ir: RepoIR, kind: str, src: str, dst: str, reason: str) -> None:
     if src == dst:
         return
     ir.unit_edges_by_kind[kind].setdefault((src, dst), reason)
-
-
-def _extract_path_partition(root: Path, mods: dict[str, Any]) -> list[str]:
-    errs: list[str] = []
-    for rel in _iter_operational_files(root):
-        owner, winners = resolve_path_owner(rel, mods)
-        if owner is None:
-            if not winners:
-                errs.append(f"unowned:{rel}")
-            else:
-                errs.append(f"ambiguous:{rel}:{winners}")
-    return errs
 
 
 def _extract_stack_edges_and_encap(
@@ -619,16 +548,11 @@ def extract_module_contracts(
     root: Path = REPO_ROOT,
     laws: list[dict[str, Any]] | None = None,
 ) -> None:
-    """Populate module partition, encapsulation, verifier isolation, CI secret, and unit edges."""
+    """Populate module encapsulation, verifier isolation, CI secret, and unit edges."""
     by_id = {str(law["id"]): law for law in (laws or ())}
     r028_confirmed = (by_id.get("R-028") or {}).get("status") == "Confirmed"
     mods = load_modules()
 
-    partition_errs = (
-        _extract_path_partition(root, mods)
-        if (root == REPO_ROOT or (root / "facts.yaml").is_file())
-        else []
-    )
     facet_errs = extract_facet_prose_drift(mods, ir.facts, root=root)
     _extract_declared_and_flow_unit_edges(ir, ir.facts, mods)
     encap_errs = _extract_stack_edges_and_encap(
@@ -643,14 +567,12 @@ def extract_module_contracts(
     _extract_storage_and_compute_damage_edges(ir)
 
     b = ir.scalar_bindings
-    b["module_partition_clean"] = not partition_errs and not facet_errs
-    b["module_encapsulation_clean"] = not encap_errs
+    b["module_encapsulation_clean"] = not encap_errs and not facet_errs
     b["verifier_clean_env_isolated"] = clean_env_ok
-    if partition_errs or encap_errs or facet_errs:
-        ir.fail_context[("R-016", "V-M2-07")] = (
-            f"module contract violations: partition={partition_errs} "
-            f"encap={encap_errs} facets={facet_errs}"
-        )
+    if encap_errs or facet_errs:
+        msg = f"module contract violations: encap={encap_errs} facets={facet_errs}"
+        prior = ir.fail_context.get(("R-016", "V-M2-04"))
+        ir.fail_context[("R-016", "V-M2-04")] = f"{prior}; {msg}" if prior else msg
     if not clean_env_ok:
         ir.fail_context[("R-017", "V-M1-01")] = (
             "run_iac_stack.sh verify_formal_plan must isolate verifier via env -i"

@@ -1,9 +1,31 @@
 # Design values added since the proof graph: every new value goes here, whatever the older
-# model knows, and a test in tests/test_design_values.py shows that the code follows it.
+# model knows, and a test in tests/test_design_values*.py shows that the code follows it.
 # design.yaml gets no new entry (the older model reads it). Same shape as `units` there; a value
 # lives in one of the two files.
 # When the older model is retired, design.yaml folds into this file.
 units:
+  MOD-01:
+    workflow_secrets_outside_the_bootstrap_list: 20
+    keys_that_can_change_something_before_a_merge: 11
+    code_that_writes_to_the_password_manager: 0
+    actions_without_a_full_commit_pin: 0
+    locked_paths_not_owned_by_the_owner_alone: 0
+    the_iac_gate_needs_a_green_production_plan: true
+    the_public_scan_is_part_of_the_required_check: true
+    plan_comments_carry_counts_and_names_only: true
+  MOD-02:
+    machines_without_converge_code: 0
+  MOD-04.ctrl:
+    stack_declarations_that_put_a_new_secret_into_state: 6
+    secrets_given_to_a_container_through_its_environment: 4
+    sensitive_names_the_code_puts_in_plain_settings: 1
+    required_settings_without_a_supplier: 0
+    keys_with_another_key_standing_in: 6
+    keys_passed_on_empty_when_missing: 4
+    dependencies_on_a_layer_above: 0
+  MOD-04.edge:
+    portal_public_address_asks_for_sign_in: true
+    places_that_name_the_retired_login_system: 0
   MOD-08:
     # No code follows this value yet; issue #300 brings the alert and its test.
     alert_missing_cold_copy_hours: 27
