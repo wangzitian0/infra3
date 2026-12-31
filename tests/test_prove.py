@@ -375,7 +375,7 @@ def test_ten_adversarial_counterexample_traps_caught() -> None:
     core10 = _solve_unsat_core(
         "t10_", ["R-021", "R-023"],
         [("bad", z3.Or(
-            z3.And(w10.alert_storage_warn_pct == 75, w10.code_storage_halt_pct == 70),
+            w10.code_storage_halt_pct > w10.thin_pool_max_pct,
             w10.alert_daily_backup_stale_hours == w10.code_prod_backup_period_hours,
             z3.Not(w10.deploy_uses_cf_tcp_tunnel_forwarder),
         ))],

@@ -17,9 +17,22 @@ One turn takes one requirement from its confirmed wording (`formal/intent/confir
 
 The first writes the board (`docs/wiki/Proof.md`) and the verdicts; the second writes `docs/wiki/Grounding.md`, which says what checks each source. `--write` succeeds whatever the verdicts are, so the board always shows the current state; `--check` (in `scripts/check.sh` and CI) is what fails.
 
+### 1.0 Start or resume
+
+A turn's state is on GitHub and in the repository, never only in a conversation. `git fetch`, then read GOAL, the board on `origin/main` (`docs/wiki/Proof.md`: what holds, what is `proposed`, each `not_yet` with its issue), the open turn issues (`gh issue list --state open --search '"as lines" in:title'`), the questions on the roadmap (`gh issue view 254 --comments`) and the open pull requests (`gh pr list --state open`).
+
+What waits for the owner: an open pull request of a turn without their approval at its head commit (`gh pr view <n> --json headRefOid,reviews`); each question of a 1.4 message with no answer under it, on a merged pull request too; each question on wangzitian0/infra3#254 with no answer under it; each `proposed` line of the board; and each `not_yet` that leaves them a choice.
+
+What to do next, in this order:
+
+1. A turn that is not on `main` yet (its issue is open, and the board shows no approved line of its batch): finish it. Apply an answer, fix a failing check or a conflict, merge at an approved head; with no pull request yet, write the batch and open one. A worktree (`git worktree list`) or a branch of the issue holds its unpushed work: go on there once nothing else writes to it. A pull request with none of this to do waits for the owner: go on.
+2. Lines in `formal/model/blueprint.proposed.yaml` that no open pull request carries: finish their turn, so that the owner can approve them.
+3. Older formulas that lines already on `main` replace and no open pull request retires (1.7; wangzitian0/infra3#435): retire them in a pull request of their own.
+4. Otherwise pick the next requirement (1.1). A `not_yet` that the design can close is a turn of its own beside it (GOAL, step "Close"), under the issue that its text names.
+
 ### 1.1 Pick, then sort needs from means
 
-Take the requirement you were given. With none given, GOAL's step "Pick" decides: the earliest delivery step (`formal/intent/milestones.yaml` order, the "Due at" column of the board) with a requirement that is not derived. Within that step, a requirement that already has lines comes before one that has none. Read every sentence of it, and the code and configuration that carry it out, before you write a line. Take the hosts and services that a need covers from the inventory (`facts.yaml`), not from the code that serves them: a host that runs none of that code is the gap.
+Take the requirement you were given. With none given, GOAL's step "Pick" decides: the earliest delivery step (`formal/intent/milestones.yaml` order, the "Due at" column of the board) with a requirement that is not derived. Within that step, a requirement that already has lines comes before one that has none, and then the lowest id. Skip one that an unfinished turn holds (1.0), and one whose every sentence a claim already states: what it lacks is a `not_yet` to close or the owner's `complete`. Read every sentence of it, and the code and configuration that carry it out, before you write a line. Take the hosts and services that a need covers from the inventory (`facts.yaml`), not from the code that serves them: a host that runs none of that code is the gap.
 
 Then sort what the requirement says. Its wording can hold three things, and only the first becomes a claim:
 
@@ -67,7 +80,7 @@ The owner judges needs and trade-offs, not the design, and reads in their langua
 
 Before you send it, an independent read-only reviewer checks the head commit: every claim against the requirement's wording and number and that it states a need and no means (1.1), that every sentence of the wording is a claim, under `unstated`, or in part 3 of the message, each assumption that a claim stands on directly against that claim's outcome and that no design value in the repository bears on it, every rule's sum against the code, term by term and from the event that the requirement's sentence counts from, whether each assumption of a rule can be true in the case the rule is about, every value against the code, the message against the board, and whether a line or a test that held before is weakened. It states whether the check gets stricter, equal or looser (`AGENTS.md`, "Merge gate"), and its verdict goes in the pull request.
 
-The pull request moves the batch's lines from the proposed file into `formal/intent/blueprint.yaml`, unchanged, and names the turn's issue. Open it before you send the message, so that the message can link it; an answer that changes a row changes the pull request. The owner's approval of that pull request is the approval (`AGENTS.md`, production path 3): it merges only at the head commit that they approved. Never list a requirement under `complete`: only the owner says that its claims state all of it.
+The pull request moves the batch's lines from the proposed file into `formal/intent/blueprint.yaml`, unchanged, and names the turn's issue. Open it before you send the message, so that the message can link it; an answer that changes a row changes the pull request. Post the message on the pull request too, in English, and then each answer: a later session finds them only there. The owner's approval of that pull request is the approval (`AGENTS.md`, production path 3): it merges only at the head commit that they approved. Never list a requirement under `complete`: only the owner says that its claims state all of it.
 
 A line with a gap carries the `not_yet` you propose; without it the check fails. Its text is the reason and the issue that would close it: search first, and open one with the repository's issue form when there is none. Where only the owner's rewording of the requirement can close it, the text says that. A defect that you found in the code gets its own issue, with the evidence. A blocked line carries no `not_yet`: the board names what blocks it.
 
@@ -81,7 +94,7 @@ The older model pins each sentence by a digest of its text (`formal.engine.requi
 
 - **A reworded sentence:** replace the old digest in `formal/model/requirement_links.yaml`, `formal/intent/stories.yaml`, `formal/intent/acceptance.yaml` and wherever else it is pinned (`grep -rn <digest> formal/ tests/`). Read each story of the sentence against the new wording, and tell the owner of one that no longer fits; a judged story does not keep `judged_on` under new wording.
 - **Its link:** under `missing`, what the older formula does not state of the new sentence (a formula that still compares with the old number does not state the new one); under `note`, what the formula asks beyond the sentence. Write what the formula reads, no kinder: a count that an assumption supplies is assumed, not counted. A sentence that no formula states gets a link with no clause and a `note`.
-- **A dropped, split or merged sentence:** each older clause stays linked to a sentence that remains or is new and that carries its need. A clause whose need no sentence states any more is listed under `unstated` in the links file, with the reason, and keeps running; dropping that formula is the owner's (a `gone` line in `formal/intent/waivers.yaml`), or it goes when the requirement is derived here (GOAL, step "Retire"). What an old link noted as missing stays, on the link or the `unstated` entry that remains. The sentence's stories and acceptance entries move the same way or leave. A test pin of a dropped sentence moves to the sentence that carries its need; where none does, the description names the pin that goes.
+- **A dropped, split or merged sentence:** each older clause stays linked to a sentence that remains or is new and that carries its need. A clause whose need no sentence states any more is listed under `unstated` in the links file, with the reason, and keeps running; dropping that formula is the owner's (a `gone` line in `formal/intent/waivers.yaml`), or it goes with the batch whose approved lines state it (1.7). What an old link noted as missing stays, on the link or the `unstated` entry that remains. The sentence's stories and acceptance entries move the same way or leave. A test pin of a dropped sentence moves to the sentence that carries its need; where none does, the description names the pin that goes.
 - **Mutation cases** (`tests/test_design_mutations.py`) match sentence text. Retarget a case whose text is gone to the same kind of breakage on a sentence that exists, keep its name and what it expects, and run the cases that edit requirement text.
 - **The same fact elsewhere:** search the other requirements, the stories, the module contracts (`formal/pinned/modules.yaml`) and the code for the same fact with another number, and show the owner each pair and which number is enforced.
 - Run `.venv/bin/python -m formal.engine render-wiki`.
@@ -93,7 +106,21 @@ The older model pins each sentence by a digest of its text (`formal.engine.requi
 
 Never add a code reader under `formal/`.
 
-### 1.7 Before the pull request
+### 1.7 Retire what the batch replaces
+
+The batch's pull request also deletes from the older model (GOAL, step "Retire"). Sort every formula of the requirement (`formal/model/requirement_links.yaml`: its links, and `unstated`):
+
+- **Replaced:** approved lines, this batch's included, state all that it states; each of them reads derived on the board (a gap, a blocked line or a conflict replaces nothing); every value and assumption under them, through their promises, has a check in `docs/wiki/Grounding.md`; and nothing in the formula expires that the proof graph does not expire too (a live reading that goes stale, a confirmation that runs out: wangzitian0/infra3#412).
+- **Kept:** anything else, and the formula stays whole. A proposed line replaces nothing.
+
+For a replaced formula, delete it and its pin (`formal/pinned/ratchet.yaml`), then what only it used (`git grep` each name): reader code, `World` symbols, axioms, a declared assumption, and the tests that only tested the reader. A test of what the code does stays; one that used the formula as its example takes one that stays. Then:
+
+- A sentence with no formula left keeps its link, with a `note` that names the line.
+- In `formal/intent/waivers.yaml`, a `gone` line for `clause:<law>/<tag>` and one for `sentence:<law>/<digest>#clause:<law>/<tag>`, and `to: not_built` for `sentence:<law>/<digest>` when it has no formula left. Each reason names the replacing line. The owner's approval of the pull request is what adds them.
+- The description has one row for each older formula: replaced (by which line, tied to the code by which test) or kept (why). The ratchet passes a removed sentence or declared assumption in silence, so name each one there.
+- Run `.venv/bin/python -m formal.engine render-wiki`, then `check --check-wiki` and `ratchet --base origin/main` of `formal.engine`, and the tests that used a removed name.
+
+### 1.8 Before the pull request
 
 Run these, and leave the rest to CI:
 
@@ -105,7 +132,7 @@ bash scripts/check.sh --pre
 
 The first line checks the graph, the code style, the names and the shell scripts.
 
-A turn that changed more than lines, values and their tests also runs `bash scripts/check.sh`. In the pull request's checklist, tick what you ran and write "CI" beside the rest. `render-wiki` is for the older model's sources (1.5); the lines and values of this section need the two commands at the top only.
+A turn that changed more than lines, values and their tests also runs `bash scripts/check.sh`. In the pull request's checklist, tick what you ran and write "CI" beside the rest. `render-wiki` is for the older model's sources (1.5, 1.7); lines and values need the two commands at the top only.
 
 ## 2. The older model: universal formal verification discipline
 

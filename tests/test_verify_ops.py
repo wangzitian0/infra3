@@ -112,8 +112,10 @@ def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
     assert any(m.startswith("R-023 [V-M2-09]:") for m in vr_ok.pending_findings)
     assert not any(m.startswith("R-023 [V-M2-09]:") for m in vr_ok.passed_checks)
 
+    # The warn line's lead time is the claim R-023.warn-before-cleanup of the proof graph, and
+    # test_design_values ties its values to the code. Here: a cleanup line above the thin-pool cap.
     code_cfg.write_text(
-        "STORAGE_HALT_PCT=70\nMAX_DAILY_INGEST_GROWTH_PCT=5\n"
+        "STORAGE_HALT_PCT=90\nMAX_DAILY_INGEST_GROWTH_PCT=5\n"
         "PROD_BACKUP_INTERVAL_HOURS=24\n"
         "PROD_BACKUP_MAX_RUN_HOURS=2\nNONPROD_BACKUP_INTERVAL_HOURS=168\n"
         "NONPROD_BACKUP_MAX_RUN_HOURS=4\nAUTO_INTEGRITY_VERIFY_HOURS=168\n"
@@ -125,7 +127,10 @@ def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
     )
     vr_bad = verify_repo(facts, laws, ratchet, codeowners_path=_CO_PATH, root=root)
     assert any(e.startswith("R-021 [V-M3-03]:") for e in vr_bad.hard_errors)
-    assert any(e.startswith("R-023 [V-M2-09]:") for e in vr_bad.hard_errors)
+    assert any(
+        e.startswith("R-023 [V-M2-09]:") and "storage_halt_le_thin_max" in e
+        for e in vr_bad.hard_errors
+    )
 
     (root / "scripts" / "zz_bad.env").write_text("STORAGE_HALT_PCT=99\n")
     assert any("conflicting" in e for e in extract_code_and_alert_facts(root)[2])

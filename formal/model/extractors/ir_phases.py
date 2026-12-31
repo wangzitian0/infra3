@@ -72,14 +72,11 @@ _CODE_TO_WORLD = {
     "NONPROD_BACKUP_MAX_RUN_HOURS": "code_nonprod_backup_max_run_hours",
     "AUTO_INTEGRITY_VERIFY_HOURS": "code_auto_integrity_verify_hours",
     "STORAGE_HALT_PCT": "code_storage_halt_pct",
-    "MAX_DAILY_INGEST_GROWTH_PCT": "max_daily_ingest_growth_pct",
 }
 _ALERT_TO_WORLD = {
     "DAILY_BACKUP_STALE_ALERT_HOURS": "alert_daily_backup_stale_hours",
     "WEEKLY_BACKUP_STALE_ALERT_HOURS": "alert_weekly_backup_stale_hours",
     "WORM_RETENTION_DAYS": "worm_retention_days",
-    "STORAGE_WARN_PCT": "alert_storage_warn_pct",
-    "OPERATOR_REACTION_DAYS": "operator_reaction_days",
 }
 
 
@@ -422,7 +419,7 @@ def bind_runtime_and_monitoring_ir(
                 )
             else:
                 ir.pass_summaries[("R-023", "V-M2-09")] = (
-                    f"storage/retry alerts respect code facts (code={code_f}, alert={alert_f})"
+                    f"storage/retry code and alert configs present (code={code_f}, alert={alert_f})"
                 )
 
     ts_hits = extract_non_gw_tailscale_hits(root, net_gws)
