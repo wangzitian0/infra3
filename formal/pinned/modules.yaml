@@ -185,6 +185,7 @@ units:
       - hosts/common/docker.yml
       - hosts/common/dokploy_worker.yml
       - formal/model/
+      - lib/compose.py
       - lib/names.py
       - lib/repo_reading/
       - lib/probes/
