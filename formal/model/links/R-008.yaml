@@ -1,0 +1,20 @@
+schema_version: 1
+links:
+  R-008:
+    # 1. Operators on any phone or laptop with zero local VPN client can reach ...
+    - sentence: "afbeb0a5c31c42a2"
+      clauses:
+        - web_desktop_and_tty
+        - rescue_browser_app_count
+    # 2. Corporate workstations without VPN access reach designated internal control ...
+    - sentence: "e3880a3fc81c4713"
+      clauses:
+        - no_bypass_outside_vnc_ws
+      missing: "the named surfaces sit behind Access: only the bypass pattern is bounded"
+    # 3. If a PVE browser console WebSocket path requires an Access bypass, the bypass ...
+    - sentence: "bd0f23c8aa1a68d4"
+      clauses:
+        - no_bypass_outside_vnc_ws
+unstated:
+  - clause: R-008/no_fourth_entry_account
+    note: "Only the deprecated R-006 states that there is no fourth entry account."

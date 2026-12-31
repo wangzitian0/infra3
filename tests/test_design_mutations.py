@@ -32,6 +32,7 @@ LAWS = "formal/intent/confirmed.yaml"
 MODULES = "formal/pinned/modules.yaml"
 MILESTONES = "formal/intent/milestones.yaml"
 RATCHET = "formal/pinned/ratchet.yaml"
+PINS = "formal/pinned/ratchet"  # one file of clause pins for each requirement
 DESIGN = "formal/model/design.yaml"
 
 Mutation = Callable[[Path], None]
@@ -139,7 +140,8 @@ def recovery_point_tightened_in_text(tree: Path) -> None:
 def formula_loosened_together_with_its_pin(tree: Path) -> None:
     """The digest pin cannot help here: the change writes the new digest too."""
     law, tag = "R-010", "zero_inbound_wan_ports"
-    pinned = re.search(rf'{tag}: "([0-9a-f]{{16}})"', (tree / RATCHET).read_text(encoding="utf-8"))
+    pins = f"{PINS}/{law}.yaml"
+    pinned = re.search(rf'{tag}: "([0-9a-f]{{16}})"', (tree / pins).read_text(encoding="utf-8"))
     _edit(
         tree,
         "formal/model/specs/rescue_net.py",
@@ -156,8 +158,8 @@ def formula_loosened_together_with_its_pin(tree: Path) -> None:
     )
     proc.check_returncode()
     if pinned is None:
-        raise NotApplied(f"{RATCHET}: no pin of {tag}")
-    _edit(tree, RATCHET, pinned[1], proc.stdout.strip())
+        raise NotApplied(f"{pins}: no pin of {tag}")
+    _edit(tree, pins, pinned[1], proc.stdout.strip())
 
 
 # Module design.
@@ -330,7 +332,8 @@ def _run(
 
 
 def _prove_inputs_match(tree: Path, template: Path) -> bool:
-    for rel in _PROVE_INPUTS:
+    pins = {f"{PINS}/{p.name}" for base in (tree, template) for p in (base / PINS).glob("*.yaml")}
+    for rel in (*_PROVE_INPUTS, *sorted(pins)):
         src = tree / rel
         tpl = template / rel
         if src.is_file() != tpl.is_file():

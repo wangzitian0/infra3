@@ -1,0 +1,8 @@
+units:
+  MOD-01:
+    keys_that_can_change_something_before_a_merge: 11
+    actions_without_a_full_commit_pin: 0
+    locked_paths_not_owned_by_the_owner_alone: 0
+    the_iac_gate_needs_a_green_production_plan: true
+    the_public_scan_is_part_of_the_required_check: true
+    plan_comments_carry_counts_and_names_only: true

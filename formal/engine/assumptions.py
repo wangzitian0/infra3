@@ -1,6 +1,6 @@
 """Assumed facts: how each one can stop being assumed, and when a person last confirmed it.
 
-`formal/pinned/assumptions.yaml` is owner-locked and says what may be assumed.
+`formal/pinned/assumptions/` is owner-locked and says what may be assumed.
 Only a `repository` assumption may be closed by extractor code. Any other needs a reading in
 `formal/pinned/live_facts.json` or the removal of its entry, both owner-locked: otherwise unlocked
 code could prove it by computing `True`.
@@ -19,7 +19,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from formal.engine.ledger import Obligation
-from formal.engine.paths import ASSUMPTIONS_PATH, CONFIRMATIONS_PATH, load_yaml_file
+from formal.engine.paths import (
+    ASSUMPTIONS_PATH,
+    CONFIRMATIONS_PATH,
+    load_parts,
+    load_yaml_file,
+)
 
 CONFIRMED_FOR = timedelta(days=90)
 
@@ -53,7 +58,7 @@ class _Confirmations(_Strict):
 
 
 def load_assumptions(path: Path = ASSUMPTIONS_PATH) -> dict[str, Assumption]:
-    return _Registry.model_validate(load_yaml_file(path)).assumptions
+    return _Registry.model_validate(load_parts(path)).assumptions
 
 
 def load_confirmations(path: Path = CONFIRMATIONS_PATH) -> dict[str, Confirmation]:
@@ -69,10 +74,10 @@ def check_confirmations(
     for symbol, seen in sorted(confirmations.items()):
         entry = registry.get(symbol)
         if entry is None:
-            errors.append(f"{symbol}: confirmed, and not declared in assumptions.yaml")
+            errors.append(f"{symbol}: confirmed, and not declared in assumptions/")
         elif seen.confirmed_by == "owner":
             errors.append(
-                f"{symbol}: an owner confirmation goes in assumptions.yaml "
+                f"{symbol}: an owner confirmation goes in assumptions/ "
                 "(owner_confirmed_on), which the owner reviews"
             )
         elif entry.discharge == "decision":
@@ -104,7 +109,7 @@ def judge_assumptions(
     `open_symbols` are still assumed; `read` are closed by a fresh live reading; `bound` are the
     symbols that code gives a value."""
     errors = [
-        f"{s}: assumed, and not declared in assumptions.yaml"
+        f"{s}: assumed, and not declared in assumptions/"
         for s in sorted(open_symbols - set(registry))
     ]
     errors += check_confirmations(confirmations, registry)

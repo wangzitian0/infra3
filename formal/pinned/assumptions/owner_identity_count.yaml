@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  owner_identity_count:
+    discharge: inspection
+    how: "List the accounts that hold the owner role."
+    issue: 267
+    since: 2026-12-29

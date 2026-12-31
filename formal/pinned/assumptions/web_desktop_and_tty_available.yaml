@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  web_desktop_and_tty_available:
+    discharge: host_probe
+    how: "Probe the L1 browser desktop and web TTY endpoints through Access (#162)."
+    issue: 267
+    since: 2026-12-30

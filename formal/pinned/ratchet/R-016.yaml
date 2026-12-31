@@ -1,0 +1,6 @@
+pinned_clauses:
+  R-016:
+    module_encapsulation_clean: "d0a4fed54e79fa44"
+    stratified_downward_fault_immunity: "6c5d4c4d479a1cf6"
+    machines_have_converge_code: "ea107066e2ea451d"
+    planes_rebuild_demonstrated: "94ca1977b43c3c16"

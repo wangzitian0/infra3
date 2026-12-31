@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  home_lan_device_reaches_ops:
+    discharge: host_probe
+    how: "Connect from a home LAN device to the workstation VM and expect a refusal."
+    issue: 267
+    since: 2026-12-29

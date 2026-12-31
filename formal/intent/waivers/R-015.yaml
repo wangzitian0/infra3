@@ -1,0 +1,34 @@
+schema_version: 1
+waivers:
+  - id: clause:R-015/env_producer_has_consumer
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): one-ended settings and alias names are a means."
+    decided_on: 2026-12-31
+  - id: clause:R-015/env_no_alias_names
+    to: gone
+    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): one-ended settings and alias names are a means."
+    decided_on: 2026-12-31
+  - id: clause:R-015/no_cross_repo_ledger
+    to: gone
+    reason: "The value was typed in, not read. The need stays as R-015.apps-release-alone, which reads not checked (#471)."
+    decided_on: 2026-12-31
+  - id: clause:R-015/telemetry_no_health_break
+    to: gone
+    reason: "The value was typed in, not read. The need stays as R-015.ready-without-telemetry, which reads not checked (#471)."
+    decided_on: 2026-12-31
+  - id: sentence:R-015/8299e7c74923552e
+    to: not_built
+    reason: "The sentence on releases stands on no older formula; R-015.apps-release-alone states it and reads not checked (#471)."
+    decided_on: 2026-12-31
+  - id: sentence:R-015/8299e7c74923552e#clause:R-015/no_cross_repo_ledger
+    to: gone
+    reason: "The sentence on releases stands on no older formula; R-015.apps-release-alone states it and reads not checked (#471)."
+    decided_on: 2026-12-31
+  - id: sentence:R-015/ea2c6eb6a090105f
+    to: not_built
+    reason: "The sentence on telemetry outages stands on no older formula; R-015.ready-without-telemetry states it and reads not checked (#471)."
+    decided_on: 2026-12-31
+  - id: sentence:R-015/ea2c6eb6a090105f#clause:R-015/telemetry_no_health_break
+    to: gone
+    reason: "The sentence on telemetry outages stands on no older formula; R-015.ready-without-telemetry states it and reads not checked (#471)."
+    decided_on: 2026-12-31

@@ -1,0 +1,30 @@
+schema_version: 1
+links:
+  R-001:
+    # 1. $OWNER_GITHUB and $OWNER_EMAIL credentials, browser cookies, and private keys ...
+    - sentence: "bc321c68caaaeec0"
+      clauses:
+        - no_owner_cred_on_machine
+    # 2. $AI_EMAIL (via $AI_GITHUB and $OP_VAULT_AI_ID) holds custody of Cloudflare, R2, ...
+    - sentence: "8fbcb6c6f0702792"
+      clauses:
+        - ai_holds_infra_custody
+      missing: "custody of Cloudflare, R2, Tailscale, Drive and ops00: the sensor reads code-owner paths only"
+    # 3. $BOT_EMAIL on ubuntu102 is authorized for $OP_VAULT_BOT_NAME, $R2_BOT_BUCKET, ...
+    - sentence: "9cabd571242dc03c"
+      clauses:
+        - bot_no_ai_or_prod_vault
+        - bot_no_prod_or_backup_r2
+        - bot_no_ops_shared_chrome
+      missing: "no access to the host node, the staging vault or ops00 beyond its shared browser"
+    # 4. Every pull request or escalation requiring $OWNER_GITHUB approval must include a ...
+    - sentence: "d5fbea6186b4c0ec"
+      clauses:
+        - owner_pr_causal_closure
+    # 5. Repository rulesets on $INFRA_REPO must grant $OWNER_GITHUB bypass rights so ...
+    - sentence: "053b683f21668b4b"
+      clauses:
+        - owner_can_self_merge
+unstated:
+  - clause: R-001/no_fourth_entry_account
+    note: "Only the deprecated R-006 states that there is no fourth entry account."

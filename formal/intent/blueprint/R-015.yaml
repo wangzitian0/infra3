@@ -1,0 +1,136 @@
+nodes:
+  MOD-04.no-sensitive-plain-setting:
+    kind: promise
+    module: MOD-04
+    says: "The code puts no sensitive name in the plain-text environment of the deployment platform."
+    formula: "sensitive_names_the_code_puts_in_plain_settings == 0"
+    not_yet: "VAULT_SECRET_ID is set there (wangzitian0/infra3#161)."
+
+  MOD-04.required-settings-supplied:
+    kind: promise
+    module: MOD-04
+    says: "Every setting that a stack variable or a compose file marks as required has a supplier in the code."
+    formula: "required_settings_without_a_supplier == 0"
+
+  MOD-04.no-other-key:
+    kind: promise
+    module: MOD-04
+    says: "No key is taken in place of a missing one."
+    formula: "keys_with_another_key_standing_in == 0"
+    not_yet: "Six keys have a stand-in: a shared store password or cookie secret for five service keys, and the watchdog's status token for its trigger token (wangzitian0/infra3#469)."
+
+  MOD-04.no-empty-key:
+    kind: promise
+    module: MOD-04
+    says: "No compose file passes a missing key on as an empty one, however it writes the read."
+    formula: "keys_passed_on_empty_when_missing == 0"
+    not_yet: "Four compose files pass a missing VAULT_SECRET_ID on as an empty string (wangzitian0/infra3#469)."
+
+  MOD-04.portal-sign-in:
+    kind: promise
+    module: MOD-04
+    says: "A published address of the portal asks for sign-in through Cloudflare Access."
+    formula: "portal_public_address_asks_for_sign_in"
+
+  MOD-04.retired-login-gone:
+    kind: promise
+    module: MOD-04
+    says: "No tracked config, stack or module deploys or names the retired login system."
+    formula: "places_that_name_the_retired_login_system == 0"
+
+  R-015.app-code-unchanged:
+    kind: claim
+    of: R-015
+    says: "An upgrade of the infrastructure needs no code change in a business application or in infra2-sdk."
+    formula: "upgrades_need_no_application_code_change"
+    not_yet: "No check reads what an upgrade changes in an application (wangzitian0/infra3#471)."
+
+  R-015.apps-release-alone:
+    kind: claim
+    of: R-015
+    says: "An application releases its own immutable version without registering or recording anything in this repository."
+    formula: "applications_release_without_this_repository"
+    not_yet: "No check reads how the application repositories release (wangzitian0/infra3#471)."
+
+  R-015.ready-without-telemetry:
+    kind: claim
+    of: R-015
+    says: "An application still reports ready while the shared telemetry is down."
+    formula: "applications_stay_ready_without_telemetry"
+    not_yet: "Nothing stops the telemetry and reads the health of an application (wangzitian0/infra3#471)."
+
+  R-015.code-sets-no-sensitive-plain-setting:
+    kind: claim
+    of: R-015
+    says: "The code puts nothing sensitive in the plain-text settings of the deployment platform."
+    formula: "sensitive_names_the_code_puts_in_plain_settings == 0"
+
+  R-015.nobody-sets-a-sensitive-plain-setting:
+    kind: claim
+    of: R-015
+    says: "Nobody puts a sensitive value in the plain-text settings of the deployment platform by hand."
+    formula: "nobody_sets_a_sensitive_plain_setting_by_hand"
+    not_yet: "No check reads the settings of the running platform (wangzitian0/infra3#470)."
+
+  R-015.required-setting-has-a-supplier:
+    kind: claim
+    of: R-015
+    says: "Every setting that a stack variable or a compose file marks as required has a supplier in the code."
+    formula: "required_settings_without_a_supplier == 0"
+
+  R-015.required-value-present:
+    kind: claim
+    of: R-015
+    says: "Every setting that a deployment requires, marked as required or not, has its value there before the deployment goes live."
+    formula: "every_required_value_is_present_before_go_live"
+    not_yet: "No check reads whether the secret store holds each value (wangzitian0/infra3#241)."
+
+  R-015.no-other-key:
+    kind: claim
+    of: R-015
+    says: "No other key takes the place of a missing one."
+    formula: "keys_with_another_key_standing_in == 0"
+
+  R-015.no-empty-key:
+    kind: claim
+    of: R-015
+    says: "No empty value takes the place of a missing key."
+    formula: "keys_passed_on_empty_when_missing == 0"
+
+  R-015.no-other-stand-in:
+    kind: claim
+    of: R-015
+    says: "Scripts, templates and applications stop at once on a missing key too."
+    formula: "no_missing_key_is_covered_in_any_other_way"
+    not_yet: "No check reads how shell scripts, templates and applications stop on a missing key (wangzitian0/infra3#469)."
+
+  R-015.portal-sign-in:
+    kind: claim
+    of: R-015
+    says: "A published address of the portal asks for sign-in through Cloudflare Access."
+    formula: "portal_public_address_asks_for_sign_in"
+
+  R-015.portal-reached-only-through-sign-in:
+    kind: claim
+    of: R-015
+    says: "Nobody opens the portal without signing in, by any address."
+    formula: "nobody_opens_the_portal_without_signing_in"
+    not_yet: "No check reads how the portal is reached from inside the home network; only its published address is read (wangzitian0/infra3#267)."
+
+  R-015.retired-login-not-deployed:
+    kind: claim
+    of: R-015
+    says: "No tracked config, stack or module deploys or names the retired login system."
+    formula: "places_that_name_the_retired_login_system == 0"
+
+  R-015.retired-login-not-running:
+    kind: claim
+    of: R-015
+    says: "The retired login system runs on no machine."
+    formula: "the_retired_login_system_runs_nowhere"
+    not_yet: "No check reads what runs on the machines (wangzitian0/infra3#267)."
+
+unstated:
+  R-015:
+    - "means: a sensitive name is one that the infra2-sdk schema marks; env_sensitive_not_plain of the older model checks those names."
+    - "means: each application release carries its own Compose and SDK contract check."

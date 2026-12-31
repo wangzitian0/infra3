@@ -1,0 +1,99 @@
+nodes:
+  stale_alert_repaired_by_next_run:
+    kind: assumption
+    says: "When the stale-backup alert fires, the backup is repaired before the next scheduled run."
+
+  worm_lock_enabled:
+    kind: assumption
+    says: "The lock on the off-site bucket is on."
+
+  replacement_machine_within_48h:
+    kind: assumption
+    says: "A machine to rebuild on is ready, and the rebuild has started, within 48 hours of losing the physical machine."
+
+  cold_rebuild_within_24h:
+    kind: assumption
+    says: "On a ready machine, rebuilding the platform and loading the cold copy takes at most 24 hours."
+
+  stale_cold_copy_replaced_within_19h:
+    kind: assumption
+    says: "When the alert for a missing or stale off-site copy fires, a retry or a person reruns the backup and a good copy lands within 19 hours; the next daily run alone is too late."
+
+  landed_cold_copy_restores:
+    kind: assumption
+    says: "A copy that landed off site can be restored."
+
+  cold_loss:
+    kind: rule
+    says: "If the machine is destroyed, the data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land."
+    formula: >-
+      implies(stale_alert_repaired_by_next_run,
+      machine_lost_hours_of_data_lost
+      <= alert_daily_backup_stale_hours + code_prod_backup_period_hours + code_prod_backup_max_run_hours)
+
+  locked_copy:
+    kind: rule
+    says: "With the lock on, no machine credential can remove a cold copy before its retention ends."
+    formula: "implies(worm_lock_enabled, days_a_cold_copy_survives >= worm_retention_days)"
+
+  cold_restore:
+    kind: rule
+    says: "Coming back from the cold copy takes at most 48 hours until the rebuild starts plus 24 hours to rebuild and load, if the landed copy restores."
+    formula: >-
+      implies(replacement_machine_within_48h and cold_rebuild_within_24h and landed_cold_copy_restores,
+      machine_lost_hours_to_restore <= 48 + 24)
+
+  silent_failure_loss:
+    kind: rule
+    says: "With a stale copy alerted and replaced, the data lost is at most the alert time plus 19 hours to replace it plus the time a backup takes to land, if the landed copy restores."
+    formula: >-
+      implies(stale_cold_copy_replaced_within_19h and landed_cold_copy_restores,
+      machine_lost_hours_of_data_lost
+      <= alert_missing_cold_copy_hours + 19 + code_prod_backup_max_run_hours)
+
+  MOD-08.cold-schedule:
+    kind: promise
+    module: MOD-08
+    says: "Production is backed up off-site every 24 hours, a run lands within 2 hours, and a newest copy older than 48 hours raises an alert."
+    formula: >-
+      code_prod_backup_period_hours == 24 and 0 < code_prod_backup_max_run_hours <= 2
+      and alert_daily_backup_stale_hours == 48
+
+  MOD-08.cold-missing-alert:
+    kind: promise
+    module: MOD-08
+    says: "An alert fires when no new good copy of a source has reached an off-site package for 27 hours, including when a run fails or is skipped."
+    formula: >-
+      code_prod_backup_period_hours + code_prod_backup_max_run_hours
+      < alert_missing_cold_copy_hours <= 27
+
+  MOD-08.cold-retention:
+    kind: promise
+    module: MOD-08
+    says: "Cold copies stay locked for at least 30 days."
+    formula: "worm_retention_days >= 30"
+
+  R-021.machine-lost-loss:
+    kind: claim
+    of: R-021
+    says: "If the physical machine is destroyed, at most 48 hours of production data are lost."
+    formula: "machine_lost_hours_of_data_lost <= 48"
+
+  R-021.cold-kept:
+    kind: claim
+    of: R-021
+    says: "No machine credential can remove a cold copy for 30 days."
+    formula: "days_a_cold_copy_survives >= 30"
+
+  R-021.machine-lost-restore:
+    kind: claim
+    of: R-021
+    says: "If the physical machine is destroyed, production is back from the cold copy within 72 hours."
+    formula: "machine_lost_hours_to_restore <= 72"
+
+  R-021.plane-alive-loss:
+    kind: claim
+    of: R-021
+    says: "If production data is damaged while the management plane survives, at most 1 hour of data is lost."
+    formula: "plane_alive_hours_of_data_lost <= 1"
+    not_yet: "Hourly copies arrive with Storage00 (#301), by the owner's choice; until then the newest hot copy can be 26 hours old."

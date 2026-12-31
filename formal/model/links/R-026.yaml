@@ -1,0 +1,58 @@
+schema_version: 1
+links:
+  R-026:
+    # 1. Define host usable RAM constant HOST_USABLE_RAM_GB = 60 (60.51 GiB measured) and ...
+    - sentence: "36bd6a0e634fda72"
+      clauses:
+        - usable_ram_matches_prior
+        - cluster_vcpu_matches_prior
+    # 2. Total vCPU overcommit is permitted provided every VM satisfies vcpu <= ...
+    - sentence: "e8a8ba2ad9d581a0"
+      clauses:
+        - max_vm_vcpu_le_cluster
+        - prod_weight_gt_nonprod
+    # 3. No VM may enable dynamic memory overcommit simultaneously at both the host ...
+    - sentence: "4efcefef394bfd2b"
+      clauses:
+        - no_dual_layer_overcommit
+        - burst_no_container_overcommit
+      note: "Asks more: container overcommit is refused even without a balloon."
+    # 4. The net_gateway role locks min_ram == max_ram on the host, disables ballooning, ...
+    - sentence: "0bfc57c476ea6860"
+      clauses:
+        - net_gw_no_balloon
+        - net_gw_swap_zero
+    # 5. Stateful roles (prod_app, shared_data, deploy_ctrl) lock min_ram == max_ram on ...
+    - sentence: "dcce7ea89983bd16"
+      clauses:
+        - stateful_no_balloon
+        - data_db_no_container_swap
+    # 6. Elastic burst roles (nonprod_app, bot_sandbox) require VM swap (>= 2 GiB) and ...
+    - sentence: "c48f5af5f276f2ca"
+      clauses:
+        - burst_balloon_enabled
+        - burst_swap_ge_2
+      note: "Asks more: ballooning is required, and the sentence only permits it."
+    # 7. Net pool guaranteed RAM floor: define POOL_RAM_BUDGET_GB = HOST_USABLE_RAM_GB - ...
+    - sentence: "2e16edd089e70649"
+      clauses:
+        - pool_ram_budget_positive
+        - min_ram_le_two_thirds
+    # 8. Net pool overcommit RAM ceiling: the sum of all pool VM max_ram values must ...
+    - sentence: "c0b096fb66cbad1c"
+      clauses:
+        - max_ram_le_four_thirds
+    # 9. Thin-pool disk limit: total virtual disks plus ops00 and the host backup volume ...
+    - sentence: "002167f85a515c31"
+      clauses:
+        - disk_within_thin_pool_limit
+        - all_disks_discard_enabled
+    # 10. User-upload buckets keep an encrypted append-only copy, lagging the source ...
+    - sentence: "442bbb146f24a42c"
+      clauses:
+        - vps_min_restore_drills_ge_2
+        - vps_restore_drills_ge_min
+      missing: "encrypted append-only upload copies lagging the source by at most 24 hours with a daily object list under keep/, crawl buckets on RustFS with T-1 backups, one app at a time"
+unstated:
+  - clause: R-026/prod_s3_dedicated_disk_isolated
+    note: "No sentence asks for a dedicated production object storage disk of 300 GiB."

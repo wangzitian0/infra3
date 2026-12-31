@@ -15,8 +15,8 @@ design says is for tests in the code: the code follows the design, never the oth
 |---|---|---|---|---|
 | Engine | rarely | Derives each node from the kinds below it, finds conflicts, and writes the board. It holds no node and no rule about a kind; only its loader knows which files the nodes come from. | `formal/engine/graph.py` | the owner |
 | Mechanism | sometimes | The kinds of node, what each may stand on, what grounds a source, and the steps of the flywheel. | `formal/intent/kinds.yaml`, this file | the owner |
-| Proof content | all the time | The nodes. | approved lines: `formal/intent/blueprint.yaml`; proposed lines: `formal/model/blueprint.proposed.yaml`; design values: `formal/model/design.yaml` and `values.yaml` | the owner approves a line; agents propose lines and choose values |
-| Code | all the time | Services, hosts, scripts, and the tests that compare the code with the design values. | `tests/test_design_values.py` and the rest of the repository | agents |
+| Proof content | all the time | The nodes. | approved lines: `formal/intent/blueprint/`; proposed lines: `formal/model/proposed/`; design values: `formal/model/design.yaml` and `formal/model/values/` | the owner approves a line; agents propose lines and choose values |
+| Code | all the time | Services, hosts, scripts, and the tests that compare the code with the design values. | `tests/test_design_values*.py` and the rest of the repository | agents |
 
 A change belongs to the highest layer that can hold it. A new requirement, rule or module promise
 is content. A new kind of node, or a new edge between kinds, is mechanism. The engine changes only
@@ -62,12 +62,15 @@ is the limit, and the test measures the code against it.
 | `proposed` | Not approved. No verdict stands on it; the board says what approving it would give. |
 
 Progress is one number: requirements that hold, of those confirmed. It is the `requirement` row
-at the top of the board. Only the engine writes the board.
+of the totals, which CI prints on each run's summary page (`graph.py --summary`). No committed
+page holds a total: two changes would both rewrite it. Only the engine writes the board.
 
 ## One turn of the flywheel
 
 1. **Pick.** The board (`docs/wiki/Proof.md`) lists the requirements by delivery step. Take the
-   earliest step with a requirement that is not derived, and one requirement of it.
+   earliest step with a requirement that is not derived, and one requirement of it that no other
+   batch has claimed. Each requirement has its own files, so several batches run at once, and the
+   owner confirms a batch's needs before it writes a line.
 2. **Propose.** An agent writes its claims, and the promises, rules and assumptions they stand
    on, in the proposed file: one plain sentence and one readable formula each. This needs no
    approval and changes no verdict.
@@ -90,7 +93,8 @@ at the top of the board. Only the engine writes the board.
 - Approved lines that cannot all be true, whether or not anything stands on them.
 - An approved line with a gap and no `not_yet`.
 - An approved line that holds and still carries `not_yet`: the exemption goes when its reason goes.
-- A board or a verdict file that differs from what the engine writes.
+- A page of the board that differs from what the engine writes, or one that the engine does not
+  write.
 
 So what holds has to keep holding, and what does not hold yet is a list the owner has seen. A
 proposal never fails the check.

@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  vps_offline_days:
+    discharge: drill
+    how: "Run an isolated VPS disconnect drill confirming home autonomy >= 7 days (#162)."
+    issue: 267
+    since: 2026-12-30

@@ -1,0 +1,24 @@
+schema_version: 1
+links:
+  R-002:
+    # 1. ubuntu102 can be rolled back to a clean state; the rollback touches only its ...
+    - sentence: "4e8a3943319a9eaf"
+      clauses:
+        - bot_memory_external
+      missing: "that a rollback leaves `ubuntu102` in a clean state and touches only its own disk (the one formula is an unverified boolean assumption that the memory kept outside survives)"
+    # 2. The digital worker's memory kept outside that disk has a history that it can ...
+    - sentence: "2e5f0b9afec0bc94"
+      clauses:
+        - bot_memory_versioned
+      missing: "no formula reads a history or a revert: the one here is an unverified assumption about unique object keys and a bucket lock on the bot's R2 bucket (#60)"
+      note: "that assumption is one way of keeping history; the sentence leaves the means open"
+    # 3. A rollback of ubuntu102 completes within 300 seconds.
+    - sentence: "96b9d3ed509f215f"
+      clauses:
+        - bot_rollback_le_derived
+      missing: "the `300`-second bound: the formula still compares the rollback with the derived `3s * 3 = 9s`, and no fact gives a measured rollback time"
+    # 4. staging-reset restores ubuntu100 within 300 seconds or reports failure.
+    - sentence: "ee57a4c042a0dcb4"
+      clauses:
+        - staging_reset_le_derived
+      missing: "that a reset over its limit reports failure, and any measured restore time"

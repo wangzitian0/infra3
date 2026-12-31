@@ -34,7 +34,7 @@ def _seen(day: date) -> Confirmation:
 
 def test_an_undeclared_assumption_is_an_error() -> None:
     errors, expired, obligations = judge_assumptions({"new"}, {}, {}, SINCE)
-    assert errors == ["new: assumed, and not declared in assumptions.yaml"]
+    assert errors == ["new: assumed, and not declared in assumptions/"]
     assert expired == {} and obligations == []
 
 
@@ -64,7 +64,7 @@ def test_a_future_confirmation_and_a_confirmation_of_nothing_are_errors() -> Non
         "a: confirmed on a future date"
     ]
     assert judge_assumptions(set(), registry, {"b": _seen(SINCE)}, SINCE, read={"a"})[0] == [
-        "b: confirmed, and not declared in assumptions.yaml"
+        "b: confirmed, and not declared in assumptions/"
     ]
 
 

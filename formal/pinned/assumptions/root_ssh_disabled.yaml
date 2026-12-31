@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  root_ssh_disabled:
+    discharge: host_probe
+    how: "Run sshd -T on the L1 host and gateway00 confirming PermitRootLogin no (#162)."
+    issue: 267
+    since: 2026-12-30

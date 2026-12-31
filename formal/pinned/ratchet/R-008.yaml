@@ -1,0 +1,6 @@
+pinned_clauses:
+  R-008:
+    no_fourth_entry_account: "53e70266363fbcae"
+    web_desktop_and_tty: "60ab440821d12210"
+    rescue_browser_app_count: "6187368b7fdc8f6b"
+    no_bypass_outside_vnc_ws: "0b0ea2844fdbe44b"

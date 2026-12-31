@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  deploy_uses_cf_tcp_tunnel_forwarder:
+    discharge: host_probe
+    how: "Read the last production deploy run and find the tunnel forwarder step."
+    issue: 267
+    since: 2026-12-29

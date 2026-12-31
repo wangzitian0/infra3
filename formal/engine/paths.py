@@ -27,6 +27,38 @@ def load_yaml_file(path: Path) -> Any:
     """Load YAML file using CSafeLoader when available with content-keyed caching."""
     return load_yaml_text(path.read_text(encoding="utf-8"))
 
+
+def load_parts(path: Path) -> Any:
+    """One YAML document: a file, or every `*.yaml` file of a directory read as one.
+
+    A directory holds one part for each requirement, so that two changes write two files.
+    Mappings merge and lists append. A key stated in two parts is an error: the later one would
+    win without a trace."""
+    if not path.is_dir():
+        return load_yaml_file(path)
+    if stray := sorted(p.name for p in path.iterdir() if not _is_part_or_note(p.name)):
+        raise ValueError(f"{path.name}/ holds what nothing reads: {', '.join(stray)}")
+    whole: dict[str, Any] = {}
+    for part in sorted(path.glob("*.yaml")):
+        _merge(whole, load_yaml_file(part), f"{path.name}/{part.name}")
+    return whole
+
+
+def _is_part_or_note(name: str) -> bool:
+    return name.endswith(".yaml") or name == "README.md" or name.startswith(".")
+
+
+def _merge(into: dict[str, Any], part: dict[str, Any], where: str) -> None:
+    for key, value in part.items():
+        if key not in into:
+            into[key] = value
+        elif isinstance(value, dict) and isinstance(into[key], dict):
+            _merge(into[key], value, where)
+        elif isinstance(value, list) and isinstance(into[key], list):
+            into[key] = into[key] + value
+        elif key != "schema_version" or into[key] != value:
+            raise ValueError(f"{where}: {key} is stated in another part too")
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FACTS_PATH = REPO_ROOT / "facts.yaml"
 NAMES_PATH = REPO_ROOT / "names.json"
@@ -36,16 +68,17 @@ MILESTONES_PATH = REPO_ROOT / "formal" / "intent" / "milestones.yaml"
 MODULES_PATH = REPO_ROOT / "formal" / "pinned" / "modules.yaml"
 PROPOSALS_PATH = REPO_ROOT / "formal" / "model" / "proposals.yaml"
 RATCHET_PATH = REPO_ROOT / "formal" / "pinned" / "ratchet.yaml"
-WAIVERS_PATH = REPO_ROOT / "formal" / "intent" / "waivers.yaml"
-STORIES_PATH = REPO_ROOT / "formal" / "intent" / "stories.yaml"
-LINKS_PATH = REPO_ROOT / "formal" / "model" / "requirement_links.yaml"
-ASSUMPTIONS_PATH = REPO_ROOT / "formal" / "pinned" / "assumptions.yaml"
+WAIVERS_PATH = REPO_ROOT / "formal" / "intent" / "waivers"
+STORIES_PATH = REPO_ROOT / "formal" / "intent" / "stories"
+LINKS_PATH = REPO_ROOT / "formal" / "model" / "links"
+ASSUMPTIONS_PATH = REPO_ROOT / "formal" / "pinned" / "assumptions"
 CONFIRMATIONS_PATH = REPO_ROOT / "formal" / "model" / "confirmations.yaml"
 DESIGN_PATH = REPO_ROOT / "formal" / "model" / "design.yaml"
 ACCEPTANCE_PATH = REPO_ROOT / "formal" / "intent" / "acceptance.yaml"
 PRIORS_PATH = REPO_ROOT / "formal" / "pinned" / "priors.yaml"
 LIVE_FACTS_REL = Path("formal") / "pinned" / "live_facts.json"
-WIKI_PATH = REPO_ROOT / "docs" / "wiki" / "Requirements.md"
+WIKI_DIR = REPO_ROOT / "docs" / "wiki"
+WIKI_PATH = WIKI_DIR / "Requirements.md"
 CODEOWNERS_PATH = REPO_ROOT / ".github" / "CODEOWNERS"
 EXPECTED_OWNER_HANDLE = "@wangzitian0"
 

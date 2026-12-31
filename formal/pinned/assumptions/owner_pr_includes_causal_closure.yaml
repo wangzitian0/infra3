@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  owner_pr_includes_causal_closure:
+    discharge: inspection
+    how: "Read the last owner-reviewed pull requests for cause and effect."
+    issue: 267
+    since: 2026-12-29

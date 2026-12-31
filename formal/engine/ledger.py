@@ -21,7 +21,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from formal.engine.paths import REPO_ROOT, WAIVERS_PATH, load_yaml_file
+from formal.engine.paths import REPO_ROOT, WAIVERS_PATH, load_parts
 
 State = Literal["proved", "assumed", "not_built", "cannot_tell", "violated"]
 
@@ -100,9 +100,9 @@ class _Waivers(BaseModel):
 
 def load_waivers(path: Path = WAIVERS_PATH) -> dict[str, str]:
     """{obligation id: the one lower state that the owner accepts for it}."""
-    if not path.is_file():
+    if not path.exists() or (path.is_dir() and not any(path.glob("*.yaml"))):
         return {}
-    doc = _Waivers.model_validate(load_yaml_file(path))
+    doc = _Waivers.model_validate(load_parts(path))
     return {w.id: w.to for w in doc.waivers}
 
 
@@ -186,7 +186,7 @@ def compare(
         if f"assumption:{sym}" not in declared and waived.get(f"assumption:{sym}") != "assumed"
     )
     regressions.extend(
-        f"waiver {ident} has outlived its reason; remove it from waivers.yaml, or change `to` "
+        f"waiver {ident} has outlived its reason; remove it from waivers/, or change `to` "
         "to the state it reads now"
         for ident, to in sorted(waived.items())
         if _outlived(ident, to, new)

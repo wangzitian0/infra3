@@ -1,0 +1,20 @@
+schema_version: 1
+stories:
+  - id: S-025-1
+    law: R-025
+    sentence: "f1898a00a407ae85"
+    story: Hand-written control scripts grow to five times the size of the service manifests.
+    given: {control_plane_glue_lines: 5000, declarative_compose_lines: 1000, max_glue_to_compose_ratio: 4}
+    verdict: reject
+  - id: S-025-2
+    law: R-025
+    sentence: "f1898a00a407ae85"
+    story: Hand-written control scripts are twice the size of the service manifests.
+    given: {control_plane_glue_lines: 2000, declarative_compose_lines: 1000, max_glue_to_compose_ratio: 4}
+    verdict: pass
+  - id: S-025-3
+    law: R-025
+    sentence: "ee99cd79ded47825"
+    story: This repository keeps its own copy of the test steps of an application.
+    given: {infra_duplicates_app_test_glue: true}
+    verdict: reject

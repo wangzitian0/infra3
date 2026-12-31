@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  gh_ruleset_requires_ci_and_iac_gate:
+    discharge: api_read
+    how: "Read the required status checks of the main ruleset."
+    issue: 267
+    since: 2026-12-29

@@ -49,12 +49,12 @@ def tree(
     waiting = {"nodes": proposed or {}, "complete": list(proposed_complete)}
     files = {
         "formal/intent/kinds.yaml": (REPO / "formal/intent/kinds.yaml").read_text("utf-8"),
-        "formal/intent/blueprint.yaml": yaml.safe_dump(approved),
+        "formal/intent/blueprint/R-900.yaml": yaml.safe_dump(approved),
         "formal/intent/confirmed.yaml": yaml.safe_dump({"laws": LAWS}),
         "formal/intent/milestones.yaml": yaml.safe_dump({"gates": STEPS}),
-        "formal/model/blueprint.proposed.yaml": yaml.safe_dump(waiting),
+        "formal/model/proposed/R-900.yaml": yaml.safe_dump(waiting),
         "formal/model/design.yaml": yaml.safe_dump({"units": units}),
-        "formal/model/values.yaml": yaml.safe_dump({"units": newer or {}}),
+        "formal/model/values/R-900.yaml": yaml.safe_dump({"units": newer or {}}),
     }
     for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -229,13 +229,103 @@ def test_only_the_checker_writes_the_board(tmp_path: Path) -> None:
     root = tree(tmp_path)
     assert graph.main(["--write"], root=root) == 0
     assert graph.main(["--check"], root=root) == 0
-    page = root / "docs/wiki/Proof.md"
+    index, page = root / "docs/wiki/Proof.md", root / "docs/wiki/proof/R-900.md"
+    assert "- [R-900](proof/R-900.md) Loss · **derived**" in index.read_text(encoding="utf-8")
     text = page.read_text(encoding="utf-8")
-    assert "| requirement | 1 | 1 |" in text
     assert "| `A.run` | promise | 2 h. | `run <= 2` | **derived** |" in text
-    assert "| `R-900` | Loss | `V-1` | **derived** | **derived** | a note |" in text
-    page.write_text("**All 23 of 23 derived.**\n" + text, encoding="utf-8")
+    assert "Due at `V-1`. Now: **derived**" in text and "- a note" in text
+    assert "| requirement | 1 | 1 |" in graph.summary(graph.judge(root))
+    for edited in (index, page):
+        before = edited.read_text(encoding="utf-8")
+        edited.write_text("**All 23 of 23 derived.**\n" + before, encoding="utf-8")
+        assert graph.main(["--check"], root=root) == 1
+        edited.write_text(before, encoding="utf-8")
+    left_over = root / "docs/wiki/proof/R-901.md"
+    left_over.write_text("**derived**\n", encoding="utf-8")
     assert graph.main(["--check"], root=root) == 1
+    assert graph.main(["--write"], root=root) == 0 and not left_over.exists()
+
+
+def two_requirements(root: Path, run: int = 2, other: int = 1, more: int = 1) -> Path:
+    """R-900 as above and its neighbour R-901, which shares no name with it."""
+    tree(root, design={"MOD-A": {"period": 22, "run": run, "other": other}})
+    laws = [*LAWS, {**LAWS[0], "id": "R-901", "title": "Next"}]
+
+    def promise(formula: str) -> dict[str, str]:
+        return {"kind": "promise", "module": "MOD-A", "says": "1.", "formula": formula}
+
+    claim = {"kind": "claim", "of": "R-901", "says": "1.", "formula": "other <= 1"}
+    spare = {f"A.spare{i}": promise("run > 0") for i in range(more - 1)}
+    nodes = {"A.other": promise("other <= 1"), "R-901.other": claim} | spare
+    part = {"nodes": nodes, "complete": ["R-901"]}
+    (root / "formal/intent/confirmed.yaml").write_text(yaml.safe_dump({"laws": laws}), "utf-8")
+    (root / "formal/intent/blueprint/R-901.yaml").write_text(yaml.safe_dump(part), "utf-8")
+    return root
+
+
+def git_merge(root: Path, base: str, ours: str, theirs: str) -> str:
+    files = [root / name for name in ("ours", "base", "theirs")]
+    for file, text in zip(files, (ours, base, theirs), strict=True):
+        file.write_text(text, encoding="utf-8")
+    done = subprocess.run(
+        ["git", "merge-file", "-p", *map(str, files)], capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stdout
+    return done.stdout
+
+
+def test_changes_to_two_neighbouring_requirements_merge_into_current_pages(tmp_path: Path) -> None:
+    """Each change breaks one requirement. Git's merge of the two generated boards is the board
+    that the merged tree generates, so nothing has to be committed again."""
+
+    def made(run: int, other: int) -> dict[str, str]:
+        return graph.pages(graph.judge(two_requirements(tmp_path, run, other)))
+
+    base, ours, theirs, both = made(2, 1), made(3, 1), made(2, 9), made(3, 9)
+    assert base["docs/wiki/proof/R-900.md"] != ours["docs/wiki/proof/R-900.md"]
+    assert base["docs/wiki/proof/R-901.md"] != theirs["docs/wiki/proof/R-901.md"]
+    for name in base:
+        merged = git_merge(tmp_path, base[name], ours[name], theirs[name])
+        assert merged == both[name], name
+
+
+def test_a_line_that_shares_no_name_changes_no_word_of_a_verdict(tmp_path: Path) -> None:
+    before = graph.judge(two_requirements(tmp_path, run=3))["nodes"]
+    after = graph.judge(two_requirements(tmp_path, run=3, more=4))["nodes"]
+    kept = {row["id"]: row for row in after}
+    assert [row for row in before if row["id"] in ("R-900.loss", "A.run", "R-901.other")] == [
+        kept["A.run"],
+        kept["R-900.loss"],
+        kept["R-901.other"],
+    ]
+
+
+def test_a_line_in_a_file_that_nothing_reads_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    two_requirements(tmp_path)
+    (tmp_path / "formal/intent/blueprint/R-901.yml").write_text("nodes: {}\n", "utf-8")
+    assert graph.main([], root=tmp_path) == 1
+    assert "holds what nothing reads: R-901.yml" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "why"),
+    [
+        ("R-900", {"nodes": {"x": {"kind": "claim", "of": "R-901", "says": "x", "formula": "a"}}},
+         "x is part of R-901, and is stated in R-900.yaml"),
+        ("R-900", {"unstated": {"R-901": ["a note"]}}, "R-900.yaml speaks of R-901"),
+        ("R-900", {"complete": ["R-901"]}, "R-900.yaml speaks of R-901"),
+        ("R-999", {"nodes": {}}, "R-999.yaml is not named for a confirmed requirement"),
+    ],
+)  # fmt: skip
+def test_a_file_speaks_only_of_the_requirement_it_is_named_for(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str, content: Any, why: str
+) -> None:
+    two_requirements(tmp_path)
+    (tmp_path / f"formal/intent/blueprint/{name}.yaml").write_text(yaml.safe_dump(content), "utf-8")
+    assert graph.main([], root=tmp_path) == 1
+    assert why in capsys.readouterr().out
 
 
 def test_a_formula_takes_negative_and_decimal_numbers() -> None:
@@ -342,11 +432,14 @@ def test_the_grounding_page_counts_a_value_that_a_test_follows(tmp_path: Path) -
     assert "code_prod_backup_period_hours" in grounding.followed_values(REPO)
     (tmp_path / "formal/pinned").mkdir(parents=True)
     (tmp_path / "formal/pinned/live_facts.json").write_text('{"facts": {}}', encoding="utf-8")
-    page = grounding.render(graph.judge(tree(tmp_path)), tmp_path)
-    assert "checks: 2 of 4." in page and "| `run` | value | run is 2 | **nothing yet** |" in page
+    proof = graph.judge(tree(tmp_path))
+    page = grounding.pages(proof, tmp_path)["docs/wiki/grounding/R-900.md"]
+    assert "checks: 2 of 4." in grounding.summary(proof, tmp_path)
+    assert "| `run` | value | run is 2 | **nothing yet** |" in page
     assert "| `R-900.loss` | `run`, `runs_land` |" in page
     waiting = {"B.rule": {"kind": "rule", "says": "More.", "formula": "implies(seen, more <= 1)"}}
     waiting |= {"seen": {"kind": "assumption", "says": "Someone looks."}}
     waiting |= {"R-900.more": {"kind": "claim", "of": "R-900", "says": "1", "formula": "more <= 1"}}
-    later = grounding.render(graph.judge(tree(tmp_path, proposed=waiting)), tmp_path)
+    proof = graph.judge(tree(tmp_path, proposed=waiting))
+    later = grounding.pages(proof, tmp_path)["docs/wiki/grounding/R-900.md"]
     assert "| `R-900.more` | `seen` |" in later and "`B.rule`" not in later.split("## Claims")[1]

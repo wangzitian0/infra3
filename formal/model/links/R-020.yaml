@@ -1,0 +1,29 @@
+schema_version: 1
+links:
+  R-020:
+    # 1. Every service deploys through one declarative modules/stack invocation, and ...
+    - sentence: "d245649b228aa9da"
+      clauses:
+        - one_service_one_stack_module
+        - dual_mode_triggers_all_envs
+      missing: "every service deploys through the module: only stray Dokploy declarations are refused"
+    # 2. preview advances strictly serially (active_runs <= 1, cancel-in-progress: false) ...
+    - sentence: "1f6f6b7d425d62e1"
+      clauses:
+        - serial_single_lane_runs
+        - no_cancel_in_progress
+        - preview_destroyed_after_run
+        - no_red_or_empty_train_minted
+        - red_rollback_ge_prod_pin
+    # 3. Owner intent: the real M2 goal is that the agent uses the To Do app itself and ...
+    - sentence: "968c33a5c9f1efcc"
+      clauses:
+        - agent_runs_todo_routine
+    # 4. All three environments promote the identical train-X.Y.Z manifest and sha256 ...
+    - sentence: "d6d991d07d95e5ae"
+      clauses:
+        - same_manifest_and_digest_across_envs
+        - staging_no_full_prod_dump
+        - staging_reset_le_derived_sla
+        - prod_hooks_strictly_readonly
+        - staging_seed_benchmark_and_reset_ready

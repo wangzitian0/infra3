@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  l4_upstream_hard_quota_enforced:
+    discharge: inspection
+    how: "Read the spend caps in each model provider console."
+    issue: 267
+    since: 2026-12-29

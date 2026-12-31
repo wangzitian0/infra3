@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  worm_machine_token_can_delete:
+    discharge: host_probe
+    how: "Try to delete a probe object with the backup token in a locked test bucket."
+    issue: 267
+    since: 2026-12-29

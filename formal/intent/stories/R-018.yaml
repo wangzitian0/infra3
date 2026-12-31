@@ -1,0 +1,8 @@
+schema_version: 1
+stories:
+  - id: S-018-1
+    law: R-018
+    sentence: "48e4c8f27f5f4b8d"
+    story: Production serves a public route from an image tag that can move.
+    given: {public_routes_pinned_in_production: false}
+    verdict: reject

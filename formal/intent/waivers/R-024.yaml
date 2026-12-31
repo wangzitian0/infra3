@@ -1,0 +1,6 @@
+schema_version: 1
+waivers:
+  - id: clause:R-024/ts_max_nodes_le_3
+    to: assumed
+    reason: "Check ts_node_count <= ts_max_nodes using declared assumption ts_node_count (#162)"
+    decided_on: 2026-12-30

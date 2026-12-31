@@ -1,8 +1,9 @@
 """The code has the values the design chose.
 
-The design (`formal/model/design.yaml` and `values.yaml`) is the source and the code follows it:
-these tests read the code and compare. The proof board counts a value as checked when a test
-here reads it with `design_value("name")`.
+The design (`formal/model/design.yaml` and `formal/model/values/`) is the source and the code
+follows it: these tests read the code and compare. The proof board counts a value as checked when
+a test reads it with `design_value("name")`. The tests of a requirement's new values go in
+`tests/test_design_values_r<number>.py`, so that two changes write two files.
 """
 
 from __future__ import annotations
@@ -44,8 +45,8 @@ GUARD = ROOT / "scripts" / "runtime_guards.sh"
 
 def design_value(name: str) -> int | bool:
     found = []
-    for file in ("formal/model/design.yaml", "formal/model/values.yaml"):
-        units = yaml.safe_load((ROOT / file).read_text(encoding="utf-8"))["units"]
+    for file in (ROOT / "formal/model/design.yaml", *(ROOT / "formal/model/values").glob("*.yaml")):
+        units = yaml.safe_load(file.read_text(encoding="utf-8"))["units"]
         found += [unit[name] for unit in units.values() if name in unit]
     [value] = found
     return value

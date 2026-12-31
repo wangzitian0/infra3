@@ -1,0 +1,7 @@
+pinned_clauses:
+  R-012:
+    single_editable_facts: "58f0f7ba9f648ed8"
+    derived_files_parity: "0dc5965d718aeecb"
+    names_bijective: "04f0df2a189f0c1e"
+    internal_dns_zero_public: "105a04366304e54e"
+    compose_zero_hardcoded_internal_ips: "253a685424a20571"

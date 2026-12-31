@@ -1,0 +1,112 @@
+nodes:
+  worker_spend_stops_at_a_hard_limit:
+    kind: assumption
+    says: "The digital worker cannot spend past a hard limit that its vendors enforce."
+
+  evaluator_alerts_on_time:
+    kind: assumption
+    says: "While a pool VM is silent and the VM that runs the evaluator is up, the report store answers, the evaluator runs its checks on schedule, and its alert channel accepts the message at the first try."
+
+  watchdog_alerts_on_time:
+    kind: assumption
+    says: "While the VM that runs the evaluator is down, the watchdog outside the house runs its checks on schedule, and its alert channel accepts the message at the first try."
+
+  health_report_gap:
+    kind: rule
+    says: "While a pool VM stays up, with a read that hangs cut off so that the report still leaves, and a run that is over before the next is due, two successive sends are at most the period, the timer's starting slack and the longest run apart. A report lost on the way is a missing report."
+    formula: >-
+      implies(report_leaves_when_a_read_hangs and pool_vms_without_health_reporter == 0
+      and host_report_run_max_sec < host_report_period_sec,
+      health_report_gap_sec
+      <= host_report_period_sec + host_report_timer_slack_sec + host_report_run_max_sec)
+
+  silent_server_alert_delay:
+    kind: rule
+    says: "While the VM that runs the evaluator is up, a pool VM other than the sandbox that stops reporting is alerted at most the stale-report line plus the evaluator's checks before it sends after its last report."
+    formula: >-
+      implies(evaluator_alerts_on_time and silent_server_is_alerted,
+      server_silence_to_alert_sec
+      <= host_report_stale_after_sec + alert_check_period_sec * alert_checks_before_send)
+
+  silent_monitor_alert_delay:
+    kind: rule
+    says: "When the VM that runs the evaluator stops, the watchdog outside the house alerts at most one report gap, the stale-heartbeat line and one watchdog interval after that VM's last report."
+    formula: >-
+      implies(watchdog_alerts_on_time and silent_monitor_is_alerted,
+      monitor_silence_to_alert_sec
+      <= health_report_gap_sec + monitor_heartbeat_stale_after_sec + watchdog_check_period_sec)
+
+  MOD-08.storage-lines:
+    kind: promise
+    module: MOD-08
+    says: "The disk warning line is 75 % and the automatic cleanup line is 85 %; growth is planned at 5 % a day and the operator's reaction at 2 days."
+    formula: >-
+      alert_warn_pct == 75 and storage_halt_pct == 85
+      and max_daily_ingest_growth_pct == 5 and operator_reaction_days == 2
+
+  MOD-08.health-reporter:
+    kind: promise
+    module: MOD-08
+    says: "Every pool VM runs the health reporter so that a report leaves even when a read hangs and can be killed, a run is over before the next is due, and the timer's period, its starting slack and the longest run it allows add up to at most 60 seconds."
+    formula: >-
+      report_leaves_when_a_read_hangs and pool_vms_without_health_reporter == 0
+      and 0 <= host_report_timer_slack_sec
+      and 0 <= host_report_run_max_sec < host_report_period_sec
+      and host_report_period_sec + host_report_timer_slack_sec + host_report_run_max_sec <= 60
+
+  MOD-05.silent-server-alerts:
+    kind: promise
+    module: MOD-05
+    says: "An incomplete report of any pool VM, and a report of a pool VM other than the sandbox that is missing or more than 300 seconds old, raise an alert once 3 checks in a row, 60 seconds apart, have seen it."
+    formula: >-
+      host_report_stale_after_sec == 300 and alert_check_period_sec == 60
+      and alert_checks_before_send == 3 and silent_server_is_alerted
+      and incomplete_report_is_alerted
+
+  MOD-05.silent-sandbox-alerts:
+    kind: promise
+    module: MOD-05
+    says: "A silent sandbox raises the same alert as any other pool VM."
+    formula: "silent_sandbox_is_alerted"
+    not_yet: "A silent sandbox raises no alert: it only shows as UNKNOWN, because stopping it or rolling it back is normal (wangzitian0/infra3#145). Either the owner rewords the need to leave out a sandbox that is stopped on purpose, or the alert is built (wangzitian0/infra3#410)."
+
+  MOD-08.monitor-watched:
+    kind: promise
+    module: MOD-08
+    says: "The watchdog outside the house looks every 300 seconds and raises an alert when the evaluator's heartbeat is more than 180 seconds old."
+    formula: >-
+      monitor_heartbeat_stale_after_sec == 180 and watchdog_check_period_sec == 300
+      and silent_monitor_is_alerted
+
+  R-023.warn-before-cleanup:
+    kind: claim
+    of: R-023
+    says: "A disk warning precedes the automatic cleanup line by the planned reaction time at the planned daily growth."
+    formula: "alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= storage_halt_pct"
+
+  R-023.health-report-every-minute:
+    kind: claim
+    of: R-023
+    says: "Every pool VM sends a health report every minute."
+    formula: "pool_vms_without_health_reporter == 0 and health_report_gap_sec <= 60"
+
+  R-023.silent-vm-alerted:
+    kind: claim
+    of: R-023
+    says: "A pool VM whose report is missing 3 times in a row, or is incomplete, raises an alert before a fourth report is due (240 seconds after the last one)."
+    formula: >-
+      incomplete_report_is_alerted and server_silence_to_alert_sec <= 240
+      and monitor_silence_to_alert_sec <= 240
+    not_yet: "The alert leaves up to 480 seconds after the last report, when at least 7 reports are already missing, not 3, and up to 540 seconds for the VM that runs the evaluator: a report is stale only above 300 seconds and the evaluator then sends at its third check. The design closes this (wangzitian0/infra3#431)."
+
+  R-023.silent-sandbox-alerted:
+    kind: claim
+    of: R-023
+    says: "The digital worker's sandbox is no exception: its missing report raises the alert too."
+    formula: "silent_sandbox_is_alerted"
+
+  R-023.worker-spend-capped:
+    kind: claim
+    of: R-023
+    says: "The digital worker cannot spend past a hard limit that its vendors enforce."
+    formula: "worker_spend_stops_at_a_hard_limit"

@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  inbound_wan_port_count:
+    discharge: inspection
+    how: "Open the port forwarding table of the home router."
+    issue: 267
+    since: 2026-12-29

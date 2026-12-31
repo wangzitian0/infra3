@@ -42,6 +42,8 @@ jobs:
             exit 1
           fi
           "$RUNNER_TEMP/graph/bin/python" -I formal/engine/graph.py --check
+          # No committed page holds a total, so the totals of each run are on its summary page.
+          "$RUNNER_TEMP/graph/bin/python" -I formal/engine/graph.py --summary >> "$GITHUB_STEP_SUMMARY"
 
       - uses: ./.github/actions/setup-ci
 
@@ -76,6 +78,12 @@ jobs:
           git diff --exit-code
           .venv/bin/pytest -q -n auto --dist worksteal --durations=15 \
             --ignore=tests/test_design_mutations.py --ignore=tests/test_verify.py
+
+      - name: Add the grounding and older-model totals to the run summary
+        run: |
+          set -euo pipefail
+          .venv/bin/python formal/model/grounding.py --summary >> "$GITHUB_STEP_SUMMARY"
+          .venv/bin/python -m formal.engine render-wiki --summary >> "$GITHUB_STEP_SUMMARY"
 
   proof:
     name: proof

@@ -1,0 +1,20 @@
+schema_version: 1
+stories:
+  - id: S-009-1
+    law: R-009
+    sentence: "87cc10932aab6f4e"
+    story: The rented VPS is unreachable for 7 days and nothing at home needs it.
+    given: {home_runtime_depends_on_vps: false, vps_offline_days: 7, vps_min_offline_autonomy_days: 7}
+    verdict: pass
+  - id: S-009-2
+    law: R-009
+    sentence: "87cc10932aab6f4e"
+    story: A home application cannot start while the rented VPS is unreachable.
+    given: {home_runtime_depends_on_vps: true}
+    verdict: reject
+  - id: S-009-3
+    law: R-009
+    sentence: "87cc10932aab6f4e"
+    story: Home was only shown to run for 3 days without the rented VPS.
+    given: {home_runtime_depends_on_vps: false, vps_offline_days: 3, vps_min_offline_autonomy_days: 7}
+    verdict: reject

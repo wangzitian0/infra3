@@ -1,0 +1,22 @@
+units:
+  MOD-05.obs:
+    host_report_stale_after_sec: 300
+    alert_check_period_sec: 60
+    alert_checks_before_send: 3
+    silent_server_is_alerted: true
+    silent_sandbox_is_alerted: false
+    incomplete_report_is_alerted: true
+  MOD-08.homer:
+    alert_warn_pct: 75
+    operator_reaction_days: 2
+    storage_halt_pct: 85
+    max_daily_ingest_growth_pct: 5
+    pool_vms_without_health_reporter: 0
+    host_report_period_sec: 30
+    host_report_timer_slack_sec: 5
+    host_report_run_max_sec: 25
+    report_leaves_when_a_read_hangs: true
+  MOD-08.watchdog:
+    monitor_heartbeat_stale_after_sec: 180
+    watchdog_check_period_sec: 300
+    silent_monitor_is_alerted: true

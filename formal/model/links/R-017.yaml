@@ -1,0 +1,32 @@
+schema_version: 1
+links:
+  R-017:
+    # 1. $INFRA_REPO stays public with mandatory workflow approval for outside ...
+    - sentence: "49df3301855793a4"
+      note: "no formula reads the repository settings: see the R-017 lines on the proof board"
+    # 2. The GitHub production environment locks deployments to main under Single- ...
+    - sentence: "328a72a926b6ab80"
+      clauses:
+        - gh_prod_env_owner_on_main
+        - no_repo_prod_secrets
+        - pr_plan_gate_blocks_broken_plan
+    # 3. Tracked files, Wiki pages, and PR tofu plan comments (resource counts and names ...
+    - sentence: "836d04c23666b61a"
+      note: "the public scan runs as its own step of the required check (`python3 -m formal.engine.hygiene`), not as a formula"
+    # 4. Third-party GitHub Actions referenced in workflows must be pinned to full ...
+    - sentence: "e196420c820dc881"
+      clauses:
+        - actions_sha_pinned
+    # 5. .github/CODEOWNERS locks the exact 12-path transitive human trust root ...
+    - sentence: "57d9b305392e7fc2"
+      clauses:
+        - ai_cannot_weaken_own_gate
+    # 6. The formal plan verifier executes under env -i with zero inherited CI/cloud ...
+    - sentence: "69e2b9ae1ac2502e"
+      clauses:
+        - verifier_clean_env_isolated
+        - pre_merge_write_debt_bounded
+        - pre_merge_zero_write_creds
+unstated:
+  - clause: R-017/no_retired_runner
+    note: "Only the deprecated R-007 and AGENTS.md say the in-home runner is retired."

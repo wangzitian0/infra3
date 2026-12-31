@@ -1,0 +1,21 @@
+schema_version: 1
+links:
+  R-004:
+    # 1. $HOST_NODE_NAME runs two host-direct outbound rescue channels bypassing ...
+    - sentence: "741ff535d8a85fdd"
+      clauses:
+        - gw_down_channel_survival
+      missing: "both channels exist while the gateway is up, the five Access apps and who reaches what"
+    # 2. When gateway00 is down and either single rescue channel fails, $AI_EMAIL (via ...
+    - sentence: "4fcca07ca235a9ca"
+      clauses:
+        - gw_down_channel_survival
+      missing: "which accounts reach the host, ops00, the router and the access points"
+    # 3. Rescue connectors enforce local access.required: true with audTag verification ...
+    - sentence: "bd04ffa1081a8091"
+      clauses:
+        - cf_local_audtag_enforced
+        - root_ssh_disabled
+        - ts_max_nodes_le_3
+        - ts_node_count_bounded
+      missing: "PermitOpen, the Tailscale host flags, and root SSH itself: its sensor reads LAN reservations"

@@ -1,0 +1,13 @@
+undecided_clauses:
+  - R-017/pre_merge_zero_write_creds  # baseline write creds in production-plan (#135 Slice 2/3)
+pinned_clauses:
+  R-017:
+    gh_prod_env_owner_on_main: "4576b918de902285"
+    no_repo_prod_secrets: "3d676ddf49a8edce"
+    actions_sha_pinned: "87ecd513ac14ac06"
+    no_retired_runner: "06697d1a671e2c90"
+    ai_cannot_weaken_own_gate: "27d37df00988e717"
+    verifier_clean_env_isolated: "7a7fed152436ed7b"
+    pr_plan_gate_blocks_broken_plan: "3c9cf4677c97ec14"
+    pre_merge_write_debt_bounded: "b13de3df269c3ec9"
+    pre_merge_zero_write_creds: "3231cafd0ec58d2f"

@@ -1,0 +1,23 @@
+schema_version: 1
+links:
+  R-016:
+    # 1. The entire infrastructure must be rebuildable from bare metal using at most 3 ...
+    - sentence: "ea5c1023f3bc7f4a"
+      note: "no formula counts the sources a rebuild reads: see the R-016 lines on the proof board"
+    # 2. No persistent server stores irreplaceable state solely on local VM disks outside ...
+    - sentence: "6cfd32cc0962bfdd"
+      note: "no formula reads what is on a disk: see the R-016 lines on the proof board"
+    # 3. Owner intent: PVE is installed on site, the Cloudflare and Tailscale doors open, ...
+    - sentence: "d1359a2d88b0c344"
+      clauses:
+        - machines_have_converge_code
+      missing: "PVE is installed by hand and ops00 by script: only converge code per machine is read"
+    # 4. Owner intent: rescue by hand from a clear document, management 100% by script, ...
+    - sentence: "db31fe6eb3289bf3"
+      clauses:
+        - planes_rebuild_demonstrated
+    # 5. The repository respects the declared module encapsulation boundaries in ...
+    - sentence: "bd4b7595aedf4caa"
+      clauses:
+        - module_encapsulation_clean
+        - stratified_downward_fault_immunity

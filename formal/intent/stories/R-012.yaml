@@ -1,0 +1,14 @@
+schema_version: 1
+stories:
+  - id: S-012-1
+    law: R-012
+    sentence: "34cba2cd1fa80ddd"
+    story: A compose file reaches the database through a fixed internal IP address.
+    given: {compose_hardcoded_internal_ip_count: 1}
+    verdict: reject
+  - id: S-012-2
+    law: R-012
+    sentence: "34cba2cd1fa80ddd"
+    story: One internal name has a public DNS record.
+    given: {internal_dns_public_records: 1}
+    verdict: reject

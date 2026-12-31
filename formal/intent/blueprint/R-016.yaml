@@ -1,0 +1,71 @@
+nodes:
+  MOD-02.machines-from-code:
+    kind: promise
+    module: MOD-02
+    says: "Every machine in the inventory has a converge playbook."
+    formula: "machines_without_converge_code == 0"
+
+  MOD-04.dependencies-point-down:
+    kind: promise
+    module: MOD-04
+    says: "No layer needs an upper or parallel one, as far as these say it: the providers of the stacks, the declared flows, and whether the applications or the object store wait for the observability layer to start or to report healthy."
+    formula: "dependencies_on_a_layer_above == 0"
+
+  R-016.rebuild-from-three-sources:
+    kind: claim
+    of: R-016
+    says: "With the AI account lost, the whole infrastructure can be rebuilt from bare metal from at most three outside sources: GitHub, keys that the owner keeps offline, and the locked backups."
+    formula: "a_rebuild_needs_only_the_three_sources"
+    not_yet: "No rebuild on empty machines has run (wangzitian0/infra3#382)."
+
+  R-016.nothing-only-on-one-machine:
+    kind: claim
+    of: R-016
+    says: "No persistent server holds, only on its own disks, state that cannot be replaced."
+    formula: "no_state_lives_only_on_one_machine"
+    not_yet: "No check compares what each machine holds with what the outside sources hold (wangzitian0/infra3#282)."
+
+  R-016.every-machine-has-code:
+    kind: claim
+    of: R-016
+    says: "Every machine in the inventory has converge code in this repository."
+    formula: "machines_without_converge_code == 0"
+
+  R-016.nothing-else-by-hand:
+    kind: claim
+    of: R-016
+    says: "Only the steps that open the doors are done by hand; after them no machine, container or service needs a hand step that code does not do."
+    formula: "no_hand_step_is_needed_after_the_doors_are_open"
+    not_yet: "No rebuild on empty machines has shown it (wangzitian0/infra3#382)."
+
+  R-016.rescue-by-one-document:
+    kind: claim
+    of: R-016
+    says: "The rescue plane is restored by hand and scripts by following one document that names the link to open at each step."
+    formula: "rescue_follows_one_complete_document"
+    not_yet: "No rescue drill has followed the document to the end (wangzitian0/infra3#382)."
+
+  R-016.lower-needs-no-upper:
+    kind: claim
+    of: R-016
+    says: "No layer needs an upper or parallel one, as far as these say it: the providers of the stacks, the declared flows, and whether the applications or the object store wait for the observability layer to start or to report healthy."
+    formula: "dependencies_on_a_layer_above == 0"
+
+  R-016.no-other-way-up:
+    kind: claim
+    of: R-016
+    says: "Nothing else that a layer reads or calls makes it need an upper or parallel one."
+    formula: "no_layer_needs_a_layer_above_in_any_other_way"
+    not_yet: "The proof graph reads no other dependency: what a service calls while it runs shows only when an upper layer is broken on purpose (wangzitian0/infra3#318)."
+
+  R-016.upper-fault-contained:
+    kind: claim
+    of: R-016
+    says: "A crash or a fault of an upper or parallel layer leaves every layer below healthy and able to be repaired."
+    formula: "a_fault_above_leaves_every_layer_below_healthy_and_repairable"
+    not_yet: "No drill breaks an upper layer and reads the layers below (wangzitian0/infra3#318)."
+
+unstated:
+  R-016:
+    - "means: who installs PVE and opens Cloudflare and Tailscale, and that cornerstone builds ops00."
+    - "means: the declared module boundaries; module_encapsulation_clean of the older model checks that providers stay inside their modules."

@@ -1,0 +1,4 @@
+pinned_clauses:
+  R-025:
+    glue_to_compose_ratio_le_bound: "80682f82a1b66b37"
+    no_duplicate_app_test_glue: "dc3bad1124d2e652"

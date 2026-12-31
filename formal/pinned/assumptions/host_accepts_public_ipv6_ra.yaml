@@ -1,0 +1,7 @@
+schema_version: 1
+assumptions:
+  host_accepts_public_ipv6_ra:
+    discharge: host_probe
+    how: "Read accept_ra of the public interface on the L1 host."
+    issue: 267
+    since: 2026-12-29

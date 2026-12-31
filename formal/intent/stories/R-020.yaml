@@ -1,0 +1,20 @@
+schema_version: 1
+stories:
+  - id: S-020-1
+    law: R-020
+    sentence: "d6d991d07d95e5ae"
+    story: Staging is seeded with a full copy of the production database.
+    given: {staging_holds_full_prod_dump: true}
+    verdict: reject
+  - id: S-020-2
+    law: R-020
+    sentence: "d6d991d07d95e5ae"
+    story: A production release hook writes data on its own, besides applying the approved manifest.
+    given: {prod_hook_mutating_task_count: 1}
+    verdict: reject
+  - id: S-020-3
+    law: R-020
+    sentence: "d6d991d07d95e5ae"
+    story: Resetting staging takes 400 seconds.
+    given: {staging_reset_sec: 400}
+    verdict: reject
