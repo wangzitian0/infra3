@@ -215,7 +215,7 @@ def design_and_code_back_up_prod_less_often(tree: Path) -> None:
     _edit(tree, DESIGN, "code_prod_backup_period_hours: 24", "code_prod_backup_period_hours: 48")
     _edit(
         tree,
-        "scripts/backup_and_verify.sh",
+        "scripts/storage_backup.sh",
         "PROD_BACKUP_INTERVAL_HOURS=24",
         "PROD_BACKUP_INTERVAL_HOURS=48",
     )

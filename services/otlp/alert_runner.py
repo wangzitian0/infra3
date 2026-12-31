@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import shlex
 import socket
 import sys
@@ -35,7 +36,7 @@ DEFAULT_EXPECTED_HOSTS = ("gateway00", "dokploy00", "data00", "prod00", "ubuntu1
 EXPECTED_HOSTS = DEFAULT_EXPECTED_HOSTS
 DEFAULT_OPTIONAL_HOSTS = ("ubuntu102",)
 DEFAULT_EXPECTED_PROD_APP_CONTAINERS: tuple[str, ...] = ()
-NO_BACKUP_HOSTS = frozenset({"gateway00"})
+NO_BACKUP_HOSTS = frozenset({"gateway00", "data00", "prod00", "ubuntu100"})
 NO_DOCKER_HOSTS = frozenset({"gateway00"})
 STAGING_HOSTS = frozenset({"ubuntu100", "ubuntu102"})
 BACKUP_VERIFY_UNITS = frozenset({"systemd:infra3-backup-verify.service"})
@@ -790,6 +791,7 @@ def check_cold_backup_health(
     now_ts: int | None = None,
     http_fn=_http_req,
     list_fn=None,
+    require_complete: bool = False,
 ) -> list[dict[str, Any]]:
     now = int(time.time()) if now_ts is None else int(now_ts)
     acct = (cfg.get("CF_ACCOUNT_ID") or "").strip()
@@ -798,8 +800,22 @@ def check_cold_backup_health(
     s3_ep = (cfg.get("COLD_R2_S3_ENDPOINT") or "").strip()
     s3_ak = (cfg.get("COLD_R2_ACCESS_KEY") or "").strip()
     s3_sk = (cfg.get("COLD_R2_SECRET_KEY") or "").strip()
-    if not (bkt and ((acct and cf_tok) or list_fn is not None or (s3_ep and s3_ak and s3_sk))):
-        return []
+    has_list = list_fn is not None or bool(s3_ep and s3_ak and s3_sk)
+    if not (bkt and acct and cf_tok and has_list):
+        if not require_complete:
+            if not (bkt and ((acct and cf_tok) or has_list)):
+                return []
+        else:
+            return [
+                {
+                    "id": "host:storage:backup",
+                    "env": "production",
+                    "severity": "P1",
+                    "page": True,
+                    "target": "backup/cold-r2",
+                    "symptom": "cold_r2_config_missing",
+                }
+            ]
     problems: list[str] = []
     if acct and cf_tok:
         url = f"https://api.cloudflare.com/client/v4/accounts/{acct}/r2/buckets/{bkt}/lock"
@@ -874,17 +890,38 @@ def check_cold_backup_health(
     ]
 
 
+def _is_bucket_resource_key(rk: str, bucket: str) -> bool:
+    prefix = "com.cloudflare.edge.r2.bucket."
+    if not rk.startswith(prefix) or "*" in rk:
+        return False
+    pat = r"(?:[0-9a-f]{32}_[a-z0-9-]+_)?" + re.escape(bucket)
+    return bool(re.fullmatch(pat, rk[len(prefix):]))
+
+
 def check_governance_drift(
     cfg: dict[str, str],
     *,
     repo: str = "wangzitian0/infra3",
     http_fn=_http_req,
+    require_complete: bool = False,
 ) -> list[dict[str, Any]]:
     gh_tok = (cfg.get("GH_ADMIN_RO_TOKEN") or "").strip()
     cf_tok = (cfg.get("CF_WATCHDOG_RO_TOKEN") or "").strip()
     acct = (cfg.get("CF_ACCOUNT_ID") or "").strip()
-    if not (gh_tok or (cf_tok and acct)):
-        return []
+    if not (gh_tok and cf_tok and acct):
+        if require_complete:
+            return [
+                {
+                    "id": "governance:drift",
+                    "env": "production",
+                    "severity": "P2",
+                    "page": True,
+                    "target": "governance",
+                    "symptom": "governance_config_missing",
+                }
+            ]
+        if not (gh_tok or (cf_tok and acct)):
+            return []
     problems: list[str] = []
     if gh_tok:
         hdr = {"Authorization": f"Bearer {gh_tok}", "Accept": "application/vnd.github+json"}
@@ -901,6 +938,8 @@ def check_governance_drift(
                         ds, dt = http_fn(f"{base}/rulesets/{it['id']}", headers=hdr, timeout=10.0)
                         if ds == 200 and dt:
                             active.append(json.loads(dt))
+                        else:
+                            problems.append(f"gh_ruleset_{it.get('id')}:http_{ds}")
                 def_rs = [
                     r
                     for r in active
@@ -949,6 +988,21 @@ def check_governance_drift(
             ]
             if es != 200 or bps != [("branch", "main")]:
                 problems.append("gh_prod_env_lock_drift")
+            il_st, il_txt = http_fn(f"{base}/interaction-limits", headers=hdr, timeout=10.0)
+            il_doc = json.loads(il_txt) if il_st == 200 and il_txt else {}
+            fp_st, fp_txt = http_fn(
+                f"{base}/actions/permissions/fork-pr-contributor-approval",
+                headers=hdr,
+                timeout=10.0,
+            )
+            fp_doc = json.loads(fp_txt) if fp_st == 200 and fp_txt else {}
+            il_ok = isinstance(il_doc, dict) and il_doc.get("limit") == "collaborators_only"
+            fp_ok = (
+                isinstance(fp_doc, dict)
+                and fp_doc.get("approval_policy") == "all_external_contributors"
+            )
+            if il_st != 200 or not il_ok or fp_st != 200 or not fp_ok:
+                problems.append("gh_admin_switches_drift")
         except Exception as exc:
             problems.append(f"gh_gov_error:{type(exc).__name__}")
     if cf_tok and acct:
@@ -960,6 +1014,63 @@ def check_governance_drift(
             cnt = len(body.get("result") or ()) if body.get("success") else -1
             if st != 200 or cnt < min_apps:
                 problems.append(f"cf_access_apps:{cnt}")
+            tok_url = "https://api.cloudflare.com/client/v4/user/tokens?per_page=100"
+            ts, ttxt = http_fn(tok_url, headers={"Authorization": f"Bearer {cf_tok}"}, timeout=10.0)
+            tdoc = json.loads(ttxt) if ts == 200 and ttxt else {}
+            result = (tdoc.get("result") or ()) if isinstance(tdoc, dict) else ()
+            info = (tdoc.get("result_info") or {}) if isinstance(tdoc, dict) else {}
+            truncated = isinstance(info, dict) and (
+                int(info.get("total_pages") or 1) > 1
+                or int(info.get("count") or 0) > len(result)
+            )
+            if ts != 200 or not isinstance(tdoc, dict) or not tdoc.get("success") or truncated:
+                problems.append(f"cf_r2_token_isolation:http_{ts}:truncated_{truncated}")
+            else:
+                b_prod = (cfg.get("R2_STATE_PROD_BUCKET") or "infra3-state-prod").strip()
+                b_cold = (cfg.get("COLD_R2_BUCKET") or "infra3-cold-backups").strip()
+                b_nonprod = (cfg.get("R2_STATE_NONPROD_BUCKET") or "infra3-state-nonprod").strip()
+                b_bot = (cfg.get("R2_BOT_BUCKET") or "infra3-bot").strip()
+                by_name: dict[str, dict[str, Any]] = {}
+                dups: set[str] = set()
+                for it in result:
+                    if isinstance(it, dict) and it.get("status") == "active":
+                        tn = str(it.get("name") or "")
+                        if tn in by_name:
+                            dups.add(tn)
+                        else:
+                            by_name[tn] = it
+                specs = (
+                    ("infra3-r2-state-nonprod", b_nonprod, (b_prod, b_cold)),
+                    ("infra3-bot-memory-rw", b_bot, (b_prod, b_cold)),
+                )
+                for tn, must_have, forbidden in specs:
+                    if tn in dups or not (tok := by_name.get(tn)):
+                        tag = "duplicate" if tn in dups else "missing"
+                        problems.append(f"cf_r2_token_isolation:{tag}:{tn}")
+                        continue
+                    pols = [p for p in (tok.get("policies") or ()) if isinstance(p, dict)]
+                    allow = [p for p in pols if p.get("effect", "allow") != "deny"]
+                    allow_keys = [str(rk) for p in allow for rk in (p.get("resources") or {})]
+                    all_keys = [str(rk) for p in pols for rk in (p.get("resources") or {})]
+                    pgs = {
+                        str(pg.get("name"))
+                        for p in allow
+                        for pg in (p.get("permission_groups") or ())
+                        if isinstance(pg, dict)
+                    }
+                    if any(
+                        _is_bucket_resource_key(rk, fb) or fb in rk
+                        for fb in forbidden
+                        if fb
+                        for rk in all_keys
+                    ):
+                        problems.append(f"cf_r2_token_isolation:cross_bucket:{tn}")
+                    if not allow_keys or not all(
+                        _is_bucket_resource_key(rk, must_have) for rk in allow_keys
+                    ):
+                        problems.append(f"cf_r2_token_isolation:wildcard_or_unscoped:{tn}")
+                    if "Workers R2 Storage Write" in pgs:
+                        problems.append(f"cf_r2_token_isolation:acct_write:{tn}")
         except Exception as exc:
             problems.append(f"cf_gov_error:{type(exc).__name__}")
     if not problems:
@@ -1087,9 +1198,19 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
     fault_map = {f["id"]: f for f in host_faults}
     aux_cache = state.setdefault("aux_checks", {"updated_at": 0, "faults": []})
     if now_ts - int(aux_cache.get("updated_at") or 0) >= AUX_CHECK_INTERVAL_SEC:
+        req_aux = any(
+            bool((cfg.get(k) or "").strip())
+            for k in (
+                "COLD_R2_BUCKET",
+                "COLD_R2_S3_ENDPOINT",
+                "GH_ADMIN_RO_TOKEN",
+                "CF_WATCHDOG_RO_TOKEN",
+                "CF_ACCOUNT_ID",
+            )
+        )
         aux_faults = [
-            *check_cold_backup_health(cfg, now_ts=now_ts),
-            *check_governance_drift(cfg),
+            *check_cold_backup_health(cfg, now_ts=now_ts, require_complete=req_aux),
+            *check_governance_drift(cfg, require_complete=req_aux),
         ]
         aux_cache["updated_at"] = now_ts
         aux_cache["faults"] = aux_faults

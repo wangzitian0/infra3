@@ -45,24 +45,15 @@ When rebuilding stateless VMs or recovering from cold storage, inject only machi
 
 ## 4. Host files for backups
 
-### 4.1 Interim restic timers (`#240`)
+### 4.1 OpenBao Raft snapshot timer (`dokploy00`, `#296`)
 
-The `#240` `infra3-backup-verify.{service,timer}` units remain active on `prod00`, `data00`, `dokploy00`, and `ubuntu100` until the first `#361` pull-based package restore passes. Create this file by hand **before** a release first brings the timers to the host. Owner `root`, mode `0600`, values from 1Password. Without it the service fails.
+`dokploy00` runs `infra3-backup-verify.{service,timer}` daily at `01:40 UTC` (plus `infra3-openbao-digest-watch.timer` every 15 minutes) to write encrypted OpenBao Raft snapshots directly to owner R2 via `bao agent -exit-after-auth` and `/usr/local/sbin/infra3-openbao-snapshot run`. It uses scoped AppRole credentials in `/etc/openbao/approle/` with no `/etc/infra3/backup.env`.
 
-`/etc/infra3/backup.env` on `prod00`, `data00`, `dokploy00` (and `ubuntu100`):
-
-| Key | Value |
-|---|---|
-| `BACKUP_PASSPHRASE` | restic password, a different one per environment |
-| `BACKUP_DEST`, `BACKUP_REQUIRE_MOUNTPOINT` | `/srv/backups`, and `0` while that path is not a separate disk |
-| `BACKUP_DATA_DIR`, `BACKUP_PG_*`, `BACKUP_REDIS_CONTAINER`, `BACKUP_OPENBAO_DATA_DIR`, `BACKUP_S3_SOURCE` | what this host stores (`BACKUP_OPENBAO_DATA_DIR` streams PebbleDB directly excluding only its `LOCK`; prefer `BACKUP_DATA_DIR=/srv/rustfs` for client-side `restic` encryption, while `BACKUP_S3_SOURCE` in direct mode syncs via `rclone` with `--backup-dir` and requires `rclone crypt` remotes for E2E encryption) |
-| `BACKUP_DIRECT_OFFSITE`, `BACKUP_METADATA_ONLY_RESTORE`, `BACKUP_CHECK_SUBSET` | set `1` / `1` / `10%` on large hosts (`data00`) to stream `restic` directly to `rclone:` remotes without a local `restic-repo` copy or full `/tmp` restore |
-| `BACKUP_R2_DEST`, `BACKUP_DRIVE_DEST` | rclone targets. Both are mandatory on the three production hosts (R2 is append-only; no `forget`/`prune`) |
-| `RCLONE_CONFIG_*` | credentials of the two rclone remotes |
+The legacy `#240` `restic` timers on `prod00`, `data00`, and `ubuntu100` were retired after the first `#361` pull-based package restore passed. Their playbooks remove the legacy timer/service units, `/usr/local/sbin/infra3-backup-verify`, `/etc/infra3/backup.env`, and `/var/lib/infra3/backup-status.json`.
 
 Alerts are delivered centrally by the `alert-bridge` sidecar inside `services/otlp/compose.yaml` on `data00` using OpenBao `tmpfs` secrets (no plaintext `/etc/infra3/alert.env` on hosts).
 
-Check: `systemctl start infra3-backup-verify` succeeds, and `/var/lib/infra3/backup-status.json` holds the current time.
+Check on `dokploy00`: `systemctl list-timers infra3-backup-verify.timer infra3-openbao-digest-watch.timer` shows active timers.
 
 ### 4.2 Pull-based ciphertext exports (`#361`, `#363`)
 
