@@ -27,7 +27,7 @@ links:
       clauses:
         - keep_vms_dual_delete_protected
       missing: a disposable VM can be rebuilt from code
-    - sentence: 191a5d2ade10397c
+    - sentence: 760b782a9497af2a
       clauses:
         - worm_lock_enabled
         - worm_token_no_delete
