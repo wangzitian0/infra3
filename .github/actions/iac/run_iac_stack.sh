@@ -285,6 +285,11 @@ preview_teardown() {
         docker network rm "$net" >/dev/null 2>&1 || true
       fi
     done < <(docker network ls --format '{{.Name}}' 2>/dev/null | awk -v p="infra3-preview-${run_id}-" 'index($0, p) == 1 {print $0}')
+    while IFS= read -r vol; do
+      if [ -n "$vol" ]; then
+        docker volume rm "$vol" >/dev/null 2>&1 || true
+      fi
+    done < <(docker volume ls --format '{{.Name}}' 2>/dev/null | awk -v p="infra3-preview-${run_id}-" 'index($0, p) == 1 {print $0}')
   fi
   case "$pdir" in
     ""|"/") ;;
@@ -320,6 +325,10 @@ from lib.names import encode as names_encode
 prod_pin = json.loads((repo_root / "production.json").read_text(encoding="utf-8"))
 prev_apps = prod_pin.get("apps") or {}
 dry_run = os.environ.get("PREVIEW_DRY_RUN") == "1"
+# The App, as it is seen from inside its own container.
+app_url = "http://127.0.0.1:8000"
+# Names only: the App image defines each stand-in and its variables (`infra2_sdk.testkit`).
+standin_names = ("otlp", "openpanel", "llm", "mail", "oauth")
 
 def parse_compose_img(app: str) -> tuple[str, str, str, dict]:
     cpath = repo_root / "services" / app / "compose.yaml"
@@ -350,7 +359,7 @@ def mk_writable_dir(path: Path) -> None:
     os.chmod(path, 0o777)
 
 def write_private_yaml(path: Path, doc: dict) -> None:
-    path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    path.write_text(yaml.safe_dump(doc, sort_keys=False, width=4096), encoding="utf-8")
     os.chmod(path, 0o600)
 
 def compose_run(project: str, files: list[Path], env: dict[str, str], args: list[str]) -> subprocess.CompletedProcess:
@@ -439,7 +448,9 @@ write_private_yaml(
     },
 )
 
-def build_app_override(app: str, ver: str, digest: str) -> Path:
+def build_app_override(
+    app: str, ver: str, digest: str, standins: dict | None = None, standin_env: str = ""
+) -> Path:
     repo_prefix, svcs = meta_by_app[app]
     app_env_lines = [
         "export POSTGRES_USER='todo'",
@@ -451,11 +462,16 @@ def build_app_override(app: str, ver: str, digest: str) -> Path:
         f"export S3_ACCESS_KEY='{s3_ak}'",
         f"export S3_SECRET_KEY='{s3_sk}'",
     ]
+    if standins:
+        app_env_lines.append(f"export APP_PUBLIC_URL='{app_url}'")
+        app_env_lines.append(f"export AUTH_TOKEN_SECRET='{secrets.token_hex(32)}'")
+    app_env = "".join(f"{line}\n" for line in app_env_lines) + standin_env
+    # A quoted here-document keeps each value as it is: one may hold quotes or span lines.
     app_env_script = (
-        "printf '%s\\n' "
-        + " ".join(f'"{line}"' for line in app_env_lines)
-        + " > /secrets/app.env && chmod 0444 /secrets/app.env && echo ok > /tmp/.token && exec tail -f /dev/null"
-    )
+        "cat > /secrets/app.env <<'PREVIEW_APP_ENV' && chmod 0444 /secrets/app.env"
+        " && echo ok > /tmp/.token && exec tail -f /dev/null\n"
+        f"{app_env}PREVIEW_APP_ENV\n"
+    ).replace("$", "$$")  # compose reads `$$` as `$`
     ov_svcs: dict[str, dict] = {
         "vault-agent": {
             "entrypoint": ["sh", "-c", app_env_script],
@@ -468,9 +484,13 @@ def build_app_override(app: str, ver: str, digest: str) -> Path:
             },
         }
     }
-    for sname, sbody in svcs.items():
-        if isinstance(sbody, dict) and str(sbody.get("image") or "").startswith(f"{repo_prefix}:"):
-            ov_svcs.setdefault(sname, {})["image"] = f"{repo_prefix}:{ver}@{digest}"
+    of_app = [
+        name
+        for name, body in svcs.items()
+        if isinstance(body, dict) and str(body.get("image") or "").startswith(f"{repo_prefix}:")
+    ]
+    for sname in of_app:
+        ov_svcs.setdefault(sname, {})["image"] = f"{repo_prefix}:{ver}@{digest}"
     if "s3-init" in svcs:
         ov_svcs.setdefault("s3-init", {})["networks"] = ["egress", "dokploy-network"]
     if "postgres" in svcs:
@@ -484,6 +504,15 @@ def build_app_override(app: str, ver: str, digest: str) -> Path:
     if "app" in svcs:
         ov_svcs.setdefault("app", {})["healthcheck"] = {
             "interval": "3s", "timeout": "5s", "retries": 30, "start_period": "5s"
+        }
+    if standins:
+        for sname in of_app:
+            joined = ov_svcs[sname].get("networks", [])
+            ov_svcs[sname]["networks"] = [*joined, "standins"]
+        # `otlp` has no healthcheck of its own: its reader `otlp-signals` answers for it.
+        ov_svcs.setdefault("app", {})["depends_on"] = {
+            name: {"condition": "service_healthy" if "healthcheck" in body else "service_started"}
+            for name, body in standins.items()
         }
     ov_path = pdir / f"{app}.override.yaml"
     write_private_yaml(ov_path, {"services": ov_svcs})
@@ -543,14 +572,73 @@ if up_s3.returncode != 0:
     dump_and_down(rustfs_proj, rustfs_files, rustfs_env)
     sys.exit(1)
 
+def image_output(image: str, *command: str) -> str | None:
+    """What a command of the image prints, run with no network; None when it cannot run."""
+    res = subprocess.run(
+        ["docker", "run", "--rm", "--network", "none", image, *command],
+        env=base_env, capture_output=True, text=True, check=False,
+    )
+    if res.returncode == 0:
+        return res.stdout
+    print(f"FAIL: cannot run {command} in {image}: {res.stderr.strip()}", file=sys.stderr, flush=True)
+    return None
+
+def app_passes(app: str, ver: str, container: str, has_journey: bool) -> bool:
+    gate_cmd = (
+        f"if [ -f /app/gate.py ]; then "
+        f"exec python /app/gate.py {app_url} --service '{app}/preview' --expected-version '{ver}'; "
+        f"else python -c \"import urllib.request; assert urllib.request.urlopen('{app_url}/health', timeout=5).status == 200\"; fi"
+    )
+    gate = subprocess.run(["docker", "exec", container, "sh", "-c", gate_cmd], text=True, check=False)
+    if gate.returncode != 0:
+        return False
+    print(f"PASS: gate: {app_url} passed ({app}/preview {ver})", flush=True)
+    if not has_journey:
+        print("NOT CHECKED journey: the image has no check.py", flush=True)
+        return True
+    # The App's own journey, then what it left in the stand-ins.
+    check_cmd = f". /secrets/app.env && exec python /app/check.py {app_url} --summary"
+    check = subprocess.run(
+        ["docker", "exec", container, "sh", "-c", check_cmd], capture_output=True, text=True, check=False
+    )
+    print(check.stdout, end="", flush=True)
+    print(check.stderr, end="", file=sys.stderr, flush=True)
+    lines = check.stdout.splitlines()
+    # Each thing can be read from a stand-in, so NOT CHECKED fails here too, and so does silence.
+    unchecked = any(line.startswith("NOT CHECKED") for line in lines)
+    if check.returncode != 0 or unchecked or not any(line.startswith("PASS ") for line in lines):
+        print(f"FAIL: journey: {app}/preview {ver} (check.py exit {check.returncode})", flush=True)
+        return False
+    print(f"PASS: journey: {app}/preview {ver}", flush=True)
+    return True
+
 def run_app_smoke(app: str, ver: str, digest: str, data_subdir: str) -> bool:
-    ov_path = build_app_override(app, ver, digest)
     data_root = pdir / "data" / data_subdir
     mk_writable_dir(data_root / "postgres")
     mk_writable_dir(data_root / "redis")
     proj = f"infra3-preview-{run_id}-{app}"
     app_container = proj
-    files = [repo_root / "services" / app / "compose.yaml", ov_path]
+    image = f"{meta_by_app[app][0]}:{ver}@{digest}"
+    probe = "import os; print(os.path.isfile('/app/check.py'))"
+    answer = (image_output(image, "python", "-c", probe) or "").strip()
+    if answer not in ("True", "False"):
+        print(f"FAIL: cannot tell whether {image} has /app/check.py", file=sys.stderr, flush=True)
+        return False
+    has_journey = answer == "True"
+    standins, standin_env, standin_files, network = None, "", [], ""
+    if has_journey:
+        network = f"{proj}-standins"
+        testkit = ("python", "-m", "infra2_sdk.testkit")
+        fragment = image_output(image, *testkit, "fragment", "--network", network, *standin_names)
+        standin_env = image_output(image, *testkit, "fragment-env", *standin_names)
+        if fragment is None or standin_env is None:
+            return False
+        standins = yaml.safe_load(fragment)["services"]
+        standin_files = [pdir / f"{app}.standins.yaml"]
+        standin_files[0].write_text(fragment, encoding="utf-8")
+        subprocess.run(["docker", "network", "create", "--internal", network], stdout=subprocess.DEVNULL, check=True)
+    ov_path = build_app_override(app, ver, digest, standins, standin_env)
+    files = [repo_root / "services" / app / "compose.yaml", ov_path, *standin_files]
     env = {
         **base_env,
         "ENVIRONMENT": "preview",
@@ -574,21 +662,14 @@ def run_app_smoke(app: str, ver: str, digest: str, data_subdir: str) -> bool:
     }
     print(f"==> preview booting blank-store {proj} ({ver})", flush=True)
     up = compose_run(proj, files, env, ["up", "-d", "--wait", "--wait-timeout", "180"])
-    if up.returncode != 0:
+    passed = up.returncode == 0 and app_passes(app, ver, app_container, has_journey)
+    if passed:
+        compose_run(proj, files, env, ["down", "-v", "--remove-orphans"])
+    else:
         dump_and_down(proj, files, env)
-        return False
-    gate_cmd = (
-        f"if [ -f /app/gate.py ]; then "
-        f"exec python /app/gate.py http://127.0.0.1:8000 --service '{app}/preview' --expected-version '{ver}'; "
-        f"else python -c \"import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).status == 200\"; fi"
-    )
-    gate = subprocess.run(["docker", "exec", app_container, "sh", "-c", gate_cmd], text=True, check=False)
-    if gate.returncode != 0:
-        dump_and_down(proj, files, env)
-        return False
-    print(f"PASS: gate: http://127.0.0.1:8000 passed ({app}/preview {ver})", flush=True)
-    compose_run(proj, files, env, ["down", "-v", "--remove-orphans"])
-    return True
+    if network:
+        subprocess.run(["docker", "network", "rm", network], stdout=subprocess.DEVNULL, check=False)
+    return passed
 
 try:
     for app in sorted(resolved_apps):
