@@ -402,15 +402,21 @@
           exit 1
         fi
         rc_mode="host"
+        rustfs_container=""
         if [ -x /usr/local/bin/rc ]; then
           rc_bin="/usr/local/bin/rc"
         elif command -v rc >/dev/null 2>&1; then
           rc_bin="$(command -v rc)"
+        elif command -v docker >/dev/null 2>&1 && docker inspect rustfs-app >/dev/null 2>&1; then
+          rc_mode="docker"
+          rustfs_container="rustfs-app"
+          rc_bin="/usr/bin/rc"
         elif command -v docker >/dev/null 2>&1 && docker inspect infra3-rustfs-production >/dev/null 2>&1; then
           rc_mode="docker"
+          rustfs_container="infra3-rustfs-production"
           rc_bin="/usr/bin/rc"
         else
-          echo "ERROR: rc client not found on host or in infra3-rustfs-production container" >&2
+          echo "ERROR: rc client not found on host or in rustfs-app / infra3-rustfs-production container" >&2
           exit 1
         fi
         tmp_dir="$(mktemp -d)"
@@ -444,13 +450,13 @@
             RC_CONFIG_DIR="${tmp_dir}/rc" "$rc_bin" "$@"
           else
             docker exec -i -e RC_CONFIG_DIR=/tmp/rc-bootstrap -e RC_HOST_local="$RC_HOST_local" \
-              infra3-rustfs-production "$rc_bin" "$@"
+              "$rustfs_container" "$rc_bin" "$@"
           fi
         }
         policy_path="${tmp_dir}/readonly-policy.json"
         if [ "$rc_mode" = "docker" ]; then
           policy_path="/tmp/infra3-export-readonly.json"
-          docker exec -i infra3-rustfs-production sh -c 'cat > "$1"' _ "$policy_path" < "${tmp_dir}/readonly-policy.json"
+          docker exec -i "$rustfs_container" sh -c 'cat > "$1"' _ "$policy_path" < "${tmp_dir}/readonly-policy.json"
         fi
         changed=0
         if ! run_rc admin policy info --json local infra3-export-readonly >/dev/null 2>&1; then
@@ -467,7 +473,7 @@
           changed=1
         fi
         if [ "$rc_mode" = "docker" ]; then
-          docker exec infra3-rustfs-production rm -rf /tmp/rc-bootstrap "$policy_path" >/dev/null 2>&1 || true
+          docker exec "$rustfs_container" rm -rf /tmp/rc-bootstrap "$policy_path" >/dev/null 2>&1 || true
         fi
         [ "$changed" -eq 0 ] || echo "CHANGED"
       args:
