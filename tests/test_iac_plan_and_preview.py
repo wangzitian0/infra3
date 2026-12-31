@@ -372,7 +372,7 @@ if argv[0] == "run":
         net = argv[argv.index("fragment") + 2]  # after `fragment --network`
         services = {n: {"networks": ["standins"], **b} for n, b in image["services"].items()}
         doc = {"services": services, "networks": {"standins": {"name": net, "external": True}}}
-        print(json.dumps({**doc, **image.get("top", {})}))
+        print(image.get("fragment") or json.dumps({**doc, **image.get("top", {})}))
 elif argv[0] == "exec" and "check.py" in argv[-1]:
     image = held_by(open(booted_path).read())
     print(image["out"], end="")
@@ -418,9 +418,13 @@ def test_preview_train_runs_every_compose_project_as_preview_with_required_input
 ) -> None:
     """Run the wrapper against a recording `docker` and read what compose would have received.
 
-    An image with no `check.py` keeps the health check, says so, and gets no stand-in.
+    The production pin with no `check.py` keeps the health check, says so, and gets no stand-in.
     """
-    res, all_calls = _run_preview(tmp_path)
+    repo = tmp_path / "repo"
+    shutil.copytree(ROOT / "services", repo / "services")
+    shutil.copy2(ROOT / "production.json", repo / "production.json")
+    pin_canary_to_production(repo)
+    res, all_calls = _run_preview(tmp_path, repo=repo)
     assert res.returncode == 0 and "PREVIEW_OK" in res.stdout, res.stdout + res.stderr
     assert "NOT CHECKED journey: the image has no check.py" in res.stdout.splitlines()
     assert not [c for c in all_calls if "infra2_sdk.testkit" in c["argv"]]
@@ -515,9 +519,9 @@ _BROKEN = _image("FAIL journey summary: HTTP 503\n", 1)
         (_BROKEN, None, "FAIL: journey: canary/preview v9.9.9 (check.py exit 1)"),
         (_BROKEN, _image(), "FAIL: journey: canary/preview v9.9.9 (check.py exit 1)"),
         (None, _image(), "FAIL: journey: canary/preview v9.9.9 has no check.py"),
-        (None, None, ""),
+        (None, None, "FAIL: journey: canary/preview v9.9.9 has no check.py"),
     ],
-    ids=["journey-fails", "journey-fails-production-passes", "journey-gone", "neither-has-one"],
+    ids=["journey-fails", "journey-fails-production-passes", "journey-gone", "new-without-one"],
 )
 def test_preview_is_red_when_a_candidate_fails_though_production_boots_in_its_place(
     tmp_path: Path, candidate: dict | None, production: dict | None, reason: str
@@ -541,13 +545,9 @@ def test_preview_is_red_when_a_candidate_fails_though_production_boots_in_its_pl
         for c in calls
         if "up" in c["argv"] and "infra3-preview-43-canary" in c["argv"]
     }
-    if reason:
-        assert res.returncode != 0 and reason in res.stdout, said
-        assert "preview candidate failed for canary" in res.stderr, said
-        assert pinned_back == ["canary"] and prod_version in booted, said
-    else:
-        assert res.returncode == 0 and pinned_back == [] and booted == {"v9.9.9"}, said
-        assert "NOT CHECKED journey: the image has no check.py" in res.stdout, said
+    assert res.returncode != 0 and reason in res.stdout, said
+    assert "preview candidate failed for canary" in res.stderr, said
+    assert pinned_back == ["canary"] and prod_version in booted, said
 
 
 @pytest.mark.parametrize(
@@ -560,8 +560,10 @@ def test_preview_is_red_when_a_candidate_fails_though_production_boots_in_its_pl
         ({"networks": ["standins", "egress"]}, {}, "key 'networks'"),
         ({}, {"include": ["/etc/compose.yaml"]}, "top-level key 'include'"),
         ({}, {"services": {"vault-agent": {"networks": ["standins"]}}}, "service 'vault-agent'"),
+        ({}, {"services": {"sidecar": {"networks": ["standins"]}}}, "service 'sidecar'"),
     ],
-    ids=["privileged", "port", "host-mount", "app-secrets", "network", "include", "override"],
+    ids=["privileged", "port", "host-mount", "app-secrets", "network", "include", "override",
+         "unknown-name"],
 )
 def test_preview_refuses_a_stand_in_file_that_asks_for_more_than_a_stand_in(
     tmp_path: Path, standin: dict, top: dict, offending: str
@@ -573,6 +575,17 @@ def test_preview_refuses_a_stand_in_file_that_asks_for_more_than_a_stand_in(
     assert res.returncode != 0, res.stdout + res.stderr
     assert "FAIL: refused the stand-ins of" in res.stderr and offending in res.stderr, res.stderr
     assert not [c for c in calls if "--internal" in c["argv"]]
+    assert not [c for c in calls if "up" in c["argv"] and "infra3-preview-43-canary" in c["argv"]]
+
+
+def test_preview_refuses_a_service_name_that_compose_would_read_as_the_apps(tmp_path: Path) -> None:
+    fragment = (
+        "services:\n  ? !!binary YXBw\n  : {networks: [standins]}\n"
+        "networks:\n  standins: {name: infra3-preview-43-canary-standins, external: true}\n"
+    )
+    res, calls = _run_preview(tmp_path, {"*": _image(fragment=fragment)})
+
+    assert res.returncode != 0 and "service b'app'" in res.stderr, res.stdout + res.stderr
     assert not [c for c in calls if "up" in c["argv"] and "infra3-preview-43-canary" in c["argv"]]
 
 

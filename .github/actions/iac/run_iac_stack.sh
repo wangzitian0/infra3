@@ -329,6 +329,8 @@ dry_run = os.environ.get("PREVIEW_DRY_RUN") == "1"
 app_url = "http://127.0.0.1:8000"
 # Names only: the App image defines each stand-in and its variables (`infra2_sdk.testkit`).
 standin_names = ("otlp", "openpanel", "llm", "mail", "oauth")
+# The services those stand-ins are made of; "otlp" also brings the collector's reader.
+standin_services = {*standin_names, "otlp-signals"}
 # What a stand-in of the SDK may ask of compose. No port, mount of the host or privilege.
 standin_keys = {
     "command", "depends_on", "environment", "healthcheck", "image", "init", "networks", "restart", "user", "volumes",
@@ -613,7 +615,7 @@ def refusal(doc: object, network: str, base: dict) -> str:
         if value or name in (base.get("volumes") or {}) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", str(name)):
             return f"volume {name!r}"
     for name, body in services.items():
-        if name in base["services"] or not isinstance(body, dict):
+        if name not in standin_services or name in base["services"] or not isinstance(body, dict):
             return f"service {name!r}"
         for key in body:
             if key not in standin_keys:
@@ -670,13 +672,10 @@ def run_app_smoke(app: str, ver: str, digest: str, data_subdir: str) -> bool:
     if has_journey is None:
         return False
     prod = prev_apps[app]
-    prod_image = f"{repo_prefix}:{prod['version']}@{prod['images']['app']}"
-    if not has_journey and image != prod_image:
-        lost = has_check(prod_image)
-        if lost is not False:
-            if lost:
-                print(f"FAIL: journey: {app}/preview {ver} has no check.py, and production's {prod['version']} has one", flush=True)
-            return False
+    # Only the production pin, which already runs, may boot without a journey.
+    if not has_journey and image != f"{repo_prefix}:{prod['version']}@{prod['images']['app']}":
+        print(f"FAIL: journey: {app}/preview {ver} has no check.py: only the production pin may run without it", flush=True)
+        return False
     standins, standin_env, standin_files, network = None, "", [], ""
     if has_journey:
         network = f"{proj}-standins"
