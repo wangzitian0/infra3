@@ -14,7 +14,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WRAPPER = ROOT / ".github/actions/iac/run_iac_stack.sh"
 REPORT = ROOT / ".github/actions/iac/drift_report.sh"
-TITLE = "drift: a production stack differs from production.json or could not be checked"
+TITLE = "drift: a stack differs from what the repository declares or could not be checked"
 # Text a real plan or diagnostic could carry. None of it may reach the log or the issue.
 LEAK = "hunter2-attribute-value"
 
@@ -125,9 +125,7 @@ def _all_pass(**overrides: str) -> str:
 def test_drift_plan_keeps_the_exit_code_and_prints_no_plan(
     fake: dict[str, str], differ: str, broken: str, code: int
 ) -> None:
-    proc = _plan(
-        {**fake, "FAKE_DIFFER": differ, "FAKE_BROKEN": broken}, "stacks/15-secrets/prod"
-    )
+    proc = _plan({**fake, "FAKE_DIFFER": differ, "FAKE_BROKEN": broken}, "stacks/15-secrets/prod")
     assert proc.returncode == code, proc.stderr
     assert _results(fake) == f"stacks/15-secrets/prod={code}"
     assert LEAK not in proc.stdout + proc.stderr
@@ -140,9 +138,7 @@ def test_drift_plan_keeps_the_exit_code_and_prints_no_plan(
     assert [c.split()[1] for c in calls] == ["init", "plan"]
 
 
-@pytest.mark.parametrize(
-    "broken_env", [{"FAKE_INIT_RC": "2"}, {"STATE_ENCRYPTION_KEY": "short"}]
-)
+@pytest.mark.parametrize("broken_env", [{"FAKE_INIT_RC": "2"}, {"STATE_ENCRYPTION_KEY": "short"}])
 def test_exit_2_before_the_plan_is_not_read_as_a_difference(
     fake: dict[str, str], broken_env: dict[str, str]
 ) -> None:
@@ -170,11 +166,20 @@ def test_a_difference_and_a_failure_open_one_issue_with_only_names_and_codes(
     proc = _report(env, _results(env))
     assert proc.returncode == 1
     body = (
-        "Exit 2: the stack differs from production.json. Any other code: it could not be checked."
+        "Exit 2: the stack differs from its declared state (production.json, or for staging the "
+        "commit it was last applied from)."
+        "\nAny other code: it could not be checked."
         "\n\n- `stacks/10-base`: exit 2\n- `stacks/20-platform`: exit 1"
     )
     assert _gh_calls(env) == [
-        "issue", "create", "--repo", "owner/repo", "--title", TITLE, "--body", body,
+        "issue",
+        "create",
+        "--repo",
+        "owner/repo",
+        "--title",
+        TITLE,
+        "--body",
+        body,
     ]
     assert LEAK not in proc.stdout + proc.stderr
 
@@ -243,6 +248,46 @@ def test_drift_runs_only_main_with_no_dispatch_input_and_its_own_queue() -> None
     assert "run_iac_stack" not in "\n".join(s.get("run", "") for s in report["steps"])
 
 
+def test_the_staging_stack_is_planned_where_staging_is_and_never_applied() -> None:
+    job = DRIFT["jobs"]["drift_staging"]
+    assert job["if"] == "github.ref == 'refs/heads/main'" and job["environment"] == "staging"
+    assert job["permissions"] == {"contents": "read", "actions": "read"}
+    runs = "\n".join(step.get("run", "") for step in job["steps"])
+    assert re.findall(r'run_iac_stack\.sh"? ([\w-]+)', runs) == ["drift-plan"]
+    # It plans the files that staging was applied from, with the wrapper of main.
+    assert runs.index("train.py staging-holds") < runs.index("git checkout --quiet --detach")
+    assert 'bash "$RUNNER_TEMP/run_iac_stack.sh" drift-plan' in runs
+    assert not re.search(r"\bapply\b", runs)
+    # No production secret: the staging environment holds none, and none is named here.
+    assert not re.findall(r"secrets\.PROD_\w+|secrets\.OPENBAO_TOKEN", str(job))
+    report = DRIFT["jobs"]["drift_report"]
+    assert report["needs"] == ["drift_plan", "drift_staging"]
+    [step] = [s for s in report["steps"] if "DRIFT_RESULTS" in s.get("env", {})]
+    assert "needs.drift_staging.outputs.results" in step["env"]["DRIFT_RESULTS"]
+
+
+def test_the_staging_drift_plan_takes_what_the_staging_apply_takes() -> None:
+    def taken(workflow: str, job: str, step_name: str) -> tuple[set, set]:
+        steps = _workflow(workflow)["jobs"][job]["steps"]
+        [step] = [s for s in steps if s.get("name") == step_name]
+        text = str(step)
+        return (
+            set(re.findall(r"secrets\.([A-Z0-9_]+)", text)),
+            set(re.findall(r"TF_VAR_\w+|DOKPLOY_TCP_HOSTNAME", text)),
+        )
+
+    applied = taken("iac.yml", "staging", "Run staging app stacks (stacks/30-apps/staging)")
+    drifted = taken("drift.yml", "drift_staging", "Plan stacks/30-apps/staging")
+    assert applied == drifted and applied[0]
+
+
+def test_a_staging_plan_that_did_not_run_is_not_a_pass(fake: dict[str, str]) -> None:
+    production_only = " ".join(f"{s}=0" for s in STACKS if s != "stacks/30-apps/staging")
+    proc = _report(fake, production_only)
+    assert proc.returncode == 1
+    assert proc.stdout.splitlines() == ["- `stacks/30-apps/staging`: exit 1"]
+
+
 def test_the_shared_plan_job_has_no_way_to_apply() -> None:
     job = PLAN["jobs"]["plan"]
     assert set(PLAN[True]) == {"workflow_call"}  # nothing starts it but a caller
@@ -263,7 +308,7 @@ def test_drift_and_the_pr_plan_call_one_job_that_plans_every_drift_stack() -> No
         for step in PLAN_STEPS
         for stack in re.findall(r'"\$PLAN_CMD" (stacks/\S+)', step.get("run", ""))
     }
-    assert sorted(STACKS) == sorted(planned)
+    assert sorted(STACKS) == sorted([*planned, "stacks/30-apps/staging"])
 
     # In a drift run a stack step goes on after an earlier one, but never off the pin, and its
     # own failure leaves the job green so that the exit codes reach the report.

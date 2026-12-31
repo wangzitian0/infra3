@@ -7,6 +7,7 @@ the files of that commit state (`train_apps`), so the message alone is never tru
 
   issue                  `train` job: mint the next train for the $MANIFEST that preview verified
   at <commit>            `staging` job: print the train that is issued for a commit
+  staging-holds          drift check: print the commit that staging was last applied from
   verify-release <file>  release PR and `production` job: refuse a release that is neither a train
                          that staging verified nor a release that was already applied
   record-applied <file>  `production` job: record that a release was applied
@@ -29,6 +30,7 @@ MAIN = "refs/remotes/origin/main"
 # The last train that the old `production` job tagged; every later one carries a manifest.
 LAST_WITHOUT_MANIFEST = (0, 2, 15)
 ACCEPT_STEP = "Accept the staging release through its public link"
+APPLY_STEP = "Run staging app stacks"
 ACCEPTED_APPS = frozenset({"canary"})  # what .github/actions/accept drives; a train holds no other
 
 
@@ -275,6 +277,32 @@ def staging_run(commit: str) -> str | None:
     return latest[2] if latest and latest[1] else None
 
 
+def staging_holds() -> None:
+    """Print the commit of the newest `staging` job that applied, accepted or not: it wrote the
+    state. A manual run that only planned deploys nothing and does not count.
+    """
+    latest: tuple[str, int, str] | None = None  # (started_at, job id, commit)
+    for run in api("actions/workflows/iac.yml/runs?branch=main&per_page=100")["workflow_runs"]:
+        if run["head_branch"] != "main" or run["event"] not in ("push", "workflow_dispatch"):
+            continue
+        # A run last touched before the newest apply found so far cannot hold a newer one.
+        if latest and run["updated_at"] < latest[0]:
+            continue
+        for job in listed(f"actions/runs/{run['id']}/jobs?filter=all", "jobs"):
+            if job["name"] != "staging":
+                continue
+            ran = {s["name"] for s in job["steps"] if s["conclusion"] in ("success", "failure")}
+            if not any(name.startswith(APPLY_STEP) for name in ran):
+                continue
+            if run["event"] != "push" and ACCEPT_STEP not in ran:
+                continue
+            key = (job["started_at"], job["id"], run["head_sha"])
+            latest = max(latest, key) if latest else key
+    if latest is None:
+        fail("none of the last 100 runs applied staging, so there is nothing to compare with")
+    print(latest[2])
+
+
 def applied(tag: str, release: dict) -> bool:
     """Whether `tag` sits on a commit of main whose production.json is this release."""
     commit = commit_of(tag)
@@ -332,6 +360,7 @@ if __name__ == "__main__":
     commands = {
         "issue": issue,
         "at": at,
+        "staging-holds": staging_holds,
         "verify-release": verify_release,
         "record-applied": record_applied,
     }
