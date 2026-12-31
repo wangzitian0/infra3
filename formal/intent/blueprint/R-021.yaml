@@ -90,14 +90,14 @@ nodes:
   R-021.machine-lost-restore:
     kind: claim
     of: R-021
-    says: "If the physical machine is destroyed, or the rescue plane is down too, every service is back from the cold copy within 72 hours."
+    says: "If the physical machine is destroyed, or the rescue plane is down too, every service is back from the cold copy within 72 hours, the data of the offline warehouse bucket not counted."
     formula: "machine_lost_hours_to_restore_every_service <= 72"
     not_yet: "Nothing has drilled it: the cold restore rule covers the platform after the loss of the machine, not a lost rescue plane or every service, and no check reads its premises (wangzitian0/infra3#382)."
 
   R-021.machine-lost-work:
     kind: claim
     of: R-021
-    says: "In that case the operating steps and the data transfer together take at most one day."
+    says: "In that case the operating steps and the data transfer together take at most one day, the data of the offline warehouse bucket not counted."
     formula: "machine_lost_hours_of_work_and_transfer <= 24"
     not_yet: "Restoring the rescue plane by hand has never been timed and comes on top of up to 24 hours of rebuild and load (wangzitian0/infra3#382)."
 

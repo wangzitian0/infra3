@@ -1,7 +1,7 @@
 schema_version: 1
 links:
   R-021:
-    - sentence: 838ed2c2fbb6df54
+    - sentence: addc6aeccfd36d2f
       clauses:
         - prod_rpo_within_diurnal
         - reject_wan_write_coupling

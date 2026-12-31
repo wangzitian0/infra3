@@ -115,9 +115,9 @@ nodes:
   R-017.ai-rule-change-needs-the-owner:
     kind: claim
     of: R-017
-    says: "AI may change a rule or a gate, and merging such a change takes the owner's review."
-    formula: "a_rule_or_gate_change_merges_only_with_the_owners_review"
-    not_yet: "The owner has not confirmed which files count as a rule or a gate; today AGENTS.md lets agents merge rule text, skills and gate code outside the locked paths (wangzitian0/infra3#267)."
+    says: "Every rule and gate file that decides what reaches production, and the judge of the proofs, merges a change only with the owner's review."
+    formula: "every_file_that_decides_what_reaches_production_is_locked and locked_paths_not_owned_by_the_owner_alone == 0 and ruleset_requires_codeowner"
+    not_yet: "The judge of the proofs is on locked paths, but not every gate that decides what reaches production: the production plan check also runs code under formal/model/ and lib/ that an agent merges alone (wangzitian0/infra3#267)."
 
   R-017.no-write-key-before-merge:
     kind: claim

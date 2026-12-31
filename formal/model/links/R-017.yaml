@@ -15,7 +15,7 @@ links:
     - sentence: e196420c820dc881
       clauses:
         - actions_sha_pinned
-    - sentence: 842fcd16e171f0cb
+    - sentence: 9389088e06312875
       clauses:
         - ai_cannot_weaken_own_gate
       missing: 'which files are a rule or a gate is not confirmed: the formula reads the locked paths

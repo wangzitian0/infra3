@@ -17,7 +17,7 @@ steps:
   - step: V-M3-03
     approved_on: null
     shows:
-      - R-021/838ed2c2fbb6df54  # the recovery classes and their figures
+      - R-021/addc6aeccfd36d2f  # the recovery classes and their figures
       - R-021/1cdd550160f10b38  # the staging recovery floor
       - R-021/37b1e4261abefe3e  # a stopped backup is found
 
@@ -33,7 +33,7 @@ steps:
 
       - R-020/cb037f70bebc5faa  # before the cutover: staging is ready
 
-      - R-021/838ed2c2fbb6df54  # the recovery classes and their figures
+      - R-021/addc6aeccfd36d2f  # the recovery classes and their figures
       - R-021/1cdd550160f10b38  # the staging recovery floor
       - R-021/37b1e4261abefe3e  # before the cutover: backup alerts fit
 

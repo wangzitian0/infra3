@@ -311,7 +311,7 @@ laws:
       - "The GitHub `production` environment locks deployments to `main` under Single-Approval Merge-to-Apply (`main` ruleset requiring `@wangzitian0` `CODEOWNERS` review and required status checks `ci` and `iac_gate`, where `iac_gate` fails closed whenever stack or formal plan dependencies change without a green `plan_production_pr` run), and repository-level Secrets hold zero `production` credentials; the owner's account alone may force a change past these checks."
       - "Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts."
       - "Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs."
-      - "AI may change rules and gates; merging such a change takes the owner's review. Which files count as rules and gates is not confirmed yet."
+      - "AI may change rules and gates; merging a change to a rule or gate file that decides what reaches production, or to the judge of the proofs itself, takes the owner's review."
       - "The formal plan verifier inherits no CI or cloud secret, and pre-merge workflow jobs hold no write-capable credential."
 
   - id: R-018
@@ -377,7 +377,7 @@ laws:
       - "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"
       - "https://github.com/rustfs/rustfs/releases"
     clauses:
-      - "Owner intent: recovery is designed in three classes, kept apart: (1) with the rescue and management planes alive and the application plane down, its data damaged or deleted included, at most `1h` of production data is lost and production is back within `6h`; (2) with only the rescue plane alive, at most `48h` are lost and production is back within `24h`; (3) with the machine destroyed, or the rescue plane down too, at most `48h` are lost and every service is back within `72h`, the operating steps and the data transfer together within one day."
+      - "Owner intent: recovery is designed in three classes, kept apart: (1) with the rescue and management planes alive and the application plane down, its data damaged or deleted included, at most `1h` of production data is lost and production is back within `6h`; (2) with only the rescue plane alive, at most `48h` are lost and production is back within `24h`; (3) with the machine destroyed, or the rescue plane down too, at most `48h` are lost and every service is back within `72h`, the operating steps and the data transfer together within one day. The large offline warehouse bucket is not bound by the `72h` recovery of a lost machine."
       - "Owner intent: the third class holds also when every device of the owner is lost and only the bought third-party services are left."
       - "Owner intent: staging has no hot-copy requirement and one floor, at most `48h` of data lost and restorable within `72h`; preview and other ephemeral environments are not backed up."
       - "Owner intent: one failed backup run may be chance; two scheduled runs in a row without a success, runs that never started included, mean the mechanism is broken, and an alert is raised no later than when the last good copy is two backup periods old."
