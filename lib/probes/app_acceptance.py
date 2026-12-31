@@ -161,6 +161,10 @@ def image_with_check(app: str, env: str, journey: str) -> str | None:
         "docker",
         "run",
         "--rm",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
         "--network",
         "none",
         "--entrypoint",
@@ -408,12 +412,21 @@ def public_probe(app: str, env: str, journey: str) -> int:
             print(done.stdout, end="")
         if done.stderr:
             print(done.stderr, end="", file=sys.stderr)
-        if done.returncode == 0 and not any(
-            line.startswith("PASS ") for line in done.stdout.splitlines()
-        ):
+        lines = done.stdout.splitlines()
+        if done.returncode != 0:
+            return done.returncode
+        if any(line.startswith("FAIL ") for line in lines):
+            return 1
+        if any(line.startswith("CANNOT TELL ") for line in lines):
+            return 3
+        if not any(line.startswith("PASS ") for line in lines):
             print("CANNOT TELL check: /app/check.py produced no PASS line")
             return 3
-        return done.returncode
+        if writes and not any("product event" in line for line in lines):
+            print(
+                "NOT CHECKED product events: no public query, so this verdict does not cover them"
+            )
+        return 0
 
     # The journey comes from the app's repository: it gets the gate headers and no other secret.
     child = {k: os.environ[k] for k in CHILD_ENV if k in os.environ}
