@@ -2,10 +2,4 @@
 
 from __future__ import annotations
 
-from lib.repo_reading.env_sdk import (  # noqa: F401
-    PIN_PATH,
-    SDK_DIR,
-    VENDORED_FILES,
-    SdkContract,
-    load_sdk_contract,
-)
+from lib.repo_reading.env_sdk import PIN_PATH, load_sdk_contract  # noqa: F401
