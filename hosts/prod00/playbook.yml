@@ -125,18 +125,11 @@
         group: root
         mode: "0755"
 
-    - name: Install backup verification script
-      ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../../scripts/{{ item.src }}"
-        dest: "/usr/local/sbin/{{ item.dest }}"
-        mode: "0755"
-      loop:
-        - { src: backup_and_verify.sh, dest: infra3-backup-verify }
-
     - name: Run the runtime guards every minute
       ansible.builtin.import_tasks: ../common/runtime_guards.yml
       vars:
         guard_path: /
+        guard_no_backup: true
 
     - name: Ensure backup config, staging, and status directories exist
       ansible.builtin.file:
@@ -213,46 +206,29 @@
             PermitTunnel no
       notify: Reload sshd
 
-    - name: Install infra3-backup-verify systemd service
-      ansible.builtin.copy:
-        dest: /etc/systemd/system/infra3-backup-verify.service
-        mode: "0644"
-        content: |
-          [Unit]
-          Description=Infra3 encrypted daily backup and restore integrity check
-          After=docker.service network-online.target
-          Wants=network-online.target
+    - name: Check for retired infra3-backup-verify timer (#240)
+      ansible.builtin.stat:
+        path: /etc/systemd/system/infra3-backup-verify.timer
+      register: legacy_backup_timer
 
-          [Service]
-          Type=oneshot
-          Environment=BACKUP_REQUIRE_OFFSITE=1
-          EnvironmentFile=/etc/infra3/backup.env
-          ExecStart=/usr/local/sbin/infra3-backup-verify scheduled-run
-      notify: Reload systemd daemon
-
-    - name: Install infra3-backup-verify systemd timer
-      ansible.builtin.copy:
-        dest: /etc/systemd/system/infra3-backup-verify.timer
-        mode: "0644"
-        content: |
-          [Unit]
-          Description=Run Infra3 encrypted backup and restore verification every 24h
-
-          [Timer]
-          OnBootSec=30min
-          OnUnitActiveSec=24h
-          Persistent=true
-
-          [Install]
-          WantedBy=timers.target
-      notify: Reload systemd daemon
-
-    - name: Enable infra3-backup-verify timer
+    - name: Stop and disable retired infra3-backup-verify timer (#240)
+      when: legacy_backup_timer.stat.exists
       ansible.builtin.systemd:
         name: infra3-backup-verify.timer
-        daemon_reload: true
-        enabled: true
-        state: started
+        enabled: false
+        state: stopped
+
+    - name: Remove retired infra3-backup-verify units, script, env, and status (#240)
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/infra3-backup-verify.timer
+        - /etc/systemd/system/infra3-backup-verify.service
+        - /usr/local/sbin/infra3-backup-verify
+        - /etc/infra3/backup.env
+        - /var/lib/infra3/backup-status.json
+      notify: Reload systemd daemon
 
     - name: Converge pending service reloads via config SHA-256 stamps
       ansible.builtin.import_tasks: ../common/tasks.yml

@@ -174,54 +174,32 @@
       ansible.builtin.import_tasks: ../common/runtime_guards.yml
       vars:
         guard_path: /
-        guard_is_weekly: true
+        guard_no_backup: true
         guard_traefik_boot: true
 
-    - name: Install backup verification script on ubuntu100
-      ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../../scripts/backup_and_verify.sh"
-        dest: /usr/local/sbin/infra3-backup-verify
-        mode: "0755"
+    - name: Check for retired infra3-backup-verify timer (#240)
+      ansible.builtin.stat:
+        path: /etc/systemd/system/infra3-backup-verify.timer
+      register: legacy_backup_timer
 
-    - name: Install infra3-backup-verify systemd service
-      ansible.builtin.copy:
-        dest: /etc/systemd/system/infra3-backup-verify.service
-        mode: "0644"
-        content: |
-          [Unit]
-          Description=Infra3 encrypted weekly nonprod backup and restore integrity check
-          After=docker.service network-online.target
-          Wants=network-online.target
-
-          [Service]
-          Type=oneshot
-          EnvironmentFile=/etc/infra3/backup.env
-          ExecStart=/usr/local/sbin/infra3-backup-verify scheduled-run
-      notify: Reload systemd daemon
-
-    - name: Install infra3-backup-verify systemd timer
-      ansible.builtin.copy:
-        dest: /etc/systemd/system/infra3-backup-verify.timer
-        mode: "0644"
-        content: |
-          [Unit]
-          Description=Run Infra3 encrypted nonprod backup and restore verification every 168h
-
-          [Timer]
-          OnBootSec=45min
-          OnUnitActiveSec=168h
-          Persistent=true
-
-          [Install]
-          WantedBy=timers.target
-      notify: Reload systemd daemon
-
-    - name: Enable infra3-backup-verify timer
+    - name: Stop and disable retired infra3-backup-verify timer (#240)
+      when: legacy_backup_timer.stat.exists
       ansible.builtin.systemd:
         name: infra3-backup-verify.timer
-        daemon_reload: true
-        enabled: true
-        state: started
+        enabled: false
+        state: stopped
+
+    - name: Remove retired infra3-backup-verify units, script, env, and status (#240)
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/infra3-backup-verify.timer
+        - /etc/systemd/system/infra3-backup-verify.service
+        - /usr/local/sbin/infra3-backup-verify
+        - /etc/infra3/backup.env
+        - /var/lib/infra3/backup-status.json
+      notify: Reload systemd daemon
 
     - name: Converge pending service reloads via config SHA-256 stamps
       ansible.builtin.import_tasks: ../common/tasks.yml

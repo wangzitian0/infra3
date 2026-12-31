@@ -135,11 +135,204 @@ def test_governance_accepts_owner_user_bypass_and_reports_route_separately() -> 
             )
         if url.endswith("/deployment-branch-policies"):
             return 200, json.dumps({"branch_policies": [{"type": "branch", "name": "main"}]})
+        if url.endswith("/interaction-limits"):
+            return 200, json.dumps({"limit": "collaborators_only"})
+        if url.endswith("/actions/permissions/fork-pr-contributor-approval"):
+            return 200, json.dumps({"approval_policy": "all_external_contributors"})
         if url.endswith("/access/apps"):
             return 200, json.dumps({"success": True, "result": [{}] * 5})
+        if "/user/tokens?" in url:
+            acct_hex = "0123456789abcdef0123456789abcdef"
+            return 200, json.dumps(
+                {
+                    "success": True,
+                    "result": [
+                        {
+                            "name": "infra3-r2-state-nonprod",
+                            "status": "active",
+                            "policies": [
+                                {
+                                    "effect": "allow",
+                                    "resources": {
+                                        f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_"
+                                        "infra3-state-nonprod": "*"
+                                    },
+                                }
+                            ],
+                        },
+                        {
+                            "name": "infra3-bot-memory-rw",
+                            "status": "active",
+                            "policies": [
+                                {
+                                    "effect": "allow",
+                                    "resources": {
+                                        f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_"
+                                        "infra3-bot": "*"
+                                    },
+                                }
+                            ],
+                        },
+                    ],
+                    "result_info": {"total_pages": 1, "count": 2},
+                }
+            )
         return 404, "{}"
 
     assert ar.check_governance_drift(cfg, http_fn=fake_gov) == []
+
+    # Fail-closed when admin switches drift, nonprod R2 token touches prod/omits effect/
+    # grants account write, tokens missing/duplicated/truncated, ruleset 500, or config missing.
+    def bad_gov(url: str, **_kw: Any) -> tuple[int, str]:
+        if url.endswith("/rulesets/1"):
+            return 500, ""
+        if url.endswith("/interaction-limits"):
+            return 200, json.dumps({"limit": "existing_users"})
+        if "/user/tokens?" in url:
+            return 200, json.dumps(
+                {
+                    "success": True,
+                    "result": [
+                        {
+                            "name": "infra3-bot-memory-rw",
+                            "status": "active",
+                            "policies": [
+                                {
+                                    "resources": {
+                                        "com.cloudflare.edge.r2.bucket.*": "*",
+                                        "com.cloudflare.edge.r2.bucket.infra3-cold-backups": "*",
+                                    },
+                                    "permission_groups": [{"name": "Workers R2 Storage Write"}],
+                                }
+                            ],
+                        }
+                    ],
+                    "result_info": {"total_pages": 1, "count": 1},
+                }
+            )
+        return fake_gov(url)
+
+    bad_faults = ar.check_governance_drift(cfg, http_fn=bad_gov)
+    assert len(bad_faults) == 1
+    sym = bad_faults[0]["symptom"]
+    assert "gh_ruleset_1:http_500" in sym
+    assert "gh_admin_switches_drift" in sym
+    assert "cf_r2_token_isolation:missing:infra3-r2-state-nonprod" in sym
+    assert "cf_r2_token_isolation:cross_bucket:infra3-bot-memory-rw" in sym
+    assert "cf_r2_token_isolation:wildcard_or_unscoped:infra3-bot-memory-rw" in sym
+
+    def acct_write_gov(url: str, **_kw: Any) -> tuple[int, str]:
+        if "/user/tokens?" in url:
+            acct_hex = "0123456789abcdef0123456789abcdef"
+            return 200, json.dumps(
+                {
+                    "success": True,
+                    "result": [
+                        {
+                            "name": "infra3-r2-state-nonprod",
+                            "status": "active",
+                            "policies": [
+                                {
+                                    "effect": "allow",
+                                    "resources": {
+                                        f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_"
+                                        "infra3-state-nonprod": "*"
+                                    },
+                                }
+                            ],
+                        },
+                        {
+                            "name": "infra3-bot-memory-rw",
+                            "status": "active",
+                            "policies": [
+                                {
+                                    "resources": {
+                                        f"com.cloudflare.edge.r2.bucket.{acct_hex}_default_"
+                                        "infra3-bot": "*"
+                                    },
+                                    "permission_groups": [{"name": "Workers R2 Storage Write"}],
+                                }
+                            ],
+                        },
+                    ],
+                    "result_info": {"total_pages": 1, "count": 2},
+                }
+            )
+        return fake_gov(url)
+
+    assert "cf_r2_token_isolation:acct_write:infra3-bot-memory-rw" in ar.check_governance_drift(
+        cfg, http_fn=acct_write_gov
+    )[0]["symptom"]
+
+    def dup_and_trunc_gov(kind: str):
+        def _fn(url: str, **_kw: Any) -> tuple[int, str]:
+            if "/user/tokens?" in url:
+                if kind == "trunc":
+                    return 200, json.dumps(
+                        {"success": True, "result": [],
+                         "result_info": {"total_pages": 1, "count": 2}}
+                    )
+                return 200, json.dumps(
+                    {
+                        "success": True,
+                        "result": [
+                            {"name": "infra3-r2-state-nonprod", "status": "active",
+                             "policies": []},
+                            {"name": "infra3-r2-state-nonprod", "status": "active",
+                             "policies": []},
+                            {"name": "infra3-bot-memory-rw", "status": "active", "policies": []},
+                        ],
+                        "result_info": {"total_pages": 1, "count": 3},
+                    }
+                )
+            return fake_gov(url)
+
+        return _fn
+
+    trunc_sym = ar.check_governance_drift(cfg, http_fn=dup_and_trunc_gov("trunc"))[0]["symptom"]
+    assert "truncated_True" in trunc_sym
+    assert "duplicate:infra3-r2-state-nonprod" in ar.check_governance_drift(
+        cfg, http_fn=dup_and_trunc_gov("dup")
+    )[0]["symptom"]
+
+    assert ar.check_governance_drift({}, require_complete=True)[0]["symptom"] == (
+        "governance_config_missing"
+    )
+    assert ar.check_cold_backup_health({}, require_complete=True)[0]["symptom"] == (
+        "cold_r2_config_missing"
+    )
+
+    # Retired #240 hosts emit zero incomplete/backup faults without backup_age_hours;
+    # dokploy00 still fails closed when missing backup age.
+    now_ts = 1_700_000_000
+    base_snap = {
+        "generated_at_unix": now_ts - 10,
+        "disk_pct": 25,
+        "oom_count": 0,
+        "unhealthy_containers": [],
+        "running_containers": [],
+        "daily_backup_age_hours": None,
+        "weekly_backup_age_hours": None,
+        "cf_rescue_ok": True,
+        "ts_rescue_ok": True,
+    }
+    retired_hosts = ("gateway00", "data00", "prod00", "ubuntu100")
+    assert (
+        ar.evaluate_host_faults(
+            {h: dict(base_snap) for h in retired_hosts},
+            ar.DEFAULT_THRESHOLDS,
+            now_ts=now_ts,
+            expected_hosts=retired_hosts,
+        )
+        == []
+    )
+    dk_faults = ar.evaluate_host_faults(
+        {"dokploy00": dict(base_snap)},
+        ar.DEFAULT_THRESHOLDS,
+        now_ts=now_ts,
+        expected_hosts=("dokploy00",),
+    )
+    assert any(f["id"] == "host:dokploy00:incomplete" for f in dk_faults)
 
     sent: list[tuple[str, str]] = []
     state: dict[str, Any] = {}

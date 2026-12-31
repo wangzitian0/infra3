@@ -169,7 +169,8 @@ def test_playbook_hardens_infra3_export_user_and_keeps_backup_timer(playbook_pat
         assert directive in sshd_content
 
     assert len(timer_tasks) == 1
-    assert timer_tasks[0]["enabled"] is True
+    assert timer_tasks[0]["enabled"] is False
+    assert timer_tasks[0]["state"] == "stopped"
 
 
 @pytest.mark.parametrize("script", [PROD_SCRIPT, DATA_SCRIPT])
