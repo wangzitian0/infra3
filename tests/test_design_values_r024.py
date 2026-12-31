@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import yaml
-from jinja2 import Environment
+from jinja2 import Environment, select_autoescape
 
 from formal.model.extractors.ansible_hosts import extract_non_gw_tailscale_hits
 from formal.model.extractors.base_dns import extract_vm_public_dns_coupling_errors
@@ -89,7 +89,11 @@ def test_the_gateway_names_a_machine_that_is_added_to_the_inventory(tmp_path: Pa
         == "/etc/dnsmasq.d/10-infra3-internal.conf"
     ]
     # Ansible drops the newline after a block tag, as trim_blocks does.
-    written = Environment(trim_blocks=True).from_string(content).render(gw_cfg=json.loads(shown))
+    written = (
+        Environment(trim_blocks=True, autoescape=select_autoescape())
+        .from_string(content)
+        .render(gw_cfg=json.loads(shown))
+    )
     named = f"address=/added00.in.{facts['domain']}/10.73.1.250" in written.splitlines()
     assert named is design_value("gateway_names_every_internal_machine")
 
