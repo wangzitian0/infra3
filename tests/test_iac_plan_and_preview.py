@@ -103,10 +103,12 @@ def _digest(path: Path, key: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_plans_that_write_different_values_are_not_the_same_plan(tmp_path: Path) -> None:
-    def plan(name: str, before: str, after: str, unknown: bool = False) -> Path:
+    def plan(
+        name: str, before: str, after: str, unknown: bool = False, before_extra: dict | None = None
+    ) -> Path:
         change = {
             "actions": ["update"],
-            "before": {"env": before, "name": "app"},
+            "before": {"env": before, "name": "app", **(before_extra or {})},
             "after": {"env": after, "name": "app"},
             "after_unknown": {"id": unknown},
         }
@@ -121,6 +123,14 @@ def test_plans_that_write_different_values_are_not_the_same_plan(tmp_path: Path)
         plan("unknown", "v1", "v2", unknown=True),
     ):
         assert _digest(other, key).stdout.strip() != shown
+    # What the service reports about itself is not something a release writes.
+    status = {"compose_status": "done", "last_deployment_status": "done", "file_size": 1}
+    reported = plan("reported", "v1", "v2", before_extra=status)
+    assert _digest(reported, key).stdout.strip() == shown
+    # A plan that jq cannot read is an error, not the digest of nothing.
+    broken = tmp_path / "broken.json"
+    broken.write_text("{", encoding="utf-8")
+    assert _digest(broken, key).returncode != 0
     # The published digest does not let a reader test a guessed value: it depends on the key.
     assert _digest(plan("keyed", "v1", "v2"), key[::-1]).stdout.strip() != shown
 
@@ -644,8 +654,16 @@ def test_preview_is_red_when_a_candidate_fails_though_production_boots_in_its_pl
         ({}, {"services": {"vault-agent": {"networks": ["standins"]}}}, "service 'vault-agent'"),
         ({}, {"services": {"sidecar": {"networks": ["standins"]}}}, "service 'sidecar'"),
     ],
-    ids=["privileged", "port", "host-mount", "app-secrets", "network", "include", "override",
-         "unknown-name"],
+    ids=[
+        "privileged",
+        "port",
+        "host-mount",
+        "app-secrets",
+        "network",
+        "include",
+        "override",
+        "unknown-name",
+    ],
 )
 def test_preview_refuses_a_stand_in_file_that_asks_for_more_than_a_stand_in(
     tmp_path: Path, standin: dict, top: dict, offending: str

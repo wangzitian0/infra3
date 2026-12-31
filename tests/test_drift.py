@@ -125,9 +125,7 @@ def _all_pass(**overrides: str) -> str:
 def test_drift_plan_keeps_the_exit_code_and_prints_no_plan(
     fake: dict[str, str], differ: str, broken: str, code: int
 ) -> None:
-    proc = _plan(
-        {**fake, "FAKE_DIFFER": differ, "FAKE_BROKEN": broken}, "stacks/15-secrets/prod"
-    )
+    proc = _plan({**fake, "FAKE_DIFFER": differ, "FAKE_BROKEN": broken}, "stacks/15-secrets/prod")
     assert proc.returncode == code, proc.stderr
     assert _results(fake) == f"stacks/15-secrets/prod={code}"
     assert LEAK not in proc.stdout + proc.stderr
@@ -140,9 +138,7 @@ def test_drift_plan_keeps_the_exit_code_and_prints_no_plan(
     assert [c.split()[1] for c in calls] == ["init", "plan"]
 
 
-@pytest.mark.parametrize(
-    "broken_env", [{"FAKE_INIT_RC": "2"}, {"STATE_ENCRYPTION_KEY": "short"}]
-)
+@pytest.mark.parametrize("broken_env", [{"FAKE_INIT_RC": "2"}, {"STATE_ENCRYPTION_KEY": "short"}])
 def test_exit_2_before_the_plan_is_not_read_as_a_difference(
     fake: dict[str, str], broken_env: dict[str, str]
 ) -> None:
@@ -175,7 +171,14 @@ def test_a_difference_and_a_failure_open_one_issue_with_only_names_and_codes(
         "\n\n- `stacks/10-base`: exit 2\n- `stacks/20-platform`: exit 1"
     )
     assert _gh_calls(env) == [
-        "issue", "create", "--repo", "owner/repo", "--title", TITLE, "--body", body,
+        "issue",
+        "create",
+        "--repo",
+        "owner/repo",
+        "--title",
+        TITLE,
+        "--body",
+        body,
     ]
     assert LEAK not in proc.stdout + proc.stderr
 
@@ -257,6 +260,21 @@ def test_the_staging_stack_is_planned_from_main_and_never_applied() -> None:
     assert report["needs"] == ["drift_plan", "drift_staging"]
     [step] = [s for s in report["steps"] if "DRIFT_RESULTS" in s.get("env", {})]
     assert "needs.drift_staging.outputs.results" in step["env"]["DRIFT_RESULTS"]
+
+
+def test_the_staging_drift_plan_takes_what_the_staging_apply_takes() -> None:
+    def taken(workflow: str, job: str, step_name: str) -> tuple[set, set]:
+        steps = _workflow(workflow)["jobs"][job]["steps"]
+        [step] = [s for s in steps if s.get("name") == step_name]
+        text = str(step)
+        return (
+            set(re.findall(r"secrets\.([A-Z0-9_]+)", text)),
+            set(re.findall(r"TF_VAR_\w+|DOKPLOY_TCP_HOSTNAME", text)),
+        )
+
+    applied = taken("iac.yml", "staging", "Run staging app stacks (stacks/30-apps/staging)")
+    drifted = taken("drift.yml", "drift_staging", "Plan stacks/30-apps/staging")
+    assert applied == drifted and applied[0]
 
 
 def test_a_staging_plan_that_did_not_run_is_not_a_pass(fake: dict[str, str]) -> None:
