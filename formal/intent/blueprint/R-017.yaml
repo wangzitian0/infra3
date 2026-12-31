@@ -71,7 +71,7 @@ nodes:
   R-017.unplanned-change-cannot-merge:
     kind: claim
     of: R-017
-    says: "A change whose production plan cannot be computed cannot merge into main."
+    says: "A change whose production plan cannot be computed cannot merge into main, unless the owner forces it through."
     formula: "gh_ruleset_requires_ci_and_iac_gate and the_iac_gate_needs_a_green_production_plan"
 
   R-017.no-production-key-at-repository-level:
@@ -84,7 +84,7 @@ nodes:
   R-017.public-scan-blocks:
     kind: claim
     of: R-017
-    says: "A change that the public scan rejects cannot merge."
+    says: "A change that the public scan rejects cannot merge, unless the owner forces it through."
     formula: "gh_ruleset_requires_ci_and_iac_gate and the_public_scan_is_part_of_the_required_check"
 
   R-017.plan-comments-counts-only:
@@ -112,12 +112,12 @@ nodes:
     says: "A change to a locked path cannot merge without the owner's review."
     formula: "locked_paths_not_owned_by_the_owner_alone == 0 and ruleset_requires_codeowner"
 
-  R-017.every-rule-and-gate-is-locked:
+  R-017.ai-rule-change-needs-the-owner:
     kind: claim
     of: R-017
-    says: "Every rule and gate that governs an agent is on a locked path, so no agent changes one on its own."
-    formula: "every_rule_and_gate_that_governs_an_agent_is_locked"
-    not_yet: "No list says which files hold a rule or a gate, so nothing compares it with the locked paths (wangzitian0/infra3#267)."
+    says: "Every rule and gate file that decides what reaches production, and the judge of the proofs, merges a change only with the owner's review."
+    formula: "every_file_that_decides_what_reaches_production_is_locked and locked_paths_not_owned_by_the_owner_alone == 0 and ruleset_requires_codeowner"
+    not_yet: "The judge of the proofs is on locked paths, but not every gate that decides what reaches production: the production plan check also runs code under formal/model/ and lib/ that an agent merges alone (wangzitian0/infra3#267)."
 
   R-017.no-write-key-before-merge:
     kind: claim

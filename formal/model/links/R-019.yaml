@@ -1,17 +1,12 @@
 schema_version: 1
 links:
   R-019:
-    # 1. Every pool VM enables on_boot = true and follows monotonic boot_order (gateway00 ...
-    - sentence: "965e625f26d00281"
+    - sentence: aa72137707c49e2f
       clauses:
         - all_vms_onboot_and_ordered
-    # 2. OpenBao and dependent services retry unsealing autonomously until network ...
-    - sentence: "3808b15d3971fa79"
-      clauses:
         - openbao_retries_until_wan
         - post_wan_unseal_lag_within_ceiling
-      missing: "no 1Password call while the WAN is down"
-    # 3. Unseal retry horizon strictly exceeds ont_optical_cold_sync (60s * 2 = 120s); ...
-    - sentence: "df5ffd6fcaadd42a"
-      clauses:
         - unseal_horizon_gt_ont_sync
+      note: 'The four formulas read means of this need: start on boot, boot order, the unseal retry
+        and its horizon.'
+      missing: 'three cold starts in a row, the modem''s power cut included: see R-019.unattended-cold-start'

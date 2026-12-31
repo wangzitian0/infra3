@@ -1,24 +1,22 @@
 schema_version: 1
 links:
   R-012:
-    # 1. facts.yaml is the sole human-edited inventory for machines, subnets, ...
-    - sentence: "6dd9bb05f7d66573"
+    - sentence: bf7f26661c784cd0
       clauses:
         - single_editable_facts
         - compose_zero_hardcoded_internal_ips
-      missing: "address constants in code, playbooks and port tables: only compose files are read"
-    # 2. Derived multi-copy artifacts (names.json and docs/wiki/Requirements.md) are ...
-    - sentence: "70e11b6c39d9e9ee"
-      clauses:
-        - derived_files_parity
-    # 3. lib/names.py provides the global bijective name codec encode(app, env, version, ...
-    - sentence: "b27c306cfb2c9fd8"
+      missing: 'address constants in code, playbooks and port tables: only compose files are read'
+      note: single_editable_facts is the means of this need.
+    - sentence: 83782ca32f8ae3fd
       clauses:
         - names_bijective
-      missing: "adding a standard app edits only facts.yaml, its service directory and 1Password"
-    # 4. Pool-internal cross-VM traffic uses *.$INTERNAL_DOMAIN (in.$BASE_DOMAIN) with 0 ...
-    - sentence: "34cba2cd1fa80ddd"
+      missing: adding a standard app edits only facts.yaml, its service directory and 1Password
+    - sentence: 34cba2cd1fa80ddd
       clauses:
         - internal_dns_zero_public
         - compose_zero_hardcoded_internal_ips
-      missing: "only the gateway DNS and Tailscale Split DNS resolve the private names"
+      missing: only the gateway DNS and Tailscale Split DNS resolve the private names
+unstated:
+  - clause: R-012/derived_files_parity
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'

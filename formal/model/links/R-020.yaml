@@ -1,26 +1,24 @@
 schema_version: 1
 links:
   R-020:
-    # 1. Every service deploys through one declarative modules/stack invocation, and ...
-    - sentence: "d245649b228aa9da"
+    - sentence: 626c786f3dd16d9c
       clauses:
         - one_service_one_stack_module
         - dual_mode_triggers_all_envs
-      missing: "every service deploys through the module: only stray Dokploy declarations are refused"
-    # 2. preview advances strictly serially (active_runs <= 1, cancel-in-progress: false) ...
-    - sentence: "1f6f6b7d425d62e1"
+      note: one_service_one_stack_module is a means of this need.
+    - sentence: e0daa4523bd1633d
       clauses:
         - serial_single_lane_runs
         - no_cancel_in_progress
         - preview_destroyed_after_run
         - no_red_or_empty_train_minted
         - red_rollback_ge_prod_pin
-    # 3. Owner intent: the real M2 goal is that the agent uses the To Do app itself and ...
-    - sentence: "968c33a5c9f1efcc"
+      missing: that preview runs the version on infra3; serial runs, no cancel and the teardown are
+        means that the formulas read
+    - sentence: 968c33a5c9f1efcc
       clauses:
         - agent_runs_todo_routine
-    # 4. All three environments promote the identical train-X.Y.Z manifest and sha256 ...
-    - sentence: "fe3b9d92409ba24d"
+    - sentence: cb037f70bebc5faa
       clauses:
         - same_manifest_and_digest_across_envs
         - staging_no_full_prod_dump
@@ -28,4 +26,5 @@ links:
         - staging_seed_benchmark_and_reset_ready
 unstated:
   - clause: R-020/staging_reset_le_derived_sla
-    note: "The sentence no longer states a reset time; the need is that a broken staging is back within 1 hour (R-002, wangzitian0/infra3#435)."
+    note: The sentence no longer states a reset time; the need is that a broken staging is back within
+      1 hour (R-002, wangzitian0/infra3#435).

@@ -141,7 +141,7 @@ def test_a_proposed_design_is_judged_without_changing_code(
     proposed.write_text(text.replace(old, "code_prod_backup_period_hours: 48"), encoding="utf-8")
     assert main(["design", "--design", str(proposed)]) == 1
     out = capsys.readouterr().out
-    assert "R-021/prod_rpo_within_diurnal" in out and "Rejecting cross-site WAN" in out
+    assert "R-021/prod_rpo_within_diurnal" in out and "recovery is designed in three classes" in out
     assert "holds with code_prod_backup_period_hours=24" in out
     assert "CODE TO CHANGE: the code reads code_prod_backup_period_hours=24" in out
 

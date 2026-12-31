@@ -1,15 +1,14 @@
 schema_version: 1
 links:
   R-010:
-    # 1. Inbound public port mappings on $ONT_LAN_IP must equal 0 across both IPv4 and ...
-    - sentence: "3518a4618f38c289"
+    - sentence: 3518a4618f38c289
       clauses:
         - zero_inbound_wan_ports
-      missing: "a scan and IPv6: the formula reads a count of port forwards that is assumed to be `0`, outside IaC"
-    # 2. $HOST_NODE_NAME must disable accepting public IPv6 Router Advertisements ...
-    - sentence: "c6d6c60778786d3d"
-      clauses:
         - no_public_ipv6_ra
+      missing: 'a scan and IPv6: the formula reads a count of port forwards that is assumed to be `0`,
+        outside IaC'
+      note: no_public_ipv6_ra is a means of this need.
 unstated:
   - clause: R-010/pool_outbound_tcp25_blocked
-    note: "The owner dropped the outbound `TCP 25` sentence (wangzitian0/infra3#419); no sentence asks to block outbound mail."
+    note: The owner dropped the outbound `TCP 25` sentence (wangzitian0/infra3#419); no sentence asks
+      to block outbound mail.

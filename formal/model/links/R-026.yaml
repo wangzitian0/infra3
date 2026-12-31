@@ -1,59 +1,65 @@
 schema_version: 1
 links:
   R-026:
-    # 1. Define host usable RAM constant HOST_USABLE_RAM_GB = 60 (60.51 GiB measured) and ...
-    - sentence: "36bd6a0e634fda72"
-      clauses:
-        - usable_ram_matches_prior
-        - cluster_vcpu_matches_prior
-    # 2. Total vCPU overcommit is permitted provided every VM satisfies vcpu <= ...
-    - sentence: "486311a4410b394d"
-      clauses:
-        - max_vm_vcpu_le_cluster
-    # 3. No VM may enable dynamic memory overcommit simultaneously at both the host ...
-    - sentence: "4efcefef394bfd2b"
-      clauses:
-        - no_dual_layer_overcommit
-        - burst_no_container_overcommit
-      note: "Asks more: container overcommit is refused even without a balloon."
-    # 4. The net_gateway role locks min_ram == max_ram on the host, disables ballooning, ...
-    - sentence: "0bfc57c476ea6860"
-      clauses:
-        - net_gw_no_balloon
-        - net_gw_swap_zero
-    # 5. Stateful roles (prod_app, shared_data, deploy_ctrl) lock min_ram == max_ram on ...
-    - sentence: "dcce7ea89983bd16"
-      clauses:
-        - stateful_no_balloon
-        - data_db_no_container_swap
-    # 6. Elastic burst roles (nonprod_app, bot_sandbox) require VM swap (>= 2 GiB) and ...
-    - sentence: "c48f5af5f276f2ca"
-      clauses:
-        - burst_balloon_enabled
-        - burst_swap_ge_2
-      note: "Asks more: ballooning is required, and the sentence only permits it."
-    # 7. Net pool guaranteed RAM floor: define POOL_RAM_BUDGET_GB = HOST_USABLE_RAM_GB - ...
-    - sentence: "2e16edd089e70649"
-      clauses:
-        - pool_ram_budget_positive
-        - min_ram_le_two_thirds
-    # 8. Net pool overcommit RAM ceiling: the sum of all pool VM max_ram values must ...
-    - sentence: "c0b096fb66cbad1c"
-      clauses:
-        - max_ram_le_four_thirds
-    # 9. Thin-pool disk limit: total virtual disks plus ops00 and the host backup volume ...
-    - sentence: "002167f85a515c31"
-      clauses:
-        - disk_within_thin_pool_limit
-        - all_disks_discard_enabled
-    # 10. User-upload buckets keep an encrypted append-only copy, with a daily object list ...
-    - sentence: "149d694d0398789b"
+    - sentence: 4ed58e1300f7a022
       clauses:
         - vps_min_restore_drills_ge_2
         - vps_restore_drills_ge_min
-      missing: "encrypted append-only upload copies with a daily object list under keep/, crawl buckets on RustFS with offsite backups, one app at a time"
+      missing: 'uploads on their own R2 bucket, the warehouse off R2, one application at a time, two
+        restores and a drill: how uploads are copied, such as append-only upload copies, is design'
 unstated:
   - clause: R-026/prod_s3_dedicated_disk_isolated
-    note: "No sentence asks for a dedicated production object storage disk of 300 GiB."
+    note: No sentence asks for a dedicated production object storage disk of 300 GiB.
   - clause: R-026/prod_weight_gt_nonprod
-    note: "The owner dropped as a need that online services are not slowed by batch load (wangzitian0/infra3#435); a CPU weight was its means."
+    note: The owner dropped as a need that online services are not slowed by batch load (wangzitian0/infra3#435);
+      a CPU weight was its means.
+  - clause: R-026/usable_ram_matches_prior
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'
+  - clause: R-026/cluster_vcpu_matches_prior
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'
+  - clause: R-026/max_vm_vcpu_le_cluster
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'
+  - clause: R-026/no_dual_layer_overcommit
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435);
+      that link said: Asks more: container overcommit is refused even without a balloon.. It keeps running.'
+  - clause: R-026/burst_no_container_overcommit
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435);
+      that link said: Asks more: container overcommit is refused even without a balloon.. It keeps running.'
+  - clause: R-026/net_gw_no_balloon
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'
+  - clause: R-026/net_gw_swap_zero
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'
+  - clause: R-026/stateful_no_balloon
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'
+  - clause: R-026/data_db_no_container_swap
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'
+  - clause: R-026/burst_balloon_enabled
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435);
+      that link said: Asks more: ballooning is required, and the sentence only permits it.. It keeps
+      running.'
+  - clause: R-026/burst_swap_ge_2
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435);
+      that link said: Asks more: ballooning is required, and the sentence only permits it.. It keeps
+      running.'
+  - clause: R-026/pool_ram_budget_positive
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'
+  - clause: R-026/min_ram_le_two_thirds
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'
+  - clause: R-026/max_ram_le_four_thirds
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'
+  - clause: R-026/disk_within_thin_pool_limit
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'
+  - clause: R-026/all_disks_discard_enabled
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'

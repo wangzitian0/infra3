@@ -9,7 +9,7 @@ steps:
     shows:
       - R-012/34cba2cd1fa80ddd  # cross-VM traffic uses internal names with no public DNS record
 
-      - R-012/6dd9bb05f7d66573  # facts.yaml is the only inventory; no second address or port list
+      - R-012/bf7f26661c784cd0  # an address change edits the inventory only
   - step: V-M3-02
     approved_on: null
     shows:
@@ -17,42 +17,41 @@ steps:
   - step: V-M3-03
     approved_on: null
     shows:
-      - R-021/fc448ea8523896b2  # off-site copies in scheduled batches
-      - R-021/f63bc662e08ff905  # the recovery classes and their figures
+      - R-021/addc6aeccfd36d2f  # the recovery classes and their figures
       - R-021/1cdd550160f10b38  # the staging recovery floor
-      - R-021/4c8ba1bc980d7517  # a stopped backup is found
+      - R-021/37b1e4261abefe3e  # a stopped backup is found
 
-      - R-021/3445231cba8a5350  # backups are locked longer than verification plus restore
+      - R-021/760b782a9497af2a  # backups are locked longer than verification plus restore
   - step: V-M3-04
     approved_on: null
     shows:
-      - R-020/fe3b9d92409ba24d  # the same release goes through all three environments
+      - R-020/cb037f70bebc5faa  # the same release goes through all three environments
   - step: V-M3-05
     approved_on: null
     shows:
-      - R-018/48e4c8f27f5f4b8d  # production runs only what production.json pins
+      - R-018/a3e4cdbe4f101d9f  # production runs only what production.json pins
 
-      - R-020/fe3b9d92409ba24d  # before the cutover: staging is ready
+      - R-020/cb037f70bebc5faa  # before the cutover: staging is ready
 
-      - R-021/fc448ea8523896b2  # before the cutover: backups meet the recovery point
-      - R-021/f63bc662e08ff905  # before the cutover: the recovery classes and their figures
+      - R-021/addc6aeccfd36d2f  # the recovery classes and their figures
       - R-021/1cdd550160f10b38  # the staging recovery floor
-      - R-021/4c8ba1bc980d7517  # before the cutover: backup alerts fit
+      - R-021/37b1e4261abefe3e  # before the cutover: backup alerts fit
 
-      - R-021/3445231cba8a5350  # before the cutover: backups are locked
+      - R-021/760b782a9497af2a  # before the cutover: backups are locked
   - step: V-M3-06
     approved_on: null
     shows:
       - R-009/87cc10932aab6f4e  # home keeps running for 7 days without the VPS
 
-      - R-018/48e4c8f27f5f4b8d  # before the old VPS stops: the cutover is in place
+      - R-018/a3e4cdbe4f101d9f  # before the old VPS stops: the cutover is in place
   - step: V-M3-07
     approved_on: null
     shows:
-      - R-025/f1898a00a407ae85  # imperative glue stays within its ratio
+      - R-025/2a0f0b924235181e  # imperative glue stays within its ratio
 
-      - R-025/ee99cd79ded47825  # no copy of the applications' test glue
+      - R-025/4c0b488887a725c3  # no copy of the applications' test glue
 
       - R-009/87cc10932aab6f4e  # before the VPS is wiped: home ran without it
 
-      - R-021/3445231cba8a5350  # before the VPS is wiped: backups are locked
+      - R-021/760b782a9497af2a  # before the VPS is wiped: backups are locked
+      - R-026/4ed58e1300f7a022  # before the VPS is wiped: two full restores and a drill

@@ -28,7 +28,7 @@ The older model, being retired: the [proof board](Proof.md) replaces it. Each re
 
 - [`R-011`](requirements/R-011.md) Cross-Subnet, Cross-Role, and Credential Isolation (`Confirmed`)
 
-- [`R-012`](requirements/R-012.md) Single Source of Truth, Private Internal DNS, and Bijective Naming (`Confirmed`)
+- [`R-012`](requirements/R-012.md) Single Source of Truth, Private Internal DNS, and Naming (`Confirmed`)
 
 - [`R-013`](requirements/R-013.md) Four-Vault Secret SSOT and tmpfs Injection (`Confirmed`)
 
@@ -38,7 +38,7 @@ The older model, being retired: the [proof board](Proof.md) replaces it. Each re
 
 - [`R-016`](requirements/R-016.md) Zero-State Rebuild and Downward Fault Immunity (`Confirmed`)
 
-- [`R-017`](requirements/R-017.md) Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root (`Confirmed`)
+- [`R-017`](requirements/R-017.md) Public-Repository Anti-Poisoning, Hygiene, and Engine Trust Root (`Confirmed`)
 
 - [`R-018`](requirements/R-018.md) Single Production Pointer, Tagging, and Zero Production Touch on Merge to main (`Confirmed`)
 
@@ -56,7 +56,7 @@ The older model, being retired: the [proof board](Proof.md) replaces it. Each re
 
 - [`R-025`](requirements/R-025.md) Control-Plane Custom Glue Ceiling and Open-Source Reuse (`Confirmed`)
 
-- [`R-026`](requirements/R-026.md) Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover (`Confirmed`)
+- [`R-026`](requirements/R-026.md) Capacity, Storage Classes, and Reversible Cutover (`Confirmed`)
 
 ## Proposal Inbox (`formal/model/proposals.yaml`, non-blocking)
 

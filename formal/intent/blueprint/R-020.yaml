@@ -45,10 +45,8 @@ nodes:
   R-020.unrun-version-stopped:
     kind: claim
     of: R-020
-    says: "A version that does not run on infra3 is stopped in preview and reaches neither staging nor production."
-    formula: >-
-      preview_runs_the_version_on_infra3 and version_that_preview_rejects_gets_no_train
-      and staging_deploys_only_the_train_of_its_commit and release_not_verified_by_staging_is_refused
+    says: "A version that does not run on infra3 is stopped in preview and reaches neither staging nor production, unless the owner forces it."
+    formula: "preview_runs_the_version_on_infra3 and version_that_preview_rejects_gets_no_train and staging_deploys_only_the_train_of_its_commit and release_not_verified_by_staging_is_refused"
 
   R-020.one-train:
     kind: claim

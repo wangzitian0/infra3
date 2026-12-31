@@ -1,40 +1,43 @@
 schema_version: 1
 links:
   R-001:
-    # 1. $OWNER_GITHUB and $OWNER_EMAIL credentials, browser cookies, and private keys ...
-    - sentence: "254ecc3f8e6ca52f"
+    - sentence: 2075764b2fd11488
       clauses:
         - no_owner_cred_on_machine
-      note: "the formula still allows no owner credential at all, without the locked bucket's key"
-    # 2. $AI_EMAIL (via $AI_GITHUB and $OP_VAULT_AI_ID) holds custody of Cloudflare, R2, ...
-    - sentence: "8fbcb6c6f0702792"
+      note: the formula still allows no owner credential at all, without the locked bucket's key
+    - sentence: 8fbcb6c6f0702792
       clauses:
         - ai_holds_infra_custody
-      missing: "custody of Cloudflare, R2, Tailscale, Drive and ops00: the sensor reads code-owner paths only"
-    # 3. $BOT_EMAIL on ubuntu102 is authorized for $OP_VAULT_BOT_NAME, $R2_BOT_BUCKET, ...
-    - sentence: "9cabd571242dc03c"
+      missing: 'custody of Cloudflare, R2, Tailscale, Drive and ops00: the sensor reads code-owner paths
+        only'
+    - sentence: 9cabd571242dc03c
       clauses:
         - bot_no_ai_or_prod_vault
         - bot_no_prod_or_backup_r2
         - bot_no_ops_shared_chrome
-      missing: "no access to the host node, the staging vault or ops00 beyond its shared browser"
-    # 4. Every pull request or escalation requiring $OWNER_GITHUB approval must include a ...
-    - sentence: "d5fbea6186b4c0ec"
+      missing: no access to the host node, the staging vault or ops00 beyond its shared browser
+    - sentence: d9ba12989c6350be
       clauses:
         - owner_pr_causal_closure
-    # 5. Repository rulesets on $INFRA_REPO must grant $OWNER_GITHUB bypass rights so ...
-    - sentence: "053b683f21668b4b"
+      missing: that the request states background and impact in words; the formula asks for more, a
+        formal impact closure
+    - sentence: 729f9711f0c6aa58
       clauses:
         - owner_can_self_merge
-    - sentence: "9da80811f3060c0e"
+      missing: 'a forced change past a required check or the release refusal: the formula reads who
+        reviews the owner''s pull request'
+    - sentence: 9da80811f3060c0e
       clauses: []
-      note: "No formula of the older model states it; see R-001.recovery-card-brings-owner-back on the proof board."
-    - sentence: "5db81aed5297e2e2"
+      note: No formula of the older model states it; see R-001.recovery-card-brings-owner-back on the
+        proof board.
+    - sentence: 5db81aed5297e2e2
       clauses: []
-      note: "No formula of the older model states it; see R-001.recovery-card-three-copies on the proof board."
-    - sentence: "656134f67ef5e62d"
+      note: No formula of the older model states it; see R-001.recovery-card-three-copies on the proof
+        board.
+    - sentence: 4305274b5bf13105
       clauses: []
-      note: "No formula of the older model states it; see R-001.bucket-key-only-writes on the proof board."
+      note: No formula of the older model states it; see R-001.bucket-key-cannot-undo-the-lock on the
+        proof board.
 unstated:
   - clause: R-001/no_fourth_entry_account
-    note: "Only the deprecated R-006 states that there is no fourth entry account."
+    note: Only the deprecated R-006 states that there is no fourth entry account.

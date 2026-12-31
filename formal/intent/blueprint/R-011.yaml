@@ -27,6 +27,13 @@ nodes:
     formula: "things_in_production_a_non_production_key_opens == 0"
     not_yet: "Only the deployment console has been tried; the object stores, the secret store and the digital worker's keys have not (wangzitian0/infra3#512)."
 
+  R-011.console-key-limited-to-its-role:
+    kind: claim
+    of: R-011
+    says: "Each role's key to the deployment console does only what that role may do."
+    formula: "every_console_key_does_only_what_its_role_may_do"
+    not_yet: "No check reads what the console allows each role's key (wangzitian0/infra3#512)."
+
 unstated:
   R-011:
     - "means: the IP filter of each virtual machine and the access rules of the overlay network."

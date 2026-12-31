@@ -2,13 +2,13 @@ schema_version: 1
 stories:
   - id: S-026-1
     law: R-026
-    sentence: "149d694d0398789b"
+    sentence: "4ed58e1300f7a022"
     story: The old VPS is wiped after a single restore drill.
     given: {vps_restore_drills_before_wipe: 1, vps_min_restore_drills: 2}
     verdict: reject
   - id: S-026-2
     law: R-026
-    sentence: "149d694d0398789b"
-    story: The old VPS is wiped after two restore drills have passed.
+    sentence: "4ed58e1300f7a022"
+    story: The old VPS is wiped after two full restores and a drill have passed.
     given: {vps_restore_drills_before_wipe: 2, vps_min_restore_drills: 2}
     verdict: pass

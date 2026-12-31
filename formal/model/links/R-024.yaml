@@ -1,21 +1,18 @@
 schema_version: 1
 links:
   R-024:
-    # 1. Adding an internal pool VM requires zero Tailscale installation and zero public ...
-    - sentence: "24ca50841bb19d7e"
+    - sentence: 4a268f82ba33dd0f
       clauses:
         - new_vm_no_tailscale
         - new_vm_no_public_dns
         - single_control_via_gateway
-    # 2. The bot_sandbox host (ubuntu102) never installs or runs tailscale/tailscaled, ...
-    - sentence: "ebea6c83f9657734"
-      clauses:
-        - bot_sandbox_no_tailscale
-    # 3. Tailscale remains strictly restricted to the declared rescue/management node set ...
-    - sentence: "67476ca669be6899"
-      clauses:
-        - bot_sandbox_no_tailscale
-      missing: "no workload VM runs Tailscale: which machines joined is not measured"
+      missing: reach by the internal name is read through the gateway formula only
+      note: new_vm_no_tailscale reads module design that no sentence states (wangzitian0/infra3#435).
 unstated:
   - clause: R-024/ts_max_nodes_le_3
-    note: "The owner dropped the bound on standing overlay-network nodes as a need (wangzitian0/infra3#435); the formula goes with wangzitian0/infra3#496."
+    note: The owner dropped the bound on standing overlay-network nodes as a need (wangzitian0/infra3#435);
+      the formula goes with wangzitian0/infra3#496.
+  - clause: R-024/bot_sandbox_no_tailscale
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435);
+      that link said: no workload VM runs Tailscale: which machines joined is not measured. It keeps
+      running.'

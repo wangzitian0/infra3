@@ -65,7 +65,7 @@ def test_one_missing_fact_names_the_clause_that_fell_back(
     # The clause, the one requirement sentence that rests on it, and each step that shows it.
     assert [line.split()[0] for line in fell_back] == [
         "clause:R-021/worm_lock_enabled",
-        "sentence:R-021/3445231cba8a5350",
+        "sentence:R-021/760b782a9497af2a",
         "step:V-M3-03",
         "step:V-M3-05",
         "step:V-M3-07",

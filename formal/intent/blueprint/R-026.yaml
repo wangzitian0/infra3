@@ -9,11 +9,25 @@ nodes:
   R-026.old-copy-goes-after-two-restores:
     kind: claim
     of: R-026
-    says: "The old copy of an application on the VPS is deleted only after two full restores of it have succeeded."
-    formula: "full_restores_passed_before_an_old_copy_is_deleted >= 2"
-    not_yet: "No full restore of an application has passed, and nothing stops a deletion before two have (wangzitian0/infra3#309)."
+    says: "An application's old copy on the VPS is deleted only after two full restores of it, and the VPS is erased only after those and a drill."
+    formula: "full_restores_passed_before_an_old_copy_is_deleted >= 2 and drills_passed_before_the_old_vps_is_erased >= 1"
+    not_yet: "No full restore or drill of an application has passed, and nothing stops a deletion before they have (wangzitian0/infra3#309)."
+
+  R-026.uploads-on-their-own-r2-bucket:
+    kind: claim
+    of: R-026
+    says: "Files that users upload sit in their own high-priority bucket on R2."
+    formula: "user_uploads_sit_in_their_own_r2_bucket"
+    not_yet: "The live uploads are not on such a bucket, and no check reads where they are (wangzitian0/infra3#309)."
+
+  R-026.warehouse-off-r2:
+    kind: claim
+    of: R-026
+    says: "The offline warehouse bucket uses the platform's own object service plus one cold copy, and no R2."
+    formula: "the_warehouse_has_one_cold_copy_of_its_own_and_none_on_r2"
+    not_yet: "No check reads where the warehouse bucket and its cold copy are (wangzitian0/infra3#282)."
 
 unstated:
   R-026:
     - "means: the host and virtual machine sizes, CPU weights, ballooning, swap and disk limits."
-    - "undecided: the append-only upload copies and the crawl backups; no line states them yet, here or under R-021."
+    - "means: how uploads are copied, such as an append-only copy with a daily object list."
