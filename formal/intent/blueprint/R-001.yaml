@@ -37,9 +37,9 @@ nodes:
   R-001.owner-never-blocked:
     kind: claim
     of: R-001
-    says: "The owner's account can force any change of theirs through: no rule or check blocks the owner."
-    formula: "owner_changes_blocked == 0"
-    not_yet: "No check reads whether the owner's account may pass each branch rule and required check (wangzitian0/infra3#267)."
+    says: "The owner's account can force any change of theirs past every check, the release refusal included."
+    formula: "owner_changes_blocked == 0 and the_owner_can_force_a_release_past_its_refusal"
+    not_yet: "The release job refuses a release that its checks reject, whoever merged it; letting the owner force it is a change of release code with an approval of its own. No check reads whether the owner's account may pass each branch rule (wangzitian0/infra3#267, #507)."
 
   R-001.recovery-card-brings-owner-back:
     kind: claim
@@ -54,3 +54,10 @@ nodes:
     says: "The owner keeps one copy of the recovery card in their own Google Drive, one in their own 1Password and one printed away from the machine."
     formula: "the_card_is_in_drive_and_in_1password_and_printed_away_from_the_machine"
     not_yet: "No check or dated record shows the three copies (wangzitian0/infra3#295)."
+
+  R-001.approval-request-states-background-and-impact:
+    kind: claim
+    of: R-001
+    says: "Every request for the owner's approval states its background and its impact."
+    formula: "every_request_for_approval_states_background_and_impact"
+    not_yet: "No check reads what a request for approval says (wangzitian0/infra3#267)."

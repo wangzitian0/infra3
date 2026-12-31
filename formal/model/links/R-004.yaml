@@ -10,11 +10,12 @@ links:
       clauses:
         - gw_down_channel_survival
       missing: which accounts reach the host, ops00, the router and the access points
-    - sentence: 271495c44d1f2719
+    - sentence: f9e1fd1bf4ffadca
       clauses:
         - cf_local_audtag_enforced
         - root_ssh_disabled
-      missing: 'PermitOpen, the Tailscale host flags, and root SSH itself: its sensor reads LAN reservations'
+      missing: 'that the paths themselves refuse an unsigned request: the formulas read the local sign-in
+        check and, for root SSH, LAN reservations'
     - sentence: 6a945cd91d0aa26c
       clauses: []
       note: No formula of the older model states it; see R-004.owner-gets-in and R-004.outsiders-kept-out

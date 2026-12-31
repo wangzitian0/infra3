@@ -27,14 +27,14 @@ links:
       clauses:
         - keep_vms_dual_delete_protected
       missing: a disposable VM can be rebuilt from code
-    - sentence: 4f73bf0ddf0ba02c
+    - sentence: 191a5d2ade10397c
       clauses:
         - worm_lock_enabled
         - worm_token_no_delete
         - worm_retention_gt_verify_plus_restore
       missing: the backups are encrypted and reside in an owner-only R2 account under a lock neither
-        machine tokens nor $AI_EMAIL can remove or shorten; the offline warehouse's cold copy is off
-        R2
+        machine tokens nor $AI_EMAIL can remove or shorten; the warehouse's cold copy off R2, encrypted
+        and locked, is read by no formula
     - sentence: 8ab634ce6c7798d4
       clauses: []
       note: No formula of the older model states it; see R-021.owner-devices-lost on the proof board.
@@ -47,7 +47,7 @@ links:
     - sentence: 8e91174b51686986
       clauses: []
       note: No formula of the older model states it; see R-021.uploads-recoverable on the proof board.
-    - sentence: 9340b0729c701de9
+    - sentence: 891f0cf4ce211778
       clauses: []
       note: No formula of the older model states it; see R-021.drive-through-one-place on the proof
         board.

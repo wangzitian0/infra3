@@ -25,3 +25,17 @@ nodes:
     says: "Every change to the rescue plane reverts by itself after 10 minutes unless it is confirmed."
     formula: "rescue_changes_without_an_automatic_revert == 0 and minutes_until_an_unconfirmed_rescue_change_reverts <= 10"
     not_yet: "The revert timer is armed by hand, and nothing reads that it was (wangzitian0/infra3#267)."
+
+  R-005.network-and-machines-by-code:
+    kind: claim
+    of: R-005
+    says: "Every network and firewall setting outside the rescue layer, and every new container and machine, is managed by code; the internal bridge is the one exception today."
+    formula: "network_settings_and_machines_outside_the_rescue_layer_not_managed_by_code == 0"
+    not_yet: "No check reads what was set by hand on a running machine (wangzitian0/infra3#512)."
+
+  R-005.manual-edit-guarded-and-logged:
+    kind: claim
+    of: R-005
+    says: "Every manual network, firewall or rescue edit on the host is made with a 10-minute rollback timer armed and is logged."
+    formula: "manual_edits_without_a_revert_timer_or_a_log_entry == 0"
+    not_yet: "The timer is armed and the log written by hand, and nothing reads either (wangzitian0/infra3#267)."

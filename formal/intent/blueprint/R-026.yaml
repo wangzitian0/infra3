@@ -9,7 +9,7 @@ nodes:
   R-026.old-copy-goes-after-two-restores:
     kind: claim
     of: R-026
-    says: "The old copy of an application on the VPS is deleted, and the VPS erased, only after two full restores and a drill have succeeded."
+    says: "An application's old copy on the VPS is deleted only after two full restores of it, and the VPS is erased only after those and a drill."
     formula: "full_restores_passed_before_an_old_copy_is_deleted >= 2 and drills_passed_before_the_old_vps_is_erased >= 1"
     not_yet: "No full restore or drill of an application has passed, and nothing stops a deletion before they have (wangzitian0/infra3#309)."
 

@@ -6,9 +6,9 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M1-01` Bare-metal host, dual rescue doors, and out-of-pool ops00 baseline
 
-- [R-001](proof/R-001.md) Separation of Powers and Anti-Self-Lockout Sovereignty · **open** 0 of 8 parts derived; not approved as stated in full
+- [R-001](proof/R-001.md) Separation of Powers and Anti-Self-Lockout Sovereignty · **open** 0 of 9 parts derived; not approved as stated in full
 
-- [R-004](proof/R-004.md) Dual Outbound Rescue Channels and Local Fail-Closed Auth · **open** 0 of 4 parts derived; not approved as stated in full
+- [R-004](proof/R-004.md) Dual Outbound Rescue Channels and Local Fail-Closed Auth · **open** 0 of 5 parts derived; not approved as stated in full
 
 - [R-008](proof/R-008.md) Zero-Client Browser Rescue, Mobile Terminal, and VPN-Free Corporate Access · **open** 0 of 4 parts derived; not approved as stated in full
 
@@ -22,7 +22,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M2-01` Pool bridge, template, state buckets, and inventory governance
 
-- [R-005](proof/R-005.md) Rescue Base Excluded from IaC and Manual Auto-Rollback Lock · **open** 0 of 3 parts derived; not approved as stated in full
+- [R-005](proof/R-005.md) Rescue Base Excluded from IaC and Manual Auto-Rollback Lock · **open** 0 of 5 parts derived; not approved as stated in full
 
 - [R-011](proof/R-011.md) Cross-Subnet, Cross-Role, and Credential Isolation · **open** 0 of 5 parts derived; not approved as stated in full
 
@@ -62,7 +62,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M3-03` Dedicated production RustFS storage and offsite backups
 
-- [R-021](proof/R-021.md) Deletion Protection, Dedicated Storage, and Immutable WORM Backups · **open** 0 of 18 parts derived; not approved as stated in full
+- [R-021](proof/R-021.md) Deletion Protection, Dedicated Storage, and Immutable WORM Backups · **open** 0 of 19 parts derived; not approved as stated in full
 
 ### `V-M3-06` Old VPS stopped and 7-day home autonomy soak
 

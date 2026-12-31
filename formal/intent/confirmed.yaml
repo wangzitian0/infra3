@@ -14,8 +14,8 @@ laws:
       - "`$OWNER_GITHUB` and `$OWNER_EMAIL` credentials, browser cookies, and private keys must never reside on any server, including `$HOST_NODE_NAME` and `ops00`. The one exception is a key to one locked backup bucket of the owner: it reaches nothing else, and cannot change the lock or delete or change a stored copy."
       - "`$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of Cloudflare, R2, Tailscale, Google Drive cold backups, and `ops00`, isolating infrastructure risk from `$OWNER_EMAIL` personal accounts. The one exception is the locked backup R2 account, its lock rules and the offline recovery keys, which stay with `$OWNER_EMAIL` alone."
       - "`$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$R2_BOT_BUCKET`, `$BOT_DOMAIN`, and non-protected GitHub branches, and must hold zero access to `$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$HOST_NODE_NAME`, or `ops00` shared Chrome (`:9222`)."
-      - "Every pull request or escalation requiring `$OWNER_GITHUB` approval must include a concise background summary and its formal impact closure (`R_delta -> MOD_delta -> V_delta`)."
-      - "The owner's account can force any change of theirs through, so no rule or check blocks the owner."
+      - "Every request for the owner's approval states its background and its impact."
+      - "The owner's account can force any change of theirs past every check, the release refusal included, so no rule or check blocks the owner."
       - "With the AI account and every server lost, the owner can still sign in and decrypt the backups with a recovery card and their own vault."
       - "The owner keeps one copy of the recovery card in their own Google Drive, one in their own 1Password and one printed away from the machine."
       - "Owner intent: the key to the locked backup bucket on a server can write and read, and cannot delete or change a stored copy."
@@ -73,7 +73,7 @@ laws:
     clauses:
       - "The rescue plane reaches the virtualisation host and the home router, and can restore the management plane, by two host-direct outbound channels that do not pass through the gateway. The rescue plane is the way in to repair machines, the management plane is the release and secret consoles, and the application plane is the applications and their data."
       - "When `gateway00` is down and either single rescue channel fails, `$AI_EMAIL` (via the surviving channel) and `$OWNER_EMAIL` (when Tailscale survives) must retain access to `$HOST_NODE_NAME`, `ops00`, and `$ONT_LAN_IP`/AP admin surfaces."
-      - "Rescue connectors enforce local `access.required: true` with `audTag` verification (returning `403` even if edge Access policy is deleted), `$HOST_NODE_NAME` disables `root` SSH in favor of `$HOST_SSH_USER` and `PermitOpen`-restricted `$ROUTERFWD_SSH_USER`, and Tailscale runs with host flags `--accept-dns=false --accept-routes=false --auto-update=false`."
+      - "The rescue paths keep outsiders out by themselves, also when the access policy at the edge is deleted, and the host takes no `root` login over SSH."
       - "While the management plane is broken, the owner still gets in and outsiders are still kept out."
 
   - id: R-005
@@ -311,7 +311,7 @@ laws:
       - "The GitHub `production` environment locks deployments to `main` under Single-Approval Merge-to-Apply (`main` ruleset requiring `@wangzitian0` `CODEOWNERS` review and required status checks `ci` and `iac_gate`, where `iac_gate` fails closed whenever stack or formal plan dependencies change without a green `plan_production_pr` run), and repository-level Secrets hold zero `production` credentials; the owner's account alone may force a change past these checks."
       - "Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts."
       - "Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs."
-      - "AI may change rules and gates; merging such a change takes the owner's review."
+      - "AI may change rules and gates; merging such a change takes the owner's review. Which files count as rules and gates is not confirmed yet."
       - "The formal plan verifier inherits no CI or cloud secret, and pre-merge workflow jobs hold no write-capable credential."
 
   - id: R-018
@@ -383,11 +383,11 @@ laws:
       - "Owner intent: one failed backup run may be chance; two scheduled runs in a row without a success, runs that never started included, mean the mechanism is broken, and an alert is raised no later than when the last good copy is two backup periods old."
       - "Owner intent: no new database or storage bucket is silently left out of backup."
       - "Persistent VMs (`keep: true`) enforce dual deletion protection in both OpenTofu (`prevent_destroy = true`) and Proxmox (`protection = true`), while disposable VMs (`keep: false`) remain rebuildable from code."
-      - "Encrypted backups, the cold copy of the offline warehouse excepted, are written to an R2 account that only the owner controls, under a bucket lock that neither machine tokens nor `$AI_EMAIL` can remove or shorten; the number of days is design and strictly exceeds automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`)."
+      - "Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock that neither machine tokens nor `$AI_EMAIL` can remove or shorten; the number of days is design and strictly exceeds automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`). The cold copy of the offline warehouse is kept off R2, and is encrypted and locked against deletion all the same."
       - "Owner intent: production has a hot copy, and every loss figure holds on the premise that backups succeed."
       - "Owner intent: a broken hot copy is handled within `1h` and a broken cold copy within `1` day, so a broken backup costs at most two periods plus that time."
       - "Files that users upload are production data, and can be recovered after a delete or a bad overwrite."
-      - "Google Drive holds cold copies, and all reads and writes of it go through one small, well-tested place."
+      - "Google Drive holds cold copies, and every read and write of those copies goes through one small, well-tested place."
 
   - id: R-022
     title: Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain
@@ -423,7 +423,7 @@ laws:
       - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
       - "https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt"
     clauses:
-      - "A disk that is filling up raises an alert before it is full."
+      - "A disk of any machine that is filling up raises an alert before it is full."
       - "Every pool VM sends a heartbeat every `15` to `20` seconds, and three missed in a row, or an incomplete report, raise an alert at minute level, before a fourth is due. A sandbox stopped on purpose raises no alert; a sandbox that disappears does."
       - "The digital worker (`ubuntu102`) cannot spend past a hard limit that its vendors enforce."
 
@@ -471,4 +471,4 @@ laws:
       - "https://pve.proxmox.com/wiki/Dynamic_Memory_Management"
       - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
     clauses:
-      - "Files that users upload sit in their own high-priority bucket on R2; the very large offline warehouse bucket, which can be crawled again, uses the platform's own object service plus one cold copy, and no R2. Applications leave the VPS one at a time, and the old VPS is erased only after two full restores and a drill."
+      - "Files that users upload sit in their own high-priority bucket on R2; the very large offline warehouse bucket, which can be crawled again, uses the platform's own object service plus one cold copy, and no R2. Applications leave the VPS one at a time; an application's old copy there is deleted only after two full restores of it, and the VPS is erased only after those and a drill."

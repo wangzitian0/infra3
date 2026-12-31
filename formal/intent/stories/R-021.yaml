@@ -8,7 +8,7 @@ stories:
     verdict: reject
   - id: S-021-2
     law: R-021
-    sentence: "4f73bf0ddf0ba02c"
+    sentence: "191a5d2ade10397c"
     story: A backup stays locked for 2 days, finding it corrupt takes a day and restoring takes another.
     given: {worm_retention_days: 2, code_auto_integrity_verify_hours: 24}
     verdict: reject

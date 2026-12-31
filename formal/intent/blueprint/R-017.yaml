@@ -117,7 +117,7 @@ nodes:
     of: R-017
     says: "AI may change a rule or a gate, and merging such a change takes the owner's review."
     formula: "a_rule_or_gate_change_merges_only_with_the_owners_review"
-    not_yet: "The owner has not confirmed which files count as a rule or a gate, so no check can read it (wangzitian0/infra3#267)."
+    not_yet: "The owner has not confirmed which files count as a rule or a gate; today AGENTS.md lets agents merge rule text, skills and gate code outside the locked paths (wangzitian0/infra3#267)."
 
   R-017.no-write-key-before-merge:
     kind: claim

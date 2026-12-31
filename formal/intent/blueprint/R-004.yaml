@@ -26,3 +26,10 @@ nodes:
     says: "From the rescue plane the management plane can be restored."
     formula: "the_management_plane_can_be_restored_from_the_rescue_plane"
     not_yet: "No drill has restored the management plane (wangzitian0/infra3#382)."
+
+  R-004.two-doors-survive:
+    kind: claim
+    of: R-004
+    says: "With the gateway down and either one rescue channel failed, the host, ops00 and the router and access point admin pages are still reached through the other."
+    formula: "rescue_survives_a_down_gateway_and_one_failed_channel"
+    not_yet: "No drill has taken the gateway and one channel down (wangzitian0/infra3#318)."

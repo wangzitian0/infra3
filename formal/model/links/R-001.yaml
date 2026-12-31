@@ -16,14 +16,16 @@ links:
         - bot_no_prod_or_backup_r2
         - bot_no_ops_shared_chrome
       missing: no access to the host node, the staging vault or ops00 beyond its shared browser
-    - sentence: d5fbea6186b4c0ec
+    - sentence: d9ba12989c6350be
       clauses:
         - owner_pr_causal_closure
-    - sentence: 0cf1c26de8720bae
+      missing: that the request states background and impact in words; the formula asks for more, a
+        formal impact closure
+    - sentence: 729f9711f0c6aa58
       clauses:
         - owner_can_self_merge
-      missing: 'a forced change past a required check: the formula reads who reviews the owner''s pull
-        request'
+      missing: 'a forced change past a required check or the release refusal: the formula reads who
+        reviews the owner''s pull request'
     - sentence: 9da80811f3060c0e
       clauses: []
       note: No formula of the older model states it; see R-001.recovery-card-brings-owner-back on the

@@ -1,7 +1,7 @@
 schema_version: 1
 links:
   R-026:
-    - sentence: c849001eafa37696
+    - sentence: 4ed58e1300f7a022
       clauses:
         - vps_min_restore_drills_ge_2
         - vps_restore_drills_ge_min
