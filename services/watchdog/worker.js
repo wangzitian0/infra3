@@ -838,7 +838,6 @@ async function runWatchdog(env, options) {
   const db = env.WATCHDOG_DB;
   let dbReady = false;
   let cronMeta = {};
-  let prevUrls = [];
   const hbRecords = {};
 
   if (db) {
@@ -852,9 +851,6 @@ async function runWatchdog(env, options) {
       if (dbReady) {
         if (evalHeartbeats) {
           cronMeta = { ...(await readCronMeta(db)).meta };
-          if (sendCronAlerts) {
-            prevUrls = Array.isArray(cronMeta.failing_urls) ? cronMeta.failing_urls : [];
-          }
         }
         for (const h of hbDefs) {
           const key = `${h.environment}:${h.name}`;
@@ -868,7 +864,6 @@ async function runWatchdog(env, options) {
     } catch {
       dbReady = false;
       cronMeta = {};
-      prevUrls = [];
     }
   }
 
@@ -1003,24 +998,33 @@ async function runWatchdog(env, options) {
         (f.id === "production:platform-alerting-probes:heartbeat-stale" ||
           !f.id.includes("heartbeat")),
     );
-  const prevSet = new Set(Array.isArray(prevUrls) ? prevUrls : []);
+  const prevIds = Array.isArray(cronMeta.failing_ids) ? cronMeta.failing_ids : [];
   const renotifyMs = Number(env.WATCHDOG_RENOTIFY_SECONDS || 21600) * 1000;
   const activeAlerts = { ...(cronMeta.active_alerts || {}) };
+  // Any beat after a silence was told ends it, healthy or not, so the next one is new (#442).
+  for (const item of hbFailures) {
+    const told = activeAlerts[item.id];
+    if (!told || !item.id.endsWith(":heartbeat-stale")) continue;
+    const seenSec = Number(hbRecords[item.url]?.last_seen_sec || 0);
+    if (seenSec >= Math.floor(Number(told.last_sent_ms || 0) / 1000)) delete activeAlerts[item.id];
+  }
   const failures = opts.forceNotify
     ? allCurrent
     : allCurrent.filter((item) => {
         const prevAlert = activeAlerts[item.id];
-        if (!prevSet.has(item.url) && !prevAlert) return true;
-        if (prevAlert && nowMs - Number(prevAlert.last_sent_ms || 0) >= renotifyMs) return true;
-        return false;
+        if (prevAlert) return nowMs - Number(prevAlert.last_sent_ms || 0) >= renotifyMs;
+        // One ok beat closes a pipeline alert. If the last check saw the same fault, it is
+        // flapping, not new. A silence is never held back this way.
+        return !(item.id.endsWith(":heartbeat-unhealthy") && prevIds.includes(item.id));
       });
 
   const pushed = failures.filter((f) => isProduction(f.id));
   let deliveryOk = true;
   let nextActive = activeAlerts;
-  let nextUrls = prevUrls;
+  let nextIds = prevIds;
   try {
-    nextUrls = await sendAlert(env, pushed, allCurrent, cronMeta, dayKey);
+    await sendAlert(env, pushed, cronMeta, dayKey);
+    nextIds = allCurrent.map((item) => item.id);
     nextActive = {};
     for (const item of allCurrent) {
       const old = activeAlerts[item.id];
@@ -1049,7 +1053,7 @@ async function runWatchdog(env, options) {
         last_healthy: lastHealthy,
         active_alerts: nextActive,
         suppressed,
-        failing_urls: nextUrls,
+        failing_ids: nextIds,
         outages: nextOutages,
       };
       const transitioned =
@@ -1057,7 +1061,7 @@ async function runWatchdog(env, options) {
         JSON.stringify(nextMeta.active_alerts) !== JSON.stringify(cronMeta.active_alerts || {}) ||
         JSON.stringify(nextMeta.outages) !== JSON.stringify(cronMeta.outages || {}) ||
         JSON.stringify(nextMeta.streaks) !== JSON.stringify(cronMeta.streaks || {}) ||
-        JSON.stringify(nextMeta.failing_urls) !== JSON.stringify(cronMeta.failing_urls || []) ||
+        JSON.stringify(nextMeta.failing_ids) !== JSON.stringify(prevIds) ||
         nextMeta.email_hb_ok !== prevEmailHbOk ||
         nextMeta.emails_today !== prevEmailsToday ||
         nextMeta.email_day !== prevEmailDay;
@@ -1141,7 +1145,7 @@ function updateOutages(existing, down, nowMs) {
   return list;
 }
 
-async function sendAlert(env, failures, currentFailures, meta, dayKey) {
+async function sendAlert(env, failures, meta, dayKey) {
   const mode = String(env.ALERT_DELIVERY_MODE || "").trim();
   const hasFeishu = Boolean(env.FEISHU_APP_ID && env.FEISHU_APP_SECRET && env.FEISHU_CHAT_ID);
   let deliveredAny = false;
@@ -1189,7 +1193,6 @@ async function sendAlert(env, failures, currentFailures, meta, dayKey) {
   if (failures.length > 0 && !deliveredAny) {
     throw new Error(`alert_channel_unconfigured(${mode || "none"})`);
   }
-  return currentFailures.map((item) => item.url);
 }
 
 async function sendTestAlert(env) {
