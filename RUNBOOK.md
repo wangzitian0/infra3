@@ -119,10 +119,26 @@ A downloaded Drive or bucket package restores with `--package <file>` in place o
 
 1. Install PVE host and configure L1 rescue access (1Password runbook).
 2. Apply `stacks/00-foundation` from `ops00`.
-3. Bring up `dokploy00` and verify OpenBao auto-unseals via `op read` retries.
+3. Bring up `dokploy00` and verify OpenBao auto-unseals via `op read` retries. If `dokploy00` is rebuilt while `prod00`/`data00` survive, run the 4-step OpenBao Raft restore (`stop/mask infra3-openbao-unseal` -> throwaway `init -key-shares=1 -key-threshold=1` & unseal -> `bao operator raft snapshot restore -force` -> restart & unseal with the escrowed unseal key from 1Password), then run `stacks/15-secrets/provision.py` (`#528`) for `--app portal --env production`, `--backup-host dokploy00`, and `--approle-host dokploy00 --ssh-host <user@dokploy00>`.
 4. Apply `stacks/10-base`, `15-secrets`, `20-platform`, and `30-apps` via GitHub-hosted CI with Cloudflare Access service tokens (after verifying Section 1 locks).
-5. Restore latest verified service backups from R2/Google Drive and verify row counts/checksums.
-6. Cut over public domains via `stacks/10-base`.
+5. Verify the backup package off-host into scratch stores (including OpenBao Raft unseal and OpenTofu `.tfstate` decryption), then load verified dumps into the **empty** rebuilt `prod00` Postgres and `data00` RustFS stores (`load` refuses any non-empty target with exit `2`):
+   ```bash
+   bash scripts/storage_backup.sh restore --package <package.tar.age> --identity <age key file> \
+     --target-dir <empty restore dir> --report <restore-report.json> \
+     --pg-container <scratch pg> --s3-restore-endpoint <scratch S3> \
+     --s3-restore-ak <ak> --s3-restore-sk <sk> \
+     --openbao-verify-image openbao/openbao:2.7.4 \
+     --openbao-unseal-key-file <unseal key file> \
+     --tfstate-key-file <state encryption key file>
+
+   bash scripts/storage_backup.sh load --restore-dir <empty restore dir> \
+     --pg-container <target pg> --pg-db-map <container=dbname> \
+     --s3-endpoint <target S3> --s3-ak <ak> --s3-sk-file <sk file> \
+     --report <load-report.json>
+   ```
+   After damage to a live store (not an empty rebuild), the owner restores into a scratch store first, confirms counts and the marker file, pauses app writes, swaps or imports by hand, and resumes writes.
+6. Re-initialize unbacked `data00` telemetry/analytics (`#363`, `#382`): seed a fresh read-only `signoz_api_key` into OpenBao `kv/ci/production/monitoring` via `stacks/15-secrets/issue_monitoring_key.py`, and re-converge OpenPanel clients via `stacks/15-secrets/issue_analytics_clients.py` inside the `24 h` rebuild budget.
+7. Cut over public domains via `stacks/10-base`.
 
 ## 6. Release acceptance
 
