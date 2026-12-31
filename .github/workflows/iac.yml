@@ -918,39 +918,6 @@ jobs:
           REPO: ${{ github.repository }}
         run: python3 "$RUNNER_TEMP/train.py" record-applied "$RUNNER_TEMP/production.json"
 
-      - name: Trigger post-production watchdog archival (watchdog-trigger)
-        if: always() && (github.event_name != 'workflow_dispatch' || inputs.action != 'plan-summary')
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-          EVENT_NAME: ${{ github.event_name }}
-          TARGET_ACTION: ${{ inputs.action }}
-          TARGET_STACK: ${{ inputs.stack }}
-          JOB_STATUS: ${{ job.status }}
-        run: |
-          set -euo pipefail
-          payload="$(jq -n \
-            --arg request_type "archive" \
-            --arg source "iac.production" \
-            --arg event_name "$EVENT_NAME" \
-            --arg action "${TARGET_ACTION:-push}" \
-            --arg stack "${TARGET_STACK:-all}" \
-            --arg status "$JOB_STATUS" \
-            --arg sha "$SHA" \
-            '{event_type: "watchdog-trigger", client_payload: {request_type: $request_type, source: $source, event_name: $event_name, action: $action, stack: $stack, job_status: $status, sha: $sha}}')"
-          http_code="$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-            "https://api.github.com/repos/${REPO}/dispatches" \
-            -d "$payload")"
-          if [ "$http_code" = "204" ]; then
-            echo "PASS: dispatched watchdog-trigger (request_type=archive, sha=${SHA})"
-          else
-            echo "::warning::watchdog-trigger dispatch returned HTTP ${http_code}"
-          fi
-
   production-accept:
     name: production-accept
     needs: [production]

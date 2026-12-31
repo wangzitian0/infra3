@@ -168,7 +168,7 @@ def test_sla_export_strict_auth_gzip_and_sqlite_restore() -> None:
     ]
 
 
-def test_legacy_symbols_removed_and_iac_triggers_watchdog() -> None:
+def test_legacy_symbols_removed_from_watchdog() -> None:
     report_src = (ROOT / "scripts" / "watchdog_report.py").read_text(encoding="utf-8")
     legacy_re = (
         r"2592000|missing_enabled_30d_lock|infra3-backups-runtime-rw|"
@@ -181,10 +181,6 @@ def test_legacy_symbols_removed_and_iac_triggers_watchdog() -> None:
     tf_src = (ROOT / "stacks" / "10-base" / "watchdog.tf").read_text(encoding="utf-8")
     assert 'name = "WATCHDOG_AUTH_TOKEN"' in tf_src
     assert "local.watchdog_cfg.auth_token" in tf_src
-
-    iac_src = (ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8")
-    assert "watchdog-trigger" in iac_src
-    assert "inputs.action != 'plan-summary'" in iac_src
 
     wd_wf_src = (ROOT / ".github" / "workflows" / "watchdog.yml").read_text(encoding="utf-8")
     assert "- archive" not in wd_wf_src
