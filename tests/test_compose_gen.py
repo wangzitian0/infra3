@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from lib.compose import render_app_compose
+from lib.compose import render_app_compose, resolve_app_settings
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -108,3 +108,54 @@ def test_canary_compose_config_matches_baseline() -> None:
         return yaml.safe_load(proc.stdout)
 
     assert cfg(gen_txt) == cfg(base_txt)
+
+
+def test_resolve_app_settings_across_environments() -> None:
+    import json
+
+    facts = yaml.safe_load((ROOT / "facts.yaml").read_text(encoding="utf-8"))
+    names_doc = json.loads((ROOT / "names.json").read_text(encoding="utf-8"))
+    app_spec = yaml.safe_load((ROOT / "services/canary/app.yaml").read_text(encoding="utf-8"))
+
+    stg = resolve_app_settings("canary", "staging", facts, names_doc, app_spec)
+    assert stg["APP_PUBLIC_URL"] == "https://infra3-staging.xiaozai.win"
+    assert stg["S3_ENDPOINT"] == "http://s3-staging.in.zitian.party:9000"
+    assert stg["OTEL_SERVICE_NAME"] == "infra3-canary-staging"
+    assert stg["CANARY_DOMAIN"] == "infra3-staging.xiaozai.win"
+    assert stg["REDIS_KEY_PREFIX"] == "canary:staging:"
+    assert stg["S3_KEY_PREFIX"] == "canary/staging/"
+    assert stg["PREFECT_API_URL"] == "http://prefect:4200/api"
+
+    prod = resolve_app_settings("canary", "production", facts, names_doc, app_spec)
+    assert prod["APP_PUBLIC_URL"] == "https://infra3.xiaozai.win"
+    assert prod["S3_ENDPOINT"] == "http://s3.in.zitian.party:9000"
+    assert prod["OTEL_SERVICE_NAME"] == "infra3-canary-production"
+    assert prod["CANARY_DOMAIN"] == "infra3.xiaozai.win"
+
+    prev = resolve_app_settings(
+        "canary",
+        "preview",
+        facts,
+        names_doc,
+        app_spec,
+        domain="preview-123-canary.invalid",
+        s3_endpoint="http://preview-rustfs:9000",
+        s3_bucket="canary-todo",
+        otlp_endpoint="http://127.0.0.1:14318",
+    )
+    assert prev["APP_PUBLIC_URL"] == "https://preview-123-canary.invalid"
+    assert prev["S3_ENDPOINT"] == "http://preview-rustfs:9000"
+    assert prev["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://127.0.0.1:14318"
+    assert prev["CANARY_DOMAIN"] == "preview-123-canary.invalid"
+    assert prev["CANARY_SERVICE_NAME"] == "canary-preview"
+    for identity_key in (
+        "PORT",
+        "ENVIRONMENT",
+        "SERVICE_VERSION",
+        "GIT_COMMIT_SHA",
+        "IMAGE_DIGEST",
+        "CONFIGURATION_SHA256",
+        "RELEASE_ID",
+        "INFRA_SERVICE_ID",
+    ):
+        assert identity_key not in stg and identity_key not in prod and identity_key not in prev

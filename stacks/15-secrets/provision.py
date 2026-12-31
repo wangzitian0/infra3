@@ -32,6 +32,7 @@ sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 from bao import CannotTell, call  # noqa: E402
 
 from lib import names  # noqa: E402
+from lib.compose import resolve_app_settings  # noqa: E402
 
 # A store of the inventory: the password to make and the URL that carries it.
 STORES = {
@@ -188,6 +189,8 @@ def desired(
     external,
     overwrite,
     fallback_pairs=(),
+    names_doc=None,
+    app_spec=None,
 ) -> Desired:
     spec = facts["apps"].get(app, {}) if app else {}
     fields = {field["env"]: field for field in manifest["fields"]}
@@ -228,11 +231,22 @@ def desired(
             want.covered.add(primary if want.data.get(primary) else fallback)
         elif primary not in external:
             want.keep_or_create(primary, lambda: secrets.token_hex(24))
-    url_value = f"https://{names.encode(app, env, None, 'domain', facts=facts)}" if app else ""
+    if app and names_doc is not None and app in facts.get("apps", {}):
+        platform_values = resolve_app_settings(app, env, facts, names_doc, app_spec)
+    elif app:
+        platform_values = {
+            "APP_PUBLIC_URL": f"https://{names.encode(app, env, None, 'domain', facts=facts)}"
+        }
+    else:
+        platform_values = {}
     for name, field_source in source.items():
-        if field_source != "platform":
-            continue
-        want.follow(name, url_value) if name == "APP_PUBLIC_URL" and app else want.covered.add(name)
+        if field_source == "platform":
+            if name in platform_values:
+                want.follow(name, platform_values[name])
+            else:
+                want.covered.add(name)
+        elif field_source is None and name in platform_values:
+            want.follow(name, platform_values[name])
 
     made_here = set(want.covered)
     for name in sorted(external.keys() & made_here):
@@ -444,6 +458,14 @@ def run(args, settings, say) -> int:
     if args.approle_host:
         return run_approles(args, settings, say)
     facts = yaml.safe_load((ROOT / "facts.yaml").read_text(encoding="utf-8"))
+    names_path = ROOT / "names.json"
+    names_doc = json.loads(names_path.read_text(encoding="utf-8")) if names_path.is_file() else None
+    app_yaml = ROOT / "services" / args.app / "app.yaml" if args.app else None
+    app_spec = (
+        yaml.safe_load(app_yaml.read_text(encoding="utf-8"))
+        if app_yaml and app_yaml.is_file()
+        else None
+    )
     path, manifest, compose, fallback_pairs = target_spec(args, facts)
     entry = Entry(settings["BAO_ADDR"].rstrip("/"), settings["BAO_TOKEN"], path)
     external = {
@@ -487,6 +509,8 @@ def run(args, settings, say) -> int:
         external,
         set(args.overwrite),
         fallback_pairs=fallback_pairs,
+        names_doc=names_doc,
+        app_spec=app_spec,
     )
     declared = {f["env"] for f in manifest["fields"] if f.get("source") == "external"}
     known_service = unpack("service", metadata) - (set() if args.revert_hand_edits else set(hand))

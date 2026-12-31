@@ -677,3 +677,96 @@ def test_app_public_url_and_platform_fields_follow_manifest_source(tmp_path, mon
     # Platform-owned fields cannot be supplied via EXTERNAL_*.
     code, said = invoke("--apply", APP_PUBLIC_URL="https://custom.example.test", PORT="9000")
     assert code == 3 and "PORT is made by this script" in said
+
+
+def test_real_canary_manifest_populates_platform_and_app_settings_without_identity(
+    monkeypatch, capsys
+):
+    bao = Bao()
+    monkeypatch.setattr(provision, "call", bao.call)
+    settings = {
+        "BAO_ADDR": "http://bao",
+        "BAO_TOKEN": "tok",
+        "EXTERNAL_LLM_API_KEY": "llm-test-secret",
+        "EXTERNAL_NOTIFY_URLS": "mailto://notify-test-secret",
+    }
+    code = provision.main(["--app", "canary", "--env", "staging", "--apply"], settings)
+    out = capsys.readouterr()
+    said = out.out + out.err
+    assert code == 1 and "missing: S3_ACCESS_KEY, S3_SECRET_KEY" in said
+    assert "llm-test-secret" not in said and "notify-test-secret" not in said
+    expected = {
+        "APP_PUBLIC_URL": "https://infra3-staging.xiaozai.win",
+        "S3_ENDPOINT": "http://s3-staging.in.zitian.party:9000",
+        "S3_BUCKET": "canary-todo",
+        "S3_REGION": "us-east-1",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "http://otlp.in.zitian.party:4318",
+        "OTEL_SERVICE_NAME": "infra3-canary-staging",
+        "OPENPANEL_API_URL": "http://analytics.in.zitian.party:3000",
+        "OPENPANEL_SCRIPT_URL": "https://events.xiaozai.win/op1.js",
+        "PREFECT_API_URL": "http://prefect:4200/api",
+        "FORWARDED_ALLOW_IPS": "127.0.0.1,::1",
+        "GITHUB_ACTIONS": "false",
+        "LLM_BASE_URL": "https://api.z.ai/api/coding/paas/v4",
+        "LLM_PROVIDER": "zai",
+        "LLM_SMALL_MODEL": "glm-5.3-flash",
+        "CANARY_DOMAIN": "infra3-staging.xiaozai.win",
+        "CANARY_SERVICE_NAME": "canary-staging",
+        "REDIS_KEY_PREFIX": "canary:staging:",
+        "S3_KEY_PREFIX": "canary/staging/",
+    }
+    for key, val in expected.items():
+        assert bao.data[key] == val, key
+    for identity_key in (
+        "PORT",
+        "ENVIRONMENT",
+        "SERVICE_VERSION",
+        "GIT_COMMIT_SHA",
+        "IMAGE_DIGEST",
+        "CONFIGURATION_SHA256",
+        "RELEASE_ID",
+        "INFRA_SERVICE_ID",
+    ):
+        assert identity_key not in bao.data, identity_key
+    writes = bao.writes
+    code2 = provision.main(["--app", "canary", "--env", "staging"], settings)
+    out2 = capsys.readouterr()
+    assert code2 == 1 and "missing: S3_ACCESS_KEY, S3_SECRET_KEY" in out2.out
+    assert "add:" not in out2.out and "update:" not in out2.out
+    assert bao.writes == writes
+
+
+def test_bao_call_adds_cf_access_headers_when_set(monkeypatch):
+    import io
+    import urllib.request
+
+    spec = importlib.util.spec_from_file_location("bao", ROOT / "stacks/15-secrets/bao.py")
+    bao_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bao_mod)
+    seen = {}
+
+    def fake_open(req, timeout=30):
+        seen.update({k.lower(): v for k, v in req.header_items()})
+
+        class Resp(io.BytesIO):
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        return Resp(b"{}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_open)
+    monkeypatch.delenv("CF_ACCESS_CLIENT_ID", raising=False)
+    monkeypatch.delenv("CF_ACCESS_CLIENT_SECRET", raising=False)
+    bao_mod.call("GET", "https://bao.example/v1/sys/health", {"X-Vault-Token": "tok"})
+    assert "cf-access-client-id" not in seen and "cf-access-client-secret" not in seen
+
+    monkeypatch.setenv("CF_ACCESS_CLIENT_ID", "id-val")
+    monkeypatch.setenv("CF_ACCESS_CLIENT_SECRET", "sec-val")
+    bao_mod.call("GET", "https://bao.example/v1/sys/health", {"X-Vault-Token": "tok"})
+    assert seen["cf-access-client-id"] == "id-val"
+    assert seen["cf-access-client-secret"] == "sec-val"
