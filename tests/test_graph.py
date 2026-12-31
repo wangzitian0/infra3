@@ -442,3 +442,25 @@ def test_the_grounding_page_counts_a_value_that_a_test_follows(tmp_path: Path) -
     proof = graph.judge(tree(tmp_path, proposed=waiting))
     later = grounding.pages(proof, tmp_path)["R-900"]
     assert "| `R-900.more` | `seen` |" in later and "`B.rule`" not in later.split("### Claims")[1]
+
+
+def test_a_value_keeps_its_test_unless_the_value_goes_too(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        who = ["-c", "user.name=t", "-c", "user.email=t"]
+        subprocess.run(["git", *who, *args], cwd=tmp_path, check=True, capture_output=True)
+
+    design = tmp_path / "formal/model/design.yaml"
+    test = tmp_path / "tests/test_x.py"
+    for path in (design, test):
+        path.parent.mkdir(parents=True)
+    design.write_text("units: {MOD-A: {period: 22, run: 2}}\n", "utf-8")
+    test.write_text("design_value('period')\ndesign_value('run')\n", "utf-8")
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    assert grounding.main(["--base", "HEAD"], root=tmp_path) == 0
+    test.write_text("design_value('period')\n", "utf-8")
+    assert grounding.lost_values(tmp_path, "HEAD") == ["run"]
+    assert grounding.main(["--base", "HEAD"], root=tmp_path) == 1
+    design.write_text("units: {MOD-A: {period: 22}}\n", "utf-8")
+    assert grounding.main(["--base", "HEAD"], root=tmp_path) == 0

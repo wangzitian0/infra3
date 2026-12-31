@@ -75,6 +75,8 @@ jobs:
             extra_args+=(--deploy)
           fi
           .venv/bin/python -m formal.engine check "${extra_args[@]}"
+          # A design value that a test followed keeps one, unless the value goes too.
+          .venv/bin/python formal/model/grounding.py --base "$base"
           git diff --exit-code
           .venv/bin/pytest -q -n auto --dist worksteal --durations=15 \
             --ignore=tests/test_design_mutations.py --ignore=tests/test_verify.py

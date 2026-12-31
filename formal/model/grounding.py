@@ -1,6 +1,7 @@
 """Say for each requirement which sources under it something outside the graph checks.
 
-    python3 formal/model/grounding.py
+    python3 formal/model/grounding.py                # print the report
+    python3 formal/model/grounding.py --base <ref>   # fail when a value lost its test since <ref>
 
 It prints and commits nothing: what checks a line of one requirement can be a test that another
 change adds, so a committed page would go stale when two changes merge. CI adds the output to the
@@ -14,9 +15,12 @@ which only the engine writes. Agents may change this file without the owner.
 
 from __future__ import annotations
 
+import argparse
 import ast
 import json
+import subprocess
 import sys
+from collections.abc import Iterable
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -29,15 +33,39 @@ from formal.engine import graph  # noqa: E402
 NOTHING = "**nothing yet**"
 
 
-def followed_values(root: Path) -> dict[str, str]:
-    """Each design value that a test reads with `design_value("name")`, and that test file."""
+def _followed(tests: Iterable[tuple[str, str]]) -> dict[str, str]:
     found: dict[str, str] = {}
-    for path in sorted((root / "tests").glob("test_*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+    for path, text in tests:
+        for node in ast.walk(ast.parse(text)):
             match node:
                 case ast.Call(func=ast.Name(id="design_value"), args=[ast.Constant(value=str(w))]):
-                    found.setdefault(w, f"tests/{path.name}")
+                    found.setdefault(w, path)
     return found
+
+
+def followed_values(root: Path) -> dict[str, str]:
+    """Each design value that a test reads with `design_value("name")`, and that test file."""
+    paths = sorted((root / "tests").glob("test_*.py"))
+    return _followed((f"tests/{p.name}", p.read_text(encoding="utf-8")) for p in paths)
+
+
+def lost_values(root: Path, base: str) -> list[str]:
+    """Each value of the design that a test read at `base` and none reads now. A value that left
+    the design with its test is not one. Comparing two commits keeps no list that two changes
+    would both write."""
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=root, text=True)
+
+    names = git("ls-tree", "--name-only", base, "--", "tests/").splitlines()
+    then = _followed(
+        (n, git("show", f"{base}:{n}"))
+        for n in names
+        if n.startswith("tests/test_") and n.endswith(".py")
+    )
+    files = [root / "formal/model/design.yaml", *(root / "formal/model/values").glob("*.yaml")]
+    kept = {w for f in files for unit in graph.read(f)["units"].values() for w in unit}
+    return sorted((set(then) - set(followed_values(root))) & kept)
 
 
 def read_assumptions(root: Path) -> dict[str, str]:
@@ -157,7 +185,14 @@ def summary(proof: dict[str, Any], root: Path) -> str:
     return graph.written(lines)
 
 
-def main(root: Path = ROOT) -> int:
+def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
+    args = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    args.add_argument("--base", help="Compare with this commit instead of printing the report.")
+    if base := args.parse_args(argv).base:
+        lost = lost_values(root, base)
+        for name in lost:
+            print(f"ERROR: no test reads the design value {name} any more; a test did at {base}")
+        return 1 if lost else 0
     proof = graph.judge(root)
     print("\n".join([summary(proof, root), *pages(proof, root).values()]), end="")
     return 0
