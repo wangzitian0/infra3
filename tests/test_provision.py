@@ -770,3 +770,4 @@ def test_bao_call_adds_cf_access_headers_when_set(monkeypatch):
     bao_mod.call("GET", "https://bao.example/v1/sys/health", {"X-Vault-Token": "tok"})
     assert seen["cf-access-client-id"] == "id-val"
     assert seen["cf-access-client-secret"] == "sec-val"
+    assert seen["user-agent"] == "infra3-bao/1"
