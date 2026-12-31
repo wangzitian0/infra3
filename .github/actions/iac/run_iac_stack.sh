@@ -356,10 +356,6 @@ def semver_tuple(ver: str) -> tuple[int, int, int]:
         raise ValueError(f"invalid strict semver (expected vX.Y.Z): {ver!r}")
     return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
 
-def next_patch_train(prev_train: str) -> str:
-    m = re.fullmatch(r"train-(\d+)\.(\d+)\.(\d+)", prev_train.strip())
-    return f"train-{m.group(1)}.{m.group(2)}.{int(m.group(3)) + 1}" if m else "train-0.0.1"
-
 def mk_writable_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
     os.chmod(path, 0o777)
@@ -387,10 +383,6 @@ last_green = json.loads(lg_raw) if lg_raw else prev_apps
 head_sha = (os.environ.get("PREVIEW_HEAD_SHA") or "").strip() or subprocess.check_output(
     ["git", "-C", str(repo_root), "rev-parse", "HEAD"], text=True
 ).strip()
-cand_train = (os.environ.get("CANDIDATE_TRAIN") or "").strip() or next_patch_train(str(prod_pin.get("train") or "train-0.0.0"))
-if not re.fullmatch(r"train-\d+\.\d+\.\d+", cand_train):
-    sys.exit(f"ERROR: invalid candidate train tag: {cand_train!r}")
-
 iac_diff = head_sha != str(prod_pin.get("iac") or "")
 meta_by_app: dict[str, tuple[str, dict]] = {}
 resolved_apps: dict[str, dict] = {}
@@ -408,13 +400,9 @@ for app, p_spec in sorted(prev_apps.items()):
     else:
         resolved_apps[app] = {"version": ver, "images": {"app": digest}}
 
-diff_apps = sorted(a for a in resolved_apps if resolved_apps[a] != prev_apps.get(a))
 if dry_run and failed_apps and len(pinned_back) == len(prev_apps) and not iac_diff:
     print("PREVIEW_ALL_APPS_RED_NO_TAG", file=sys.stderr)
     sys.exit(1)
-if not diff_apps and not iac_diff:
-    print("PREVIEW_NO_DIFF: candidate train matches production.json; no tag minted")
-    sys.exit(0)
 
 pdir.mkdir(parents=True, exist_ok=True)
 os.chmod(pdir, 0o700)
@@ -527,18 +515,14 @@ def build_app_override(
 for app, spec in sorted(resolved_apps.items()):
     build_app_override(app, spec["version"], spec["images"]["app"])
 
-summary = {
-    "train_prev": prod_pin.get("train"),
-    "train_next": cand_train,
-    "iac_sha": head_sha,
-    "diff_apps": diff_apps,
-    "pinned_back": pinned_back,
-    "apps": resolved_apps,
-    "environment": "preview",
-    "work_dir": str(pdir),
-}
-
 if dry_run:
+    summary = {
+        "iac_sha": head_sha,
+        "pinned_back": pinned_back,
+        "apps": resolved_apps,
+        "environment": "preview",
+        "work_dir": str(pdir),
+    }
     print(f"PREVIEW_DRY_RUN {json.dumps(summary, sort_keys=True)}")
     sys.exit(0)
 
@@ -746,21 +730,19 @@ try:
         pinned_back.append(app)
 finally:
     compose_run(rustfs_proj, rustfs_files, rustfs_env, ["down", "-v", "--remove-orphans"])
-diff_apps = sorted(a for a in resolved_apps if resolved_apps[a] != prev_apps.get(a))
 if pinned_back and len(pinned_back) == len(prev_apps) and not iac_diff:
     print("PREVIEW_ALL_APPS_RED_NO_TAG", file=sys.stderr)
     sys.exit(1)
-if not diff_apps and not iac_diff:
-    print("PREVIEW_NO_DIFF: candidate train matches production.json; no tag minted")
-else:
-    summary["diff_apps"] = diff_apps
-    summary["pinned_back"] = pinned_back
-    summary["apps"] = resolved_apps
-    print(f"PREVIEW_OK {json.dumps(summary, sort_keys=True)}")
-# The rollback was booted and reported above. A candidate failed, so the run is still red.
+# The rollback was booted and reported above. A candidate failed, so the run is red and hands on
+# no manifest.
 if pinned_back:
     sys.stdout.flush()
     sys.exit(f"ERROR: preview candidate failed for {', '.join(pinned_back)}; the last green version booted")
+# What this run verified. The workflow hands this file to the `train` job; no container mounts it.
+manifest = json.dumps({"iac": head_sha, "apps": resolved_apps}, sort_keys=True)
+if manifest_file := os.environ.get("PREVIEW_MANIFEST_FILE"):
+    Path(manifest_file).write_text(manifest + "\n", encoding="utf-8")
+print(f"PREVIEW_OK {manifest}")
 PY
 }
 

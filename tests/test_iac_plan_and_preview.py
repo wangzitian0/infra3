@@ -242,15 +242,6 @@ def test_preview_train_generates_zero_secret_compose_overrides_and_pinback(
         "PREVIEW_DRY_RUN": "1",
         "PREVIEW_WORK_DIR": str(work_dir),
     }
-    no_diff = subprocess.run(
-        ["bash", str(WRAPPER), "preview-train"],
-        env={**base_env, "PREVIEW_HEAD_SHA": prod_pin["iac"]},
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert "PREVIEW_NO_DIFF" in no_diff.stdout
-
     pinned_text = compose.read_text(encoding="utf-8")
     ahead_ref = "infra2-canary-todo:v9.9.9@sha256:" + "b" * 64
     compose.write_text(re.sub(CANARY_IMAGE, ahead_ref, pinned_text), encoding="utf-8")
@@ -261,7 +252,7 @@ def test_preview_train_generates_zero_secret_compose_overrides_and_pinback(
         text=True,
         check=True,
     )
-    assert "PREVIEW_NO_DIFF" not in ahead.stdout and '"v9.9.9"' in ahead.stdout
+    assert '"v9.9.9"' in ahead.stdout
     compose.write_text(pinned_text, encoding="utf-8")
 
     all_red = subprocess.run(
@@ -287,7 +278,6 @@ def test_preview_train_generates_zero_secret_compose_overrides_and_pinback(
             "PREVIEW_HEAD_SHA": fake_sha,
             "PREVIEW_SIMULATED_FAIL_APPS": "canary",
             "PREVIEW_LAST_GREEN_JSON": json.dumps(prod_pin["apps"]),
-            "CANDIDATE_TRAIN": "train-0.2.4",
         },
         capture_output=True,
         text=True,
@@ -405,6 +395,7 @@ def _run_preview(
         "GITHUB_RUN_ID": "43",
         "PREVIEW_WORK_DIR": str(tmp_path / "infra3-preview-43"),
         "PREVIEW_HEAD_SHA": "a" * 40,
+        "PREVIEW_MANIFEST_FILE": str(tmp_path / "train-candidate.json"),
     }
     res = subprocess.run(
         ["bash", str(WRAPPER), "preview-train"], env=env, capture_output=True, text=True
@@ -426,6 +417,8 @@ def test_preview_train_runs_every_compose_project_as_preview_with_required_input
     pin_canary_to_production(repo)
     res, all_calls = _run_preview(tmp_path, repo=repo)
     assert res.returncode == 0 and "PREVIEW_OK" in res.stdout, res.stdout + res.stderr
+    pinned = json.loads((ROOT / "production.json").read_text(encoding="utf-8"))["apps"]
+    assert _manifest(tmp_path) == {"iac": "a" * 40, "apps": pinned}
     assert "NOT CHECKED journey: the image has no check.py" in res.stdout.splitlines()
     assert not [c for c in all_calls if "infra2_sdk.testkit" in c["argv"]]
     calls = [c for c in all_calls if c["argv"][0] == "compose"]
@@ -443,6 +436,12 @@ def test_preview_train_runs_every_compose_project_as_preview_with_required_input
             booted.add(base.parent.name)
     apps = json.loads((ROOT / "production.json").read_text(encoding="utf-8"))["apps"]
     assert booted == {"rustfs", *apps}
+
+
+def _manifest(tmp_path: Path) -> dict | None:
+    """What the run handed to the `train` job; None when it handed on nothing."""
+    path = tmp_path / "train-candidate.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
 _PASSED = "PASS journey health\nPASS mail the reminder\n"
@@ -470,6 +469,7 @@ def test_preview_runs_the_journey_of_the_image_against_its_stand_ins(
 ) -> None:
     res, calls = _run_preview(tmp_path, {"*": _image(out, rc)})
     assert (res.returncode == 0 and "PREVIEW_OK" in res.stdout) is passes, res.stdout + res.stderr
+    assert (_manifest(tmp_path) is not None) is passes
     assert ("FAIL: journey: canary/preview" in res.stdout) is not passes
 
     network = "infra3-preview-43-canary-standins"
@@ -538,8 +538,7 @@ def test_preview_is_red_when_a_candidate_fails_though_production_boots_in_its_pl
     res, calls = _run_preview(tmp_path, images, repo)
 
     said = res.stdout + res.stderr
-    summary = next(x for x in res.stdout.splitlines() if x.startswith("PREVIEW_OK "))
-    pinned_back = json.loads(summary.removeprefix("PREVIEW_OK "))["pinned_back"]
+    assert _manifest(tmp_path) is None and "PREVIEW_OK" not in res.stdout, said
     booted = {
         c["env"].get("SERVICE_VERSION")
         for c in calls
@@ -547,7 +546,7 @@ def test_preview_is_red_when_a_candidate_fails_though_production_boots_in_its_pl
     }
     assert res.returncode != 0 and reason in res.stdout, said
     assert "preview candidate failed for canary" in res.stderr, said
-    assert pinned_back == ["canary"] and prod_version in booted, said
+    assert prod_version in booted, said
 
 
 @pytest.mark.parametrize(

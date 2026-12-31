@@ -320,7 +320,7 @@ links:
         - no_unapproved_main_facts_read
         - cutover_public_routes_pinned_in_prod
     # 3. Promoting or rolling back (via git revert into train-X.Y.Z+1) uses Single- ...
-    - sentence: "078d8a192c1776c9"
+    - sentence: "df8f6ed3fe15ef22"
       clauses:
         - prod_train_tag_dual_approval
   R-019:
