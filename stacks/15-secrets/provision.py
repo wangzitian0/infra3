@@ -74,7 +74,9 @@ APPROLE_SPECS = {
     ),
 }
 # The custom metadata keys of this script; other keys stay as they are.
-OURS = re.compile(r"synced_version|next_version|next_digest|(next_)?source\d+|outside\d+")
+OURS = re.compile(
+    r"synced_version|next_version|next_digest|(next_)?source\d+|outside\d+|service\d+"
+)
 
 
 def with_password(url: str, password: str) -> str:
@@ -235,7 +237,7 @@ def desired(
     for name in sorted(external.keys() & made_here):
         raise CannotTell(f"{name} is made by this script; do not supply it")
     for name, value in sorted(external.items()):
-        if "'" in value or "\n" in value:
+        if "'" in value or "\x00" in value:
             raise CannotTell(f"{name} holds a character that the app's env file cannot carry")
         want.follow(name, value)
     for name, field_source in source.items():
@@ -490,9 +492,13 @@ def run(args, settings, say) -> int:
         fallback_pairs=fallback_pairs,
     )
     declared = {f["env"] for f in manifest["fields"] if f.get("source") == "external"}
-    service_issued = {f["env"] for f in manifest["fields"] if f.get("source") == "service"}
+    known_service = unpack("service", metadata) - (set() if args.revert_hand_edits else set(hand))
+    service_issued = {
+        f["env"] for f in manifest["fields"] if f.get("source") == "service"
+    } | known_service
     # A name that had an outside source keeps it, also after a change by hand was accepted.
     outside = (unpack("outside", metadata) | external.keys()) - service_issued
+    kept_service = service_issued & want.data.keys()
     unchecked = sorted(
         name
         for name in (still | declared | outside) - service_issued - want.compared
@@ -534,12 +540,13 @@ def run(args, settings, say) -> int:
         # Record the intent first: if the record after the write fails, the next run knows it.
         intent = {**others, "next_version": str(version + 1), "next_digest": digest(want.data)}
         intent |= pack("next_source", sourced) | pack("outside", outside)
+        intent |= pack("service", kept_service)
         if synced:
             intent |= {"synced_version": str(synced), **pack("source", copied)}
         entry.record(intent, "nothing was written")
         version = entry.write(want.data, version)
     record = {**others, "synced_version": str(version), **pack("source", sourced)}
-    record |= pack("outside", outside & want.data.keys())
+    record |= pack("outside", outside & want.data.keys()) | pack("service", kept_service)
     recorded = bool(want.data) and record != metadata
     if recorded:
         entry.record(
