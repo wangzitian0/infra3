@@ -103,6 +103,9 @@ def load_waivers(path: Path = WAIVERS_PATH) -> dict[str, str]:
     if not path.exists() or (path.is_dir() and not any(path.glob("*.yaml"))):
         return {}
     doc = _Waivers.model_validate(load_parts(path))
+    ids = [w.id for w in doc.waivers]
+    if twice := sorted({i for i in ids if ids.count(i) > 1}):
+        raise ValueError(f"waived twice: {', '.join(twice)}")
     return {w.id: w.to for w in doc.waivers}
 
 

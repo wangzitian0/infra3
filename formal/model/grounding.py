@@ -1,8 +1,10 @@
 """Say for each requirement which sources under it something outside the graph checks.
 
-    python3 formal/model/grounding.py --write      # write docs/wiki/Grounding.md and its pages
-    python3 formal/model/grounding.py --check      # fail when one of them is stale
-    python3 formal/model/grounding.py --summary    # print the totals, which no committed page holds
+    python3 formal/model/grounding.py
+
+It prints and commits nothing: what checks a line of one requirement can be a test that another
+change adds, so a committed page would go stale when two changes merge. CI adds the output to the
+summary page of each run.
 
 A source is a node that nothing derives: a design value, an assumption, a rule. This is the one
 place where the formal side reads code: it finds the tests that compare the code with a design
@@ -12,7 +14,6 @@ which only the engine writes. Agents may change this file without the owner.
 
 from __future__ import annotations
 
-import argparse
 import ast
 import json
 import sys
@@ -25,8 +26,6 @@ sys.path.insert(0, str(ROOT))  # run as a file, this is how the engine is found
 
 from formal.engine import graph  # noqa: E402
 
-PAGE = "docs/wiki/Grounding.md"
-PAGES = "docs/wiki/grounding"
 NOTHING = "**nothing yet**"
 
 
@@ -108,13 +107,7 @@ def page(top: dict[str, Any], proof: dict[str, Any], root: Path) -> str:
     on_word = [
         (row["id"], unread(row)) for row in holding if row.get("home") == name and unread(row)
     ]
-    lines = [
-        f"# {name} · {top['says']}",
-        "",
-        "Written by `python3 formal/model/grounding.py --write`. Do not edit. "
-        f"[Grounding](../Grounding.md) · [Proof](../proof/{name}.md)",
-        "",
-    ]
+    lines = [f"## {name} · {top['says']}", ""]
     if under:
         lines += graph.table(
             ["Source", "Kind", "Says", "Checked by"],
@@ -123,11 +116,11 @@ def page(top: dict[str, Any], proof: dict[str, Any], root: Path) -> str:
     else:
         lines += ["No line of it stands on a source yet.", ""]
     if spare:
-        lines += ["## Sources of its own that nothing stands on yet", ""]
+        lines += ["### Sources of its own that nothing stands on yet", ""]
         lines += [f"- `{j}`" for j in spare] + [""]
     if on_word:
         lines += [
-            "## Claims that follow from a source that nothing checks",
+            "### Claims that follow from a source that nothing checks",
             "",
             "They are derived, or would be when approved, only if the source is true. The board "
             "calls them derived all the same.",
@@ -141,21 +134,9 @@ def page(top: dict[str, Any], proof: dict[str, Any], root: Path) -> str:
 
 
 def pages(proof: dict[str, Any], root: Path) -> dict[str, str]:
-    """An index and a page for each requirement; no page holds a total."""
+    """A section for each requirement."""
     tops = [row for row in proof["nodes"] if row.get("home") == row["id"]]
-    lines = [
-        "# What checks the sources",
-        "",
-        "Written by `python3 formal/model/grounding.py --write`. Do not edit. These pages read "
-        "code: they show that a test or a reading names a source, not that the check is a good "
-        "one. The verdicts are on the [proof board](Proof.md). The totals are in the summary of "
-        "the [latest run on main](../../../../actions/workflows/ci.yml?query=branch%3Amain).",
-        "",
-    ]
-    for top in tops:
-        lines += [f"- [{top['id']}](grounding/{top['id']}.md) {top['says']}", ""]
-    out = {PAGE: graph.written(lines)}
-    return out | {f"{PAGES}/{t['id']}.md": page(t, proof, root) for t in tops}
+    return {top["id"]: page(top, proof, root) for top in tops}
 
 
 def summary(proof: dict[str, Any], root: Path) -> str:
@@ -176,39 +157,9 @@ def summary(proof: dict[str, Any], root: Path) -> str:
     return graph.written(lines)
 
 
-def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
-    args = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    args.add_argument("--write", action="store_true")
-    args.add_argument("--check", action="store_true")
-    args.add_argument("--summary", action="store_true")
-    options = args.parse_args(argv)
+def main(root: Path = ROOT) -> int:
     proof = graph.judge(root)
-    if options.summary:
-        print(summary(proof, root), end="")
-        return 0
-    made = pages(proof, root)
-    extra = sorted(
-        name
-        for path in (root / PAGES).glob("*.md")
-        if (name := path.relative_to(root).as_posix()) not in made
-    )
-    if options.write:
-        for name, content in made.items():
-            (root / name).parent.mkdir(parents=True, exist_ok=True)
-            (root / name).write_text(content, encoding="utf-8")
-        for name in extra:
-            (root / name).unlink()
-        return 0
-    if options.check:
-        stale = [
-            name
-            for name, content in made.items()
-            if not (root / name).is_file() or (root / name).read_text(encoding="utf-8") != content
-        ]
-        for name in [*stale, *extra]:
-            print(f"ERROR: {name} is stale: run python3 formal/model/grounding.py --write")
-        return 1 if stale or extra else 0
-    print("".join(made.values()), end="")
+    print("\n".join([summary(proof, root), *pages(proof, root).values()]), end="")
     return 0
 
 

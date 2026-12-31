@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 import yaml
 
+from formal.engine.ledger import load_waivers
 from formal.engine.paths import REPO_ROOT, load_parts
 
 
@@ -60,3 +61,11 @@ def test_parts_are_read_as_one_document_and_a_key_is_stated_once(tmp_path: Path)
     (tmp_path / "c.yaml").rename(tmp_path / "c.yml")
     with pytest.raises(ValueError, match="holds what nothing reads: c.yml"):
         load_parts(tmp_path)
+
+
+def test_an_obligation_is_waived_once(tmp_path: Path) -> None:
+    entry = "waivers:\n  - {id: assumption:x, to: assumed, reason: r, decided_on: 2026-12-31}\n"
+    for name in ("R-001.yaml", "R-002.yaml"):
+        (tmp_path / name).write_text("schema_version: 1\n" + entry, "utf-8")
+    with pytest.raises(ValueError, match="waived twice: assumption:x"):
+        load_waivers(tmp_path)

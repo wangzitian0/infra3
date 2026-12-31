@@ -24,8 +24,8 @@ when the way of deriving changes.
 
 The code depends on the formal side, never the reverse: a test reads a design value and compares
 the code with it. The formal side reads code in one place only, and decides nothing there:
-`formal/model/grounding.py` scans for the tests and readings that check a source, and writes
-`docs/wiki/Grounding.md`. Agents own that scan.
+`formal/model/grounding.py` scans for the tests and readings that check a source, and prints
+them on the summary page of each CI run. Agents own that scan.
 
 ## The graph
 
@@ -41,7 +41,7 @@ whatever the detailed design is.
 
 - **Source** (value, assumption, rule): nothing derives it, so something outside the graph has
   to ground it: a test that compares the code with a value, a check that reads the world, the
-  owner's judgment of a rule. The grounding page counts the sources in use that have one.
+  owner's judgment of a rule. The grounding report counts the sources in use that have one.
 - **Middle** (promise, claim, requirement): it has to be derived from the kinds below it, and
   something has to stand on it. A promise, rule, assumption or value that nothing stands on is
   marked unused.
@@ -112,7 +112,7 @@ it before any repository code.
 2. An assumption is false: the check that reads the world guards it.
 3. The code does not have a design value: the test that compares them guards it.
 4. A requirement was never written: no proof finds it.
-5. The grounding page reads code. It shows that a test or a reading names a source, not that the
+5. The grounding report reads code. It shows that a test or a reading names a source, not that the
    check is a good one.
 
 The older model (`specs/`, `axioms.py`, `extractors/`) still runs in `formal.engine check`. It

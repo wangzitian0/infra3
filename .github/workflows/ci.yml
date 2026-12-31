@@ -79,10 +79,10 @@ jobs:
           .venv/bin/pytest -q -n auto --dist worksteal --durations=15 \
             --ignore=tests/test_design_mutations.py --ignore=tests/test_verify.py
 
-      - name: Add the grounding and older-model totals to the run summary
+      - name: Add the grounding report and older-model totals to the run summary
         run: |
           set -euo pipefail
-          .venv/bin/python formal/model/grounding.py --summary >> "$GITHUB_STEP_SUMMARY"
+          .venv/bin/python formal/model/grounding.py >> "$GITHUB_STEP_SUMMARY"
           .venv/bin/python -m formal.engine render-wiki --summary >> "$GITHUB_STEP_SUMMARY"
 
   proof:

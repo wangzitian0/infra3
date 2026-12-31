@@ -1,6 +1,6 @@
 # Proof board
 
-Written by `python -I formal/engine/graph.py --write`. Do not edit. Each requirement has its own page, with its lines and their verdicts. What the states mean: `formal/intent/GOAL.md`. What checks the sources: [Grounding](Grounding.md). The totals are in the summary of the [latest run on main](../../../../actions/workflows/ci.yml?query=branch%3Amain).
+Written by `python -I formal/engine/graph.py --write`. Do not edit. Each requirement has its own page, with its lines and their verdicts. What the states mean: `formal/intent/GOAL.md`. The totals, and what checks the sources, are in the summary of the [latest run on main](../../../../actions/workflows/ci.yml?query=branch%3Amain).
 
 ## Requirements, by the step they are due at
 

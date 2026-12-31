@@ -438,7 +438,7 @@ def page(top: dict[str, Any], mine: list[dict[str, Any]], homes: dict[str, str])
         f"# {name} · {top['says']}",
         "",
         "Written by `python -I formal/engine/graph.py --write`. Do not edit. "
-        f"[Board](../Proof.md) · [Grounding](../grounding/{name}.md) · "
+        f"[Board](../Proof.md) · "
         f"[Older model](../requirements/{name}.md)",
         "",
         f"Due at `{top['at']}`. Now: {verdict(top)}",
@@ -480,8 +480,8 @@ def pages(result: dict[str, Any]) -> dict[str, str]:
         "",
         "Written by `python -I formal/engine/graph.py --write`. Do not edit. Each requirement has "
         "its own page, with its lines and their verdicts. What the states mean: "
-        "`formal/intent/GOAL.md`. What checks the sources: [Grounding](Grounding.md). The totals "
-        "are in the summary of the "
+        "`formal/intent/GOAL.md`. The totals, and what checks "
+        "the sources, are in the summary of the "
         "[latest run on main](../../../../actions/workflows/ci.yml?query=branch%3Amain).",
         "",
     ]

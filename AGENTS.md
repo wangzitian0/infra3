@@ -57,5 +57,5 @@ All non-production changes (feature and scaffolding code, `facts.yaml`, unlocked
 | Host `ansible-pull` layout and version pinning | [`hosts/README.md`](hosts/README.md) |
 | Ratified legislative laws and proposal inbox | [`formal/intent/confirmed.yaml`](formal/intent/confirmed.yaml), [`formal/model/proposals.yaml`](formal/model/proposals.yaml) |
 | Architectural module contracts and milestone DAG | [`formal/pinned/modules.yaml`](formal/pinned/modules.yaml), [`formal/intent/milestones.yaml`](formal/intent/milestones.yaml) |
-| Generated proof board, and what checks its sources | [`docs/wiki/Proof.md`](docs/wiki/Proof.md) and `docs/wiki/proof/`, [`docs/wiki/Grounding.md`](docs/wiki/Grounding.md) and `docs/wiki/grounding/` |
+| Generated proof board, and what checks its sources | [`docs/wiki/Proof.md`](docs/wiki/Proof.md) and `docs/wiki/proof/`; `python3 -I formal/model/grounding.py` prints what checks the sources |
 | Generated requirements matrix of the older model | [`docs/wiki/Requirements.md`](docs/wiki/Requirements.md) and `docs/wiki/requirements/` |

@@ -420,9 +420,8 @@ def test_no_native_library_is_loaded_from_the_tree(tmp_path: Path) -> None:
     assert str(root) not in done.stdout, done.stdout
 
 
-def test_the_committed_verdicts_board_and_grounding_page_are_current() -> None:
+def test_the_committed_verdicts_board_are_current() -> None:
     assert graph.main(["--check"]) == 0
-    assert grounding.main(["--check"]) == 0
 
 
 def test_the_grounding_page_counts_a_value_that_a_test_follows(tmp_path: Path) -> None:
@@ -433,7 +432,7 @@ def test_the_grounding_page_counts_a_value_that_a_test_follows(tmp_path: Path) -
     (tmp_path / "formal/pinned").mkdir(parents=True)
     (tmp_path / "formal/pinned/live_facts.json").write_text('{"facts": {}}', encoding="utf-8")
     proof = graph.judge(tree(tmp_path))
-    page = grounding.pages(proof, tmp_path)["docs/wiki/grounding/R-900.md"]
+    page = grounding.pages(proof, tmp_path)["R-900"]
     assert "checks: 2 of 4." in grounding.summary(proof, tmp_path)
     assert "| `run` | value | run is 2 | **nothing yet** |" in page
     assert "| `R-900.loss` | `run`, `runs_land` |" in page
@@ -441,5 +440,5 @@ def test_the_grounding_page_counts_a_value_that_a_test_follows(tmp_path: Path) -
     waiting |= {"seen": {"kind": "assumption", "says": "Someone looks."}}
     waiting |= {"R-900.more": {"kind": "claim", "of": "R-900", "says": "1", "formula": "more <= 1"}}
     proof = graph.judge(tree(tmp_path, proposed=waiting))
-    later = grounding.pages(proof, tmp_path)["docs/wiki/grounding/R-900.md"]
-    assert "| `R-900.more` | `seen` |" in later and "`B.rule`" not in later.split("## Claims")[1]
+    later = grounding.pages(proof, tmp_path)["R-900"]
+    assert "| `R-900.more` | `seen` |" in later and "`B.rule`" not in later.split("### Claims")[1]
