@@ -242,7 +242,6 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
     for key in (
         "disk_pct",
         "oom_count",
-        "daily_backup_age_hours",
         "unhealthy_containers",
         "running_containers",
     ):
@@ -258,14 +257,14 @@ def test_central_alert_runner_missing_metrics_unknown_and_fault_codes() -> None:
         assert any(
             f["id"] == "host:prod00:incomplete" and f.get("status") == "UNKNOWN" for f in f_list
         ), key
-    u100_partial = dict(u100_base)
-    u100_partial.pop("weekly_backup_age_hours")
-    u100_faults = alert_runner.evaluate_host_faults(
-        {"ubuntu100": u100_partial}, alerts_cfg, now_ts=now, expected_hosts=("ubuntu100",)
+    dk_partial = dict(prod_base)
+    dk_partial.pop("daily_backup_age_hours")
+    dk_faults = alert_runner.evaluate_host_faults(
+        {"dokploy00": dk_partial}, alerts_cfg, now_ts=now, expected_hosts=("dokploy00",)
     )
     assert any(
-        f["id"] == "host:ubuntu100:incomplete" and f.get("status") == "UNKNOWN"
-        for f in u100_faults
+        f["id"] == "host:dokploy00:incomplete" and f.get("status") == "UNKNOWN"
+        for f in dk_faults
     )
 
     # Healthy complete snapshots emit zero faults.

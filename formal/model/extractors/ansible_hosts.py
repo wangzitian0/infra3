@@ -176,13 +176,6 @@ def extract_dokploy_unseal_fact(
     return "PASS", "dokploy00 OpenBao unseal service and unseal.env parameters extracted"
 
 
-_EXPECTED_BACKUP_TIMERS = (
-    ("data00", "24h"),
-    ("prod00", "24h"),
-    ("ubuntu100", "168h"),
-)
-
-
 def _load_playbook_tasks(pb: Path, host: str, errs: list[str]) -> list[dict[str, Any]] | None:
     perrs: list[str] = []
     try:
@@ -304,14 +297,22 @@ def extract_host_backup_timer_errors(root: Path) -> list[str]:
                 )
                 if is_sshd:
                     content = args.get("content")
-                    if isinstance(content, str) and "ForceCommand" in content:
+                    if (
+                        task.get("when") is not False
+                        and isinstance(content, str)
+                        and "ForceCommand" in content
+                    ):
                         has_export_sshd = True
             for mod in _SVC_MODULES & set(task):
                 args = task.get(mod)
-                if (
-                    isinstance(args, dict)
-                    and str(args.get("name") or "") == "infra3-backup-verify.timer"
-                ):
+                if not isinstance(args, dict):
+                    continue
+                name = str(args.get("name") or "")
+                loop = task.get("loop") or []
+                targets_timer = name == "infra3-backup-verify.timer" or (
+                    "item" in name and "infra3-backup-verify.timer" in loop
+                )
+                if targets_timer:
                     en = args.get("enabled")
                     state = str(args.get("state") or "").strip().lower()
                     is_true = en is True or (
@@ -326,14 +327,20 @@ def extract_host_backup_timer_errors(root: Path) -> list[str]:
                 f"hosts/{host}: missing hardened 60-infra3-export.conf ForceCommand drop-in"
             )
 
-    # 3. storage_backup.sh must define the daily pull-based timer and 1h run bound.
+    # 3. storage_backup.sh must define the daily pull-based timer and wired run bound.
     sb_sh = root / "scripts" / "storage_backup.sh"
     if not sb_sh.is_file():
         errs.append("missing scripts/storage_backup.sh")
     else:
         sb_raw = sb_sh.read_text(encoding="utf-8")
-        if "OnCalendar=daily" not in sb_raw or "TimeoutStartSec=1h" not in sb_raw:
-            errs.append("scripts/storage_backup.sh: missing OnCalendar=daily or TimeoutStartSec=1h")
+        has_timeout = (
+            'TimeoutStartSec=%sh' in sb_raw and '"$PROD_BACKUP_MAX_RUN_HOURS"' in sb_raw
+        )
+        if "OnCalendar=daily" not in sb_raw or not has_timeout:
+            errs.append(
+                "scripts/storage_backup.sh: missing OnCalendar=daily or "
+                "wired PROD_BACKUP_MAX_RUN_HOURS TimeoutStartSec"
+            )
     return errs
 
 

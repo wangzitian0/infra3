@@ -129,6 +129,7 @@
       ansible.builtin.import_tasks: ../common/runtime_guards.yml
       vars:
         guard_path: /
+        guard_no_backup: true
 
     - name: Ensure backup config, staging, and status directories exist
       ansible.builtin.file:

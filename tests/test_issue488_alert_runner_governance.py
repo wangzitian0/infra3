@@ -135,11 +135,108 @@ def test_governance_accepts_owner_user_bypass_and_reports_route_separately() -> 
             )
         if url.endswith("/deployment-branch-policies"):
             return 200, json.dumps({"branch_policies": [{"type": "branch", "name": "main"}]})
+        if url.endswith("/interaction-limits"):
+            return 200, json.dumps({"limit": "collaborators_only"})
+        if url.endswith("/actions/permissions/fork-pr-contributor-approval"):
+            return 200, json.dumps({"approval_policy": "all_external_contributors"})
         if url.endswith("/access/apps"):
             return 200, json.dumps({"success": True, "result": [{}] * 5})
+        if "/user/tokens?" in url:
+            return 200, json.dumps(
+                {
+                    "success": True,
+                    "result": [
+                        {
+                            "name": "infra3-r2-state-nonprod",
+                            "status": "active",
+                            "policies": [
+                                {
+                                    "effect": "allow",
+                                    "resources": {
+                                        "com.cloudflare.edge.r2.bucket.acct_default_nonprod": "*"
+                                    },
+                                }
+                            ],
+                        }
+                    ],
+                    "result_info": {"total_pages": 1},
+                }
+            )
         return 404, "{}"
 
     assert ar.check_governance_drift(cfg, http_fn=fake_gov) == []
+
+    # Fail-closed when admin switches drift, nonprod R2 token touches prod, or config missing.
+    def bad_gov(url: str, **_kw: Any) -> tuple[int, str]:
+        if url.endswith("/interaction-limits"):
+            return 200, json.dumps({"limit": "existing_users"})
+        if "/user/tokens?" in url:
+            return 200, json.dumps(
+                {
+                    "success": True,
+                    "result": [
+                        {
+                            "name": "infra3-bot-memory-rw",
+                            "status": "active",
+                            "policies": [
+                                {
+                                    "effect": "allow",
+                                    "resources": {
+                                        "com.cloudflare.edge.r2.bucket.acct_default_"
+                                        "infra3-cold-backups": "*"
+                                    },
+                                }
+                            ],
+                        }
+                    ],
+                    "result_info": {"total_pages": 1},
+                }
+            )
+        return fake_gov(url)
+
+    bad_faults = ar.check_governance_drift(cfg, http_fn=bad_gov)
+    assert len(bad_faults) == 1
+    assert "gh_admin_switches_drift" in bad_faults[0]["symptom"]
+    assert "cf_r2_token_isolation:infra3-bot-memory-rw" in bad_faults[0]["symptom"]
+
+    assert ar.check_governance_drift({}, require_complete=True)[0]["symptom"] == (
+        "governance_config_missing"
+    )
+    assert ar.check_cold_backup_health({}, require_complete=True)[0]["symptom"] == (
+        "cold_r2_config_missing"
+    )
+
+    # Retired #240 hosts emit zero incomplete/backup faults without backup_age_hours;
+    # dokploy00 still fails closed when missing backup age.
+    now_ts = 1_700_000_000
+    base_snap = {
+        "generated_at_unix": now_ts - 10,
+        "disk_pct": 25,
+        "oom_count": 0,
+        "unhealthy_containers": [],
+        "running_containers": [],
+        "daily_backup_age_hours": None,
+        "weekly_backup_age_hours": None,
+        "cf_rescue_ok": True,
+        "ts_rescue_ok": True,
+    }
+    retired_hosts = ("gateway00", "data00", "prod00", "ubuntu100")
+    assert (
+        ar.evaluate_host_faults(
+            {h: dict(base_snap) for h in retired_hosts},
+            ar.DEFAULT_THRESHOLDS,
+            now_ts=now_ts,
+            expected_hosts=retired_hosts,
+        )
+        == []
+    )
+    dk_faults = ar.evaluate_host_faults(
+        {"dokploy00": dict(base_snap)},
+        ar.DEFAULT_THRESHOLDS,
+        now_ts=now_ts,
+        expected_hosts=("dokploy00",),
+    )
+    assert any(f["id"] == "host:dokploy00:incomplete" for f in dk_faults)
 
     sent: list[tuple[str, str]] = []
     state: dict[str, Any] = {}

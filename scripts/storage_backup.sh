@@ -62,7 +62,7 @@ cmd_setup() {
   local cg=$'MemoryHigh=384M\nMemoryMax=512M\nMemorySwapMax=0\nOOMScoreAdjust=500' u_chg=0 pair un src pin dst cout spec role ak sk pn ui
   TD="$(mktemp -d)"
   printf '[Unit]\nDescription=RustFS hot backup store\n[Service]\nEnvironmentFile=%s\nExecStart=%s --address %s:%s %s\n%s\nCPUWeight=25\nIOWeight=25\nNice=10\nRestart=on-failure\n[Install]\nWantedBy=multi-user.target\n' "${C[env_file]}" "${C[install_path]}" "$host" "$port" "$ddir" "$cg" > "$TD/rustfs-storage.service"
-  printf '[Unit]\nDescription=Infra3 daily backup package\n[Service]\nType=oneshot\nExecStart=/bin/bash %s daily-run --config %s\n%s\nCPUWeight=20\nIOWeight=20\nNice=15\nIOSchedulingClass=idle\nTimeoutStartSec=1h\n' "${C[script_install_path]}" "${C[job_config_path]}" "$cg" > "$TD/infra3-storage-backup.service"
+  printf '[Unit]\nDescription=Infra3 daily backup package\n[Service]\nType=oneshot\nExecStart=/bin/bash %s daily-run --config %s\n%s\nCPUWeight=20\nIOWeight=20\nNice=15\nIOSchedulingClass=idle\nTimeoutStartSec=%sh\n' "${C[script_install_path]}" "${C[job_config_path]}" "$cg" "$PROD_BACKUP_MAX_RUN_HOURS" > "$TD/infra3-storage-backup.service"
   printf '[Unit]\nDescription=Daily backup\n[Timer]\nOnCalendar=daily\nPersistent=true\n[Install]\nWantedBy=timers.target\n' > "$TD/infra3-storage-backup.timer"
   for pair in "${C[rustfs_binary_src]:-}:${C[rustfs_sha256]:-}:${C[install_path]}" "${C[rc_binary_src]:-}:${C[rc_sha256]:-}:${C[rc_bin]}"; do
     IFS=: read -r src pin dst <<<"$pair"

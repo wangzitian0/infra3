@@ -585,11 +585,15 @@ def test_what_the_status_view_shows_and_what_reads_unknown(
     old = everyone | {"prod00": healthy_report("prod00") | {"generated_at_unix": stale_at}}
     assert prod_reads(everyone) == "OK"
     unread = [prod_reads(reports) for reports in (silent, old)]
-    dropped = "disk_pct oom_count unhealthy_containers running_containers daily_backup_age_hours"
+    dropped = "disk_pct oom_count unhealthy_containers running_containers"
     for host, report in everyone.items():
         for reading in dropped.split():
             partial = everyone | {host: report | {reading: None}}
             unread.append(payload(partial)["summary"]["hosts"][host]["status"])
+    no_bkp = everyone | {
+        "dokploy00": healthy_report("dokploy00") | {"daily_backup_age_hours": None}
+    }
+    unread.append(payload(no_bkp)["summary"]["hosts"]["dokploy00"]["status"])
     assert (set(unread) == {"UNKNOWN"}) is design_value("unread_host_reading_reads_unknown")
 
     def alerted(target: str, reports: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -896,8 +900,8 @@ def test_what_the_monitoring_is_given_to_deploy_or_write() -> None:
     evaluator, store = (stack["services"][name] for name in ("alert-bridge", "clickhouse"))
     unknown = (worker | job_secrets | set(evaluator["environment"])) - set(CANNOT_DEPLOY)
     assert bool(unknown) is design_value("monitor_is_given_a_deploy_credential"), unknown
-    # The daily run also archives, so the job is given the backup bucket's write key. The
-    # evaluator mounts the file that the store reads its admin password from.
+    # The scheduled report workflow no longer archives; check that neither it nor the evaluator
+    # mounts/uses backup write keys or shared store secret volumes.
     secret_files = set(evaluator["volumes"]) & set(store["volumes"])
     writes = "--also-archive" in workflow or "secrets:/secrets:ro" in secret_files
     assert writes is design_value("monitor_is_given_a_key_that_writes")
