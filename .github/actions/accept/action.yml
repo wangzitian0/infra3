@@ -93,14 +93,19 @@ runs:
         )
         [ -n "${image:-}" ] || fail "cannot read the release of $ENVIRONMENT"
 
-        # The journey is the one inside the released image: the bytes that its digest approves.
-        journey="$RUNNER_TEMP/journey"
-        mkdir -p "$journey"
-        container="$(docker create "$image")" || fail "cannot pull $image"
-        for name in journey.py demo_data.py; do
-          docker cp "$container:/app/$name" "$journey/$name"
-        done
-        docker rm "$container" >/dev/null
+        # The journey is the one inside the released image: the bytes that its digest approves. It is
+        # the app's code, so it runs in that image, never on this runner: no mount, and no variable
+        # but the gate headers. The probe runs the file it is given; this one only starts that
+        # container.
+        journey="$RUNNER_TEMP/journey.py"
+        docker pull --quiet "$image" >/dev/null || fail "cannot pull $image"
+        cat > "$journey" <<PY
+        import os, sys
+
+        run = ["docker", "run", "--rm", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
+        run += ["--env", "JOURNEY_HEADERS", "--entrypoint", "python", "$image", "/app/journey.py"]
+        os.execvp(run[0], run + sys.argv[1:])
+        PY
 
         bao="https://bao.$(jq -er '.shared.bao.internal_host | split(".in.")[1]' "$code/names.json")"
         app="https://$host"
@@ -148,4 +153,4 @@ runs:
         exec env -i PATH="$PATH" HOME="$HOME" PYTHONPATH="$code" \
           CF_ACCESS_CLIENT_ID="$CF_ACCESS_CLIENT_ID" CF_ACCESS_CLIENT_SECRET="$CF_ACCESS_CLIENT_SECRET" \
           SIGNOZ_API_KEY="$key" \
-          "$python" -m "$module" canary "$ENVIRONMENT" --public "$journey/journey.py"
+          "$python" -m "$module" canary "$ENVIRONMENT" --public "$journey"

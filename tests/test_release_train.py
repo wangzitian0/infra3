@@ -328,10 +328,6 @@ def _staging(
     }
 
 
-def _accept_job(conclusion: str, attempt: int = 1) -> dict:
-    return {"name": "staging-accept", "run_attempt": attempt, "conclusion": conclusion, "steps": []}
-
-
 ACCEPTED = [_staging()]
 
 
@@ -412,33 +408,6 @@ def test_the_latest_deployment_of_the_commit_decides_across_runs(
     assert (done.returncode == 0) is verified, done.stdout + done.stderr
 
 
-@pytest.mark.parametrize(
-    ("jobs", "verified"),
-    [
-        ([_staging(accept=None), _accept_job("success")], True),
-        ([_staging(accept=None), _accept_job("failure")], False),
-        ([_staging(accept=None)], False),
-        # "re-run failed jobs" tested whatever staging served by then
-        ([_staging(accept=None), _accept_job("failure"), _accept_job("success", 2)], False),
-    ],
-    ids=["accepted", "failed", "absent", "accepted-on-a-rerun"],
-)
-def test_a_commit_whose_workflow_accepts_in_its_own_job(
-    tmp_path: Path, jobs: list, verified: bool
-) -> None:
-    remote = Remote(tmp_path)
-    remote.write(
-        ".github/workflows/iac.yml", "jobs:\n  staging-accept:\n    name: staging-accept\n"
-    )
-    sha = remote.commit("the two-job workflow")
-    remote.issue(sha)
-    remote.actions([_run_record(sha)], {"1": jobs})
-
-    done = remote.verify(remote.message("train-0.0.1"))
-
-    assert (done.returncode == 0) is verified, done.stdout + done.stderr
-
-
 def test_a_train_tag_that_was_made_again_with_other_digests_is_refused(tmp_path: Path) -> None:
     remote, release = _issued(tmp_path)
     remote.actions([_run_record(release["iac"])], {"1": ACCEPTED})
@@ -451,6 +420,20 @@ def test_a_train_tag_that_was_made_again_with_other_digests_is_refused(tmp_path:
 
     assert done.returncode != 0, done.stdout
     assert "does not hold what the files at" in done.stderr and "for: canary" in done.stderr
+
+
+def test_staging_refuses_a_train_that_holds_an_app_acceptance_does_not_test(tmp_path: Path) -> None:
+    remote = Remote(tmp_path)
+    remote.write("services/todo/compose.yaml", _compose(NEW_APPS["canary"]))
+    added = remote.commit("add an app")
+    remote.issue(added, {**APPS, "todo": NEW_APPS["canary"]})
+
+    done, _, _ = remote.run(_step("staging", "Check out the release train"), added)
+
+    assert done.returncode != 0 and "does not test todo:" in done.stderr, done.stdout
+    assert "PASS: staging deploys" not in done.stdout
+    action = (ROOT / ".github" / "actions" / "accept" / "action.yml").read_text("utf-8")
+    assert re.findall(r'-m "\$module" (\S+) ', action) == sorted(train.ACCEPTED_APPS)
 
 
 def test_a_release_can_add_and_remove_an_app(tmp_path: Path) -> None:

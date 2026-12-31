@@ -29,6 +29,7 @@ MAIN = "refs/remotes/origin/main"
 # The last train that the old `production` job tagged; every later one carries a manifest.
 LAST_WITHOUT_MANIFEST = (0, 2, 15)
 ACCEPT_STEP = "Accept the staging release through its public link"
+ACCEPTED_APPS = frozenset({"canary"})  # what .github/actions/accept drives; a train holds no other
 
 
 class ApiError(RuntimeError):
@@ -224,6 +225,12 @@ def at(commit: str) -> None:
     for name in reversed(trains()):
         manifest = manifest_of(name)
         if manifest and manifest["iac"] == commit:
+            if untested := sorted(set(manifest["apps"]) - ACCEPTED_APPS):
+                fail(
+                    f"staging acceptance does not test {', '.join(untested)}: {name} is not "
+                    "deployed "
+                    "until .github/actions/accept tests every app of a train"
+                )
             print(name)
             return
     fail(f"no release train is issued for {commit}; run `preview` on this commit first")
@@ -240,26 +247,12 @@ def listed(path: str, key: str) -> list[dict]:
     raise ApiError(f"{path} does not end")
 
 
-def acceptance(job: dict, jobs: list[dict], two_jobs: bool) -> str | None:
-    """How acceptance ended for one execution of the `staging` job."""
-    if not two_jobs:
-        steps = [s["conclusion"] for s in job["steps"] if s["name"] == ACCEPT_STEP]
-        return steps[0] if steps else None
-    # A commit whose workflow accepts in a job of its own. That job was not tied to the deploy, so
-    # only a run that was never re-run says which deployment it tested.
-    other = [j for j in jobs if j["name"] == "staging-accept" and j["run_attempt"] == 1]
-    if job["run_attempt"] != 1 or len(other) != 1:
-        return None
-    return other[0]["conclusion"]
-
-
 def staging_run(commit: str) -> str | None:
     """The run in which staging last deployed this commit, if that deployment was accepted.
 
     Only the latest execution of the `staging` job counts: a later one that failed, or has not
     finished, withdraws an earlier success.
     """
-    two_jobs = "\n  staging-accept:\n" in (file_at(commit, ".github/workflows/iac.yml") or "")
     latest: tuple[tuple[str, int], bool, str] | None = None
     path = f"actions/workflows/iac.yml/runs?branch=main&head_sha={commit}"
     for run in listed(path, "workflow_runs"):
@@ -271,7 +264,8 @@ def staging_run(commit: str) -> str | None:
         for job in jobs:
             if job["name"] != "staging" or not job["steps"]:  # it never started
                 continue
-            accepted = acceptance(job, jobs, two_jobs)
+            steps = [s["conclusion"] for s in job["steps"] if s["name"] == ACCEPT_STEP]
+            accepted = steps[0] if steps else None
             if job["conclusion"] == "success" and accepted == "skipped":  # a plan deploys nothing
                 continue
             key = (job["started_at"], job["id"])
