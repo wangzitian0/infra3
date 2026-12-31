@@ -917,14 +917,10 @@ def test_owner_bucket_lock_sources_and_public_sanitization(monkeypatch: pytest.M
         "owner_r2_bucket_lock", False, "cannot_tell:http_403"
     )
 
-    # 3. Delete-probe fallback: 403 passes; 200/204/500 fail closed.
-    assert wr.check_owner_bucket_lock({}, delete_probe_fn=lambda: 403) == (
-        "owner_r2_bucket_lock", True, "delete_refused:403"
+    # 3. Without the config there is nothing to read, and that is not a pass.
+    assert wr.check_owner_bucket_lock({}) == (
+        "owner_r2_bucket_lock", False, "cannot_tell:missing_owner_lock_config"
     )
-    for code, exp in ((200, "lock_delete_allowed:200"), (204, "lock_delete_allowed:204"),
-                      (500, "cannot_tell:delete_probe_500")):
-        name, ok, det = wr.check_owner_bucket_lock({}, delete_probe_fn=lambda c=code: c)
-        assert name == "owner_r2_bucket_lock" and ok is False and det == exp
 
     # 4. Per-source freshness check: all 10 live sources pass, any 1 bad source fails naming it.
     assert wr.check_owner_bucket_sources(

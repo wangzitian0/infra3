@@ -1,20 +1,14 @@
-#!/usr/bin/env python3
 """Monthly and trailing-365d availability ledger against the priors SLA budget (R-003)."""
 
 from __future__ import annotations
 
-import argparse
 import calendar
 import json
-import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import yaml
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_PRIORS = REPO_ROOT / "formal" / "pinned" / "priors.yaml"
 
 
 def load_budget(priors_path: Path) -> tuple[float, float]:
@@ -87,20 +81,3 @@ def compute_ledger(
         "incident_count": len(incidents),
         "within_budget": year_hr <= budget_hr,
     }
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--priors", type=Path, default=DEFAULT_PRIORS)
-    parser.add_argument("--incidents", type=Path, required=True)
-    args = parser.parse_args(argv)
-    if not args.incidents.exists():
-        args.incidents.parent.mkdir(parents=True, exist_ok=True)
-        args.incidents.write_text("", encoding="utf-8")
-    report = compute_ledger(args.priors, args.incidents)
-    print(json.dumps(report, indent=2, sort_keys=True))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
