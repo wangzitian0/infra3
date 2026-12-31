@@ -14,11 +14,7 @@ nodes:
   health_report_gap:
     kind: rule
     says: "While a pool VM stays up, with a read that hangs cut off so that the report still leaves, and a run that is over before the next is due, two successive sends are at most the period, the timer's starting slack and the longest run apart. A report lost on the way is a missing report."
-    formula: >-
-      implies(report_leaves_when_a_read_hangs and pool_vms_without_health_reporter == 0
-      and host_report_run_max_sec < host_report_period_sec,
-      health_report_gap_sec
-      <= host_report_period_sec + host_report_timer_slack_sec + host_report_run_max_sec)
+    formula: "implies(report_leaves_when_a_read_hangs and pool_vms_without_health_reporter == 0 and host_report_run_max_sec < host_report_period_sec, health_report_gap_sec <= host_report_period_sec + host_report_timer_slack_sec + host_report_run_max_sec)"
 
   silent_server_alert_delay:
     kind: rule
@@ -39,20 +35,15 @@ nodes:
   MOD-08.storage-lines:
     kind: promise
     module: MOD-08
-    says: "The disk warning line is 75 % and the automatic cleanup line is 85 %; growth is planned at 5 % a day and the operator's reaction at 2 days."
-    formula: >-
-      alert_warn_pct == 75 and storage_halt_pct == 85
-      and max_daily_ingest_growth_pct == 5 and operator_reaction_days == 2
+    says: "The disk warning line is 75 % and the automatic cleanup line is 85 %; growth is planned at 5 % a day and the operator's reaction at 2 days, so the warning leaves that time before the cleanup line."
+    formula: "alert_warn_pct == 75 and storage_halt_pct == 85 and max_daily_ingest_growth_pct == 5 and operator_reaction_days == 2 and alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= storage_halt_pct"
 
   MOD-08.health-reporter:
     kind: promise
     module: MOD-08
-    says: "Every pool VM runs the health reporter so that a report leaves even when a read hangs and can be killed, a run is over before the next is due, and the timer's period, its starting slack and the longest run it allows add up to at most 60 seconds."
-    formula: >-
-      report_leaves_when_a_read_hangs and pool_vms_without_health_reporter == 0
-      and 0 <= host_report_timer_slack_sec
-      and 0 <= host_report_run_max_sec < host_report_period_sec
-      and host_report_period_sec + host_report_timer_slack_sec + host_report_run_max_sec <= 60
+    says: "Every pool VM runs the health reporter so that a report leaves even when a read hangs and can be killed, a run is over before the next is due, and the timer's period, its starting slack and the longest run it allows add up to at most 20 seconds."
+    formula: "report_leaves_when_a_read_hangs and pool_vms_without_health_reporter == 0 and 0 <= host_report_timer_slack_sec and 0 <= host_report_run_max_sec < host_report_period_sec and host_report_period_sec + host_report_timer_slack_sec + host_report_run_max_sec <= 20"
+    not_yet: "The reporter runs every 30 seconds with 5 of slack and a run of up to 25: 60 seconds between two sends (wangzitian0/infra3#431)."
 
   MOD-05.silent-server-alerts:
     kind: promise
@@ -66,9 +57,9 @@ nodes:
   MOD-05.silent-sandbox-alerts:
     kind: promise
     module: MOD-05
-    says: "A silent sandbox raises the same alert as any other pool VM."
+    says: "A sandbox that disappears raises the same alert as any other pool VM."
     formula: "silent_sandbox_is_alerted"
-    not_yet: "A silent sandbox raises no alert: it only shows as UNKNOWN, because stopping it or rolling it back is normal (wangzitian0/infra3#145). Either the owner rewords the need to leave out a sandbox that is stopped on purpose, or the alert is built (wangzitian0/infra3#410)."
+    not_yet: "No silent sandbox raises an alert: the evaluator cannot tell a stopped one from a vanished one (wangzitian0/infra3#410)."
 
   MOD-08.monitor-watched:
     kind: promise
@@ -78,32 +69,33 @@ nodes:
       monitor_heartbeat_stale_after_sec == 180 and watchdog_check_period_sec == 300
       and silent_monitor_is_alerted
 
-  R-023.warn-before-cleanup:
+  R-023.full-disk-alerted:
     kind: claim
     of: R-023
-    says: "A disk warning precedes the automatic cleanup line by the planned reaction time at the planned daily growth."
-    formula: "alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= storage_halt_pct"
+    says: "A disk of any machine that is filling up raises an alert before it is full."
+    formula: "alert_warn_pct < 100 and a_filling_disk_of_every_machine_is_alerted"
+    not_yet: "The evaluator alerts the pool VMs at the warning line; the physical host and ops00 send no report (wangzitian0/infra3#320)."
 
-  R-023.health-report-every-minute:
+  R-023.heartbeat-every-20-seconds:
     kind: claim
     of: R-023
-    says: "Every pool VM sends a health report every minute."
-    formula: "pool_vms_without_health_reporter == 0 and health_report_gap_sec <= 60"
+    says: "Every pool VM sends a heartbeat at least every 20 seconds."
+    formula: "pool_vms_without_health_reporter == 0 and health_report_gap_sec <= 20"
+    not_yet: "Two sends can be 60 seconds apart (wangzitian0/infra3#431)."
 
   R-023.silent-vm-alerted:
     kind: claim
     of: R-023
-    says: "A pool VM whose report is missing 3 times in a row, or is incomplete, raises an alert before a fourth report is due (240 seconds after the last one)."
-    formula: >-
-      incomplete_report_is_alerted and server_silence_to_alert_sec <= 240
-      and monitor_silence_to_alert_sec <= 240
-    not_yet: "The alert leaves up to 480 seconds after the last report, when at least 7 reports are already missing, not 3, and up to 540 seconds for the VM that runs the evaluator: a report is stale only above 300 seconds and the evaluator then sends at its third check. The design closes this (wangzitian0/infra3#431)."
+    says: "A pool VM that misses 3 heartbeats in a row, or sends an incomplete report, raises an alert before a fourth is due (80 seconds after the last one)."
+    formula: "incomplete_report_is_alerted and server_silence_to_alert_sec <= 80 and monitor_silence_to_alert_sec <= 80"
+    not_yet: "The alert leaves up to 480 seconds after the last report, and up to 540 seconds for the VM that runs the evaluator: a report is stale only above 300 seconds and the evaluator then sends at its third check (wangzitian0/infra3#431)."
 
   R-023.silent-sandbox-alerted:
     kind: claim
     of: R-023
-    says: "The digital worker's sandbox is no exception: its missing report raises the alert too."
-    formula: "silent_sandbox_is_alerted"
+    says: "A sandbox that disappears raises an alert, and one stopped on purpose raises none."
+    formula: "silent_sandbox_is_alerted and a_sandbox_stopped_on_purpose_raises_no_alert"
+    not_yet: "No silent sandbox raises an alert, and nothing records that one was stopped on purpose (wangzitian0/infra3#410)."
 
   R-023.worker-spend-capped:
     kind: claim

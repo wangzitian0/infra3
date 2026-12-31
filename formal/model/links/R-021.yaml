@@ -1,57 +1,76 @@
 schema_version: 1
 links:
   R-021:
-    # The three recovery classes.
-    - sentence: "f63bc662e08ff905"
+    - sentence: 838ed2c2fbb6df54
       clauses:
         - prod_rpo_within_diurnal
-      missing: "the three classes and their figures: the formula only keeps the production period within a day (the R-021 lines on the proof board state them)"
-    # Off-site copies in scheduled batches.
-    - sentence: "fc448ea8523896b2"
-      clauses:
         - reject_wan_write_coupling
-        - prod_rpo_within_diurnal
-      missing: "that the period and the retention are design"
-    # The staging floor; ephemeral environments are not backed up.
-    - sentence: "1cdd550160f10b38"
+      missing: 'the three classes and their figures: the formula only keeps the production period within
+        a day (the R-021 lines on the proof board state them)'
+      note: reject_wan_write_coupling is a means of this need.
+    - sentence: 1cdd550160f10b38
       clauses:
         - nonprod_rpo_within_weekly
-      missing: "the 48h loss and 72h restore floor, no hot-copy requirement and no backup of ephemeral environments: the formula compares the non-production period with a weekly cycle"
-    # A stopped backup is found within 24h.
-    - sentence: "4c8ba1bc980d7517"
+      missing: 'the 48h loss and 72h restore floor, no hot-copy requirement and no backup of ephemeral
+        environments: the formula compares the non-production period with a weekly cycle'
+    - sentence: 37b1e4261abefe3e
       clauses:
         - daily_alert_gt_period_plus_run
         - daily_alert_le_2x_period
         - weekly_alert_gt_period_plus_run
         - weekly_alert_le_2x_period
-      missing: "the 24h bound: the formulas compare each alert time with the backup period"
-    # No database or bucket is silently left out.
-    - sentence: "bf7ca849862518e9"
-      note: "no formula reads what is backed up: see the R-021 lines on the proof board"
-    # 2. Persistent VMs (keep: true) enforce dual deletion protection in both OpenTofu ...
-    - sentence: "b816f557234c6527"
+      missing: 'runs that never started, and the hot copy: the formulas compare each cold alert time
+        with its backup period'
+    - sentence: bf7ca849862518e9
+      note: 'no formula reads what is backed up: see the R-021 lines on the proof board'
+    - sentence: b816f557234c6527
       clauses:
         - keep_vms_dual_delete_protected
-      missing: "a disposable VM can be rebuilt from code"
-    # Encrypted backups under the owner's lock.
-    - sentence: "3445231cba8a5350"
+      missing: a disposable VM can be rebuilt from code
+    - sentence: 4f73bf0ddf0ba02c
       clauses:
         - worm_lock_enabled
         - worm_token_no_delete
         - worm_retention_gt_verify_plus_restore
-      missing: "the backups are encrypted and reside in an owner-only R2 account under a lock neither machine tokens nor $AI_EMAIL can remove or shorten"
-    # 4. Backup volumes verify the mount point before writing keeping 200 GiB of empty ...
-    - sentence: "92dab8f51f99f00f"
-      clauses:
-        - backup_mount_verified
-        - host_backup_disk_ge_derived
-        - rustfs_disk_full_safety
-        - docker_driver_safety
-        - deploy_zero_trust_auth
-      missing: "that 200 GiB remains free empty headroom rather than total disk size (the formula compares configured host_backup_disk_gib against the derived minimum)"
-    - sentence: "8ab634ce6c7798d4"
+      missing: the backups are encrypted and reside in an owner-only R2 account under a lock neither
+        machine tokens nor $AI_EMAIL can remove or shorten; the offline warehouse's cold copy is off
+        R2
+    - sentence: 8ab634ce6c7798d4
       clauses: []
-      note: "No formula of the older model states it; see R-021.owner-devices-lost on the proof board."
+      note: No formula of the older model states it; see R-021.owner-devices-lost on the proof board.
+    - sentence: b5aed900db245e26
+      clauses: []
+      note: No formula of the older model states it; see R-021.production-hot-copy on the proof board.
+    - sentence: dc9c13a4811734d3
+      clauses: []
+      note: No formula of the older model states it; see R-021.broken-cold-loss on the proof board.
+    - sentence: 8e91174b51686986
+      clauses: []
+      note: No formula of the older model states it; see R-021.uploads-recoverable on the proof board.
+    - sentence: 9340b0729c701de9
+      clauses: []
+      note: No formula of the older model states it; see R-021.drive-through-one-place on the proof
+        board.
 unstated:
   - clause: R-021/worm_retention_gt_weekly_alert
-    note: "No sentence compares lock retention with the weekly stale alert."
+    note: No sentence compares lock retention with the weekly stale alert.
+  - clause: R-021/backup_mount_verified
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435);
+      that link said: that 200 GiB remains free empty headroom rather than total disk size (the formula
+      compares configured host_backup_disk_gib against the derived minimum). It keeps running.'
+  - clause: R-021/host_backup_disk_ge_derived
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435);
+      that link said: that 200 GiB remains free empty headroom rather than total disk size (the formula
+      compares configured host_backup_disk_gib against the derived minimum). It keeps running.'
+  - clause: R-021/rustfs_disk_full_safety
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435);
+      that link said: that 200 GiB remains free empty headroom rather than total disk size (the formula
+      compares configured host_backup_disk_gib against the derived minimum). It keeps running.'
+  - clause: R-021/docker_driver_safety
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435);
+      that link said: that 200 GiB remains free empty headroom rather than total disk size (the formula
+      compares configured host_backup_disk_gib against the derived minimum). It keeps running.'
+  - clause: R-021/deploy_zero_trust_auth
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435);
+      that link said: that 200 GiB remains free empty headroom rather than total disk size (the formula
+      compares configured host_backup_disk_gib against the derived minimum). It keeps running.'

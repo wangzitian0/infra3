@@ -112,7 +112,7 @@ def test_code_vs_alert_separation_and_inversions(tmp_path: Path) -> None:
     assert any(m.startswith("R-023 [V-M2-09]:") for m in vr_ok.pending_findings)
     assert not any(m.startswith("R-023 [V-M2-09]:") for m in vr_ok.passed_checks)
 
-    # The warn line's lead time is the claim R-023.warn-before-cleanup of the proof graph, and
+    # The warn line's lead time is the promise MOD-08.storage-lines of the proof graph, and
     # test_design_values ties its values to the code. Here: a cleanup line above the thin-pool cap.
     code_cfg.write_text(
         "STORAGE_HALT_PCT=90\nMAX_DAILY_INGEST_GROWTH_PCT=5\n"

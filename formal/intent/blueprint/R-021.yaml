@@ -1,7 +1,7 @@
 nodes:
-  stale_alert_repaired_by_next_run:
+  every_scheduled_backup_succeeds:
     kind: assumption
-    says: "When the stale-backup alert fires, the backup is repaired before the next scheduled run."
+    says: "Every scheduled backup run succeeds and lands a copy that restores."
 
   worm_lock_enabled:
     kind: assumption
@@ -15,9 +15,9 @@ nodes:
     kind: assumption
     says: "On a ready machine, rebuilding the platform and loading the cold copy takes at most 24 hours."
 
-  stale_cold_copy_replaced_within_19h:
+  broken_cold_backup_handled_within_a_day:
     kind: assumption
-    says: "When the alert for a missing or stale off-site copy fires, a retry or a person reruns the backup and a good copy lands within 19 hours; the next daily run alone is too late."
+    says: "When the alert for a broken cold backup fires, it is handled and a good copy lands within 1 day."
 
   landed_cold_copy_restores:
     kind: assumption
@@ -25,11 +25,8 @@ nodes:
 
   cold_loss:
     kind: rule
-    says: "If the machine is destroyed, or the rescue plane is down too, the data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land."
-    formula: >-
-      implies(stale_alert_repaired_by_next_run,
-      machine_lost_hours_of_data_lost
-      <= alert_daily_backup_stale_hours + code_prod_backup_period_hours + code_prod_backup_max_run_hours)
+    says: "While backups succeed, a destroyed machine costs at most one backup interval plus the time a backup takes to land."
+    formula: "implies(every_scheduled_backup_succeeds, machine_lost_hours_of_data_lost <= code_prod_backup_period_hours + code_prod_backup_max_run_hours)"
 
   locked_copy:
     kind: rule
@@ -43,33 +40,23 @@ nodes:
       implies(replacement_machine_within_48h and cold_rebuild_within_24h and landed_cold_copy_restores,
       machine_lost_hours_to_restore <= 48 + 24)
 
-  silent_failure_loss:
+  broken_cold_loss:
     kind: rule
-    says: "With a stale copy alerted and replaced, the data lost is at most the alert time plus the wait until something reads the age, 19 hours to replace it and the time a backup takes to land, if the landed copy restores."
-    formula: >-
-      implies(stale_cold_copy_replaced_within_19h and landed_cold_copy_restores,
-      machine_lost_hours_of_data_lost
-      <= alert_missing_cold_copy_hours + missing_copy_check_wait_hours + 19 + code_prod_backup_max_run_hours)
+    says: "With the cold backup broken, the data lost is at most the alert age, plus the wait until something reads the age, plus 1 day of handling, if the landed copy restores."
+    formula: "implies(broken_cold_backup_handled_within_a_day and landed_cold_copy_restores, broken_cold_hours_of_data_lost <= alert_missing_cold_copy_hours + missing_copy_check_wait_hours + 24)"
 
   MOD-08.cold-schedule:
     kind: promise
     module: MOD-08
-    says: "Production is backed up off-site more often than once a day, a run lands within 2 hours, and a newest copy raises an alert after one run could have finished, within two periods and no later than 24 hours."
-    formula: >-
-      0 < code_prod_backup_period_hours and 0 < code_prod_backup_max_run_hours <= 2
-      and code_prod_backup_period_hours + code_prod_backup_max_run_hours
-      < alert_daily_backup_stale_hours <= 2 * code_prod_backup_period_hours
-      and alert_daily_backup_stale_hours <= 24
-    not_yet: "Production is backed up every 24 hours and alerts at 48; an alert within 24 hours that does not fire on a healthy day needs a run more often than daily (wangzitian0/infra3#300)."
+    says: "A production backup lands off-site within 2 hours, a run and its wait fit in 48 hours, and the newest copy raises an alert after one run could have finished and no later than two periods."
+    formula: "0 < code_prod_backup_period_hours and 0 < code_prod_backup_max_run_hours <= 2 and code_prod_backup_period_hours + code_prod_backup_max_run_hours <= 48 and code_prod_backup_period_hours + code_prod_backup_max_run_hours < alert_daily_backup_stale_hours <= 2 * code_prod_backup_period_hours"
 
   MOD-08.cold-missing-alert:
     kind: promise
     module: MOD-08
-    says: "An alert fires when no new good copy of a source has reached an off-site package for longer than one period plus one run, and no later than 24 hours, including when a run fails or is skipped."
-    formula: >-
-      code_prod_backup_period_hours + code_prod_backup_max_run_hours
-      < alert_missing_cold_copy_hours <= 24 and the_missing_copy_alert_fires_without_a_daily_run
-    not_yet: "The designed line is 27 hours with a run every 24, and the 27 hour flag is computed inside the daily run; with no run only the missed heartbeat speaks, and nothing ties it to the age of a copy (wangzitian0/infra3#300)."
+    says: "An alert fires when no new good copy of a source has reached an off-site package for longer than one period plus one run, and no later than two periods, including when a run fails or never starts."
+    formula: "code_prod_backup_period_hours + code_prod_backup_max_run_hours < alert_missing_cold_copy_hours <= 2 * code_prod_backup_period_hours and the_missing_copy_alert_fires_without_a_daily_run"
+    not_yet: "The 27 hour flag is computed inside the daily run; with no run only the missed heartbeat speaks, and nothing ties it to the age of a copy (wangzitian0/infra3#300)."
 
   MOD-08.cold-retention:
     kind: promise
@@ -80,22 +67,16 @@ nodes:
   MOD-08.nonprod-schedule:
     kind: promise
     module: MOD-08
-    says: "Staging is backed up more often than once a day, a run lands within 6 hours, and a newest copy raises an alert after one run could have finished, within two periods and no later than 24 hours."
-    formula: >-
-      0 < code_nonprod_backup_period_hours and 0 < code_nonprod_backup_max_run_hours <= 6
-      and code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours
-      < alert_weekly_backup_stale_hours <= 2 * code_nonprod_backup_period_hours
-      and alert_weekly_backup_stale_hours <= 24
-    not_yet: "Non-production is backed up every 168 hours and alerts at 192 (wangzitian0/infra3#282)."
+    says: "A staging backup lands within 6 hours, a run and its wait fit in 48 hours, and the newest copy raises an alert after one run could have finished and no later than two periods."
+    formula: "0 < code_nonprod_backup_period_hours and 0 < code_nonprod_backup_max_run_hours <= 6 and code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours <= 48 and code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours < alert_weekly_backup_stale_hours <= 2 * code_nonprod_backup_period_hours"
+    not_yet: "Non-production is backed up every 168 hours, past the 48 hour floor (wangzitian0/infra3#282)."
 
   R-021.machine-lost-loss:
     kind: claim
     of: R-021
-    says: "If the physical machine is destroyed, or the rescue plane is down too, at most 48 hours of production data are lost."
-    formula: >-
-      machine_lost_hours_of_data_lost <= 48
-      and alert_missing_cold_copy_hours + missing_copy_check_wait_hours + 19 + code_prod_backup_max_run_hours <= 48
-    not_yet: "A run that stops raises no stale-backup alert: the age of a copy is read only when the daily run runs, and no design value bounds the wait until something else reads it; the alert line, that wait, 19 hours to replace and 2 to land must fit in 48, and 27 + 19 + 2 already takes all of it (wangzitian0/infra3#300, #361)."
+    says: "If the physical machine is destroyed, or the rescue plane is down too, at most 48 hours of production data are lost, while backups succeed."
+    formula: "machine_lost_hours_of_data_lost <= 48 and the_off_site_copy_that_the_owner_alone_controls_is_running"
+    not_yet: "The locked bucket is not made yet, and no check shows that the scheduled package runs and lands (wangzitian0/infra3#295, #361)."
 
   R-021.cold-kept:
     kind: claim
@@ -129,9 +110,9 @@ nodes:
   R-021.plane-alive-loss:
     kind: claim
     of: R-021
-    says: "With the rescue and management planes alive and the application plane down, at most 1 hour of production data is lost while the hot copy is running."
-    formula: "implies(the_hot_copy_is_running, plane_alive_hours_of_data_lost <= 1)"
-    not_yet: "Hourly copies arrive with Storage00 (#301), by the owner's choice; until then the newest copy can be 26 hours old (24 between runs plus 2 to land), or 48 after one failed run (27 + 19 + 2)."
+    says: "With the rescue and management planes alive and the application plane down, its data damaged or deleted included, at most 1 hour of production data is lost."
+    formula: "implies(production_has_a_hot_copy, plane_alive_hours_of_data_lost <= 1) and production_has_a_hot_copy"
+    not_yet: "Hourly copies arrive with Storage00 (wangzitian0/infra3#301), by the owner's choice; until then the newest copy can be 26 hours old."
 
   R-021.plane-alive-restore:
     kind: claim
@@ -143,9 +124,9 @@ nodes:
   R-021.rescue-only-loss:
     kind: claim
     of: R-021
-    says: "With only the rescue plane alive, at most 48 hours of production data are lost."
+    says: "With only the rescue plane alive, at most 48 hours of production data are lost, while backups succeed."
     formula: "rescue_only_hours_of_data_lost <= 48"
-    not_yet: "27 hours to alert, 19 to replace and 2 to land already take all 48, before the wait until something reads the age of a copy, which no design value bounds (wangzitian0/infra3#300, #361)."
+    not_yet: "No rule says which copy this case restores from, and the off-site copy is not shown to run (wangzitian0/infra3#295, #361)."
 
   R-021.rescue-only-restore:
     kind: claim
@@ -157,9 +138,9 @@ nodes:
   R-021.staging-loss:
     kind: claim
     of: R-021
-    says: "At most 48 hours of staging data are lost."
+    says: "At most 48 hours of staging data are lost, while backups succeed."
     formula: "staging_hours_of_data_lost <= 48"
-    not_yet: "Non-production is backed up weekly: 192 to alert plus 168 between runs plus 6 to land is 366 hours, before the wait until something reads the age (wangzitian0/infra3#282)."
+    not_yet: "Non-production is backed up weekly: 168 hours between runs plus 6 to land is 174 hours (wangzitian0/infra3#282)."
 
   R-021.staging-restore:
     kind: claim
@@ -171,9 +152,9 @@ nodes:
   R-021.stopped-backup-found:
     kind: claim
     of: R-021
-    says: "A stopped backup is found within 24 hours."
-    formula: "prod_stopped_backup_hours_to_find <= 24 and staging_stopped_backup_hours_to_find <= 24"
-    not_yet: "Counted from the last good copy, the missing-copy alert is 27 hours and the non-production alert 192, each before the wait until something reads the age; with one production run a day an alert on the age of the copy cannot go below 26 (24 + 2) (wangzitian0/infra3#300)."
+    says: "Two scheduled backup runs in a row without a success, runs that never started included, raise an alert no later than when the last good copy is two periods old."
+    formula: "alert_missing_cold_copy_hours <= 2 * code_prod_backup_period_hours and alert_weekly_backup_stale_hours <= 2 * code_nonprod_backup_period_hours and the_missing_copy_alert_fires_without_a_daily_run and the_hot_copy_alert_fires_by_two_periods"
+    not_yet: "No hot copy runs, and with no daily run nothing reads the age of a copy (wangzitian0/infra3#300, #361)."
 
   R-021.nothing-left-out:
     kind: claim
@@ -182,11 +163,55 @@ nodes:
     formula: "no_new_database_or_bucket_is_left_out_silently"
     not_yet: "New buckets and new Postgres or Redis on the production machine are collected, but no check covers every kind of store (wangzitian0/infra3#282)."
 
+  broken_hot_backup_handled_within_an_hour:
+    kind: assumption
+    says: "When the alert for a broken hot copy fires, it is handled and a good copy lands within 1 hour."
+
+  broken_hot_loss:
+    kind: rule
+    says: "With the hot copy broken, the data lost is at most the age at which it is alerted plus 1 hour of handling."
+    formula: "implies(broken_hot_backup_handled_within_an_hour, broken_hot_hours_of_data_lost <= hot_copy_alert_age_hours + 1)"
+
+  R-021.production-hot-copy:
+    kind: claim
+    of: R-021
+    says: "Production has a hot copy."
+    formula: "production_has_a_hot_copy"
+    not_yet: "No hot copy runs; it arrives with Storage00 (wangzitian0/infra3#301)."
+
+  R-021.broken-hot-loss:
+    kind: claim
+    of: R-021
+    says: "With a broken hot copy, at most two of its periods plus 1 hour of data are lost."
+    formula: "broken_hot_hours_of_data_lost <= 2 * hot_copy_period_hours + 1"
+    not_yet: "No hot copy runs, so it has no period and no alert (wangzitian0/infra3#301)."
+
+  R-021.broken-cold-loss:
+    kind: claim
+    of: R-021
+    says: "With a broken cold backup, at most two periods plus 1 day of data are lost."
+    formula: "broken_cold_hours_of_data_lost <= 2 * code_prod_backup_period_hours + 24"
+    not_yet: "No design value bounds the wait until something reads the age of a copy when no run starts (wangzitian0/infra3#300, #361)."
+
+  R-021.uploads-recoverable:
+    kind: claim
+    of: R-021
+    says: "A file that a user uploaded can be recovered after a delete or a bad overwrite."
+    formula: "an_uploaded_file_can_be_recovered_after_a_delete_or_overwrite"
+    not_yet: "No check deletes or overwrites an upload and recovers it (wangzitian0/infra3#382)."
+
+  R-021.drive-through-one-place:
+    kind: claim
+    of: R-021
+    says: "All reads and writes of Google Drive go through one small, well-tested place."
+    formula: "every_read_and_write_of_google_drive_goes_through_one_tested_place"
+    not_yet: "Two scripts write to Google Drive, scripts/storage_backup.sh and scripts/backup_and_verify.sh (wangzitian0/infra3#295)."
+
 unstated:
   R-021:
     - "Kept VMs cannot be deleted by accident; disposable ones are rebuildable from code."
     - "Only the owner controls the backup account, and a cold copy stays locked longer than verifying it plus restoring from it."
-    - "Mount check and 200 GiB headroom before writing; object store and driver capability limits."
+    - "means: mount check and 200 GiB headroom before writing; object store and driver capability limits."
     - "means: off-site copies in scheduled batches, with no write coupling between sites."
     - "scope: staging needs no hot copy, and preview and other ephemeral environments are not backed up."
     - "means: for disks an alert is enough; automatic cleanup is set aside."

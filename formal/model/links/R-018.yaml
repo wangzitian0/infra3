@@ -1,17 +1,15 @@
 schema_version: 1
 links:
   R-018:
-    # 1. Merging code, Compose files, flow tables, or playbooks to $INFRA_REPO main must ...
-    - sentence: "fc3af9882c1f21ad"
+    - sentence: 0b7f9013371091d4
       clauses:
         - main_merge_no_prod_mutation
-    # 2. production-pinned nodes resolve facts.yaml, playbooks, and Compose configs ...
-    - sentence: "48e4c8f27f5f4b8d"
+    - sentence: a3e4cdbe4f101d9f
       clauses:
         - single_iac_pointer
         - no_unapproved_main_facts_read
         - cutover_public_routes_pinned_in_prod
-    # 3. Promoting or rolling back (via git revert into train-X.Y.Z+1) uses Single- ...
-    - sentence: "df8f6ed3fe15ef22"
+    - sentence: 28660e61e8bccd5d
       clauses:
         - prod_train_tag_dual_approval
+      missing: that an automatic fallback happens only before production

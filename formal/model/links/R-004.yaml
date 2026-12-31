@@ -1,27 +1,28 @@
 schema_version: 1
 links:
   R-004:
-    # 1. $HOST_NODE_NAME runs two host-direct outbound rescue channels bypassing ...
-    - sentence: "741ff535d8a85fdd"
+    - sentence: 04f45d624c98bb65
       clauses:
         - gw_down_channel_survival
-      missing: "both channels exist while the gateway is up, the five Access apps and who reaches what"
-    # 2. When gateway00 is down and either single rescue channel fails, $AI_EMAIL (via ...
-    - sentence: "4fcca07ca235a9ca"
+      missing: 'the router, restoring the management plane and the three planes: the formula only keeps
+        a rescue channel while the gateway is down'
+    - sentence: 4fcca07ca235a9ca
       clauses:
         - gw_down_channel_survival
-      missing: "which accounts reach the host, ops00, the router and the access points"
-    # 3. Rescue connectors enforce local access.required: true with audTag verification ...
-    - sentence: "271495c44d1f2719"
+      missing: which accounts reach the host, ops00, the router and the access points
+    - sentence: 271495c44d1f2719
       clauses:
         - cf_local_audtag_enforced
         - root_ssh_disabled
-      missing: "PermitOpen, the Tailscale host flags, and root SSH itself: its sensor reads LAN reservations"
-    - sentence: "6a945cd91d0aa26c"
+      missing: 'PermitOpen, the Tailscale host flags, and root SSH itself: its sensor reads LAN reservations'
+    - sentence: 6a945cd91d0aa26c
       clauses: []
-      note: "No formula of the older model states it; see R-004.owner-gets-in and R-004.outsiders-kept-out on the proof board."
+      note: No formula of the older model states it; see R-004.owner-gets-in and R-004.outsiders-kept-out
+        on the proof board.
 unstated:
   - clause: R-004/ts_max_nodes_le_3
-    note: "The owner dropped the bound on standing overlay-network nodes as a need (wangzitian0/infra3#435); the formula goes with wangzitian0/infra3#496."
+    note: The owner dropped the bound on standing overlay-network nodes as a need (wangzitian0/infra3#435);
+      the formula goes with wangzitian0/infra3#496.
   - clause: R-004/ts_node_count_bounded
-    note: "The owner dropped the bound on standing overlay-network nodes as a need (wangzitian0/infra3#435); the formula goes with wangzitian0/infra3#496."
+    note: The owner dropped the bound on standing overlay-network nodes as a need (wangzitian0/infra3#435);
+      the formula goes with wangzitian0/infra3#496.

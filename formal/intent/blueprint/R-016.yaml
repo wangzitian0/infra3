@@ -18,13 +18,6 @@ nodes:
     formula: "the_infrastructure_can_be_rebuilt_with_the_ai_account_lost"
     not_yet: "No rebuild on empty machines has run (wangzitian0/infra3#382)."
 
-  R-016.worst-case-sources:
-    kind: claim
-    of: R-016
-    says: "A rebuild in the worst case needs no outside service beyond 1Password, GitHub, Cloudflare and Google Drive."
-    formula: "a_worst_case_rebuild_needs_no_other_outside_service"
-    not_yet: "No rebuild on empty machines has shown what it reads (wangzitian0/infra3#382)."
-
   R-016.proven-by-drills:
     kind: claim
     of: R-016
@@ -109,5 +102,6 @@ nodes:
 
 unstated:
   R-016:
+    - "scope: in the worst case a rebuild may rely on 1Password, GitHub, Cloudflare and Google Drive; a permission, so no claim."
     - "means: who installs PVE and opens Cloudflare and Tailscale, and that cornerstone builds ops00."
     - "means: the declared module boundaries; module_encapsulation_clean of the older model checks that providers stay inside their modules."

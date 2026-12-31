@@ -8,15 +8,15 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 - [R-001](proof/R-001.md) Separation of Powers and Anti-Self-Lockout Sovereignty · **open** 0 of 8 parts derived; not approved as stated in full
 
-- [R-004](proof/R-004.md) Dual Outbound Rescue Channels and Local Fail-Closed Auth · **open** 0 of 2 parts derived; not approved as stated in full
+- [R-004](proof/R-004.md) Dual Outbound Rescue Channels and Local Fail-Closed Auth · **open** 0 of 4 parts derived; not approved as stated in full
 
 - [R-008](proof/R-008.md) Zero-Client Browser Rescue, Mobile Terminal, and VPN-Free Corporate Access · **open** 0 of 4 parts derived; not approved as stated in full
 
 - [R-010](proof/R-010.md) Zero Inbound WAN Exposure and No Public IPv6 RA · **open** 0 of 1 parts derived; not approved as stated in full
 
-- [R-012](proof/R-012.md) Single Source of Truth, Private Internal DNS, and Bijective Naming · **open** 1 of 3 parts derived; not approved as stated in full
+- [R-012](proof/R-012.md) Single Source of Truth, Private Internal DNS, and Naming · **open** 1 of 3 parts derived; not approved as stated in full
 
-- [R-017](proof/R-017.md) Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root · **open** 6 of 13 parts derived; not approved as stated in full
+- [R-017](proof/R-017.md) Public-Repository Anti-Poisoning, Hygiene, and Engine Trust Root · **open** 6 of 13 parts derived; not approved as stated in full
 
 - [R-018](proof/R-018.md) Single Production Pointer, Tagging, and Zero Production Touch on Merge to main · **open** 1 of 5 parts derived; not approved as stated in full
 
@@ -24,13 +24,13 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 - [R-005](proof/R-005.md) Rescue Base Excluded from IaC and Manual Auto-Rollback Lock · **open** 0 of 3 parts derived; not approved as stated in full
 
-- [R-011](proof/R-011.md) Cross-Subnet, Cross-Role, and Credential Isolation · **open** 0 of 4 parts derived; not approved as stated in full
+- [R-011](proof/R-011.md) Cross-Subnet, Cross-Role, and Credential Isolation · **open** 0 of 5 parts derived; not approved as stated in full
 
-- [R-026](proof/R-026.md) Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover · **open** 0 of 2 parts derived; not approved as stated in full
+- [R-026](proof/R-026.md) Capacity, Storage Classes, and Reversible Cutover · **open** 0 of 4 parts derived; not approved as stated in full
 
 ### `V-M2-02` Foundation pool VMs, gateway00 firewall, and bot_os golden snapshot
 
-- [R-024](proof/R-024.md) Zero-Intrusion Internal VM Expansion and Single-Layer Control · **open** 2 of 3 parts derived; not approved as stated in full
+- [R-024](proof/R-024.md) Zero-Intrusion Internal VM Expansion and Single-Layer Control · **open** 2 of 2 parts derived; not approved as stated in full
 
 ### `V-M2-03` dokploy00 OpenBao auto-unseal retries and Swarm address
 
@@ -52,17 +52,17 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 - [R-022](proof/R-022.md) Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain · **open** 7 of 17 parts derived; not approved as stated in full
 
-- [R-023](proof/R-023.md) Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps · **open** 3 of 5 parts derived; not approved as stated in full
+- [R-023](proof/R-023.md) Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps · **open** 1 of 5 parts derived; not approved as stated in full
 
 ### `V-M2-10` Cold-boot drills, three-plane rebuild, and agent-run To Do routine: barrier for M3
 
-- [R-016](proof/R-016.md) Zero-State Rebuild and Downward Fault Immunity · **open** 2 of 14 parts derived; not approved as stated in full
+- [R-016](proof/R-016.md) Zero-State Rebuild and Downward Fault Immunity · **open** 2 of 13 parts derived; not approved as stated in full
 
 - [R-019](proof/R-019.md) Unattended Cold-Boot Self-Healing · **open** 0 of 1 parts derived; not approved as stated in full
 
 ### `V-M3-03` Dedicated production RustFS storage and offsite backups
 
-- [R-021](proof/R-021.md) Deletion Protection, Dedicated Storage, and Immutable WORM Backups · **open** 0 of 13 parts derived; not approved as stated in full
+- [R-021](proof/R-021.md) Deletion Protection, Dedicated Storage, and Immutable WORM Backups · **open** 0 of 18 parts derived; not approved as stated in full
 
 ### `V-M3-06` Old VPS stopped and 7-day home autonomy soak
 

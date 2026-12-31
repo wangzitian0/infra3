@@ -12,3 +12,17 @@ nodes:
     says: "While the management plane is broken, outsiders are still kept out."
     formula: "outsiders_are_kept_out_while_the_management_plane_is_broken"
     not_yet: "No check reads the sign-in rule that the rescue paths enforce on the host (wangzitian0/infra3#267)."
+
+  R-004.rescue-reaches-host-and-router:
+    kind: claim
+    of: R-004
+    says: "The rescue plane reaches the virtualisation host and the home router."
+    formula: "the_rescue_plane_reaches_the_host_and_the_router"
+    not_yet: "The rescue paths are set up by hand, and no check probes them (wangzitian0/infra3#267)."
+
+  R-004.rescue-restores-management:
+    kind: claim
+    of: R-004
+    says: "From the rescue plane the management plane can be restored."
+    formula: "the_management_plane_can_be_restored_from_the_rescue_plane"
+    not_yet: "No drill has restored the management plane (wangzitian0/infra3#382)."

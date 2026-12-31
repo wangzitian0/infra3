@@ -1,20 +1,14 @@
 schema_version: 1
 links:
   R-009:
-    # 1. $HOST_NODE_NAME independently hosts all production, staging, shared telemetry, ...
-    - sentence: "ea995d209daf5fb9"
+    - sentence: ea995d209daf5fb9
       clauses:
         - home_independent_of_vps
-    # 2. Disconnecting external VPS links for >= 7 consecutive days must leave home apps, ...
-    - sentence: "87cc10932aab6f4e"
+    - sentence: 87cc10932aab6f4e
       clauses:
         - vps_offline_autonomy_days
         - vps_cutover_offline_autonomy
-    # 3. No enabled firewall flow connects home workload, data, gateway, or sandbox VMs ...
-    - sentence: "a7009bba5251a0b0"
-      clauses:
-        - home_independent_of_vps
-    # 4. Cross-site VPS federation and canary interfaces stay modular and disabled by ...
-    - sentence: "aecf2219b5475ac8"
-      clauses:
-        - vps_federation_disabled
+unstated:
+  - clause: R-009/vps_federation_disabled
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'

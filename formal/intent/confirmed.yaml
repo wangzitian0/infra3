@@ -11,14 +11,14 @@ laws:
     sources:
       - "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners"
     clauses:
-      - "`$OWNER_GITHUB` and `$OWNER_EMAIL` credentials, browser cookies, and private keys must never reside on any server, including `$HOST_NODE_NAME` and `ops00`. The one exception is a key to one locked backup bucket of the owner: it reaches nothing else, and cannot change the lock or remove a locked copy."
+      - "`$OWNER_GITHUB` and `$OWNER_EMAIL` credentials, browser cookies, and private keys must never reside on any server, including `$HOST_NODE_NAME` and `ops00`. The one exception is a key to one locked backup bucket of the owner: it reaches nothing else, and cannot change the lock or delete or change a stored copy."
       - "`$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of Cloudflare, R2, Tailscale, Google Drive cold backups, and `ops00`, isolating infrastructure risk from `$OWNER_EMAIL` personal accounts. The one exception is the locked backup R2 account, its lock rules and the offline recovery keys, which stay with `$OWNER_EMAIL` alone."
       - "`$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$R2_BOT_BUCKET`, `$BOT_DOMAIN`, and non-protected GitHub branches, and must hold zero access to `$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$HOST_NODE_NAME`, or `ops00` shared Chrome (`:9222`)."
       - "Every pull request or escalation requiring `$OWNER_GITHUB` approval must include a concise background summary and its formal impact closure (`R_delta -> MOD_delta -> V_delta`)."
-      - "Repository rulesets on `$INFRA_REPO` must grant `$OWNER_GITHUB` bypass rights so owner-authored pull requests cannot deadlock on self-review."
+      - "The owner's account can force any change of theirs through, so no rule or check blocks the owner."
       - "With the AI account and every server lost, the owner can still sign in and decrypt the backups with a recovery card and their own vault."
       - "The owner keeps one copy of the recovery card in their own Google Drive, one in their own 1Password and one printed away from the machine."
-      - "Owner intent: the key to the locked backup bucket on a server is used only to write."
+      - "Owner intent: the key to the locked backup bucket on a server can write and read, and cannot delete or change a stored copy."
 
   - id: R-002
     title: Full-Plane Rapid Reversion SLA
@@ -71,7 +71,7 @@ laws:
       - "https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/"
       - "https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/"
     clauses:
-      - "`$HOST_NODE_NAME` runs two host-direct outbound rescue channels bypassing `gateway00`: `$RESCUE_TUNNEL_NAME` (5 HTTPS Access apps for `$AI_EMAIL`: `$RESCUE_PVE_URL`, `$RESCUE_OPS_URL`, `$RESCUE_ONT_URL`, `$RESCUE_AP1_URL`, `$RESCUE_AP2_URL`) and Tailscale (`$OWNER_EMAIL` and `$AI_EMAIL` to `$TS_HOST_IP` and `$TS_OPS_IP`)."
+      - "The rescue plane reaches the virtualisation host and the home router, and can restore the management plane, by two host-direct outbound channels that do not pass through the gateway. The rescue plane is the way in to repair machines, the management plane is the release and secret consoles, and the application plane is the applications and their data."
       - "When `gateway00` is down and either single rescue channel fails, `$AI_EMAIL` (via the surviving channel) and `$OWNER_EMAIL` (when Tailscale survives) must retain access to `$HOST_NODE_NAME`, `ops00`, and `$ONT_LAN_IP`/AP admin surfaces."
       - "Rescue connectors enforce local `access.required: true` with `audTag` verification (returning `403` even if edge Access policy is deleted), `$HOST_NODE_NAME` disables `root` SSH in favor of `$HOST_SSH_USER` and `PermitOpen`-restricted `$ROUTERFWD_SSH_USER`, and Tailscale runs with host flags `--accept-dns=false --accept-routes=false --auto-update=false`."
       - "While the management plane is broken, the owner still gets in and outsiders are still kept out."
@@ -160,8 +160,6 @@ laws:
     clauses:
       - "`$HOST_NODE_NAME` independently hosts all `production`, `staging`, shared telemetry, L4 `bot_os`, and monitoring workloads without runtime dependency on any external VPS (`vps00`)."
       - "Disconnecting external VPS links for `>= 7` consecutive days must leave home apps, deployments, L4 workflows, and out-of-band monitoring operational with `0` degraded home runtime dependencies."
-      - "No enabled firewall flow connects home workload, data, gateway, or sandbox VMs to `external_vps` machines for steady-state runtime traffic (deployment control and gated M3 migration flows remain explicit)."
-      - "Cross-site VPS federation and canary interfaces stay modular and disabled by default in `facts.yaml` until `R-028` is ratified."
 
   - id: R-010
     title: Zero Inbound WAN Exposure and No Public IPv6 RA
@@ -175,7 +173,6 @@ laws:
       - "https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt"
     clauses:
       - "A scan from the public internet finds no open port on the home network, over IPv4 or IPv6."
-      - "`$HOST_NODE_NAME` must disable accepting public IPv6 Router Advertisements (`accept_ra = 0`)."
 
   - id: R-011
     title: Cross-Subnet, Cross-Role, and Credential Isolation
@@ -190,13 +187,12 @@ laws:
       - "https://tailscale.com/kb/1337/policy-syntax"
     clauses:
       - "Pool VMs inside `$INTERNAL_LAN_CIDR` (single-hop, multi-hop pivot, or spoofed IP) are blocked from initiating connections to any `$HOME_LAN_CIDR` address, and household LAN devices are blocked from directly reaching `$OPS_LAN_IP`."
-      - "Non-gateway pool VMs enable `ipfilter: true`; `gateway00` keeps `ipfilter: false` on internal `vmbr1` while enforcing `$GATEWAY_LAN_IP` source filtering on `vmbr0`; Tailscale ACLs deny `tag:gateway` access to `tag:pve-host` (`22`/`8006`) and `tag:ops` (`22`)."
       - "`nonprod_app` (`ubuntu100`) and `bot_sandbox` (`ubuntu102`) have zero single-hop or multi-hop pivot path (via command-execution `TCP 22` SSH or Dokploy control ports on `deploy_ctrl`/`nonprod_app` hosts) to `prod_app` (`prod00`) or production object storage (`data00:9000`); write-only telemetry/analytics egress allows `ubuntu100 -> data00:4318,3000` and `ubuntu102 -> data00:4318` (accepting application-layer receiver risk outside L3/L4 flow rules)."
       - "`bot_sandbox` (`ubuntu102`) has zero single-hop or multi-hop pivot path (via `TCP 22` SSH or Dokploy control ports) to OpenBao (`dokploy00:8200`) or Dokploy (`dokploy00:3000`)."
-      - "`staging` and `.bot` vault, R2, and Access tokens hold zero read, write, or deploy access to `$OP_VAULT_PROD_NAME`, OpenBao `production/*` paths, `dokploy00:3000`, `$R2_STATE_PROD_BUCKET`, `$R2_BACKUPS_BUCKET`, or `$LEGACY_R2_BUCKETS`."
+      - "Each role's key to the deployment console is limited to what that role may do. A `staging` or `.bot` key holds no read, write or deploy access to anything of production: its vault, secret paths, state and backup buckets."
 
   - id: R-012
-    title: Single Source of Truth, Private Internal DNS, and Bijective Naming
+    title: Single Source of Truth, Private Internal DNS, and Naming
     status: Confirmed
     priority: P0
     depends_on: []
@@ -204,9 +200,8 @@ laws:
     ratchet_at: V-M1-01
     predicate: r012_ssot_and_private_dns
     clauses:
-      - "`facts.yaml` is the sole human-edited inventory for machines, subnets, environments, apps, shared ports, and flows, prohibiting parallel hardcoded address or port constant tables in code or playbooks."
-      - "Derived multi-copy artifacts (`names.json` and `docs/wiki/Requirements.md`) are generated one-way and verified for exact parity in CI; the Claude Code entry points `.claude/skills` and `CLAUDE.md` are symlinks to `.agents/skills` and `AGENTS.md`, verified in CI, so no second copy exists."
-      - "`lib/names.py` provides the global bijective name codec `encode(app, env, version, kind)` and `decode(name, kind)` across `preview`, `staging`, and `production` with zero collisions and `100%` invertibility per resource kind separator grammar, so adding a standard app edits only `facts.yaml`, `services/<app>/`, and 1Password."
+      - "A machine that changes its address needs an edit of the inventory only."
+      - "Adding a standard application edits only the inventory, the application's directory and the password manager."
       - "Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with `0` public DNS records, resolved privately only by `gateway00` local DNS and Tailscale Split DNS."
 
   - id: R-013
@@ -224,8 +219,8 @@ laws:
     clauses:
       - "Secrets have one source of truth by origin: externally issued secrets in four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) with strict `1:1` Service Accounts, and secrets the platform generates or rotates in OpenBao, never in `.tfstate` and never written back to 1Password; zero reusable Tailscale auth keys stored in 1Password."
       - "OpenBao uses an encrypted persistent volume on `dokploy00`."
-      - "Application containers receive runtime secrets exclusively via `vault-agent` `tmpfs` mounts (retrying continuously until OpenBao unseals); no plaintext application secret is kept on a persistent server disk or in Git, and the only credentials on a server disk are `0600 root:root` bootstrap files (a host's AppRole `role_id`/`secret_id`, and on `dokploy00` the 1Password Service Account token used to unseal)."
-      - "GitHub Actions workflows reference only the fixed `O(1)` bootstrap secret allowlist declared in `formal/pinned/modules.yaml`, never per-app credentials, cross-stack IDs, or notification webhooks (ratcheted down from baseline debt during #135)."
+      - "No plaintext application secret is kept on a persistent server disk or in Git, and the only credentials on a server disk are root-only bootstrap files."
+      - "GitHub Actions workflows use only a fixed list of bootstrap secrets: no password of one application, no identifier of one stack and no notification webhook."
       - "Owner intent: an offline copy of the password vaults is made every day and kept for 3 months, and two failed copies in a row raise an alert within `48h`."
 
   - id: R-014
@@ -285,7 +280,7 @@ laws:
       - "The repository respects the declared module encapsulation boundaries in `formal/pinned/modules.yaml` and satisfies stratified downward fault immunity (`upper/parallel crash + fault => lower Healthy and Convergeable`) across `unit_run_dep`, `unit_converge_dep`, and `unit_can_damage`."
 
   - id: R-017
-    title: Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root
+    title: Public-Repository Anti-Poisoning, Hygiene, and Engine Trust Root
     status: Confirmed
     priority: P0
     depends_on: [R-001]
@@ -313,11 +308,11 @@ laws:
       - /stacks/00-foundation/
     clauses:
       - "`$INFRA_REPO` stays public with mandatory workflow approval for outside contributors and 6-month-renewed collaborator-only interaction limits."
-      - "The GitHub `production` environment locks deployments to `main` under Single-Approval Merge-to-Apply (`main` ruleset requiring `@wangzitian0` `CODEOWNERS` review and required status checks `ci` and `iac_gate`, where `iac_gate` fails closed whenever stack or formal plan dependencies change without a green `plan_production_pr` run), and repository-level Secrets hold zero `production` credentials."
+      - "The GitHub `production` environment locks deployments to `main` under Single-Approval Merge-to-Apply (`main` ruleset requiring `@wangzitian0` `CODEOWNERS` review and required status checks `ci` and `iac_gate`, where `iac_gate` fails closed whenever stack or formal plan dependencies change without a green `plan_production_pr` run), and repository-level Secrets hold zero `production` credentials; the owner's account alone may force a change past these checks."
       - "Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts."
       - "Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs."
-      - "`.github/CODEOWNERS` locks the exact 13-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/formal/__init__.py`, `/formal/engine/`, `/formal/intent/`, `/formal/pinned/`, `/lib/__init__.py`, `/lib/hygiene.py`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`."
-      - "The formal plan verifier executes under `env -i` with zero inherited CI/cloud secret environment variables, and pre-merge workflow jobs hold zero write-capable credentials (ratcheted down from baseline debt during #135)."
+      - "AI may change rules and gates; merging such a change takes the owner's review."
+      - "The formal plan verifier inherits no CI or cloud secret, and pre-merge workflow jobs hold no write-capable credential."
 
   - id: R-018
     title: Single Production Pointer, Tagging, and Zero Production Touch on Merge to main
@@ -331,9 +326,9 @@ laws:
       - "https://docs.ansible.com/ansible/latest/cli/ansible-pull.html"
       - "https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment"
     clauses:
-      - "Merging code, Compose files, flow tables, or playbooks to `$INFRA_REPO` `main` must never automatically mutate `production`-pinned nodes (`gateway00`, `dokploy00`, `data00`, `prod00`, `vps00`)."
-      - "`production`-pinned nodes resolve `facts.yaml`, playbooks, and Compose configs strictly from `/production.json`'s 40-char `.iac` commit SHA (an ancestor of `main`) and `sha256` image digests via `ansible-pull --full --clean` (without `-o` or `--verify-commit`)."
-      - "Promoting or rolling back (via `git revert` into `train-X.Y.Z+1`) uses Single-Approval Merge-to-Apply: `$OWNER_GITHUB` `CODEOWNERS` approval on the `/production.json` PR `head` SHA is the sole human approval that advances production host `ansible-pull` timers to `.iac` and triggers single-lane `jobs.production` (`environment: production` locked to `main`), which re-plans live state before `apply` and aborts unless every stack matches the `github-actions[bot]` changeset digest recorded on that exact PR `head` SHA (`train-X.Y.Z` minted by `preview`; a successful apply is recorded separately)."
+      - "Merging into main changes nothing in the live applications, network or data of production."
+      - "Production runs only the pinned release that the owner approved."
+      - "Going live, and going back, each take one approval by the owner, and what is applied to production matches what was reviewed; an automatic fallback happens only before production."
 
   - id: R-019
     title: Unattended Cold-Boot Self-Healing
@@ -347,9 +342,7 @@ laws:
     sources:
       - "https://pve.proxmox.com/pve-docs/qm.1.html"
     clauses:
-      - "Every pool VM enables `on_boot = true` and follows monotonic `boot_order` (`gateway00 < dokploy00 < data00 < prod00 <= nonprod/bot`)."
-      - "OpenBao and dependent services retry unsealing autonomously until network connectivity returns after power loss, bounding post-WAN-restoration discovery lag within `post_wan_recovery_ceiling_sec` (`<= 15s`) without burning 1Password API calls while WAN is down."
-      - "Unseal retry horizon strictly exceeds `ont_optical_cold_sync` (`60s * 2 = 120s`); multi-cycle cold-boot drill counts live in `V-M2-10` verification fixtures rather than physical axioms."
+      - "After a power cut, the modem's included, every service comes back with no one touching anything, as three cold starts in a row show."
 
   - id: R-020
     title: Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks
@@ -364,10 +357,10 @@ laws:
       - "https://docs.github.com/en/actions/using-jobs/using-concurrency"
       - "https://docs.docker.com/reference/compose-file/services/#image"
     clauses:
-      - "Every service deploys through one declarative `modules/stack` invocation, and `preview`, `staging`, and `production` each support both passive event/batch scheduling and active on-demand dispatch."
-      - "`preview` advances strictly serially (`active_runs <= 1`, `cancel-in-progress: false`) from `train_prev -> train_next`, running upstream `app_verify` on ephemeral empty stores, destroying temporary containers and volumes afterward regardless of outcome (`> 2h` orphan sweep), and minting immutable `train-X.Y.Z` tags only after all-green runs (`diff == 0` exits without minting; red apps pin back to `last_green >= prod_pin`)."
+      - "`preview`, `staging` and `production` can each be deployed both by an event and on demand."
+      - "A version that does not run in `preview` reaches neither `staging` nor `production`; an application that fails before `production` falls back to its last good version and holds no other application back."
       - "Owner intent: the real `M2` goal is that the agent uses the To Do app itself and checks monitoring (board `V-M2-10`). The `M2` goal is that the agent itself, as a standard routine, creates, reads, updates and deletes items in the deployed To Do app (`canary`), uploads a file to it, and checks that monitoring recorded the run. In `production` it writes only through its own test account and only what that account made (`AGENTS.md`, Production reservation); release hooks against `production` stay read-only."
-      - "All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `staging` holds representative small-sample seeds (never full production dumps) and runs `app_benchmark`, while on `production` only the named `stack_converge` task on `Hook(production, deploy, op)` may mutate state to apply the approved manifest and every `pre`, `post`, and `audit` hook task satisfies `writes == false`."
+      - "All three environments take the same train, the same commit and images; `staging` holds small-sample data and never a full production dump, and release hooks against `production` write nothing."
 
   - id: R-021
     title: Deletion Protection, Dedicated Storage, and Immutable WORM Backups
@@ -384,15 +377,17 @@ laws:
       - "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"
       - "https://github.com/rustfs/rustfs/releases"
     clauses:
-      - "Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_batch`, off-site copies in scheduled batches; how often a copy is taken and how long it is kept are design."
-      - "Owner intent: recovery is designed in three classes, kept apart: (1) with the rescue and management planes alive and the application plane down, at most `1h` of production data is lost and production is back within `6h`, while the hot copy is running; (2) with only the rescue plane alive, at most `48h` are lost and production is back within `24h`; (3) with the machine destroyed, or the rescue plane down too, at most `48h` are lost and every service is back within `72h`, the operating steps and the data transfer together within one day."
+      - "Owner intent: recovery is designed in three classes, kept apart: (1) with the rescue and management planes alive and the application plane down, its data damaged or deleted included, at most `1h` of production data is lost and production is back within `6h`; (2) with only the rescue plane alive, at most `48h` are lost and production is back within `24h`; (3) with the machine destroyed, or the rescue plane down too, at most `48h` are lost and every service is back within `72h`, the operating steps and the data transfer together within one day."
       - "Owner intent: the third class holds also when every device of the owner is lost and only the bought third-party services are left."
       - "Owner intent: staging has no hot-copy requirement and one floor, at most `48h` of data lost and restorable within `72h`; preview and other ephemeral environments are not backed up."
-      - "Owner intent: a stopped backup is found within `24h`."
+      - "Owner intent: one failed backup run may be chance; two scheduled runs in a row without a success, runs that never started included, mean the mechanism is broken, and an alert is raised no later than when the last good copy is two backup periods old."
       - "Owner intent: no new database or storage bucket is silently left out of backup."
       - "Persistent VMs (`keep: true`) enforce dual deletion protection in both OpenTofu (`prevent_destroy = true`) and Proxmox (`protection = true`), while disposable VMs (`keep: false`) remain rebuildable from code."
-      - "Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock that neither machine tokens nor `$AI_EMAIL` can remove or shorten; the number of days is design and strictly exceeds automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`)."
-      - "Backup volumes verify the mount point before writing keeping `200 GiB` of empty headroom, object stores and Docker drivers fall inside verified `component_capabilities` intervals, and missing native provider auth headers require `cloudflared access tcp` compensation."
+      - "Encrypted backups, the cold copy of the offline warehouse excepted, are written to an R2 account that only the owner controls, under a bucket lock that neither machine tokens nor `$AI_EMAIL` can remove or shorten; the number of days is design and strictly exceeds automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`)."
+      - "Owner intent: production has a hot copy, and every loss figure holds on the premise that backups succeed."
+      - "Owner intent: a broken hot copy is handled within `1h` and a broken cold copy within `1` day, so a broken backup costs at most two periods plus that time."
+      - "Files that users upload are production data, and can be recovered after a delete or a bad overwrite."
+      - "Google Drive holds cold copies, and all reads and writes of it go through one small, well-tested place."
 
   - id: R-022
     title: Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain
@@ -406,9 +401,9 @@ laws:
     sources:
       - "https://resend.com/pricing"
     clauses:
-      - "Active dependency-DAG boundary nodes — foundational roots with no lower runtime dependencies and top-level deployed services (`production.json`, platform endpoints, and `public_routes`) with no upper consumers — must carry active health monitors, while unactivated external nodes (`R-009`) never trigger home production alerts."
+      - "Each thing that production depends on and each service it offers raises an alert when it stops, and a machine outside the home that is not switched on for use raises no production alert."
       - "Every architecture module (`MOD-01`..`MOD-08`) must expose at least one health or governance signal connected to the monitoring pipeline so no module fails silently in a local-only file."
-      - "Monitoring evaluators may run in upper internal strata provided every monitor sharing a fault domain with its targets emits a dead-man's heartbeat to an independent external watchdog (terminating in a cross-cloud check), bounding worst-case `P0` fault detection plus derived human interception within the derived single-incident recovery budget."
+      - "The monitoring at home is watched by an independent watchdog outside the house, and that watchdog by a check on another cloud."
       - "Every monitored signal evaluates strictly to `OK`, `FAULT`, or `UNKNOWN` — missing fields, unreported signals, and stale snapshots evaluate to non-green `UNKNOWN` — and a single authenticated status view aggregates active tri-state readings without binding to a specific dashboard component."
       - "The out-of-band watchdog accumulates availability downtime (`R-003`) without backdating across normal quiet intervals, does not use up the key-value quota that other tenants of its account rely on, and keeps the scheduled report workflow strictly read-only on Git contents."
       - "Notification routing physically isolates `production` real-time fault transitions, non-production alerts, and periodic summary reports by `env` and message kind, proves backup email channel liveness via a scheduled weekly Resend heartbeat (`[1d, 7d]` cadence, surfacing delivery failure immediately), and keeps public surfaces to sanitized enum values."
@@ -428,8 +423,8 @@ laws:
       - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
       - "https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt"
     clauses:
-      - "A disk warning precedes the automatic cleanup line by the planned reaction time at the planned daily growth (`alert_warn_pct + max_daily_ingest_growth_pct * operator_reaction_days <= storage_halt_pct`)."
-      - "Every pool VM sends a health report every minute, and `3` reports missing in a row, or an incomplete report, raise an alert."
+      - "A disk that is filling up raises an alert before it is full."
+      - "Every pool VM sends a heartbeat every `15` to `20` seconds, and three missed in a row, or an incomplete report, raise an alert at minute level, before a fourth is due. A sandbox stopped on purpose raises no alert; a sandbox that disappears does."
       - "The digital worker (`ubuntu102`) cannot spend past a hard limit that its vendors enforce."
 
   - id: R-024
@@ -444,9 +439,7 @@ laws:
     sources:
       - "https://tailscale.com/pricing"
     clauses:
-      - "Adding an internal pool VM requires zero Tailscale installation and zero public DNS record changes, routing exclusively through `gateway00` and `*.$INTERNAL_DOMAIN`."
-      - "The `bot_sandbox` host (`ubuntu102`) never installs or runs `tailscale`/`tailscaled`, keeping its network path inside the pool firewall envelope."
-      - "Tailscale remains strictly restricted to the declared rescue/management node set without expanding onto workload or sandbox VMs."
+      - "Adding an internal virtual machine changes no public DNS record, and it is reached by its internal name."
 
   - id: R-025
     title: Control-Plane Custom Glue Ceiling and Open-Source Reuse
@@ -462,11 +455,11 @@ laws:
       - "https://docs.docker.com/reference/compose-file/"
       - "https://opentofu.org/docs/language/modules/"
     clauses:
-      - "Unique imperative control-plane glue across `scripts/`, `.github/actions/`, and `stacks/` (`*.{sh,py}`, deduplicating byte-identical `CODEOWNERS` wrapper mirrors) must remain at most `4:1` in line count relative to declarative service manifests and inlined sidecar configs (`services/**/*.{yaml,yml,xml}`)."
-      - "Platform orchestration reuses open-source tools, managed cloud primitives, and upstream application verification tasks (`Hook(env, event, phase) -> Task[]`) without duplicating application-specific test glue inside `$INFRA_REPO`."
+      - "Hand-written deployment scripts, shell written inline in workflows included, are at most `4` times the size of the service configuration."
+      - "The platform reuses mature open-source tools and managed services, and keeps no copy of the test steps of an application."
 
   - id: R-026
-    title: Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover
+    title: Capacity, Storage Classes, and Reversible Cutover
     status: Confirmed
     priority: P1
     depends_on: [R-009, R-021]
@@ -478,13 +471,4 @@ laws:
       - "https://pve.proxmox.com/wiki/Dynamic_Memory_Management"
       - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
     clauses:
-      - "Define host usable RAM constant `HOST_USABLE_RAM_GB = 60` (`60.51 GiB` measured) and single-cluster width constant `HOST_CLUSTER_VCPU = 8`."
-      - "Total vCPU overcommit is permitted provided every VM satisfies `vcpu <= HOST_CLUSTER_VCPU`."
-      - "No VM may enable dynamic memory overcommit simultaneously at both the host balloon driver layer and the guest container `cgroup v2` layer."
-      - "The `net_gateway` role locks `min_ram == max_ram` on the host, disables ballooning, and sets VM `swap == 0`."
-      - "Stateful roles (`prod_app`, `shared_data`, `deploy_ctrl`) lock `min_ram == max_ram` on the host, disable ballooning, permit memory bounding only at the inner container layer, and disable swap on database containers (`memswap_limit == mem_limit`)."
-      - "Elastic burst roles (`nonprod_app`, `bot_sandbox`) require VM swap (`>= 2 GiB`) and permit host ballooning with `min_ram < max_ram`."
-      - "Net pool guaranteed RAM floor: define `POOL_RAM_BUDGET_GB = HOST_USABLE_RAM_GB - HOST_RESERVED_RAM_GB - OPS00_RAM_GB` (every size comes from `facts.yaml`); the sum of all pool VM `min_ram` values must satisfy `<= floor(POOL_RAM_BUDGET_GB * 2 / 3)`."
-      - "Net pool overcommit RAM ceiling: the sum of all pool VM `max_ram` values must satisfy `<= floor(POOL_RAM_BUDGET_GB * 4 / 3)`."
-      - "Thin-pool disk limit: total virtual disks plus `ops00` and the host backup volume must not exceed `85%` of thin-pool capacity (sizes in `facts.yaml`), and every virtual disk enables `discard`."
-      - "User-upload buckets keep an encrypted append-only copy, with a daily object list, under the `keep/` prefix of the locked backup bucket while crawl buckets use home RustFS plus encrypted offsite backups, and VPS cutover migrates apps sequentially while retaining old VPS copies until `>= 2` restore drills pass."
+      - "Files that users upload sit in their own high-priority bucket on R2; the very large offline warehouse bucket, which can be crawled again, uses the platform's own object service plus one cold copy, and no R2. Applications leave the VPS one at a time, and the old VPS is erased only after two full restores and a drill."

@@ -1,44 +1,46 @@
 schema_version: 1
 links:
   R-011:
-    # 1. Pool VMs inside $INTERNAL_LAN_CIDR (single-hop, multi-hop pivot, or spoofed IP) ...
-    - sentence: "f4269e273605da2f"
+    - sentence: f4269e273605da2f
       clauses:
         - pool_no_home_lan_multihop
         - home_lan_no_ops
-    # 2. Non-gateway pool VMs enable ipfilter: true; gateway00 keeps ipfilter: false on ...
-    - sentence: "9eac1fc17b986f75"
-      clauses:
-        - non_gw_ipfilter_enabled
-        - gw_inner_ipfilter_false
-        - gw_outer_ipfilter_true
-        - ts_gw_no_host_or_ops
-    # 3. nonprod_app (ubuntu100) and bot_sandbox (ubuntu102) have zero single-hop or ...
-    - sentence: "5c6652b90d8f8a05"
+    - sentence: 5c6652b90d8f8a05
       clauses:
         - nonprod_no_prod_multihop
         - nonprod_no_prod_s3_multihop
         - bot_no_prod_multihop
         - bot_no_prod_s3_multihop
         - nonprod_no_non_telemetry_data
-    # 4. bot_sandbox (ubuntu102) has zero single-hop or multi-hop pivot path (via TCP 22 ...
-    - sentence: "9528a9b58eeab748"
+    - sentence: 9528a9b58eeab748
       clauses:
         - bot_no_ctrl_multihop
-    # 5. staging and .bot vault, R2, and Access tokens hold zero read, write, or deploy ...
-    - sentence: "9923897c2ad4e08c"
+    - sentence: 1f85cb94d1d4630b
       clauses:
         - R-001/bot_no_ai_or_prod_vault
         - staging_no_prod_vault_or_dk
         - staging_no_prod_or_backup_r2
         - bot_no_prod_or_backup_r2
-      missing: "the bot tokens reach neither Dokploy nor the OpenBao production paths"
+      missing: each role's key on the deployment console; the bot tokens reach neither Dokploy nor the
+        OpenBao production paths
 unstated:
   - clause: R-011/no_reverse_prod_to_nonprod
-    note: "No sentence says production or data hosts may not open a path to non-production."
+    note: No sentence says production or data hosts may not open a path to non-production.
   - clause: R-011/no_inbound_to_bot_sandbox
-    note: "No sentence says nothing may open a connection into the bot sandbox."
+    note: No sentence says nothing may open a connection into the bot sandbox.
   - clause: R-011/vps_canary_allowlist
-    note: "No sentence sets an allow list for flows from the canary VPS into the home network."
+    note: No sentence sets an allow list for flows from the canary VPS into the home network.
   - clause: R-011/m3_migration_ssh_one_way
-    note: "Only the title of step V-M3-00 says the migration SSH runs one way."
+    note: Only the title of step V-M3-00 says the migration SSH runs one way.
+  - clause: R-011/non_gw_ipfilter_enabled
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'
+  - clause: R-011/gw_inner_ipfilter_false
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'
+  - clause: R-011/gw_outer_ipfilter_true
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'
+  - clause: R-011/ts_gw_no_host_or_ops
+    note: 'No sentence states it: its sentence moved to design as a means (wangzitian0/infra3#435).
+      It keeps running.'

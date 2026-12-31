@@ -1,12 +1,10 @@
 schema_version: 1
 links:
   R-025:
-    # 1. Unique imperative control-plane glue across scripts/, .github/actions/, and ...
-    - sentence: "f1898a00a407ae85"
+    - sentence: 2a0f0b924235181e
       clauses:
         - glue_to_compose_ratio_le_bound
-    # 2. Platform orchestration reuses open-source tools, managed cloud primitives, and ...
-    - sentence: "ee99cd79ded47825"
+    - sentence: 4c0b488887a725c3
       clauses:
         - no_duplicate_app_test_glue
-      missing: "open-source tools and managed services are reused"
+      missing: open-source tools and managed services are reused

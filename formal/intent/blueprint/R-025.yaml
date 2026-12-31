@@ -18,9 +18,8 @@ nodes:
   R-025.glue-bounded:
     kind: claim
     of: R-025
-    says: "Hand-written deployment scripts are at most 4 times the size of the service configuration."
-    formula: >-
-      glue_to_service_config_ratio_limit <= 4 and deployment_shell_with_inline_steps_is_within_the_limit
+    says: "Hand-written deployment scripts, shell written inline in workflows included, are at most 4 times the size of the service configuration."
+    formula: "glue_to_service_config_ratio_limit <= 4 and deployment_shell_with_inline_steps_is_within_the_limit"
 
   R-025.app-tests-stay-with-the-app:
     kind: claim

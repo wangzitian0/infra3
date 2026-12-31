@@ -9,16 +9,16 @@ nodes:
   R-001.bucket-key-cannot-undo-the-lock:
     kind: claim
     of: R-001
-    says: "A key of the owner's on a server reaches one locked backup bucket and nothing else: it cannot change the lock or remove a locked copy."
-    formula: "the_owner_key_on_a_server_reaches_one_bucket_and_cannot_undo_its_lock"
-    not_yet: "The locked bucket and its key are not made yet, and no check reads them (wangzitian0/infra3#295)."
+    says: "A key of the owner's on a server reaches one locked backup bucket and nothing else: it cannot change the lock, or delete or change a stored copy."
+    formula: "the_owner_key_on_a_server_reaches_one_bucket_and_cannot_undo_its_lock and the_owner_key_on_a_server_cannot_delete_or_change_a_stored_copy"
+    not_yet: "The locked bucket and its key are not made yet, and no check reads them. A bucket lock protects a copy until its retention ends and no longer, so a key that writes can delete an expired copy (wangzitian0/infra3#295)."
 
-  R-001.bucket-key-only-writes:
+  R-001.bucket-key-writes-and-reads:
     kind: claim
     of: R-001
-    says: "The key to the locked backup bucket on a server is used only to write."
-    formula: "the_owner_key_on_a_server_can_only_write"
-    not_yet: "Wanted, and no long-lived R2 token gives it: the least that writes an object also reads and lists. Only temporary credentials of at most 7 days can name single actions, and nothing here issues them (wangzitian0/infra3#295)."
+    says: "The key to the locked backup bucket on a server can write and read."
+    formula: "the_owner_key_on_a_server_writes_and_reads"
+    not_yet: "The locked bucket and its key are not made yet (wangzitian0/infra3#295)."
 
   R-001.no-owner-credential-on-a-server:
     kind: claim
@@ -37,9 +37,9 @@ nodes:
   R-001.owner-never-blocked:
     kind: claim
     of: R-001
-    says: "The owner is never blocked from a change of their own."
+    says: "The owner's account can force any change of theirs through: no rule or check blocks the owner."
     formula: "owner_changes_blocked == 0"
-    not_yet: "Who may pass the branch rules is not read by any check of this graph (wangzitian0/infra3#267)."
+    not_yet: "No check reads whether the owner's account may pass each branch rule and required check (wangzitian0/infra3#267)."
 
   R-001.recovery-card-brings-owner-back:
     kind: claim
