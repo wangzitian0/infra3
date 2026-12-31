@@ -216,7 +216,9 @@ def test_platform_vault_agent_network_isolation_and_clickhouse_auth() -> None:
         assert "dokploy-network" not in va["networks"]
         for svc in isolated_services:
             nets = comp["services"][svc]["networks"]
-            assert nets == ["backend"], f"{stack}:{svc} must use internal backend network"
+            assert nets and all(
+                comp["networks"][n].get("internal") is True for n in nets
+            ), f"{stack}:{svc} must use internal network(s) only"
 
     ch_users = (ROOT / "services/otlp/clickhouse-users.xml").read_text(encoding="utf-8")
     op_users = (ROOT / "services/analytics/op-users.xml").read_text(encoding="utf-8")

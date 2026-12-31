@@ -825,7 +825,7 @@ def test_the_monitor_reads_without_writing_and_alerts_without_the_store(
             runner.run_cycle(state_file=tmp_path / "state", ledger_file=tmp_path / "ledger")
 
     three_checks()
-    assert accounts and read and written
+    assert accounts and read and not written
     users = ElementTree.parse(ROOT / "services/otlp/clickhouse-users.xml").getroot()
 
     def can_write(user: str) -> bool:
@@ -856,7 +856,11 @@ def test_the_monitor_reads_without_writing_and_alerts_without_the_store(
         p for p in config["receivers"]["otlp"]["protocols"].values() if "auth" not in p
     ]
     shared = set(stack["alert-bridge"]["networks"]) & set(stack["otel-collector"]["networks"])
-    adds = bool(open_receivers and shared)
+    host_reachable = bool(stack["otel-collector"].get("ports")) and (
+        "egress" in stack["alert-bridge"]["networks"]
+    )
+    adds = bool(open_receivers and (shared or host_reachable))
+    assert not shared
     assert adds is design_value("monitor_can_add_records_it_reads")
 
 
@@ -903,6 +907,23 @@ def test_what_the_monitoring_is_given_to_deploy_or_write() -> None:
     agent = " ".join(stack["services"]["vault-agent"]["entrypoint"])
     whole = "range $$k, $$v := .Data.data" in agent and "secrets:/secrets:ro" in secret_files
     assert whole is design_value("evaluator_is_handed_its_whole_secret_path")
+    # Guard the explicit evaluator template allowlist against admin/deploy keys and stripped
+    # newlines (`{{- end }}` in Go text/template eats the newline after each export line).
+    match = re.search(r"for k in ([A-Z0-9_ ]+); do", agent)
+    assert match, "vault-agent must enumerate explicit evaluator keys"
+    allowlist = set(match.group(1).split())
+    forbidden = {
+        "OTLP_CLICKHOUSE_PASSWORD",
+        "CLICKHOUSE_PASSWORD",
+        "SIGNOZ_JWT_SECRET",
+        "DOKPLOY_API_KEY",
+        "VAULT_TOKEN",
+        "VAULT_ROLE_ID",
+        "VAULT_SECRET_ID",
+    }
+    assert not (allowlist & forbidden), allowlist & forbidden
+    template_block = agent.split("> /tmp/evaluator.ctmpl")[0].split("for k in")[1]
+    assert "{{- end" not in template_block and "{{- with .%s" not in template_block
 
 
 def test_what_the_host_guard_does_to_the_host_it_reports_on(tmp_path: Path) -> None:
