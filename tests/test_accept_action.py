@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +18,11 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 ACTION = ROOT / ".github" / "actions" / "accept" / "action.yml"
+TRAIN_PY = ROOT / ".github" / "actions" / "iac" / "train.py"
+
+PINNED_DIGEST = "sha256:" + "a" * 64
+MAIN_DIGEST = "sha256:" + "b" * 64
+TODO_DIGEST = "sha256:" + "c" * 64
 
 PROBE = """import json
 from pathlib import Path
@@ -24,7 +30,7 @@ from pathlib import Path
 
 def released(app, env):
     if env != "production":
-        return "v2"
+        return "v2.0.0"
     with open("production.json", encoding="utf-8") as file:
         return json.load(file)["apps"][app]["version"]
 
@@ -49,7 +55,9 @@ elif "/v1/kv/data/ci/" in url:
         sys.exit(22)
     print(json.dumps({"data": {"data": {"signoz_api_key": "read-key"}}}))
 else:
-    served = {"version": "v2", "image_digest": os.environ["STUB_DIGEST"]}
+    digests = json.loads(os.environ.get("STUB_DIGESTS", "{}"))
+    digest = next((v for k, v in digests.items() if k in url), os.environ["STUB_DIGEST"])
+    served = {"version": "v2.0.0", "image_digest": digest}
     served["git_sha"] = os.environ.get("STUB_SHA", "unknown")
     print(json.dumps(served))
 """
@@ -58,15 +66,23 @@ echo "$@" >> "$HOME/uv.args"
 """
 DOCKER = """#!/usr/bin/env bash
 case "$1" in
-  pull) echo "$3" > "$HOME/image" ;;
-  run) printf '%s\\n' "$@" > "$HOME/journey.args" ;;
+  pull) echo "$3" >> "$HOME/images" ;;
+  run)
+    printf '%s\\n' "$@" > "$HOME/journey.args"
+    printf '%s\\n' "$*" >> "$HOME/journeys.log"
+    ;;
 esac
 """
 # The probe run is recorded; every other call goes to the real interpreter.
 PYTHON = """#!/usr/bin/env bash
 if [ "$1" = -m ]; then
+  app="$3"
   env > "$HOME/probe.env"; printf '%s\\n' "$@" > "$HOME/probe.args"
-  cat marker > "$HOME/probe.code"; {python} "${{@: -1}}" https://app.example.test --read-only
+  printf '%s\\n' "$app" >> "$HOME/probe.apps"
+  cat marker > "$HOME/probe.code"; {python} "${{@: -1}}" "https://$app.example.test" --read-only
+  if [ -f "$HOME/fail_app" ] && [ "$app" = "$(cat "$HOME/fail_app")" ]; then
+    exit 1
+  fi
   exit 0
 fi
 exec {python} "$@"
@@ -94,29 +110,46 @@ def git(repo: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-def commit(repo: Path, marker: str, domain: str) -> str:
-    """One state of the repository: its own code marker, names and staging image."""
+def commit(repo: Path, marker: str, domain: str, apps: dict[str, str], facts: dict) -> str:
+    """One state of the repository: its own code marker, names, facts and staging images."""
     write(repo / "marker", f"{marker}\n")
     names = {"shared": {"bao": {"internal_host": f"bao.in.{domain}"}}}
     write(repo / "names.json", json.dumps(names))
-    image = f"registry.example.test/app:v2@sha256:{marker}"
-    write(repo / "services" / "canary" / "compose.yaml", f"services:\n  app:\n    image: {image}\n")
+    write(repo / "facts.yaml", yaml.safe_dump(facts))
+    for name, digest in apps.items():
+        image = f"registry.example.test/{name}:v2.0.0@{digest}"
+        write(repo / "services" / name / "compose.yaml", f"services:\n  app:\n    image: {image}\n")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", marker)
     return git(repo, "rev-parse", "HEAD")
 
 
-def repository(tmp_path: Path, probe: str) -> tuple[Path, str]:
+def repository(tmp_path: Path, probe: str, *, with_second_app: bool = False) -> tuple[Path, str]:
     """A repository whose production pin is one commit behind main, and that pin."""
     repo = tmp_path / "repo"
     for package in ("lib", "lib/formal", "lib/formal/probes"):
         write(repo / package / "__init__.py", "")
     write(repo / "lib" / "formal" / "probes" / "app_acceptance.py", probe)
+    target_train = repo / ".github" / "actions" / "iac" / "train.py"
+    target_train.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(TRAIN_PY, target_train)
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    pin = commit(repo, "pinned", "approved.test")
-    release = {"version": "v2", "images": {"app": "sha256:approved"}}
-    write(repo / "production.json", json.dumps({"iac": pin, "apps": {"canary": release}}))
-    commit(repo, "main", "unapproved.test")
+    # Pin deliberately omits `accept` in facts.yaml to verify rollback compatibility.
+    pin_facts = {"apps": {"canary": {"repo": "sdk", "envs": ["staging", "production"]}}}
+    pin = commit(repo, "pinned", "approved.test", {"canary": PINNED_DIGEST}, pin_facts)
+    main_apps = {"canary": MAIN_DIGEST}
+    main_facts = {
+        "apps": {
+            "canary": {"repo": "sdk", "envs": ["staging", "production"], "accept": {}},
+        }
+    }
+    prod_apps = {"canary": {"version": "v2.0.0", "images": {"app": PINNED_DIGEST}}}
+    if with_second_app:
+        main_apps["todo"] = TODO_DIGEST
+        main_facts["apps"]["todo"] = {"repo": "todo", "envs": ["staging"], "accept": {}}
+        prod_apps["todo"] = {"version": "v2.0.0", "images": {"app": TODO_DIGEST}}
+    write(repo / "production.json", json.dumps({"iac": pin, "apps": prod_apps}))
+    commit(repo, "main", "unapproved.test", main_apps, main_facts)
     return repo, pin
 
 
@@ -131,7 +164,7 @@ def run_step(tmp_path: Path, repo: Path, environment: str, **extra: str):
         "HOME": str(tmp_path),
         "RUNNER_TEMP": str(tmp_path / "runner"),
         "STUB_LOG": str(tmp_path / "urls"),
-        "STUB_DIGEST": "sha256:main",
+        "STUB_DIGEST": MAIN_DIGEST,
         "ACCEPT_WAIT_SECONDS": "0",
         "ENVIRONMENT": environment,
         "CF_ACCESS_CLIENT_ID": "gate-id",
@@ -185,8 +218,8 @@ def test_staging_logs_in_with_the_approle_and_hands_the_probe_the_read_key_only(
     assert journey_run(tmp_path) == [
         "run", "--rm", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--env", "JOURNEY_HEADERS", "--entrypoint", "python",
-        "registry.example.test/app@sha256:main", "/app/journey.py",
-        "https://app.example.test", "--read-only",
+        f"registry.example.test/canary@{MAIN_DIGEST}", "/app/journey.py",
+        "https://canary.example.test", "--read-only",
     ]  # fmt: skip
     args = read(tmp_path, "probe.args").split()
     assert args[:4] == ["-m", "lib.formal.probes.app_acceptance", "canary", "staging"]
@@ -201,19 +234,36 @@ def test_production_takes_code_host_and_image_from_what_was_approved(tmp_path) -
     repo, pin = repository(tmp_path, PROBE)
     done = run_step(
         tmp_path, repo, "production", BAO_TOKEN="root-token",
-        STUB_DIGEST="sha256:approved", STUB_SHA=pin,
+        STUB_DIGEST=PINNED_DIGEST, STUB_SHA=pin,
     )  # fmt: skip
     assert done.returncode == 0, done.stderr
     assert read(tmp_path, "probe.code") == "pinned\n"
     # Nothing of main is built or read while the job holds production access.
     assert installed_from(tmp_path) == f"{tmp_path / 'runner' / 'pinned'}[formal]"
     # main names another OpenBao host and another image; neither is used.
-    assert "registry.example.test/app@sha256:approved" in journey_run(tmp_path)
+    assert f"registry.example.test/canary@{PINNED_DIGEST}" in journey_run(tmp_path)
     urls = read(tmp_path, "urls")
     assert "https://bao.approved.test/v1/kv/data/ci/production/monitoring" in urls
     assert "unapproved" not in urls
     assert "approle" not in urls
     assert "root-token" not in probe_env(tmp_path).values()
+
+
+@pytest.mark.parametrize("fail_app", ["", "canary", "todo"])
+def test_staging_runs_every_app_of_the_release_and_fails_if_any_fails(tmp_path, fail_app) -> None:
+    repo, _ = repository(tmp_path, PROBE, with_second_app=True)
+    if fail_app:
+        write(tmp_path / "fail_app", fail_app)
+    digests = json.dumps({"canary": MAIN_DIGEST, "todo": TODO_DIGEST})
+    done = run_step(
+        tmp_path, repo, "staging", BAO_ROLE_ID="role", BAO_SECRET_ID="secret",
+        STUB_DIGESTS=digests,
+    )  # fmt: skip
+    assert read(tmp_path, "probe.apps").splitlines() == ["canary", "todo"]
+    journeys = read(tmp_path, "journeys.log")
+    assert f"registry.example.test/canary@{MAIN_DIGEST}" in journeys
+    assert f"registry.example.test/todo@{TODO_DIGEST}" in journeys
+    assert (done.returncode == 0) == (fail_app == "")
 
 
 @pytest.mark.parametrize(
@@ -224,11 +274,11 @@ def test_production_takes_code_host_and_image_from_what_was_approved(tmp_path) -
             {"STUB_NO_KEY": "1", "BAO_TOKEN": "t"},
             "cannot tell: no monitoring read key",
         ),
-        ("staging", {"STUB_DIGEST": "sha256:old", "BAO_TOKEN": "t"}, "does not serve v2"),
+        ("staging", {"STUB_DIGEST": "sha256:old", "BAO_TOKEN": "t"}, "does not serve v2.0.0"),
         (
             "production",
-            {"STUB_DIGEST": "sha256:approved", "STUB_SHA": "the-old-pin", "BAO_TOKEN": "t"},
-            "does not serve v2",
+            {"STUB_DIGEST": PINNED_DIGEST, "STUB_SHA": "the-old-pin", "BAO_TOKEN": "t"},
+            "does not serve v2.0.0",
         ),
         ("staging", {}, "no OpenBao credential"),
     ],
@@ -258,10 +308,10 @@ def test_health_is_verified_before_reading_the_monitoring_key(tmp_path) -> None:
     ok_dir.mkdir()
     done_ok = run_step(
         ok_dir, repo, "production", BAO_TOKEN="t",
-        STUB_NO_KEY="1", STUB_DIGEST="sha256:approved", STUB_SHA=pin,
+        STUB_NO_KEY="1", STUB_DIGEST=PINNED_DIGEST, STUB_SHA=pin,
     )  # fmt: skip
     assert done_ok.returncode != 0
-    assert f"PASS: https://production.canary.example.test serves v2 sha256:approved {pin}" in (
+    assert f"PASS: https://production.canary.example.test serves v2.0.0 {PINNED_DIGEST} {pin}" in (
         done_ok.stdout
     )
     assert "cannot tell: no monitoring read key at kv/ci/production/monitoring" in done_ok.stderr

@@ -31,7 +31,6 @@ MAIN = "refs/remotes/origin/main"
 LAST_WITHOUT_MANIFEST = (0, 2, 15)
 ACCEPT_STEP = "Accept the staging release through its public link"
 APPLY_STEP = "Run staging app stacks"
-ACCEPTED_APPS = frozenset({"canary"})  # what .github/actions/accept drives; a train holds no other
 
 
 class ApiError(RuntimeError):
@@ -223,16 +222,15 @@ def issue() -> None:
 
 
 def at(commit: str) -> None:
+    import yaml
+
     fetch()
     for name in reversed(trains()):
-        manifest = manifest_of(name)
-        if manifest and manifest["iac"] == commit:
-            if untested := sorted(set(manifest["apps"]) - ACCEPTED_APPS):
-                fail(
-                    f"staging acceptance does not test {', '.join(untested)}: {name} is not "
-                    "deployed "
-                    "until .github/actions/accept tests every app of a train"
-                )
+        m = manifest_of(name)
+        if m and m["iac"] == commit:
+            apps = (yaml.safe_load(file_at(commit, "facts.yaml") or "") or {}).get("apps") or {}
+            if bad := sorted(a for a in m["apps"] if "accept" not in (apps.get(a) or {})):
+                fail(f"staging acceptance does not test {', '.join(bad)}: no facts.yaml accept")
             print(name)
             return
     fail(f"no release train is issued for {commit}; run `preview` on this commit first")
