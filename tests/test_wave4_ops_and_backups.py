@@ -2144,6 +2144,9 @@ def test_runtime_guards_mountpoint_and_no_backup_mtime_false_green(tmp_path: Pat
     guard = ROOT / "scripts" / "runtime_guards.sh"
     snap = tmp_path / "snap.json"
     missing_bkp = tmp_path / "backup-status.json"
+    no_containers = tmp_path / "docker-state.json"
+    no_containers.write_text(json.dumps({"containers": {}}), encoding="utf-8")
+    bin_dir = _make_stub_docker(tmp_path, no_containers, tmp_path / "docker.log")
     subprocess.run(
         [
             "bash", str(guard), "--mock-pct", "20", "--path", "/srv/rustfs",
@@ -2151,6 +2154,7 @@ def test_runtime_guards_mountpoint_and_no_backup_mtime_false_green(tmp_path: Pat
             "--backup-status-file", str(missing_bkp),
             "--snapshot-out", str(snap),
         ],
+        env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
         capture_output=True, text=True, check=True,
     )
     doc = json.loads(snap.read_text(encoding="utf-8"))

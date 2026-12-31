@@ -316,7 +316,7 @@ case "$cmd" in
 
     work="$(mktemp -d)" eph_name=""
     cleanup_verify() {
-      if [ -n "$eph_name" ]; then docker rm -f "$eph_name" >/dev/null 2>&1 || true; fi
+      if [ -n "$eph_name" ]; then docker rm -fv "$eph_name" >/dev/null 2>&1 || true; fi
       rm -rf "$work"
     }
     trap cleanup_verify EXIT
@@ -391,7 +391,7 @@ case "$cmd" in
             docker exec "$verify_target" psql -U "$pg_user" -d "$pg_db" -Atc "$PG_COUNTS_SQL" > "$work/restored_counts.txt"
             [ -f "$counts_file" ] && diff -u "$counts_file" "$work/restored_counts.txt"
           fi
-          if [ -n "$eph_name" ]; then docker rm -f "$eph_name" >/dev/null 2>&1 || true; eph_name=""; fi
+          if [ -n "$eph_name" ]; then docker rm -fv "$eph_name" >/dev/null 2>&1 || true; eph_name=""; fi
         done < <(find -- "$stage" -name 'postgres.sql' | sort)
       fi
     done
