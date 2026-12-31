@@ -22,6 +22,12 @@ A change made by hand since the last run is named, and `--apply` refuses until a
 
 A stored value is replaced without `--overwrite NAME` only when the script has seen it equal to its source, so a rotation made by hand is not undone by an old source value. A value that ever came from outside and is not supplied again is reported as not compared, and the run ends with exit 3 (cannot tell); so does a supplied value that is empty. The script records what it is about to write in the entry's custom metadata first, so a run that stops half way is recognised by the next one. No workflow runs this script yet.
 
+The same script also owns the production entries that have no app manifest (`#528`):
+
+- `provision.py --app portal --env production` targets `kv/portal/production/app` (generates `OTLP_CLICKHOUSE_READER_PASSWORD`, `SIGNOZ_JWT_SECRET`, and missing `otlp`/`analytics` primary passwords without overwriting existing fallback keys; imports `GH_ADMIN_RO_TOKEN` and any compose key via `EXTERNAL_<NAME>`).
+- `provision.py --backup-host dokploy00` targets `kv/backup/production/dokploy00` (`BACKUP_AGE_PUBKEY`, `OWNER_R2_ACCESS_KEY`, `OWNER_R2_SECRET_KEY`, `OWNER_R2_BUCKET`, `OWNER_R2_S3_ENDPOINT` via `EXTERNAL_<NAME>`).
+- `provision.py --approle-host dokploy00 [--approle-dir /etc/openbao/approle] [--ssh-host user@host]` checks and (with `--apply`) writes only missing or invalid `0600` AppRole files (`snapshot-{role_id,secret_id}`, `backup-env-{role_id,secret_id}`, `trigger-{role_id,secret_id}`).
+
 ## Filling the pipeline's secrets
 
 `pipeline_secrets.py --env <environment>` compares a GitHub environment with what the workflows ask of it and prints names only. It lists what is missing, what no job uses, what has no record and what was changed by hand. `--apply` writes every value supplied as `SRC_<NAME>`:

@@ -376,3 +376,164 @@ def test_a_service_issued_value_stays_synced_without_external_input(
     bao.hand_edit(OPENPANEL_CLIENT_SECRET="hand_secret")
     code, said = invoke("--apply", OPENPANEL_CLIENT_SECRET="sec_3")
     assert code == 1 and "changed by hand" in said
+
+
+class _PathBao(Bao):
+    def __init__(self, path: str, data=None):
+        super().__init__(data)
+        self.data_url = f"http://bao/v1/kv/data/{path}"
+        self.meta_url = f"http://bao/v1/kv/metadata/{path}"
+
+    def call(self, method, url, headers, body=None):
+        return super().call(
+            method,
+            url.replace(self.data_url, DATA).replace(self.meta_url, META),
+            headers,
+            body,
+        )
+
+
+def _kv_mock(stores):
+    def call(method, url, headers, body=None):
+        if "/v1/kv/data/" in url:
+            path = url.split("/v1/kv/data/", 1)[1].split("?version=", 1)[0]
+            bao = stores.setdefault(path, _PathBao(path))
+            return bao.call(method, url, headers, body)
+        if "/v1/kv/metadata/" in url:
+            path = url.split("/v1/kv/metadata/", 1)[1]
+            bao = stores.setdefault(path, _PathBao(path))
+            return bao.call(method, url, headers, body)
+        raise AssertionError(f"unexpected call {method} {url}")
+
+    return call
+
+
+def test_portal_production_generates_missing_and_preserves_fallbacks(monkeypatch, capsys):
+    stores = {}
+    monkeypatch.setattr(provision, "call", _kv_mock(stores))
+
+    def invoke(*args, **external):
+        settings = {"BAO_ADDR": "http://bao", "BAO_TOKEN": "tok-secret"}
+        settings |= {f"EXTERNAL_{k}": v for k, v in external.items()}
+        code = provision.main(["--app", "portal", "--env", "production", *args], settings)
+        out = capsys.readouterr()
+        return code, out.out + out.err
+
+    # Empty store without external GH_ADMIN_RO_TOKEN: generates reader + platform keys, exits 1.
+    code, said = invoke("--apply")
+    assert code == 1 and "missing: GH_ADMIN_RO_TOKEN" in said
+    data = stores["portal/production/app"].data
+    assert data["OTLP_CLICKHOUSE_READER_PASSWORD"] and data["SIGNOZ_JWT_SECRET"]
+    assert data["OTLP_CLICKHOUSE_PASSWORD"] and data["ANALYTICS_PG_PASSWORD"]
+    assert data["ANALYTICS_PG_PASSWORD"] not in said
+
+    # Supplying GH_ADMIN_RO_TOKEN completes it; a second run changes nothing.
+    assert invoke("--apply", GH_ADMIN_RO_TOKEN="ghp-fake-token")[0] == 0
+    writes = stores["portal/production/app"].writes
+    code, said = invoke(GH_ADMIN_RO_TOKEN="ghp-fake-token")
+    assert code == 0 and "nothing to do" in said
+    assert stores["portal/production/app"].writes == writes
+
+    # Fallback keys already present in production are preserved without adding primary duplicates.
+    fb_stores = {
+        "portal/production/app": _PathBao(
+            "portal/production/app",
+            {
+                "OTLP_CLICKHOUSE_READER_PASSWORD": "existing-reader-pw",
+                "GH_ADMIN_RO_TOKEN": "ghp-fake-token",
+                "SIGNOZ_JWT_SECRET": "existing-jwt-secret",
+                "CLICKHOUSE_PASSWORD": "existing-ch-password",
+                "POSTGRES_PASSWORD": "existing-pg-password",
+                "REDIS_PASSWORD": "existing-rd-password",
+                "COOKIE_SECRET": "existing-cookie-secret",
+                "FEISHU_APP_SECRET": "existing-feishu-secret",
+            },
+        )
+    }
+    monkeypatch.setattr(provision, "call", _kv_mock(fb_stores))
+    code, said = invoke("--apply", GH_ADMIN_RO_TOKEN="ghp-fake-token")
+    assert code == 0
+    assert "OTLP_CLICKHOUSE_PASSWORD" not in fb_stores["portal/production/app"].data
+    assert "ANALYTICS_PG_PASSWORD" not in fb_stores["portal/production/app"].data
+    code, said = invoke(GH_ADMIN_RO_TOKEN="ghp-fake-token")
+    assert code == 0 and "nothing to do" in said
+
+
+def test_backup_host_dokploy00_imports_external_keys_and_names_missing(monkeypatch, capsys):
+    stores = {}
+    monkeypatch.setattr(provision, "call", _kv_mock(stores))
+    all_ext = {
+        "BACKUP_AGE_PUBKEY": "age1examplepubkey",
+        "OWNER_R2_ACCESS_KEY": "r2-ak-secret",
+        "OWNER_R2_SECRET_KEY": "r2-sk-secret",
+        "OWNER_R2_BUCKET": "infra3-cold-backups",
+        "OWNER_R2_S3_ENDPOINT": "https://example.r2.cloudflarestorage.com",
+    }
+
+    def invoke(*args, **external):
+        settings = {"BAO_ADDR": "http://bao", "BAO_TOKEN": "tok-secret"}
+        settings |= {f"EXTERNAL_{k}": v for k, v in external.items()}
+        code = provision.main(["--backup-host", "dokploy00", *args], settings)
+        out = capsys.readouterr()
+        return code, out.out + out.err
+
+    # Missing external values fail non-zero and name every missing key.
+    code, said = invoke("--apply", BACKUP_AGE_PUBKEY="age1examplepubkey")
+    assert code == 1 and "missing:" in said and "OWNER_R2_SECRET_KEY" in said
+    assert "age1examplepubkey" not in said
+
+    # Full set writes cleanly; second dry-run reports nothing to do.
+    assert invoke("--apply", **all_ext)[0] == 0
+    assert set(stores["backup/production/dokploy00"].data) == set(all_ext)
+    code, said = invoke(**all_ext)
+    assert code == 0 and "nothing to do" in said
+
+
+def test_approle_host_dokploy00_creates_0600_and_is_idempotent(monkeypatch, capsys, tmp_path):
+    roles = {
+        "infra3-openbao-snapshot": ("rid-snap-0001", "sid-snap-0001"),
+        "infra3-backup-production-dokploy00": ("rid-bkp-0001", "sid-bkp-0001"),
+        "infra3-snapshot-trigger": ("rid-trig-0001", "sid-trig-0001"),
+    }
+    issued = []
+
+    def fake_call(method, url, headers, body=None):
+        if method == "GET" and url.endswith("/role-id"):
+            role = url.split("/role/")[1].split("/")[0]
+            return 200, {"data": {"role_id": roles[role][0]}}
+        if method == "POST" and url.endswith("/secret-id"):
+            role = url.split("/role/")[1].split("/")[0]
+            issued.append(role)
+            return 200, {"data": {"secret_id": roles[role][1]}}
+        if method == "POST" and url.endswith("/v1/auth/approle/login"):
+            ok = (body["role_id"], body["secret_id"]) in roles.values()
+            return (200, {"auth": {"client_token": "tok"}}) if ok else (400, {})
+        raise AssertionError(f"unexpected call {method} {url}")
+
+    monkeypatch.setattr(provision, "call", fake_call)
+    adir = tmp_path / "approle"
+    settings = {"BAO_ADDR": "http://bao", "BAO_TOKEN": "tok-secret"}
+    argv = ["--approle-host", "dokploy00", "--approle-dir", str(adir)]
+
+    code = provision.main(argv, settings)
+    out = capsys.readouterr().out
+    assert code == 1 and "snapshot-role_id" in out and "rid-snap-0001" not in out
+
+    code = provision.main([*argv, "--apply"], settings)
+    out = capsys.readouterr().out
+    assert code == 0 and len(issued) == 3 and "sid-snap-0001" not in out
+    for name in (
+        "snapshot-role_id",
+        "snapshot-secret_id",
+        "backup-env-role_id",
+        "backup-env-secret_id",
+        "trigger-role_id",
+        "trigger-secret_id",
+    ):
+        p = adir / name
+        assert p.is_file() and (p.stat().st_mode & 0o777) == 0o600
+
+    # Second run validates via login and rotates nothing.
+    assert provision.main([*argv, "--apply"], settings) == 0
+    assert len(issued) == 3
+    assert "nothing to do" in capsys.readouterr().out
