@@ -339,7 +339,7 @@ def rustfs_env(tmp_path_factory: pytest.TempPathFactory, own_containers: None) -
             "rustfs_bin": rfs_bin,
         }
     finally:
-        subprocess.run(["docker", "rm", "-f", cid], capture_output=True)
+        subprocess.run(["docker", "rm", "-fv", cid], capture_output=True)
 
 
 def test_setup_policy_idempotency_and_rustfs_delete_refusal(
@@ -434,7 +434,11 @@ def test_setup_policy_idempotency_and_rustfs_delete_refusal(
     assert ((inst / "storage_backup.sh").stat().st_mode & 0o777) == 0o700
     assert ((inst / "storage-backup.json").stat().st_mode & 0o777) == 0o600
     jdoc = json.loads((inst / "storage-backup.json").read_text(encoding="utf-8"))
-    assert "root_access_key" not in jdoc and "root_secret_key" not in jdoc
+    assert (
+        "root_access_key" not in jdoc
+        and "root_secret_key" not in jdoc
+        and "operator_secret_key" not in jdoc
+    )
     rc, sample = str(inst / "rc"), tmp_path / "obj.txt"
     sample.write_text("immutable-361\n", encoding="utf-8")
     with tempfile.TemporaryDirectory() as td:
@@ -723,7 +727,15 @@ def test_daily_run_guards_freshness_and_live_restore(
             assert dg_items == []
             tf_f, d1_f, bao_f = tmp_path / "tf", tmp_path / "d1", tmp_path / "bao"
             tf_f.write_bytes(
-                json.dumps({"encrypted_data": "YWJjZA==", "meta": {"k": "v"}}).encode()
+                json.dumps(
+                    {
+                        "encrypted_data": "YWJjZA==",
+                        "encryption_version": "v0",
+                        "lineage": "real-opentofu-lineage-361",
+                        "meta": {"k": "v"},
+                        "serial": 1,
+                    }
+                ).encode()
             )
             d1_sql = (
                 b"CREATE TABLE sla_hourly(id INT); INSERT INTO sla_hourly VALUES(1);"
@@ -997,7 +1009,327 @@ def test_daily_run_guards_freshness_and_live_restore(
                 assert res.returncode != 0 and not out.exists(), res.stdout
                 assert not (tmp_path / f"w{i}.json").exists()
         finally:
-            subprocess.run(["docker", "rm", "-f", pg_cid], capture_output=True)
+            subprocess.run(["docker", "rm", "-fv", pg_cid], capture_output=True)
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_issue439_and_488_slice1_edge_cases(tmp_path: Path) -> None:
+    """Cover null config, --package+--date, 1P decrypt, OAuth client, prune, and state/D1 pull."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    _make_age_shims(bin_dir)
+    rclone_log = tmp_path / "rclone.log"
+    conf_dump = tmp_path / "rclone_conf.txt"
+    deleted_f = tmp_path / "deleted.log"
+    tf_blob = json.dumps(
+        {
+            "encrypted_data": "ZW5j",
+            "encryption_version": "v0",
+            "lineage": "real-uuid-439",
+            "meta": {"k": "v"},
+            "serial": 2,
+        }
+    )
+    sla_gz = tmp_path / "sla_export.json.gz"
+    sla_gz.write_bytes(
+        gzip.compress(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "schema_ready": True,
+                    "sla_hourly": [
+                        {
+                            "source": "production:platform-alerting-probes",
+                            "hour_bucket": 100,
+                            "expected": 60,
+                            "received": 60,
+                            "healthy": 60,
+                        }
+                    ],
+                    "schedules": [],
+                }
+            ).encode(),
+            mtime=0,
+        )
+    )
+    old_mt = "2026-12-01T00:00:00Z"
+    new_mt = "2026-12-31T10:00:00Z"
+    _write_exec(
+        bin_dir / "rclone",
+        f"""#!{sys.executable}
+import json, os, pathlib, sys
+args = sys.argv[1:]
+rc_path = os.environ.get("RCLONE_CONFIG", "")
+if rc_path and pathlib.Path(rc_path).is_file():
+    pathlib.Path({str(conf_dump)!r}).write_text(pathlib.Path(rc_path).read_text("utf-8"), "utf-8")
+with open({str(rclone_log)!r}, "a", encoding="utf-8") as fh:
+    fh.write(" ".join(args) + "\\n")
+cmd = args[0]
+if cmd == "size":
+    print(json.dumps({{"count": 2, "bytes": 200}}))
+elif cmd == "cat":
+    if args[-1].startswith("STATE:"):
+        sys.stdout.write({tf_blob!r})
+    else:
+        sys.stdout.buffer.write(b"age-encryption.org/v1\\n")
+elif cmd == "copyto":
+    src, dst = args[-2], args[-1]
+    if ":" not in dst and src.startswith("OWNER:"):
+        pathlib.Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        pathlib.Path(dst).write_text({tf_blob!r}, "utf-8")
+elif cmd == "lsjson":
+    tgt = args[-1]
+    if tgt.startswith("OWNER:") and "-R" in args:
+        print(json.dumps([
+            {{
+                "Path": "tfstate/stacks/10-base/20261231T100000Z-aa.tfstate",
+                "Size": 100,
+                "ModTime": {new_mt!r},
+            }},
+            {{"Path": "d1-ledger/20261231T100000Z-sla.sql.gz", "Size": 120, "ModTime": {new_mt!r}}},
+        ]))
+    elif tgt.startswith("LOCAL:"):
+        if tgt.endswith("/prod00/"):
+            print(json.dumps([
+                {{"Path": "old.tar.age", "Size": 50, "ModTime": {old_mt!r}}},
+                {{"Path": "new.tar.age", "Size": 60, "ModTime": {new_mt!r}}},
+            ]))
+        elif tgt.endswith("/package/"):
+            print(json.dumps([
+                {{"Path": "package-old.tar.age", "Size": 50, "ModTime": {old_mt!r}}},
+                {{"Path": "package-new.tar.age", "Size": 60, "ModTime": {new_mt!r}}},
+            ]))
+        else:
+            sz = 100
+            for ln in pathlib.Path({str(rclone_log)!r}).read_text("utf-8").splitlines():
+                if tgt in ln and "copyto" in ln:
+                    p = pathlib.Path(ln.split()[-2])
+                    if p.is_file():
+                        sz = p.stat().st_size
+            row = {{"Path": tgt.rsplit("/", 1)[-1], "Size": sz, "ModTime": {new_mt!r}}}
+            print(json.dumps([row]))
+    else:
+        sz = 100
+        for ln in reversed(pathlib.Path({str(rclone_log)!r}).read_text("utf-8").splitlines()):
+            if tgt in ln and "copyto" in ln:
+                p = pathlib.Path(ln.split()[-2])
+                if p.is_file():
+                    sz = p.stat().st_size
+                    break
+        print(json.dumps([{{"Path": tgt.rsplit("/", 1)[-1], "Size": sz, "ModTime": {new_mt!r}}}]))
+elif cmd == "deletefile":
+    with open({str(deleted_f)!r}, "a", encoding="utf-8") as fh:
+        fh.write(args[-1] + "\\n")
+""",
+    )
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    ident = tmp_path / "id.age"
+    subprocess.run(["age-keygen", "-o", str(ident)], env=env, check=True, capture_output=True)
+    pub = next(
+        ln.split(":", 1)[1].strip()
+        for ln in ident.read_text("utf-8").splitlines()
+        if "public key:" in ln
+    )
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    (origin / "stacks" / "10-base").mkdir(parents=True)
+    (origin / "stacks" / "10-base" / "backend.tf").write_text(
+        'terraform { backend "s3" { bucket = "st-bkt" key = "10-base.tfstate" } }\n',
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "init", "-q", str(origin)], check=True)
+    subprocess.run(["git", "-C", str(origin), "config", "user.email", "t@localhost"], check=True)
+    subprocess.run(["git", "-C", str(origin), "config", "user.name", "T"], check=True)
+    subprocess.run(["git", "-C", str(origin), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(origin), "commit", "-qm", "init"], check=True)
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "clone", "-q", str(origin), str(repo)], check=True)
+
+    _write_exec(
+        bin_dir / "ssh",
+        '#!/usr/bin/env bash\nprintf "age-encryption.org/v1\\npayload\\n"\n',
+    )
+
+    class _H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path == "/sla-export":
+                data = sla_gz.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/gzip")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def log_message(self, *_: Any) -> None:
+            pass
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), _H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        sf = tmp_path / "state.json"
+        cfg = {
+            "age_pubkey": pub,
+            "data_dir": str(tmp_path),
+            "local_endpoint": "http://127.0.0.1:9",
+            "local_access_key": "ak",
+            "local_secret_key": "sk",
+            "local_bucket": "lb",
+            "owner_r2_endpoint": "http://127.0.0.1:9",
+            "owner_r2_access_key": "oak",
+            "owner_r2_secret_key": "osk",
+            "owner_r2_bucket": "ob",
+            "state_s3_endpoint": "http://127.0.0.1:9",
+            "state_s3_access_key": "sak",
+            "state_s3_secret_key": "ssk",
+            "watchdog_url": f"http://127.0.0.1:{port}",
+            "watchdog_auth_token": "wa-tok",
+            "drive_root_folder_id": "rfid",
+            "drive_client_id": "cid-439",
+            "drive_client_secret": "csec-439",
+            "drive_token_json": {"access_token": "tok"},
+            "repo_path": str(repo),
+            "state_file": str(sf),
+            "lock_days": 3,
+            "quota_bytes": 10**9,
+            "min_free_bytes": 1,
+            "required_owner_sources": ["tfstate/stacks/10-base", "d1-ledger"],
+            "heartbeat_name": None,
+            "now_utc": "2026-12-31T12:00:00Z",
+            "sources": [{"name": "prod00", "host": "h", "user": "u", "ssh_key": "/dev/null"}],
+        }
+        cf = tmp_path / "cfg.json"
+        cf.write_text(json.dumps(cfg), encoding="utf-8")
+        res = subprocess.run(
+            ["bash", str(SCRIPT), "daily-run", "--config", str(cf)],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 0, res.stdout + res.stderr
+        rconf = conf_dump.read_text("utf-8")
+        assert "client_id = cid-439" in rconf and "client_secret = csec-439" in rconf
+        assert "[STATE]" in rconf
+        rlog = rclone_log.read_text("utf-8")
+        assert "OWNER:ob/tfstate/stacks/10-base/" in rlog
+        assert "OWNER:ob/d1-ledger/" in rlog
+        dels = deleted_f.read_text("utf-8").splitlines()
+        assert "LOCAL:lb/prod00/old.tar.age" in dels
+        assert "LOCAL:lb/prod00/new.tar.age" not in dels
+        assert "LOCAL:lb/package/package-old.tar.age" in dels
+        assert "LOCAL:lb/package/package-new.tar.age" not in dels
+
+        prior_state = sf.read_text("utf-8")
+        cf_disk = tmp_path / "cfg_disk.json"
+        cf_disk.write_text(json.dumps({**cfg, "min_free_bytes": 10**18}), encoding="utf-8")
+        rd = subprocess.run(
+            ["bash", str(SCRIPT), "daily-run", "--config", str(cf_disk)],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+        )
+        assert rd.returncode == 1 and sf.read_text("utf-8") == prior_state
+
+        deleted_f.write_text("", encoding="utf-8")
+        cf_quota = tmp_path / "cfg_quota.json"
+        cf_quota.write_text(
+            json.dumps({**cfg, "quota_bytes": 1, "min_free_bytes": 1}), encoding="utf-8"
+        )
+        rq = subprocess.run(
+            ["bash", str(SCRIPT), "daily-run", "--config", str(cf_quota)],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+        )
+        assert rq.returncode == 1 and "disk_guard_refused" in rq.stdout
+        assert sf.read_text("utf-8") == prior_state
+        qdels = deleted_f.read_text("utf-8").splitlines()
+        assert "LOCAL:lb/prod00/old.tar.age" in qdels
+        assert "LOCAL:lb/prod00/new.tar.age" not in qdels
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    bad_pkg = subprocess.run(
+        [
+            "bash",
+            str(SCRIPT),
+            "restore",
+            "--package",
+            str(tmp_path / "none.tar.age"),
+            "--date",
+            "2026-12-30",
+            "--identity",
+            str(ident),
+            "--target-dir",
+            str(tmp_path / "t_bad"),
+            "--report",
+            str(tmp_path / "r_bad.json"),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert bad_pkg.returncode == 2
+
+    op_plain = json.dumps({"vaults": [{"id": "v1", "items": [{"title": "top-secret"}]}]}).encode()
+    op_zst = subprocess.run(["zstd", "-q", "-c"], input=op_plain, capture_output=True, check=True)
+    op_enc = subprocess.run(
+        ["age", "-r", pub], input=op_zst.stdout, env=env, capture_output=True, check=True
+    ).stdout
+    op_rel = "owner/1password/vaults-20261231.json.zst.age"
+    op_man = json.dumps(
+        {
+            "created_utc": "2026-12-31T12:00:00Z",
+            "missing": [],
+            "sources": [
+                {
+                    "source": "1password",
+                    "path": op_rel,
+                    "sha256": hashlib.sha256(op_enc).hexdigest(),
+                    "copy_utc": "2026-12-31T12:00:00Z",
+                }
+            ],
+        }
+    ).encode()
+    pkg_tar = _tar_bytes({op_rel: op_enc, "package-manifest.json": op_man})
+    pkg_age = tmp_path / "op_pkg.tar.age"
+    pkg_age.write_bytes(
+        subprocess.run(
+            ["age", "-r", pub], input=pkg_tar, env=env, capture_output=True, check=True
+        ).stdout
+    )
+    tgt_op, rep_op = tmp_path / "rst_op", tmp_path / "rep_op.json"
+    ro = subprocess.run(
+        [
+            "bash",
+            str(SCRIPT),
+            "restore",
+            "--package",
+            str(pkg_age),
+            "--identity",
+            str(ident),
+            "--target-dir",
+            str(tgt_op),
+            "--report",
+            str(rep_op),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert ro.returncode == 0, ro.stderr
+    assert json.loads(rep_op.read_text("utf-8"))["sources"][0]["vault_count"] == 1
+    assert not any(
+        b"top-secret" in p.read_bytes() for p in tgt_op.rglob("*") if p.is_file()
+    )

@@ -388,17 +388,30 @@
             | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//"
         }
         bootstrap_flag="$(get_val RUSTFS_EXPORT_BOOTSTRAP)"
+        if [ "$bootstrap_flag" != "1" ]; then
+          exit 0
+        fi
         admin_ak="$(get_val RUSTFS_ADMIN_AK)"
         admin_sk="$(get_val RUSTFS_ADMIN_SK)"
         ro_ak="$(get_val RUSTFS_EXPORT_READONLY_AK)"
         ro_sk="$(get_val RUSTFS_EXPORT_READONLY_SK)"
         endpoint="$(get_val EXPORT_S3_ENDPOINT)"
         endpoint="${endpoint:-http://127.0.0.1:9000}"
-        if [ "$bootstrap_flag" != "1" ] || [ -z "$admin_ak" ] || [ -z "$admin_sk" ] || [ -z "$ro_ak" ] || [ -z "$ro_sk" ]; then
-          exit 0
+        if [ -z "$admin_ak" ] || [ -z "$admin_sk" ] || [ -z "$ro_ak" ] || [ -z "$ro_sk" ]; then
+          echo "ERROR: RUSTFS_EXPORT_BOOTSTRAP=1 requires admin and readonly credentials" >&2
+          exit 1
         fi
-        if ! command -v mc >/dev/null 2>&1; then
-          exit 0
+        rc_mode="host"
+        if [ -x /usr/local/bin/rc ]; then
+          rc_bin="/usr/local/bin/rc"
+        elif command -v rc >/dev/null 2>&1; then
+          rc_bin="$(command -v rc)"
+        elif command -v docker >/dev/null 2>&1 && docker inspect infra3-rustfs-production >/dev/null 2>&1; then
+          rc_mode="docker"
+          rc_bin="/usr/bin/rc"
+        else
+          echo "ERROR: rc client not found on host or in infra3-rustfs-production container" >&2
+          exit 1
         fi
         tmp_dir="$(mktemp -d)"
         chmod 0700 "$tmp_dir"
@@ -419,18 +432,48 @@
           ]
         }
         EOF
-        export MC_CONFIG_DIR="${tmp_dir}/mc"
-        mc alias set infra3-local "$endpoint" "$admin_ak" "$admin_sk" >/dev/null
-        if ! mc admin policy info infra3-local infra3-export-readonly >/dev/null 2>&1; then
-          mc admin policy create infra3-local infra3-export-readonly "${tmp_dir}/readonly-policy.json" >/dev/null
+        enc_ak="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], ""))' "$admin_ak")"
+        enc_sk="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], ""))' "$admin_sk")"
+        ep_host="${endpoint#http://}"
+        ep_host="${ep_host#https://}"
+        ep_scheme="http"
+        case "$endpoint" in https://*) ep_scheme="https" ;; esac
+        export RC_HOST_local="${ep_scheme}://${enc_ak}:${enc_sk}@${ep_host}"
+        run_rc() {
+          if [ "$rc_mode" = "host" ]; then
+            RC_CONFIG_DIR="${tmp_dir}/rc" "$rc_bin" "$@"
+          else
+            docker exec -i -e RC_CONFIG_DIR=/tmp/rc-bootstrap -e RC_HOST_local="$RC_HOST_local" \
+              infra3-rustfs-production "$rc_bin" "$@"
+          fi
+        }
+        policy_path="${tmp_dir}/readonly-policy.json"
+        if [ "$rc_mode" = "docker" ]; then
+          policy_path="/tmp/infra3-export-readonly.json"
+          docker exec -i infra3-rustfs-production sh -c 'cat > "$1"' _ "$policy_path" < "${tmp_dir}/readonly-policy.json"
         fi
-        if ! mc admin user info infra3-local "$ro_ak" >/dev/null 2>&1; then
-          mc admin user add infra3-local "$ro_ak" "$ro_sk" >/dev/null
+        changed=0
+        if ! run_rc admin policy info --json local infra3-export-readonly >/dev/null 2>&1; then
+          run_rc admin policy create local infra3-export-readonly "$policy_path" >/dev/null
+          changed=1
         fi
-        mc admin policy attach infra3-local infra3-export-readonly --user "$ro_ak" >/dev/null
+        if ! run_rc admin user info --json local "$ro_ak" >/dev/null 2>&1; then
+          run_rc admin user add local "$ro_ak" "$ro_sk" >/dev/null
+          changed=1
+        fi
+        uinfo="$(run_rc admin user info --json local "$ro_ak")"
+        if ! printf '%s' "$uinfo" | jq -e '(.policies // []) | index("infra3-export-readonly") != null' >/dev/null; then
+          run_rc admin policy attach local infra3-export-readonly --user "$ro_ak" >/dev/null
+          changed=1
+        fi
+        if [ "$rc_mode" = "docker" ]; then
+          docker exec infra3-rustfs-production rm -rf /tmp/rc-bootstrap "$policy_path" >/dev/null 2>&1 || true
+        fi
+        [ "$changed" -eq 0 ] || echo "CHANGED"
       args:
         executable: /bin/bash
-      changed_when: false
+      register: rustfs_ro_bootstrap
+      changed_when: "'CHANGED' in (rustfs_ro_bootstrap.stdout | default(''))"
 
     - name: Install infra3-backup-verify systemd service
       ansible.builtin.copy:
