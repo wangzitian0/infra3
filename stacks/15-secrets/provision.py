@@ -123,13 +123,13 @@ class Desired:
             self.data[name] = want
         self.matched.add(name)
 
-    def store(self, password: str, url: str, template: str, user: str, db: str) -> None:
+    def store(self, field: str, url: str, template: str, user: str, db: str) -> None:
         held = self.data.get(url)
         carried = urllib.parse.urlsplit(held).password if held else None
         carried = urllib.parse.unquote(carried) if carried else None
         # What the URL already carries is the password: a new one would lock the app out.
-        self.keep_or_create(password, lambda: carried or secrets.token_hex(24))
-        secret = self.data[password]
+        self.keep_or_create(field, lambda: carried or secrets.token_hex(24))
+        secret = self.data[field]
         self.keep_or_create(
             url,
             lambda: template.format(user=user, db=db, pw=urllib.parse.quote(secret, safe="")),
