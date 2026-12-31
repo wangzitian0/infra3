@@ -143,8 +143,10 @@ def output(tag: str) -> None:
 def issue() -> None:
     candidate = json.loads(os.environ["MANIFEST"])
     head = os.environ["GITHUB_SHA"]
-    if candidate.get("iac") != head:
-        fail(f"preview verified {candidate.get('iac')!r}, not the commit of this run ({head})")
+    if not isinstance(candidate, dict) or set(candidate) != {"iac", "apps"}:
+        fail("preview hands over exactly iac and apps")
+    if candidate["iac"] != head:
+        fail(f"preview verified {candidate['iac']!r}, not the commit of this run ({head})")
     for _ in range(5):
         fetch()
         names = trains()
@@ -152,7 +154,7 @@ def issue() -> None:
         if names:
             last = names[-1]
             standing = manifest_of(last)
-            if standing and (standing["iac"], standing["apps"]) == (head, candidate.get("apps")):
+            if standing and (standing["iac"], standing["apps"]) == (head, candidate["apps"]):
                 print(f"TRAIN_NO_DIFF: {last} already carries this manifest; no new train")
                 return output(last)
             if head != commit_of(last) and is_ancestor(head, commit_of(last)):

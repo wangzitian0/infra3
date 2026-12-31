@@ -15,7 +15,7 @@ The single definition of the production reservation. Other tiers, skills and gat
 
 ## Production paths of this repository
 
-1. Merging or modifying `production.json` to promote application digests and the single `iac` commit (compose, shared modules, and host OS config) to production machines (`gateway00`, `dokploy00`, `data00`, `prod00`, `vps00`). Merging `production.json` to `main` is the sole human approval and triggers both `iac.yml` `jobs.production` auto-apply (plus `train-X.Y.Z` tag creation) and host `ansible-pull` timers.
+1. Merging or modifying `production.json` to promote application digests and the single `iac` commit (compose, shared modules, and host OS config) to production machines (`gateway00`, `dokploy00`, `data00`, `prod00`, `vps00`). Merging `production.json` to `main` is the sole human approval and triggers both `iac.yml` `jobs.production` auto-apply (it verifies the release train first and records `applied/train-X.Y.Z` after) and host `ansible-pull` timers.
 2. Running `tofu apply` in `stacks/00-foundation/` against production PVE or Cloudflare Access state, or making manual changes to the L1 production host.
 3. Changes to `.github/CODEOWNERS`, `.github/actions/`, `.github/workflows/`, `stacks/00-foundation/`, `scripts/ansible_pull_run.sh`, `pyproject.toml`, and the locked legislative/engine trust root (`formal/__init__.py`, `formal/engine/`, `formal/intent/`, `formal/pinned/`, `lib/__init__.py`), protected by 12-path `CODEOWNERS` review and GitHub `production` environment branch policy (`main`).
 

@@ -276,7 +276,9 @@ jobs:
       # A step of its own: nothing that an App image prints can set this output.
       - name: Hand the verified manifest to the train job
         id: manifest
-        run: echo "manifest=$(jq -c . "$RUNNER_TEMP/train-candidate.json")" >> "$GITHUB_OUTPUT"
+        run: |
+          manifest="$(jq -ce . "$RUNNER_TEMP/train-candidate.json")"
+          echo "manifest=${manifest}" >> "$GITHUB_OUTPUT"
 
       - name: Tear down ephemeral blank-store preview containers
         if: always()

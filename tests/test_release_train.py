@@ -46,7 +46,8 @@ def git(*args, text=None):
 if path.endswith("/git/tags"):
     body = (f"object {fields['object']}\\ntype commit\\ntag {fields['tag']}\\n"
             f"tagger t <t@users.noreply.github.com> 0 +0000\\n\\n{fields['message']}")
-    print(json.dumps({"sha": git("hash-object", "-t", "tag", "-w", "--stdin", text=body).stdout.strip()}))
+    sha = git("hash-object", "-t", "tag", "-w", "--stdin", text=body).stdout.strip()
+    print(json.dumps({"sha": sha}))
 elif path.endswith("/git/refs"):
     taken = os.environ.get("STUB_TAKEN")  # another run takes this name just before the call
     if taken and fields["ref"] == f"refs/tags/{taken}":
@@ -161,8 +162,9 @@ class Remote:
         return _git(self.origin, "tag", "--list").split()
 
     def message(self, name: str) -> dict:
-        return json.loads(_git(self.origin, "for-each-ref", "--format=%(contents)",
-                               f"refs/tags/{name}"))  # fmt: skip
+        return json.loads(
+            _git(self.origin, "for-each-ref", "--format=%(contents)", f"refs/tags/{name}")
+        )
 
     def verify(self, release: dict, head: str = "main"):
         step = _step("validate", "Refuse a release")
@@ -230,9 +232,9 @@ def test_a_number_that_another_run_takes_is_left_to_it(tmp_path: Path) -> None:
     [
         {"iac": "0" * 40, "apps": APPS},
         {"iac": "HEAD", "apps": {}},
-        {"iac": "HEAD", "apps": APPS, "train": "train-9.9.9", "extra": 1},
+        {"iac": "HEAD", "apps": APPS, "train": "train-9.9.9"},
     ],
-    ids=["another-commit", "no-apps", "extra-key"],
+    ids=["another-commit", "no-apps", "names-its-own-number"],
 )
 def test_a_manifest_that_preview_did_not_verify_is_refused(tmp_path: Path, manifest: dict) -> None:
     remote = Remote(tmp_path)
@@ -243,6 +245,20 @@ def test_a_manifest_that_preview_did_not_verify_is_refused(tmp_path: Path, manif
 
     assert done.returncode != 0 and "FAIL:" in done.stderr, done.stdout
     assert tag is None and remote.tags() == []
+
+
+def test_a_preview_that_wrote_no_manifest_hands_on_nothing_and_fails(tmp_path: Path) -> None:
+    step = _step("preview", "Hand the verified manifest")
+    output = tmp_path / "output"
+    env = {"PATH": os.environ["PATH"], "RUNNER_TEMP": str(tmp_path), "GITHUB_OUTPUT": str(output)}
+
+    def run() -> int:  # the shell of a `run:` step with no `shell:` key
+        return subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=False).returncode
+
+    assert run() != 0 and not output.exists()
+    (tmp_path / "train-candidate.json").write_text('{"iac": "x",\n "apps": {}}\n', "utf-8")
+    assert run() == 0
+    assert output.read_text("utf-8") == 'manifest={"iac":"x","apps":{}}\n'
 
 
 def test_staging_checks_out_the_train_issued_for_its_commit(tmp_path: Path) -> None:
@@ -426,8 +442,16 @@ def _holds(condition: str, values: dict[str, str]) -> bool:
     return eval(text, {"__builtins__": {}})
 
 
-def _simulate(event: str, *, red: bool = False, changed: bool = True, tag: str = "train-0.0.1",
-              environment: str = "", action: str = "", ref: str = "refs/heads/main") -> set[str]:  # fmt: skip
+def _simulate(
+    event: str,
+    *,
+    red: bool = False,
+    changed: bool = True,
+    tag: str = "train-0.0.1",
+    environment: str = "",
+    action: str = "",
+    ref: str = "refs/heads/main",
+) -> set[str]:
     """The jobs that succeed, under GitHub's rule that without a status function every ancestor
     must have succeeded."""
     results = {"validate": "success"}
@@ -445,7 +469,13 @@ def _simulate(event: str, *, red: bool = False, changed: bool = True, tag: str =
         condition = str(JOBS[job].get("if") or "")
         guarded = "cancelled()" in condition or "always()" in condition
         runs = guarded or all(results[a] == "success" for a in _ancestors(job))
-        runs = runs and (not condition or _holds(condition, values))
+        # An expression sees only the jobs that the job itself needs; any other reads as empty.
+        direct = set(JOBS[job].get("needs") or [])
+        visible = {
+            name: value if not name.startswith("needs.") or name.split(".")[1] in direct else ""
+            for name, value in values.items()
+        }
+        runs = runs and (not condition or _holds(condition, visible))
         results[job] = "success" if runs else "skipped"
         if runs and job == "preview":
             results[job] = "failure" if red else "success"
@@ -468,15 +498,28 @@ ALL = {"preview", "train", "staging", "staging-accept"}
         ("push", {"tag": ""}, {"preview", "train"}),
         ("workflow_dispatch", {"environment": "preview"}, {"preview", "train"}),
         ("workflow_dispatch", {"environment": "preview", "red": True}, set()),
-        ("workflow_dispatch", {"environment": "staging", "action": "apply"},
-         {"staging", "staging-accept"}),
+        (
+            "workflow_dispatch",
+            {"environment": "staging", "action": "apply"},
+            {"staging", "staging-accept"},
+        ),
         ("workflow_dispatch", {"environment": "staging", "action": "plan-summary"}, {"staging"}),
         ("workflow_dispatch", {"environment": "staging", "ref": "refs/heads/x"}, set()),
         ("pull_request", {"ref": "refs/pull/1/merge"}, set()),
     ],
-    ids=["green", "red-preview", "nothing-deployable", "stale-run", "manual-preview",
-         "manual-red-preview", "manual-apply", "manual-plan", "branch", "pull-request"],
-)  # fmt: skip
+    ids=[
+        "green",
+        "red-preview",
+        "nothing-deployable",
+        "stale-run",
+        "manual-preview",
+        "manual-red-preview",
+        "manual-apply",
+        "manual-plan",
+        "branch",
+        "pull-request",
+    ],
+)
 def test_staging_runs_only_behind_a_train(event: str, options: dict, ran: set) -> None:
     assert _simulate(event, **options) == ran
 
@@ -518,8 +561,14 @@ def test_a_push_that_changes_what_a_release_deploys_is_previewed(
     done = subprocess.run(
         ["bash", "-c", _step("validate", "Detect stack changes")["run"]],
         cwd=tmp_path,
-        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "EVENT_NAME": "push",
-             "BEFORE_SHA": before, "BASE_SHA": "", "GITHUB_OUTPUT": str(output)},  # fmt: skip
+        env={
+            "PATH": os.environ["PATH"],
+            "HOME": str(tmp_path),
+            "EVENT_NAME": "push",
+            "BEFORE_SHA": before,
+            "BASE_SHA": "",
+            "GITHUB_OUTPUT": str(output),
+        },
         capture_output=True,
         text=True,
     )
@@ -535,12 +584,15 @@ def test_a_push_that_changes_what_a_release_deploys_is_previewed(
     [
         ("    needs: [preview]\n", "    needs: [validate]\n", "workflows/iac.yml"),
         ("if: needs.preview.outputs.manifest != ''", "if: always()", "workflows/iac.yml"),
-        ("read\n    environment: preview\n", "write\n    environment: preview\n",
-         "workflows/iac.yml"),
+        (
+            "read\n    environment: preview\n",
+            "write\n    environment: preview\n",
+            "workflows/iac.yml",
+        ),
         ("TRAIN_NO_DIFF", "SAME", "actions/iac/train.py"),
     ],
     ids=["mints-without-preview", "mints-after-red", "preview-writes", "mints-without-a-change"],
-)  # fmt: skip
+)
 def test_the_formal_reading_follows_the_job_that_mints(
     tmp_path: Path, find: str, replace: str, target: str
 ) -> None:
