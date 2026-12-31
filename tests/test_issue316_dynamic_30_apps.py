@@ -25,6 +25,7 @@ def test_issue316_no_literal_app_compose_map_in_30_apps() -> None:
             "-nE",
             r'^\s+(rustfs|canary)\s+= "services/',
             "stacks/30-apps",
+            "modules/stack",
         ],
         capture_output=True,
         text=True,

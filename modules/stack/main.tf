@@ -1,16 +1,18 @@
 locals {
+  all_compose_stacks = merge(local.app_compose_stacks, var.compose_stacks)
+
   # Escape literal '$' as '$$' inside inlined sidecar configs and rewrite both
   # service configs[].source and top-level configs keys with a content-hash suffix
   # so Docker Compose v2 recreates affected containers whenever config bytes change.
   config_hashed_keys = {
-    for k, s in var.compose_stacks : k => {
+    for k, s in local.all_compose_stacks : k => {
       for cfg_name, cfg_body in s.inline_configs :
       cfg_name => "${cfg_name}_${substr(sha256(cfg_body), 0, 8)}"
     }
   }
 
   rendered_compose = {
-    for k, s in var.compose_stacks : k => (
+    for k, s in local.all_compose_stacks : k => (
       length(s.inline_configs) == 0 && length(s.image_overrides) == 0
       ? s.compose_file
       : yamlencode(merge(
@@ -51,7 +53,7 @@ locals {
 
   # Flatten infra2-sdk contract env keys (omitting unset optional keys) and merge extra_env.
   rendered_env = {
-    for k, s in var.compose_stacks : k => merge(
+    for k, s in local.all_compose_stacks : k => merge(
       s.sdk_env == null ? {} : {
         for ek, ev in {
           DATABASE_URL                = s.sdk_env.DATABASE_URL
@@ -84,7 +86,7 @@ locals {
 
   domain_routes = {
     for entry in flatten([
-      for sk, s in var.compose_stacks : [
+      for sk, s in local.all_compose_stacks : [
         for dk, d in s.domains : {
           key          = "${sk}:${dk}"
           stack_key    = sk
@@ -123,7 +125,7 @@ resource "dokploy_server" "remote" {
 }
 
 resource "dokploy_project" "stack" {
-  for_each = var.compose_stacks
+  for_each = local.all_compose_stacks
 
   name          = each.value.project_name
   description   = each.value.project_description
@@ -131,7 +133,7 @@ resource "dokploy_project" "stack" {
 }
 
 resource "dokploy_compose" "stack" {
-  for_each = var.compose_stacks
+  for_each = local.all_compose_stacks
 
   name             = "${each.value.app}-${each.value.env}"
   app_name_prefix  = "${each.value.app}-${each.value.env}"
@@ -148,7 +150,7 @@ resource "dokploy_compose" "stack" {
   }
 }
 
-# TLS terminates at Cloudflare Tunnel; compose Traefik labels set tls=true without certresolver.
+# TLS terminates at Cloudflare Tunnel; compose Traefik labels set tls=true without a resolver.
 resource "dokploy_domain" "route" {
   for_each = local.domain_routes
 
@@ -162,7 +164,7 @@ resource "dokploy_domain" "route" {
 }
 
 resource "dokploy_deployment" "redeploy" {
-  for_each   = { for k, s in var.compose_stacks : k => s if s.deploy_on_change }
+  for_each   = { for k, s in local.all_compose_stacks : k => s if s.deploy_on_change }
   depends_on = [dokploy_domain.route]
 
   compose_id = dokploy_compose.stack[each.key].id
