@@ -77,10 +77,12 @@ nodes:
   R-018.verified-train:
     kind: claim
     of: R-018
-    says: "Production takes only a train that preview issued and staging verified, or one that it ran before."
+    says: "Production takes only a train that preview issued and staging verified."
     formula: >-
       only_a_green_preview_issues_a_train and a_train_made_by_hand_is_refused
       and release_must_equal_its_train and release_not_verified_by_staging_is_refused
+      and every_train_that_production_ran_before_was_verified_by_staging
+    not_yet: "A release that production ran before passes without a staging verification, and any matching train tag passes, one made by hand included (wangzitian0/infra3#507)."
 
   R-018.rollback-approved:
     kind: claim

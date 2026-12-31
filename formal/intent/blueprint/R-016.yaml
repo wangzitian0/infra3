@@ -11,12 +11,26 @@ nodes:
     says: "No layer needs an upper or parallel one, as far as these say it: the providers of the stacks, the declared flows, and whether the applications or the object store wait for the observability layer to start or to report healthy."
     formula: "dependencies_on_a_layer_above == 0"
 
-  R-016.rebuild-from-three-sources:
+  R-016.rebuild-without-the-ai-account:
     kind: claim
     of: R-016
-    says: "With the AI account lost, the whole infrastructure can be rebuilt from bare metal from at most three outside sources: GitHub, keys that the owner keeps offline, and the locked backups."
-    formula: "a_rebuild_needs_only_the_three_sources"
+    says: "With the AI account lost, the whole infrastructure can be rebuilt from bare metal."
+    formula: "the_infrastructure_can_be_rebuilt_with_the_ai_account_lost"
     not_yet: "No rebuild on empty machines has run (wangzitian0/infra3#382)."
+
+  R-016.worst-case-sources:
+    kind: claim
+    of: R-016
+    says: "A rebuild in the worst case needs no outside service beyond 1Password, GitHub, Cloudflare and Google Drive."
+    formula: "a_worst_case_rebuild_needs_no_other_outside_service"
+    not_yet: "No rebuild on empty machines has shown what it reads (wangzitian0/infra3#382)."
+
+  R-016.proven-by-drills:
+    kind: claim
+    of: R-016
+    says: "Rescue and recovery are proven by drills, not by a walk through the To Do app."
+    formula: "rescue_and_recovery_are_proven_by_drills"
+    not_yet: "No rescue or recovery drill has passed (wangzitian0/infra3#382)."
 
   R-016.nothing-only-on-one-machine:
     kind: claim

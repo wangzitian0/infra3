@@ -49,6 +49,9 @@ links:
         - docker_driver_safety
         - deploy_zero_trust_auth
       missing: "that 200 GiB remains free empty headroom rather than total disk size (the formula compares configured host_backup_disk_gib against the derived minimum)"
+    - sentence: "8ab634ce6c7798d4"
+      clauses: []
+      note: "No formula of the older model states it; see R-021.owner-devices-lost on the proof board."
 unstated:
   - clause: R-021/worm_retention_gt_weekly_alert
     note: "No sentence compares lock retention with the weekly stale alert."

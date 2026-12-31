@@ -20,10 +20,12 @@ links:
       clauses:
         - agent_runs_todo_routine
     # 4. All three environments promote the identical train-X.Y.Z manifest and sha256 ...
-    - sentence: "d6d991d07d95e5ae"
+    - sentence: "fe3b9d92409ba24d"
       clauses:
         - same_manifest_and_digest_across_envs
         - staging_no_full_prod_dump
-        - staging_reset_le_derived_sla
         - prod_hooks_strictly_readonly
         - staging_seed_benchmark_and_reset_ready
+unstated:
+  - clause: R-020/staging_reset_le_derived_sla
+    note: "The sentence no longer states a reset time; the need is that a broken staging is back within 1 hour (R-002, wangzitian0/infra3#435)."

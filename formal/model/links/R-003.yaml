@@ -18,3 +18,6 @@ links:
         - costly_mitigation_saves_floor
         - rejected_mitigations_pruned
       missing: "a costly measure with another benefit than less downtime is not rejected"
+    - sentence: "81e71de95c42ea5e"
+      clauses: []
+      note: "No formula of the older model states it; see R-003.real-downtime-capped on the proof board."

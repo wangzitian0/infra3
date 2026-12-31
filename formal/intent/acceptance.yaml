@@ -26,13 +26,13 @@ steps:
   - step: V-M3-04
     approved_on: null
     shows:
-      - R-020/d6d991d07d95e5ae  # the same release goes through all three environments
+      - R-020/fe3b9d92409ba24d  # the same release goes through all three environments
   - step: V-M3-05
     approved_on: null
     shows:
       - R-018/48e4c8f27f5f4b8d  # production runs only what production.json pins
 
-      - R-020/d6d991d07d95e5ae  # before the cutover: staging is ready
+      - R-020/fe3b9d92409ba24d  # before the cutover: staging is ready
 
       - R-021/fc448ea8523896b2  # before the cutover: backups meet the recovery point
       - R-021/f63bc662e08ff905  # before the cutover: the recovery classes and their figures

@@ -692,7 +692,7 @@ def test_formal_urls_and_individual_prose_hygiene() -> None:
     basis = priors["measured_baselines"]["backup_staging_footprint"]["basis"]
     assert "200 GiB of empty headroom" in basis
 
-    # Verify required missing: notes and R-026 cl.10 24-hour lag decision.
+    # Verify required missing: notes.
     by_digest = {
         (law, entry.sentence): entry.model_dump()
         for law, entries in load_links().links.items()
@@ -702,15 +702,10 @@ def test_formal_urls_and_individual_prose_hygiene() -> None:
         ("R-002", "4e8a3943319a9eaf"),
         ("R-013", "c761b25535c4f550"),
         ("R-021", "92dab8f51f99f00f"),
-        ("R-026", "442bbb146f24a42c"),
+        ("R-026", "149d694d0398789b"),
     ):
         assert by_digest[(law, digest)].get("missing", "").strip(), (law, digest)
     # No formula is left on the rebuild sentence, so its note says where it is now read.
-    rebuild = by_digest[("R-016", "ea5c1023f3bc7f4a")]
+    rebuild = by_digest[("R-016", "5a0e3a43b183d374")]
     assert not rebuild.get("clauses") and "proof board" in rebuild["note"]
-    assert "at most 24 hours" in by_digest[("R-026", "442bbb146f24a42c")]["missing"]
-    confirmed = yaml.safe_load(
-        (REPO_ROOT / "formal/intent/confirmed.yaml").read_text(encoding="utf-8")
-    )["laws"]
-    r026 = next(x for x in confirmed if x["id"] == "R-026")
-    assert "lagging the source by at most 24 hours" in r026["clauses"][9]
+    assert "append-only upload copies" in by_digest[("R-026", "149d694d0398789b")]["missing"]

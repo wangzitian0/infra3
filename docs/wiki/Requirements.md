@@ -36,7 +36,7 @@ The older model, being retired: the [proof board](Proof.md) replaces it. Each re
 
 - [`R-015`](requirements/R-015.md) App SDK Environment Contract Compatibility and Legacy Auth Retirement (`Confirmed`)
 
-- [`R-016`](requirements/R-016.md) Three-Source Zero-State Rebuild and Downward Fault Immunity (`Confirmed`)
+- [`R-016`](requirements/R-016.md) Zero-State Rebuild and Downward Fault Immunity (`Confirmed`)
 
 - [`R-017`](requirements/R-017.md) Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root (`Confirmed`)
 
@@ -46,7 +46,7 @@ The older model, being retired: the [proof board](Proof.md) replaces it. Each re
 
 - [`R-020`](requirements/R-020.md) Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks (`Confirmed`)
 
-- [`R-021`](requirements/R-021.md) Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups (`Confirmed`)
+- [`R-021`](requirements/R-021.md) Deletion Protection, Dedicated Storage, and Immutable WORM Backups (`Confirmed`)
 
 - [`R-022`](requirements/R-022.md) Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain (`Confirmed`)
 
