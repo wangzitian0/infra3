@@ -817,7 +817,11 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
         }
     listed_hosts = (*expected_hosts, *optional_hosts)
     for prev_id in list(items.keys()):
-        if prev_id in signals or not clickhouse_ok:
+        if prev_id in signals:
+            continue
+        # Only checks in a row count: the count starts again unless this one proves health.
+        passes, items[prev_id]["passes"] = items[prev_id]["passes"], 0
+        if not clickhouse_ok:
             continue
         kind, _, rest = prev_id.partition(":")
         name, _, fault = rest.partition(":")
@@ -841,6 +845,7 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
                 continue
         else:
             continue
+        items[prev_id]["passes"] = passes
         signals[prev_id] = {
             "ok": True,
             "status": "OK",

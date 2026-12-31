@@ -110,3 +110,31 @@ def test_the_alerts_of_a_host_that_is_no_longer_expected_are_closed(
     assert checks(3) == ["P0: host/extra00"]
     monkeypatch.delenv("EXPECTED_GUARD_HOSTS")
     assert checks(2) == ["RESOLVED: host/extra00"]
+
+
+@pytest.mark.parametrize("between", ["restarting", "unread", "silent"])
+def test_two_good_checks_apart_close_no_app_alert(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, between: str
+) -> None:
+    monkeypatch.setenv("EXPECTED_PROD_APP_CONTAINERS", "an-app")
+    _, reports, checks = evaluator(monkeypatch, tmp_path)
+    up = healthy_report("prod00") | {"running_containers": ["an-app"]}
+    no_proof = {
+        "restarting": up | {"unhealthy_containers": ["an-app"]},
+        "unread": up | {"running_containers": None},
+        "silent": None,
+    }[between]
+
+    def app_cards(*sequence: dict[str, Any] | None) -> list[str]:
+        cards = []
+        for report in sequence:
+            reports.pop("prod00", None)
+            if report is not None:
+                reports["prod00"] = report
+            cards += [card for card in checks(1) if "app/an-app" in card]
+        return cards
+
+    down = healthy_report("prod00")
+    assert app_cards(down, down, down) == ["P0: app/an-app"]
+    assert app_cards(up, no_proof, up, no_proof, up) == []
+    assert app_cards(up) == ["RESOLVED: app/an-app"]

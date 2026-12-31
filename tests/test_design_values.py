@@ -837,8 +837,7 @@ def test_the_monitor_reads_without_writing_and_alerts_without_the_store(
 
 
 # Each name that a part of the monitoring is handed. None is itself a credential that deploys;
-# what WATCHDOG_REPORT_CONFIG_JSON holds does not show in the repository. A new name fails the
-# test until it is added here or the design value says otherwise.
+# what WATCHDOG_REPORT_CONFIG_JSON holds does not show in the repository.
 CANNOT_DEPLOY = """
     CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET CF_ACCESS_STAGING_CLIENT_ID
     CF_ACCESS_STAGING_CLIENT_SECRET FEISHU_API_BASE FEISHU_APP_ID FEISHU_APP_SECRET FEISHU_CHAT_ID
@@ -873,6 +872,9 @@ def test_what_the_monitoring_is_given_to_deploy_or_write() -> None:
     assert writes is design_value("monitor_is_given_a_key_that_writes")
     # The vault agent ranges over every key of the path into that file, so no list of names
     # shows what the evaluator holds. Once it is handed named keys, scan those names above.
+    # Two limits. The term is read from the volume that the store mounts too: a store that stops
+    # mounting `secrets` turns it false, whatever the evaluator is handed. And while the deploy
+    # value above is true, a new secret name no longer fails this scan.
     agent = " ".join(stack["services"]["vault-agent"]["entrypoint"])
     whole = "range $$k, $$v := .Data.data" in agent and "secrets:/secrets:ro" in secret_files
     assert whole is design_value("evaluator_is_handed_its_whole_secret_path")
