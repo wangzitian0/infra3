@@ -28,12 +28,12 @@ STORE = {
 
 
 class Bao:
-    """One KV v2 entry with its versions and custom metadata."""
+    """One KV v2 entry with its versions and custom metadata, with OpenBao's metadata limits."""
 
     def __init__(self, data=None, cas_fails=False):
         self.versions = [dict(data)] if data else []
-        self.meta, self.cas_fails, self.writes = {}, cas_fails, 0
-        self.gone = set()
+        self.meta, self.cas_fails, self.writes = None, cas_fails, 0
+        self.gone, self.meta_fails, self.meta_writes = set(), set(), 0
 
     def call(self, method, url, headers, body=None):
         base, _, query = url.partition("?version=")
@@ -49,12 +49,18 @@ class Bao:
             self.versions.append(body["data"])
             return 200, {"data": {"version": len(self.versions)}}
         if base == META and method == "GET":
-            if not self.versions:
+            if not self.versions and self.meta is None:
                 return 404, {}
             current = len(self.versions)
-            return 200, {"data": {"current_version": current, "custom_metadata": self.meta or None}}
+            return 200, {"data": {"current_version": current, "custom_metadata": self.meta}}
         if base == META:
-            self.meta = body["custom_metadata"]
+            self.meta_writes += 1
+            if self.meta_writes in self.meta_fails:
+                return 503, {}
+            custom = body["custom_metadata"]
+            if len(custom) > 64 or not all(1 <= len(v.encode()) <= 512 for v in custom.values()):
+                return 400, {}
+            self.meta = custom
             return 204, {}
         raise AssertionError(f"unexpected call {method} {url}")
 
@@ -84,7 +90,9 @@ def run(monkeypatch, capsys, tmp_path):
     )
 
     def call(bao, *argv, **external):
+        """A run with the model key supplied; LLM_API_KEY="" leaves it out."""
         monkeypatch.setattr(provision, "call", bao.call)
+        external = {"LLM_API_KEY": "llm-secret", **external}
         settings = {"BAO_ADDR": "http://bao", "BAO_TOKEN": "writer-secret"}
         settings.update({f"EXTERNAL_{name}": value for name, value in external.items()})
         args = ["--app", "canary", "--env", "staging", "--manifest", str(manifest), *argv]
@@ -102,7 +110,7 @@ def run(monkeypatch, capsys, tmp_path):
 
 def test_an_empty_store_is_filled_and_a_second_run_changes_nothing(run):
     bao = Bao()
-    code, said = run(bao, "--apply", LLM_API_KEY="llm-secret")
+    code, said = run(bao, "--apply")
     # The object store account is not made by code yet, so the run names it.
     assert code == 1 and "missing: S3_ACCESS_KEY, S3_SECRET_KEY" in said
     made = bao.data
@@ -112,7 +120,7 @@ def test_an_empty_store_is_filled_and_a_second_run_changes_nothing(run):
     assert made["REDIS_URL"] == f"redis://:{made['REDIS_PASSWORD']}@redis:6379/0"
     assert made["APP_PUBLIC_URL"].startswith("https://") and len(made["AUTH_TOKEN_SECRET"]) == 64
     assert "S3_ACCESS_KEY" not in made
-    run(bao, "--apply", LLM_API_KEY="llm-secret")
+    run(bao, "--apply")
     assert bao.writes == 1
 
 
@@ -122,7 +130,10 @@ def test_adopting_a_hand_filled_store_replaces_no_value(run):
     assert code == 1 and bao.writes == 0 and "not yet adopted" in said
     assert run(bao, "--apply")[0] == 0
     assert all(bao.data[name] == value for name, value in STORE.items())
-    assert bao.meta == {"synced_version": str(len(bao.versions)), "from_outside": "LLM_API_KEY"}
+    assert bao.meta == {
+        "synced_version": str(len(bao.versions)),
+        "source1": "APP_PUBLIC_URL,LLM_API_KEY",
+    }
     code, said = run(bao)
     assert code == 0 and "nothing to do" in said
     assert "no declared source, kept: NOTIFY_URLS" in said
@@ -130,7 +141,7 @@ def test_adopting_a_hand_filled_store_replaces_no_value(run):
 
 def test_a_new_value_at_the_source_is_copied(run):
     bao = Bao(STORE)
-    run(bao, "--apply", LLM_API_KEY="llm-secret")
+    run(bao, "--apply")
     code, said = run(bao, "--apply", LLM_API_KEY="next-llm-secret")
     assert code == 0 and "update: LLM_API_KEY" in said
     assert bao.data["LLM_API_KEY"] == "next-llm-secret"
@@ -158,12 +169,37 @@ def test_a_change_by_hand_is_named_and_waits_for_a_person(run, decision, kept):
 
 def test_a_hand_change_of_a_sourced_value_is_not_accepted_over_its_source(run):
     bao = Bao(STORE)
-    run(bao, "--apply", LLM_API_KEY="llm-secret")
+    run(bao, "--apply")
     bao.hand_edit(LLM_API_KEY="hand-secret")
-    code, said = run(bao, "--apply", "--accept-hand-edits", LLM_API_KEY="llm-secret")
+    code, said = run(bao, "--apply", "--accept-hand-edits")
     assert code == 1 and "conflict" in said and bao.data["LLM_API_KEY"] == "hand-secret"
-    assert run(bao, "--apply", "--revert-hand-edits", LLM_API_KEY="llm-secret")[0] == 0
+    assert run(bao, "--apply", "--revert-hand-edits")[0] == 0
     assert bao.data["LLM_API_KEY"] == "llm-secret"
+
+
+def test_an_accepted_rotation_by_hand_is_not_undone_by_the_old_source(run):
+    bao = Bao(STORE)
+    run(bao, "--apply")
+    bao.hand_edit(LLM_API_KEY="urgent-secret")
+    code, said = run(bao, "--apply", "--accept-hand-edits", LLM_API_KEY="")
+    assert code == 3 and "not compared, its source was not supplied: LLM_API_KEY" in said
+    code, said = run(bao, "--apply")
+    assert code == 1 and "conflict" in said and bao.data["LLM_API_KEY"] == "urgent-secret"
+    assert run(bao, "--apply", LLM_API_KEY="urgent-secret")[0] == 0
+
+
+def test_a_value_never_seen_equal_to_its_source_is_not_replaced(run):
+    bao = Bao(STORE)
+    assert run(bao, "--apply", LLM_API_KEY="")[0] == 3
+    code, said = run(bao, "--apply", LLM_API_KEY="stale-secret")
+    assert code == 1 and "conflict" in said and bao.data["LLM_API_KEY"] == "llm-secret"
+
+
+def test_a_copied_value_whose_source_is_absent_is_not_called_in_sync(run):
+    bao = Bao(STORE)
+    run(bao, "--apply")
+    code, said = run(bao, LLM_API_KEY="")
+    assert code == 3 and "cannot tell" in said
 
 
 def test_a_first_run_does_not_replace_a_stored_value_unless_it_is_named(run):
@@ -184,34 +220,6 @@ def test_the_password_inside_a_url_is_kept_and_a_differing_url_is_a_conflict(run
     assert code == 1 and "DATABASE_URL" in said and bao.writes == 0
 
 
-def test_a_required_outside_value_that_is_absent_is_named(run):
-    bao = Bao({k: v for k, v in STORE.items() if k != "LLM_API_KEY"})
-    code, said = run(bao, "--apply")
-    assert code == 1
-    assert "missing: LLM_API_KEY" in said and "missing, optional: MAIL_KEY" in said
-
-
-@pytest.mark.parametrize(
-    "bao, external",
-    [
-        (Bao(cas_fails=True), {}),
-        (Bao(STORE), {"LLM_API_KEY": "has'quote-secret"}),
-        (Bao(STORE), {"POSTGRES_PASSWORD": "typed-secret"}),
-    ],
-)
-def test_what_cannot_be_done_is_not_a_pass(run, bao, external):
-    code, said = run(bao, "--apply", **external)
-    assert code == 3 and "cannot tell" in said and bao.writes == 0
-
-
-def test_the_released_manifest_of_the_canary_leads_to_every_store_password(monkeypatch, capsys):
-    bao = Bao()
-    monkeypatch.setattr(provision, "call", bao.call)
-    settings = {"BAO_ADDR": "http://bao", "BAO_TOKEN": "t"}
-    assert provision.main(["--app", "canary", "--env", "staging", "--apply"], settings) == 1
-    assert {"POSTGRES_PASSWORD", "DATABASE_URL", "REDIS_PASSWORD", "REDIS_URL"} <= set(bao.data)
-
-
 def test_replacing_the_password_of_a_url_keeps_its_host_and_database(run):
     stale = "postgresql://todo:stale-secret@canary-postgres:5432/todo?sslmode=disable"
     bao = Bao({**STORE, "DATABASE_URL": stale, "POSTGRES_PASSWORD": "a@b:c/d-secret"})
@@ -222,15 +230,78 @@ def test_replacing_the_password_of_a_url_keeps_its_host_and_database(run):
     assert run(bao)[0] == 0
 
 
-def test_a_hand_change_of_a_copied_value_needs_its_source_to_be_accepted(run):
+def test_a_required_outside_value_that_is_absent_is_named(run):
+    bao = Bao({k: v for k, v in STORE.items() if k != "LLM_API_KEY"})
+    code, said = run(bao, "--apply", LLM_API_KEY="")
+    assert code == 1
+    assert "missing: LLM_API_KEY" in said and "missing, optional: MAIL_KEY" in said
+
+
+@pytest.mark.parametrize(
+    "bao, external",
+    [
+        (Bao(cas_fails=True), {}),
+        (Bao(STORE), {"LLM_API_KEY": "has'quote-secret"}),
+        (Bao(STORE), {"POSTGRES_PASSWORD": "typed-secret"}),
+        (Bao(STORE), {"LLM_APIKEY": "typo-secret"}),
+    ],
+)
+def test_what_cannot_be_done_is_not_a_pass(run, bao, external):
+    code, said = run(bao, "--apply", **external)
+    assert code == 3 and "cannot tell" in said and bao.writes == 0
+
+
+def test_a_stored_url_that_cannot_be_parsed_is_not_quoted(run):
+    bao = Bao({**STORE, "DATABASE_URL": "postgresql://todo:S3CRET\uff1fPASS@postgres:5432/todo"})
+    code, said = run(bao, "--apply")
+    assert code == 3 and "S3CRET" not in said and bao.writes == 0
+
+
+def test_a_record_that_fails_after_the_write_is_picked_up_by_the_next_run(run):
     bao = Bao(STORE)
-    run(bao, "--apply", LLM_API_KEY="llm-secret")
-    bao.hand_edit(LLM_API_KEY="urgent-secret")
-    code, said = run(bao, "--apply", "--accept-hand-edits")
-    assert code == 1 and "change LLM_API_KEY at its source" in said
-    assert run(bao, "--apply", "--accept-hand-edits", LLM_API_KEY="urgent-secret")[0] == 0
-    assert run(bao, "--apply", LLM_API_KEY="urgent-secret")[0] == 0
-    assert bao.data["LLM_API_KEY"] == "urgent-secret"
+    run(bao, "--apply")
+    bao.meta_fails = {bao.meta_writes + 2}  # the intent lands, the record after the write fails
+    code, said = run(bao, "--apply", LLM_API_KEY="next-llm-secret")
+    assert code == 3 and "is written" in said and bao.data["LLM_API_KEY"] == "next-llm-secret"
+    bao.hand_edit(NOTIFY_URLS="mailto://hand-secret")
+    code, said = run(bao, LLM_API_KEY="next-llm-secret")
+    assert "changed by hand since the last run: NOTIFY_URLS\n" in said
+    assert run(bao, "--apply", "--accept-hand-edits", LLM_API_KEY="next-llm-secret")[0] == 0
+    code, said = run(bao, "--apply", LLM_API_KEY="third-llm-secret")
+    assert code == 0 and bao.data["LLM_API_KEY"] == "third-llm-secret"
+
+
+@pytest.mark.parametrize("failure", ["the intent", "the data"])
+def test_a_write_that_does_not_happen_leaves_no_false_hand_change(run, failure):
+    bao = Bao(STORE)
+    run(bao, "--apply")
+    writes = bao.writes
+    if failure == "the intent":
+        bao.meta_fails = {bao.meta_writes + 1}
+    else:
+        bao.cas_fails = True
+    assert run(bao, "--apply", LLM_API_KEY="next-llm-secret")[0] == 3
+    assert bao.writes == writes
+    bao.cas_fails = False
+    bao.hand_edit(NOTIFY_URLS="mailto://hand-secret")  # takes the version number meant for us
+    code, said = run(bao, LLM_API_KEY="next-llm-secret")
+    assert "changed by hand since the last run: NOTIFY_URLS\n" in said
+
+
+def test_many_copied_names_fit_the_metadata_limits(run):
+    many = {f"PROVIDER_API_TOKEN_NUMBER_{n:02d}": f"token-value-{n:02d}" for n in range(40)}
+    bao = Bao({**STORE, **many})
+    assert run(bao, "--apply", **many)[0] == 0
+    assert {"source1", "source2"} <= set(bao.meta)
+    assert run(bao, **many)[0] == 0
+
+
+def test_the_released_manifest_of_the_canary_leads_to_every_store_password(monkeypatch, capsys):
+    bao = Bao()
+    monkeypatch.setattr(provision, "call", bao.call)
+    settings = {"BAO_ADDR": "http://bao", "BAO_TOKEN": "t"}
+    assert provision.main(["--app", "canary", "--env", "staging", "--apply"], settings) == 1
+    assert {"POSTGRES_PASSWORD", "DATABASE_URL", "REDIS_PASSWORD", "REDIS_URL"} <= set(bao.data)
 
 
 def test_a_lost_last_written_version_or_a_deleted_latest_one_is_not_passed_over(run):

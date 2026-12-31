@@ -3,17 +3,19 @@
 
 It keeps what exists and creates what is missing. Values that a program can make are made here
 once. A value issued outside arrives as EXTERNAL_<NAME>; `op run --env-file` supplies it from
-the environment's 1Password vault. The entry records the version that this script wrote, so a
-later change by hand is found and named. Only names are printed, never a value.
+the environment's 1Password vault. The entry records what this script wrote, so a later change
+by hand is found and named. A stored value is replaced without --overwrite only when this
+script has seen it equal to its source. Only names are printed, never a value.
 
 Environment: BAO_ADDR, BAO_TOKEN, and any EXTERNAL_<NAME>. Without --apply nothing is written.
 Exit 0: nothing to do, or done. 1: there is something for a person or --apply to do.
-3: cannot tell.
+3: cannot tell, for example when the source of a copied value was not supplied.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -43,6 +45,8 @@ STORES = {
 # Accounts in a shared service. Code does not make them yet, so a missing one is reported.
 OBJECT_STORE = ("S3_ACCESS_KEY", "S3_SECRET_KEY")
 GENERATED = ("AUTH_TOKEN_SECRET",)
+# The custom metadata keys of this script; other keys stay as they are.
+OURS = re.compile(r"synced_version|next_version|next_digest|(next_)?source\d+")
 
 
 def with_password(url: str, password: str) -> str:
@@ -54,13 +58,40 @@ def with_password(url: str, password: str) -> str:
     return urllib.parse.urlunsplit(parts._replace(netloc=netloc))
 
 
+def digest(data: dict) -> str:
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+def pack(key: str, items: set[str]) -> dict[str, str]:
+    """Names as custom metadata, which takes 1 to 512 bytes in each value."""
+    chunks: list[str] = []
+    for item in sorted(items):
+        if chunks and len(f"{chunks[-1]},{item}".encode()) <= 512:
+            chunks[-1] += f",{item}"
+        else:
+            chunks.append(item)
+    return {f"{key}{number}": chunk for number, chunk in enumerate(chunks, 1)}
+
+
+def unpack(key: str, metadata: dict) -> set[str]:
+    return {
+        item
+        for name, value in metadata.items()
+        if re.fullmatch(rf"{key}\d+", name)
+        for item in value.split(",")
+    }
+
+
 class Desired:
     """The entry that the sources ask for, and what a person still has to decide."""
 
-    def __init__(self, current: dict, base: dict | None, overwrite: set[str]):
+    def __init__(self, current: dict, base: dict | None, copied: set[str], overwrite: set[str]):
         self.current, self.base, self.overwrite = current, base, overwrite
+        self.copied = copied
         self.data = dict(current)
         self.covered: set[str] = set()
+        self.compared: set[str] = set()
+        self.matched: set[str] = set()
         self.added: list[str] = []
         self.updated: list[str] = []
         self.conflicts: list[str] = []
@@ -74,20 +105,23 @@ class Desired:
             self.added.append(name)
 
     def follow(self, name: str, want: str) -> None:
-        """The source wins, but not over a stored value that it cannot explain."""
+        """The source wins, but only over a value that is known to have come from it."""
         self.covered.add(name)
+        self.compared.add(name)
         have = self.current.get(name)
-        if have == want:
-            return
-        explained = self.base is not None and self.base.get(name) == have
-        if have is None:
-            self.added.append(name)
-        elif explained or name in self.overwrite:
-            self.updated.append(name)
-        else:
-            self.conflicts.append(name)
-            return
-        self.data[name] = want
+        if have != want:
+            explained = (
+                name in self.copied and self.base is not None and self.base.get(name) == have
+            )
+            if have is None:
+                self.added.append(name)
+            elif explained or name in self.overwrite:
+                self.updated.append(name)
+            else:
+                self.conflicts.append(name)
+                return
+            self.data[name] = want
+        self.matched.add(name)
 
     def store(self, password: str, url: str, template: str, user: str, db: str) -> None:
         held = self.data.get(url)
@@ -113,7 +147,9 @@ class Desired:
             (self.missing if needed else self.optional).append(name)
 
 
-def desired(app, env, facts, manifest, compose, current, base, external, overwrite) -> Desired:
+def desired(
+    app, env, facts, manifest, compose, current, base, copied, external, overwrite
+) -> Desired:
     spec = facts["apps"][app]
     fields = {field["env"]: field for field in manifest["fields"]}
     source = {name: field.get("source") for name, field in fields.items()}
@@ -121,15 +157,20 @@ def desired(app, env, facts, manifest, compose, current, base, external, overwri
         name: bool(field.get("required") or env in field.get("required_in", ()))
         for name, field in fields.items()
     }
-    want = Desired(current, base, overwrite)
+    unknown = sorted(external.keys() - fields.keys() - current.keys())
+    if unknown:
+        raise CannotTell(f"not a variable of this app: {', '.join(unknown)}; check the spelling")
+    want = Desired(current, base, copied, overwrite)
     default = {
         key: (re.search(rf"{key}:-([A-Za-z0-9_]+)", compose) or [None, app.replace("-", "_")])[1]
         for key in ("POSTGRES_USER", "POSTGRES_DB")
     }
     for store in spec.get("stores", ()):
         if store in STORES:
-            user = want.data.get("POSTGRES_USER") or default["POSTGRES_USER"]
-            db = want.data.get("POSTGRES_DB") or default["POSTGRES_DB"]
+            user, db = (
+                external.get(key) or want.data.get(key) or default[key]
+                for key in ("POSTGRES_USER", "POSTGRES_DB")
+            )
             want.store(*STORES[store], user, db)
     for name, field_source in source.items():
         # A random object store key is useless until its account exists, so none is made.
@@ -198,10 +239,30 @@ class Entry:
             raise CannotTell(f"writing the entry returned {status}")
         return answer["data"]["version"]
 
-    def record(self, metadata: dict) -> None:
-        status, _ = call("POST", self.meta_url, self.headers, {"custom_metadata": metadata})
+    def record(self, metadata: dict, consequence: str) -> None:
+        body = {"custom_metadata": metadata}
+        try:
+            status, _ = call("POST", self.meta_url, self.headers, body)
+        except CannotTell as error:
+            raise CannotTell(f"{error}; {consequence}") from None
         if status not in (200, 204):
-            raise CannotTell(f"recording the written version returned {status}")
+            raise CannotTell(f"recording returned {status}; {consequence}")
+
+
+def last_written(
+    entry: Entry, current: dict, version: int, metadata: dict
+) -> tuple[dict | None, int, set[str]]:
+    """The data that this script last wrote, its version, and the names copied from a source."""
+    intended = int(metadata.get("next_version") or 0)
+    if 0 < intended <= version:
+        data = current if intended == version else entry.read(intended)
+        if data is not None and digest(data) == metadata.get("next_digest"):
+            return data, intended, unpack("next_source", metadata)  # written, not yet recorded
+    synced = int(metadata.get("synced_version") or 0)
+    if not synced:
+        return None, 0, set()
+    data = current if synced == version else entry.read(synced)
+    return data, synced, unpack("source", metadata)
 
 
 def run(args, settings, say) -> int:
@@ -219,17 +280,12 @@ def run(args, settings, say) -> int:
     }
 
     current, version, metadata = entry.state()
-    synced = int(metadata.get("synced_version") or 0) or None
-    base = None
-    if synced:
-        base = current if synced == version else entry.read(synced)
-        if base is None:
-            say(f"version {synced}, the last one this script wrote, is gone")
-            if not args.accept_hand_edits:
-                say("refused: changes by hand cannot be named; --accept-hand-edits adopts them")
-                return 1
-    outside = set(filter(None, metadata.get("from_outside", "").split(","))) | external.keys()
-    outside |= {f["env"] for f in manifest["fields"] if f.get("source") == "external"}
+    base, synced, copied = last_written(entry, current, version, metadata)
+    if synced and base is None:
+        say(f"version {synced}, the last one this script wrote, is gone")
+        if not args.accept_hand_edits:
+            say("refused: changes by hand cannot be named; --accept-hand-edits adopts them")
+            return 1
     hand = sorted(
         name
         for name in set(current) | set(base or {})
@@ -242,9 +298,23 @@ def run(args, settings, say) -> int:
                 start[name] = base[name]
             else:
                 start.pop(name, None)
+    # A value that was changed by hand no longer counts as copied from its source.
+    still = set() if base is None else copied - set([] if args.revert_hand_edits else hand)
     want = desired(
-        args.app, args.env, facts, manifest, compose, start, base, external, set(args.overwrite)
+        args.app,
+        args.env,
+        facts,
+        manifest,
+        compose,
+        start,
+        base,
+        still,
+        external,
+        set(args.overwrite),
     )
+    declared = {f["env"] for f in manifest["fields"] if f.get("source") == "external"}
+    unchecked = sorted((still | declared) & want.data.keys() - want.compared)
+    sourced = (still | want.matched) & want.data.keys()
 
     say(f"entry: kv/{path}")
     for title, values in (
@@ -254,48 +324,52 @@ def run(args, settings, say) -> int:
         ("conflict, the store and the source differ", want.conflicts),
         ("missing", want.missing),
         ("missing, optional", want.optional),
-        ("no declared source, kept", sorted(set(want.data) - want.covered)),
+        ("not compared, its source was not supplied", unchecked),
+        ("no declared source, kept", sorted(set(want.data) - want.covered - set(unchecked))),
     ):
         if values:
             say(f"{title}: {', '.join(values)}")
 
     writes = want.data != current
-    stale = bool(want.data) and synced != version
     if not args.apply:
-        if stale and not synced:
+        if want.data and not synced:
             say("not yet adopted: --apply records this entry as the starting point")
+        stale = bool(want.data) and synced != version
         pending = writes or stale or want.conflicts or want.missing or hand
-        say("something to do" if pending else "nothing to do")
-        return 1 if pending else 0
+        say("cannot tell" if unchecked else "something to do" if pending else "nothing to do")
+        return 3 if unchecked else 1 if pending else 0
 
     if hand and not (args.accept_hand_edits or args.revert_hand_edits):
         say("refused: decide with --accept-hand-edits or --revert-hand-edits")
         return 1
-    # An accepted edit of a copied value would be undone by the next run that has the source.
-    unsourced = sorted((set(hand) & outside) - external.keys())
-    if args.accept_hand_edits and unsourced:
-        say(f"refused: change {', '.join(unsourced)} at its source and supply it here")
-        return 1
     if want.conflicts:
         say("refused: fix the source, or name each value to replace with --overwrite NAME")
         return 1
+    others = {key: value for key, value in metadata.items() if not OURS.fullmatch(key)}
     if writes:
+        # Record the intent first: if the record after the write fails, the next run knows it.
+        intent = {**others, "next_version": str(version + 1), "next_digest": digest(want.data)}
+        intent |= pack("next_source", sourced)
+        if synced:
+            intent |= {"synced_version": str(synced), **pack("source", copied)}
+        entry.record(intent, "nothing was written")
         version = entry.write(want.data, version)
-    record = {
-        **metadata,
-        "synced_version": str(version),
-        "from_outside": ",".join(sorted(outside & set(want.data))),
-    }
+    record = {**others, "synced_version": str(version), **pack("source", sourced)}
     recorded = bool(want.data) and record != metadata
     if recorded:
-        entry.record(record)
+        entry.record(
+            record,
+            f"version {version} is written; the next run picks it up"
+            if writes
+            else "nothing was written",
+        )
     if writes:
         say(f"written: version {version}")
     elif recorded:
         say(f"recorded: version {version} is the new starting point")
     else:
         say("nothing to change")
-    return 1 if want.missing else 0
+    return 3 if unchecked else 1 if want.missing else 0
 
 
 def main(argv: list[str] | None = None, settings=None) -> int:
@@ -316,8 +390,11 @@ def main(argv: list[str] | None = None, settings=None) -> int:
         return 3
     try:
         return run(args, settings, print)
-    except (CannotTell, KeyError, TypeError, ValueError, OSError) as error:
-        print(f"cannot tell: {type(error).__name__}: {error}", file=sys.stderr)
+    except CannotTell as error:
+        print(f"cannot tell: {error}", file=sys.stderr)
+        return 3
+    except Exception as error:  # the text of a parse error can quote a stored value
+        print(f"cannot tell: {type(error).__name__}", file=sys.stderr)
         return 3
 
 

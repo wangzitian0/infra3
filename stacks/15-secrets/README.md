@@ -18,4 +18,6 @@ Declares OpenBao KV v2 paths, AppRoles, and policies derived from `facts.yaml` a
 - a manifest field may declare `source` (`platform`, `generated`, `service`, `external`; infra2-sdk#680);
 - a stored name with no source is kept and listed.
 
-A change made by hand since the last run is named, and `--apply` refuses until a person passes `--accept-hand-edits` or `--revert-hand-edits`. No workflow runs this script yet.
+A change made by hand since the last run is named, and `--apply` refuses until a person passes `--accept-hand-edits` or `--revert-hand-edits`.
+
+A stored value is replaced without `--overwrite NAME` only when the script has seen it equal to its source, so a rotation made by hand is not undone by an old source value. A copied value whose source is not supplied is reported as not compared, and the run ends with exit 3 (cannot tell). The script records what it is about to write in the entry's custom metadata first, so a run that stops half way is recognised by the next one. No workflow runs this script yet.
