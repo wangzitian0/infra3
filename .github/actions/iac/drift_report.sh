@@ -6,7 +6,7 @@
 # The repository is public (Q39): the issue and the log carry stack names and exit codes only.
 set -euo pipefail
 
-ISSUE_TITLE="drift: a production stack differs from production.json or could not be checked"
+ISSUE_TITLE="drift: a stack differs from what the repository declares or could not be checked"
 
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 # `read` stops at the first newline, and a stack it drops would pass unchecked.
@@ -28,13 +28,14 @@ for stack in "${stacks[@]}"; do
 done
 
 if [ "${#findings[@]}" -eq 0 ]; then
-  echo "PASS: ${#stacks[@]} production stacks match production.json"
+  echo "PASS: ${#stacks[@]} stacks match what the repository declares"
   exit 0
 fi
 
 printf '%s\n' "${findings[@]}"
 body="$(printf '%s\n' \
-  "Exit 2: the stack differs from production.json. Any other code: it could not be checked." \
+  "Exit 2: the stack differs from its declared state (production.json, or for staging the commit it was last applied from)." \
+  "Any other code: it could not be checked." \
   "" \
   "${findings[@]}")"
 
