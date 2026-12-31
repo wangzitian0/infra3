@@ -108,7 +108,9 @@ def test_vendored_sdk_files_do_not_enlarge_the_glue_budget(tmp_path: Path) -> No
     shutil.copytree(REPO_ROOT / "services" / "canary", tmp_path / "services" / "canary")
     facts = extract_glue_to_compose_ratio_facts(tmp_path)
     own = sum(
-        len((tmp_path / "services" / app / "compose.yaml").read_text().splitlines())
+        len(p.read_text(encoding="utf-8").splitlines())
         for app in ("a", "b", "canary")
+        for p in (tmp_path / "services" / app).glob("*.yaml")
+        if p.name != "sdk_shared_env.yaml"
     )
     assert facts["compose_lines"] == own  # sdk_shared_env.yaml is infra2-sdk's text, not ours
