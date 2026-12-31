@@ -65,7 +65,7 @@ cmd_guard_migration() {
   if ! has_entries "$old_dir"; then
     exit 0
   fi
-  if [ -f "${raft_dir}/raft/openbao.db" ] || has_entries "$raft_dir"; then
+  if [ -f "${raft_dir}/vault.db" ] || [ -f "${raft_dir}/raft/raft.db" ] || has_entries "$raft_dir"; then
     exit 0
   fi
   echo "ERROR: refusing migration because old data dir ${old_dir} is non-empty while raft dir ${raft_dir} is missing or empty" >&2
@@ -230,7 +230,7 @@ cmd_run() {
   (cd "$unpack" && sha256sum -c SHA256SUMS >/dev/null)
 
   local raft_index
-  raft_index="$(jq -er 'select((.index | type == "number") and (.index > 0)) | .index' "${unpack}/meta.json")"
+  raft_index="$(jq -er '(.Index // .index) | select((type == "number") and (. > 0))' "${unpack}/meta.json")"
 
   local ts enc_name enc_path local_size remote_key remote_target remote_size
   ts="$(date -u +%Y%m%dT%H%M%SZ)"

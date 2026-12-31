@@ -465,16 +465,22 @@
           }
 
           template {
+            source      = "/etc/openbao/backup-env.ctmpl"
             destination = "/run/infra3/openbao-snapshot.env"
             perms       = 0600
-            contents    = <<-EOT
-            {% raw %}{{- with secret "kv/data/backup/production/dokploy00" -}}
-            {{- range $k, $v := .Data.data }}
-            {{ $k }}='{{ printf "%v" $v | replaceAll "'" "'\"'\"'" }}'
-            {{- end -}}
-            {{- end -}}{% endraw %}
-            EOT
           }
+
+    - name: Write OpenBao snapshot env template
+      ansible.builtin.copy:
+        dest: /etc/openbao/backup-env.ctmpl
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          {% raw %}{{- with secret "kv/data/backup/production/dokploy00" -}}
+          {{- range $k, $v := .Data.data }}
+          {{ $k }}='{{ printf "%v" $v | replaceAll "'" "'\"'\"'" }}'
+          {{ end }}{{ end }}{% endraw %}
 
     - name: Write OpenBao trigger agent configuration
       ansible.builtin.copy:
@@ -613,7 +619,7 @@
 
     - name: Check Raft database before retiring legacy OpenBao data directory
       ansible.builtin.stat:
-        path: /var/lib/openbao/raft/openbao.db
+        path: /var/lib/openbao/raft/vault.db
       register: openbao_raft_db_stat
 
     - name: Check backup status file before retiring legacy OpenBao data directory
