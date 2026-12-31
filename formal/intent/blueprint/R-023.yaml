@@ -48,11 +48,9 @@ nodes:
   MOD-05.silent-server-alerts:
     kind: promise
     module: MOD-05
-    says: "An incomplete report of any pool VM, and a report of a pool VM other than the sandbox that is missing or more than 300 seconds old, raise an alert once 3 checks in a row, 60 seconds apart, have seen it."
-    formula: >-
-      host_report_stale_after_sec == 300 and alert_check_period_sec == 60
-      and alert_checks_before_send == 3 and silent_server_is_alerted
-      and incomplete_report_is_alerted
+    says: "An incomplete report of any pool VM, and a missing report of a pool VM other than the sandbox, raise an alert, and the line after which a report is stale plus the checks before sending add up to at most 80 seconds."
+    formula: "host_report_stale_after_sec + alert_check_period_sec * alert_checks_before_send <= 80 and silent_server_is_alerted and incomplete_report_is_alerted"
+    not_yet: "A report is stale above 300 seconds and the evaluator sends at its third check, 60 seconds apart: 480 seconds (wangzitian0/infra3#431)."
 
   MOD-05.silent-sandbox-alerts:
     kind: promise
@@ -64,10 +62,9 @@ nodes:
   MOD-08.monitor-watched:
     kind: promise
     module: MOD-08
-    says: "The watchdog outside the house looks every 300 seconds and raises an alert when the evaluator's heartbeat is more than 180 seconds old."
-    formula: >-
-      monitor_heartbeat_stale_after_sec == 180 and watchdog_check_period_sec == 300
-      and silent_monitor_is_alerted
+    says: "The watchdog outside the house raises an alert when the evaluator's heartbeat stops, and its stale line plus its interval add up to at most 60 seconds."
+    formula: "monitor_heartbeat_stale_after_sec + watchdog_check_period_sec <= 60 and silent_monitor_is_alerted"
+    not_yet: "The line is 180 seconds and the watchdog looks every 300 (wangzitian0/infra3#431)."
 
   R-023.full-disk-alerted:
     kind: claim
@@ -86,7 +83,7 @@ nodes:
   R-023.silent-vm-alerted:
     kind: claim
     of: R-023
-    says: "A pool VM that misses 3 heartbeats in a row, or sends an incomplete report, raises an alert before a fourth is due (80 seconds after the last one)."
+    says: "A pool VM that misses 3 heartbeats in a row, or sends an incomplete report, raises an alert before a fourth is due at the slowest allowed beat (80 seconds after the last one)."
     formula: "incomplete_report_is_alerted and server_silence_to_alert_sec <= 80 and monitor_silence_to_alert_sec <= 80"
     not_yet: "The alert leaves up to 480 seconds after the last report, and up to 540 seconds for the VM that runs the evaluator: a report is stale only above 300 seconds and the evaluator then sends at its third check (wangzitian0/infra3#431)."
 
@@ -102,3 +99,9 @@ nodes:
     of: R-023
     says: "The digital worker cannot spend past a hard limit that its vendors enforce."
     formula: "worker_spend_stops_at_a_hard_limit"
+
+  MOD-08.monitor-silence-alerted:
+    kind: promise
+    module: MOD-08
+    says: "The watchdog outside the house raises an alert when the evaluator's heartbeat stops."
+    formula: "silent_monitor_is_alerted"

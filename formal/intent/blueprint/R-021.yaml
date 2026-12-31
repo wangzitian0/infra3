@@ -48,8 +48,9 @@ nodes:
   MOD-08.cold-schedule:
     kind: promise
     module: MOD-08
-    says: "A production backup lands off-site within 2 hours, a run and its wait fit in 48 hours, and the newest copy raises an alert after one run could have finished and no later than two periods."
-    formula: "0 < code_prod_backup_period_hours and 0 < code_prod_backup_max_run_hours <= 2 and code_prod_backup_period_hours + code_prod_backup_max_run_hours <= 48 and code_prod_backup_period_hours + code_prod_backup_max_run_hours < alert_daily_backup_stale_hours <= 2 * code_prod_backup_period_hours"
+    says: "A production backup lands off-site within 2 hours, a run and its wait fit in 48 hours, and the newest copy raises an alert after one run could have finished and before two periods, so that the alert has left by then."
+    formula: "0 < code_prod_backup_period_hours and 0 < code_prod_backup_max_run_hours <= 2 and code_prod_backup_period_hours + code_prod_backup_max_run_hours <= 48 and code_prod_backup_period_hours + code_prod_backup_max_run_hours < alert_daily_backup_stale_hours < 2 * code_prod_backup_period_hours"
+    not_yet: "The line is 48 hours with a run every 24, ages are rounded down to hours and checked after it, so the alert leaves past two periods (wangzitian0/infra3#300)."
 
   MOD-08.cold-missing-alert:
     kind: promise
@@ -110,7 +111,7 @@ nodes:
   R-021.plane-alive-loss:
     kind: claim
     of: R-021
-    says: "With the rescue and management planes alive and the application plane down, its data damaged or deleted included, at most 1 hour of production data is lost."
+    says: "With the rescue and management planes alive and the application plane down, its data damaged or deleted included, at most 1 hour of production data is lost, while backups succeed."
     formula: "implies(production_has_a_hot_copy, plane_alive_hours_of_data_lost <= 1) and production_has_a_hot_copy"
     not_yet: "Hourly copies arrive with Storage00 (wangzitian0/infra3#301), by the owner's choice; until then the newest copy can be 26 hours old."
 

@@ -9,6 +9,6 @@ stories:
   - id: S-026-2
     law: R-026
     sentence: "c849001eafa37696"
-    story: The old VPS is wiped after two restore drills have passed.
+    story: The old VPS is wiped after two full restores and a drill have passed.
     given: {vps_restore_drills_before_wipe: 2, vps_min_restore_drills: 2}
     verdict: pass
