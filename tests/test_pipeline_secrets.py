@@ -245,10 +245,18 @@ def test_every_way_of_naming_a_secret_is_read(tmp_path: Path) -> None:
     (tmp_path / "a.yaml").write_text(
         "jobs:\n  one:\n    environment: staging\n    steps:\n"
         "      - run: ls stacks/15-secrets.tf docs/secrets.md\n"
-        "      - run: echo ${{ hashFiles('stacks/15-secrets/**') }}\n",
+        "      - run: echo ${{ hashFiles('stacks/15-secrets/**', 'secrets.md') }}\n"
+        "      - run: echo ${{ steps.x.outputs.secrets-changed }}\n",
         encoding="utf-8",
     )
     assert pipeline_secrets.needed(tmp_path) == {"staging": set()}
+    # A string that holds "}}" does not end the expression.
+    (tmp_path / "a.yaml").write_text(
+        "jobs:\n  one:\n    environment: staging\n    steps:\n"
+        "      - run: echo ${{ format('{{0}}', secrets.AFTER_BRACES) }}\n",
+        encoding="utf-8",
+    )
+    assert pipeline_secrets.needed(tmp_path) == {"staging": {"AFTER_BRACES"}}
     for job in (
         "environment: staging\n    env:\n      A: ${{ secrets[format('{0}_X', 'A')] }}\n",
         "environment: ${{ inputs.environment }}\n",

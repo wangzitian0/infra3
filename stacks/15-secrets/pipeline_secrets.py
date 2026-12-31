@@ -44,10 +44,14 @@ RECORD = "SECRETS_SYNC_RECORD"
 SEEN = "seen "
 # GitHub gives each run this one itself.
 BUILT_IN = {"GITHUB_TOKEN"}
-# A secret is reachable only inside an expression, as `secrets.NAME` or `secrets['NAME']`.
-EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
-SECRET = re.compile(r"\bsecrets(?:\.([A-Za-z_]\w*)|\[\s*'([A-Za-z_]\w*)'\s*\])")
-LITERAL = re.compile(r"'[^']*'")
+# A secret is reachable only inside an expression. A string in it may hold "}}".
+EXPRESSION = re.compile(r"\$\{\{((?:'[^']*'|[^'])*?)\}\}", re.DOTALL)
+# In an expression: a named secret, a string (skipped whole), or any other use of the context.
+SECRET = re.compile(
+    r"(?<![\w.-])secrets(?:\.([A-Za-z_]\w*)|\[\s*'([A-Za-z_]\w*)'\s*\])"
+    r"|'[^']*'"
+    r"|(?<![\w.-])(secrets)(?![\w-])"
+)
 
 
 def strings(node):
@@ -67,11 +71,12 @@ def names_in(node) -> set[str]:
     found: set[str] = set()
     for text in strings(node):
         for expression in EXPRESSION.findall(text):
-            # GitHub reads a secret name without regard to case and stores it in upper case.
-            named = SECRET.findall(expression)
-            found.update((dotted or quoted).upper() for dotted, quoted in named)
-            if re.search(r"\bsecrets\b", LITERAL.sub("", SECRET.sub("", expression))):
-                raise CannotTell("a workflow computes a secret name; the needed names are unknown")
+            for dotted, quoted, other in SECRET.findall(expression):
+                if other:
+                    raise CannotTell("a workflow computes a secret name; the names are unknown")
+                if dotted or quoted:
+                    # GitHub reads a name without regard to case and stores it in upper case.
+                    found.add((dotted or quoted).upper())
     return found - BUILT_IN
 
 
