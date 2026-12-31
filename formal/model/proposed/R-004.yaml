@@ -1,0 +1,5 @@
+unstated:
+  R-004:
+    - "older wording: with gateway00 down and one rescue path failed, access survives by the other."
+    - "means: the two paths, their apps and accounts, the audTag check, the SSH settings and the Tailscale host flags."
+    - "dropped: the owner dropped the bound of 3 Tailscale nodes as a need; the sentence and its formulas go with wangzitian0/infra3#496."

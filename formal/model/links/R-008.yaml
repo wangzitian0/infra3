@@ -15,6 +15,9 @@ links:
     - sentence: "bd0f23c8aa1a68d4"
       clauses:
         - no_bypass_outside_vnc_ws
+    - sentence: "950ac015aedb10f6"
+      clauses: []
+      note: "No formula of the older model states it; see R-008.tailscale-is-enough on the proof board."
 unstated:
   - clause: R-008/no_fourth_entry_account
     note: "Only the deprecated R-006 states that there is no fourth entry account."

@@ -1,0 +1,14 @@
+nodes:
+  R-004.owner-gets-in:
+    kind: claim
+    of: R-004
+    says: "While the management plane is broken, the owner still gets in."
+    formula: "the_owner_gets_in_while_the_management_plane_is_broken"
+    not_yet: "The rescue paths are set up by hand, and no drill breaks the management plane and goes in (wangzitian0/infra3#318, wangzitian0/infra3#320)."
+
+  R-004.outsiders-kept-out:
+    kind: claim
+    of: R-004
+    says: "While the management plane is broken, outsiders are still kept out."
+    formula: "outsiders_are_kept_out_while_the_management_plane_is_broken"
+    not_yet: "No check reads the sign-in rule that the rescue paths enforce on the host (wangzitian0/infra3#267)."

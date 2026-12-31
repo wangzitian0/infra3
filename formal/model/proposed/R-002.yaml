@@ -1,0 +1,3 @@
+unstated:
+  R-002:
+    - "means: a rollback touches only its own disk; staging-reset is the command that restores staging."

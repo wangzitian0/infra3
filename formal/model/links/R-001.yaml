@@ -2,9 +2,10 @@ schema_version: 1
 links:
   R-001:
     # 1. $OWNER_GITHUB and $OWNER_EMAIL credentials, browser cookies, and private keys ...
-    - sentence: "bc321c68caaaeec0"
+    - sentence: "fdc76306324d2f34"
       clauses:
         - no_owner_cred_on_machine
+      note: "the formula still allows no owner credential at all, without the one exception"
     # 2. $AI_EMAIL (via $AI_GITHUB and $OP_VAULT_AI_ID) holds custody of Cloudflare, R2, ...
     - sentence: "8fbcb6c6f0702792"
       clauses:
@@ -25,6 +26,12 @@ links:
     - sentence: "053b683f21668b4b"
       clauses:
         - owner_can_self_merge
+    - sentence: "9da80811f3060c0e"
+      clauses: []
+      note: "No formula of the older model states it; see R-001.recovery-card-brings-owner-back on the proof board."
+    - sentence: "bd88dcb0dc700391"
+      clauses: []
+      note: "No formula of the older model states it; see R-001.recovery-card-three-copies on the proof board."
 unstated:
   - clause: R-001/no_fourth_entry_account
     note: "Only the deprecated R-006 states that there is no fourth entry account."

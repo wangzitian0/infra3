@@ -1,0 +1,27 @@
+nodes:
+  MOD-03.iac-declares-no-rescue-reach:
+    kind: promise
+    module: MOD-03
+    says: "No stack or module declares a resource that sets the node's or the datacenter's network or firewall, or the tailnet."
+    formula: "iac_resources_that_reach_the_rescue_layer == 0"
+
+  R-005.application-mistake-contained:
+    kind: claim
+    of: R-005
+    says: "A mistake in the application plane cannot touch the rescue plane or the management plane."
+    formula: "an_application_mistake_cannot_touch_rescue_or_management"
+    not_yet: "No drill or check reads what an application can reach in those two planes (wangzitian0/infra3#318)."
+
+  R-005.deploy-tooling-cannot-touch-rescue:
+    kind: claim
+    of: R-005
+    says: "Deploy tooling cannot touch the rescue plane."
+    formula: "iac_resources_that_reach_the_rescue_layer == 0 and no_deploy_credential_can_change_the_rescue_plane"
+    not_yet: "The stacks declare nothing of the rescue plane, but no check reads what the deploy credentials are granted (wangzitian0/infra3#267)."
+
+  R-005.rescue-change-reverts:
+    kind: claim
+    of: R-005
+    says: "Every change to the rescue plane reverts by itself after 10 minutes unless it is confirmed."
+    formula: "rescue_changes_without_an_automatic_revert == 0 and minutes_until_an_unconfirmed_rescue_change_reverts <= 10"
+    not_yet: "The revert timer is armed by hand, and nothing reads that it was (wangzitian0/infra3#267)."

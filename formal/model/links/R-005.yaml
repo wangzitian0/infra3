@@ -22,3 +22,9 @@ links:
         - host_rollback_timer_pos
         - host_rollback_timer_cap
         - host_manual_edit_logged
+    - sentence: "badba9d70a64c427"
+      clauses: []
+      note: "No formula of the older model states it; see R-005.application-mistake-contained on the proof board."
+    - sentence: "66ce78d04a050db7"
+      clauses: []
+      note: "No formula of the older model states it; see R-005.rescue-change-reverts on the proof board."

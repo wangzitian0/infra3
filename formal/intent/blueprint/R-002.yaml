@@ -1,0 +1,28 @@
+nodes:
+  R-002.dirtied-machine-clean-again:
+    kind: claim
+    of: R-002
+    says: "A dirtied throwaway machine, sandbox or digital worker's machine is clean again within 300 seconds."
+    formula: "seconds_to_clean_a_dirtied_machine <= 300"
+    not_yet: "Nothing rolls these machines back on demand, and no rollback time is measured (wangzitian0/infra3#318)."
+
+  R-002.staging-back-in-an-hour:
+    kind: claim
+    of: R-002
+    says: "A broken staging is back within 1 hour."
+    formula: "hours_to_bring_back_a_broken_staging <= 1"
+    not_yet: "scripts/staging_reset.sh bounds its own run and fails past the bound, but no drill has measured how long a broken staging takes to be back (wangzitian0/infra3#318)."
+
+  R-002.worker-memory-survives-rollback:
+    kind: claim
+    of: R-002
+    says: "A rollback of the digital worker's machine loses none of its memory."
+    formula: "memory_lost_by_a_rollback_of_the_worker == 0"
+    not_yet: "The memory repository outside the machine is not built (wangzitian0/infra3#317)."
+
+  R-002.worker-memory-revertible:
+    kind: claim
+    of: R-002
+    says: "A damaged memory of the digital worker can be reverted to an older version."
+    formula: "a_damaged_worker_memory_can_be_reverted"
+    not_yet: "The memory repository outside the machine is not built (wangzitian0/infra3#317)."

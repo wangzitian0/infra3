@@ -6,11 +6,11 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M1-01` Bare-metal host, dual rescue doors, and out-of-pool ops00 baseline
 
-- [R-001](proof/R-001.md) Separation of Powers and Anti-Self-Lockout Sovereignty · **open** no part yet; not approved as stated in full
+- [R-001](proof/R-001.md) Separation of Powers and Anti-Self-Lockout Sovereignty · **open** 0 of 6 parts derived; not approved as stated in full
 
-- [R-004](proof/R-004.md) Dual Outbound Rescue Channels and Local Fail-Closed Auth · **open** no part yet; not approved as stated in full
+- [R-004](proof/R-004.md) Dual Outbound Rescue Channels and Local Fail-Closed Auth · **open** 0 of 2 parts derived; not approved as stated in full
 
-- [R-008](proof/R-008.md) Zero-Client Browser Rescue, Mobile Terminal, and VPN-Free Corporate Access · **open** no part yet; not approved as stated in full
+- [R-008](proof/R-008.md) Zero-Client Browser Rescue, Mobile Terminal, and VPN-Free Corporate Access · **open** 0 of 4 parts derived; not approved as stated in full
 
 - [R-010](proof/R-010.md) Zero Inbound WAN Exposure and No Public IPv6 RA · **open** no part yet; not approved as stated in full
 
@@ -22,7 +22,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M2-01` Pool bridge, template, state buckets, and inventory governance
 
-- [R-005](proof/R-005.md) Rescue Base Excluded from IaC and Manual Auto-Rollback Lock · **open** no part yet; not approved as stated in full
+- [R-005](proof/R-005.md) Rescue Base Excluded from IaC and Manual Auto-Rollback Lock · **open** 0 of 3 parts derived; not approved as stated in full
 
 - [R-011](proof/R-011.md) Cross-Subnet, Cross-Role, and Credential Isolation · **open** no part yet; not approved as stated in full
 
@@ -44,7 +44,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M2-08` Immutable backup lock target and bot externalized reversion drill
 
-- [R-002](proof/R-002.md) Full-Plane Rapid Reversion SLA · **open** no part yet; not approved as stated in full
+- [R-002](proof/R-002.md) Full-Plane Rapid Reversion SLA · **open** 0 of 4 parts derived; not approved as stated in full
 
 ### `V-M2-09` Single-page status summary, out-of-band watchdog, and runtime breakers
 

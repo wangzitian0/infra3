@@ -11,11 +11,13 @@ laws:
     sources:
       - "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners"
     clauses:
-      - "`$OWNER_GITHUB` and `$OWNER_EMAIL` credentials, browser cookies, and private keys must never reside on any server, including `$HOST_NODE_NAME` and `ops00`."
+      - "`$OWNER_GITHUB` and `$OWNER_EMAIL` credentials, browser cookies, and private keys must never reside on any server, including `$HOST_NODE_NAME` and `ops00`. The one exception is a key that only writes to one locked backup bucket of the owner: it cannot change the lock or delete what the bucket holds."
       - "`$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of Cloudflare, R2, Tailscale, Google Drive cold backups, and `ops00`, isolating infrastructure risk from `$OWNER_EMAIL` personal accounts. The one exception is the locked backup R2 account, its lock rules and the offline recovery keys, which stay with `$OWNER_EMAIL` alone."
       - "`$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$R2_BOT_BUCKET`, `$BOT_DOMAIN`, and non-protected GitHub branches, and must hold zero access to `$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$HOST_NODE_NAME`, or `ops00` shared Chrome (`:9222`)."
       - "Every pull request or escalation requiring `$OWNER_GITHUB` approval must include a concise background summary and its formal impact closure (`R_delta -> MOD_delta -> V_delta`)."
       - "Repository rulesets on `$INFRA_REPO` must grant `$OWNER_GITHUB` bypass rights so owner-authored pull requests cannot deadlock on self-review."
+      - "With the AI account and every server lost, the owner can still sign in and decrypt the backups with a recovery card and their own vault."
+      - "The recovery card has one copy in Google Drive, one in 1Password and one printed copy kept away from the machine."
 
   - id: R-002
     title: Full-Plane Rapid Reversion SLA
@@ -32,7 +34,8 @@ laws:
       - "`ubuntu102` can be rolled back to a clean state; the rollback touches only its own disk, and the digital worker's memory kept outside that disk is unaffected."
       - "The digital worker's memory kept outside that disk has a history that it can be reverted to."
       - "A rollback of `ubuntu102` completes within `300` seconds."
-      - "`staging-reset` restores `ubuntu100` within `300` seconds or reports failure."
+      - "A broken staging is back within `1` hour: `staging-reset` restores `ubuntu100` or reports failure."
+      - "A dirtied throwaway machine, sandbox or digital worker's machine is clean again within `300` seconds."
 
   - id: R-003
     title: Downtime Budget, Empirical Priors, and Anti-Overengineering Floor
@@ -68,6 +71,7 @@ laws:
       - "`$HOST_NODE_NAME` runs two host-direct outbound rescue channels bypassing `gateway00`: `$RESCUE_TUNNEL_NAME` (5 HTTPS Access apps for `$AI_EMAIL`: `$RESCUE_PVE_URL`, `$RESCUE_OPS_URL`, `$RESCUE_ONT_URL`, `$RESCUE_AP1_URL`, `$RESCUE_AP2_URL`) and Tailscale (`$OWNER_EMAIL` and `$AI_EMAIL` to `$TS_HOST_IP` and `$TS_OPS_IP`)."
       - "When `gateway00` is down and either single rescue channel fails, `$AI_EMAIL` (via the surviving channel) and `$OWNER_EMAIL` (when Tailscale survives) must retain access to `$HOST_NODE_NAME`, `ops00`, and `$ONT_LAN_IP`/AP admin surfaces."
       - "Rescue connectors enforce local `access.required: true` with `audTag` verification (returning `403` even if edge Access policy is deleted), `$HOST_NODE_NAME` disables `root` SSH in favor of `$HOST_SSH_USER` and `PermitOpen`-restricted `$ROUTERFWD_SSH_USER`, and Tailscale runs on `<= 3` nodes (`$HOST_NODE_NAME`, `ops00`, `gateway00`) with host flags `--accept-dns=false --accept-routes=false --auto-update=false`."
+      - "While the management plane is broken, the owner still gets in and outsiders are still kept out."
 
   - id: R-005
     title: Rescue Base Excluded from IaC and Manual Auto-Rollback Lock
@@ -88,6 +92,8 @@ laws:
       - "Owner intent: IaC must not even be able to touch the rescue layer (board `V-M2-05`). IaC holds no credential that can change the rescue layer (the host, both rescue channels, `ops00`), so exclusion never rests on code that merely leaves it out: OpenTofu virtualization API tokens can change only what is in the `infra3` resource pool, with zero permission to alter host networking or out-of-pool `ops00`; outside the pool they only read audit data and attach machines to the host's existing bridges."
       - "Owner intent: the rest of the network and firewall, and each new container or machine, is taken over by IaC (board `R-016` `V-M2-10`). All other network and firewall configuration, including that of every new container and machine, is IaC-managed. One exception today: the internal bridge is not part of the rescue layer, but it is managed by hand for now; managing it with IaC through an SDN simple zone is untested."
       - "Before any manual network, firewall, or rescue edit on `$HOST_NODE_NAME`, an unconfirmed `10`-minute `systemd-run --on-active=10m` rollback timer must be armed first and the operation logged (timestamp, summary, verification) in `$GDRIVE_OPS_LOG_DOC`."
+      - "A mistake in the application plane cannot touch the rescue plane or the management plane."
+      - "Every change to the rescue plane reverts by itself after `10` minutes unless it is confirmed."
 
   - id: R-006
     title: Retire Dedicated Fourth Entry Google Account
@@ -133,6 +139,7 @@ laws:
       - "Operators on any phone or laptop with zero local VPN client can reach `$RESCUE_PVE_URL`, `$RESCUE_OPS_URL` (KasmVNC desktop and portrait `/tty/` terminal), `$RESCUE_ONT_URL`, `$RESCUE_AP1_URL`, and `$RESCUE_AP2_URL` strictly via browser HTTPS through `$CF_ACCESS_TEAM`."
       - "Corporate workstations without VPN access reach designated internal control surfaces (Dokploy, SigNoz, OpenPanel, Homer, Prefect) and `ubuntu102` SSH strictly behind authenticated Cloudflare Access applications, never unauthenticated bypass policies."
       - "If a PVE browser console WebSocket path requires an Access bypass, the bypass pattern is restricted solely to `^/api2/json/nodes/[^/]+/(qemu|lxc)/[0-9]+/vncwebsocket$`."
+      - "A machine that has only Tailscale is enough to complete a rescue."
 
   - id: R-009
     title: Single-Center Home Autonomy and Decoupled External VPS
