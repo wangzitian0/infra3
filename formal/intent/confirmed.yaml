@@ -216,6 +216,7 @@ laws:
       - "OpenBao uses an encrypted persistent volume on `dokploy00`."
       - "Application containers receive runtime secrets exclusively via `vault-agent` `tmpfs` mounts (retrying continuously until OpenBao unseals); no plaintext application secret is kept on a persistent server disk or in Git, and the only credentials on a server disk are `0600 root:root` bootstrap files (a host's AppRole `role_id`/`secret_id`, and on `dokploy00` the 1Password Service Account token used to unseal)."
       - "GitHub Actions workflows reference only the fixed `O(1)` bootstrap secret allowlist declared in `formal/pinned/modules.yaml`, never per-app credentials, cross-stack IDs, or notification webhooks (ratcheted down from baseline debt during #135)."
+      - "Owner intent: an offline copy of the password vaults is made every day and kept for 3 months, and two failed copies in a row raise an alert within `48h`."
 
   - id: R-014
     title: Prohibit Connect Server and Fifth Bootstrap Vault on Deploy Controller
@@ -266,6 +267,9 @@ laws:
       - "No persistent server stores irreplaceable state solely on local VM disks outside declarative IaC and the `3` external rebuild sources."
       - "Owner intent: PVE is installed on site, the Cloudflare and Tailscale doors open, `ops00` is set up by script, and the rest is IaC (board `V-M2-10`). The bootstrap chain is scripted, not IaC: `$OWNER_GITHUB` installs PVE on site, Cloudflare makes the host reachable from the web, Tailscale gives SSH from other machines, and `ops00` is built by the `cornerstone` repository (environment install and skill sync only) plus a separate VM build step; apart from the `R-005` host-script exception, everything after it, including every new container and machine, is IaC."
       - "Owner intent: rescue by hand from a clear document, management `100%` by script, business `100%` by IaC (board `V-M2-10`). Rebuild follows three planes: the rescue plane is restored by hand plus scripts with no IaC, following one clear document that names the link to open at each step (held privately, `R-017`); the management plane is restored `100%` by scripts, keeping IaC where it already is IaC; the business plane is `100%` IaC with no manual operation."
+      - "Owner intent: a drill that takes the whole of staging down and restores it passes, and its pass stands for production, so staging and production back up and restore with the same code, differing only in a few environment values."
+      - "Owner intent: restoring the management plane or the whole machine is drilled on a separate throwaway machine with the same code, not on staging, which shares the management plane with production."
+      - "Owner intent: the recovery card is kept in three places: one copy in Google Drive, one in 1Password and one printed copy kept away from the machine."
       - "The repository respects the declared module encapsulation boundaries in `formal/pinned/modules.yaml` and satisfies stratified downward fault immunity (`upper/parallel crash + fault => lower Healthy and Convergeable`) across `unit_run_dep`, `unit_converge_dep`, and `unit_can_damage`."
 
   - id: R-017
@@ -367,9 +371,13 @@ laws:
       - "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"
       - "https://github.com/rustfs/rustfs/releases"
     clauses:
-      - "Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_batch` with a cold (off-site) period `<= 24h` for prod and `<= 168h` for non-prod: if the physical machine is destroyed, at most `48h` of production data are lost and production is back from the cold copy within `72h`; if production data is damaged while the management plane survives, at most `1h` of data is lost; staleness alerts satisfy `period + max_run < alert <= 2 * period`."
+      - "Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_batch`, off-site copies in scheduled batches; how often a copy is taken and how long it is kept are design."
+      - "Owner intent: recovery is designed in three classes, kept apart: (1) with the rescue and management planes alive and the application plane down, at most `1h` of production data is lost and production is back within `6h`, while the hot copy is running; (2) with only the rescue plane alive, at most `48h` are lost and production is back within `24h`; (3) with the machine destroyed, or the rescue plane down too, at most `48h` are lost and every service is back within `72h`, the operating steps and the data transfer together within one day."
+      - "Owner intent: staging has no hot copy and one floor, at most `48h` of data lost and restorable within `72h`; preview is not backed up."
+      - "Owner intent: a stopped backup is found within `24h`."
+      - "Owner intent: no new database or storage bucket is silently left out of backup."
       - "Persistent VMs (`keep: true`) enforce dual deletion protection in both OpenTofu (`prevent_destroy = true`) and Proxmox (`protection = true`), while disposable VMs (`keep: false`) remain rebuildable from code."
-      - "Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock that neither machine tokens nor `$AI_EMAIL` can remove or shorten, with retention `>= 30` days and strictly exceeding automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`); hot copies are kept `>= 3` days."
+      - "Encrypted backups are written to an R2 account that only the owner controls, under a bucket lock that neither machine tokens nor `$AI_EMAIL` can remove or shorten; the number of days is design and strictly exceeds automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`)."
       - "Backup volumes verify the mount point before writing keeping `200 GiB` of empty headroom, object stores and Docker drivers fall inside verified `component_capabilities` intervals, and missing native provider auth headers require `cloudflared access tcp` compensation."
 
   - id: R-022

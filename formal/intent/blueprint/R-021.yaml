@@ -9,7 +9,7 @@ nodes:
 
   replacement_machine_within_48h:
     kind: assumption
-    says: "A machine to rebuild on is ready, and the rebuild has started, within 48 hours of losing the physical machine."
+    says: "A machine to rebuild on is ready, and the rebuild has started, within 48 hours of losing the physical machine or the rescue plane."
 
   cold_rebuild_within_24h:
     kind: assumption
@@ -25,7 +25,7 @@ nodes:
 
   cold_loss:
     kind: rule
-    says: "If the machine is destroyed, the data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land."
+    says: "If the machine is destroyed, or the rescue plane is down too, the data lost is at most the stale-backup alert time plus one backup interval plus the time a backup takes to land."
     formula: >-
       implies(stale_alert_repaired_by_next_run,
       machine_lost_hours_of_data_lost
@@ -51,6 +51,39 @@ nodes:
       machine_lost_hours_of_data_lost
       <= alert_missing_cold_copy_hours + 19 + code_prod_backup_max_run_hours)
 
+  rescue_only_loss:
+    kind: rule
+    says: "With only the rescue plane alive, the data lost is at most the missing-copy alert time plus 19 hours to replace a failed copy plus the time a backup takes to land, if the landed copy restores."
+    formula: >-
+      implies(stale_cold_copy_replaced_within_19h and landed_cold_copy_restores,
+      rescue_only_hours_of_data_lost
+      <= alert_missing_cold_copy_hours + 19 + code_prod_backup_max_run_hours)
+
+  work_and_transfer:
+    kind: rule
+    says: "After the machine is lost, the operating steps and the data transfer are the rebuild and load on a ready machine, at most 24 hours, if the landed copy restores."
+    formula: >-
+      implies(cold_rebuild_within_24h and landed_cold_copy_restores,
+      machine_lost_hours_of_work_and_transfer <= 24)
+
+  staging_loss:
+    kind: rule
+    says: "Staging data lost is at most the non-production stale-backup alert time plus one non-production backup interval plus the time a backup takes to land."
+    formula: >-
+      implies(stale_alert_repaired_by_next_run,
+      staging_hours_of_data_lost
+      <= alert_weekly_backup_stale_hours + code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours)
+
+  stopped_prod_backup_found:
+    kind: rule
+    says: "A stopped production backup is found at most the missing-copy alert time after the last good copy."
+    formula: "prod_stopped_backup_hours_to_find <= alert_missing_cold_copy_hours"
+
+  stopped_staging_backup_found:
+    kind: rule
+    says: "A stopped non-production backup is found at most the non-production stale-backup alert time after the last good copy."
+    formula: "staging_stopped_backup_hours_to_find <= alert_weekly_backup_stale_hours"
+
   MOD-08.cold-schedule:
     kind: promise
     module: MOD-08
@@ -73,27 +106,99 @@ nodes:
     says: "Cold copies stay locked for at least 30 days."
     formula: "worm_retention_days >= 30"
 
+  MOD-08.nonprod-schedule:
+    kind: promise
+    module: MOD-08
+    says: "Non-production is backed up at least every 168 hours, a run lands within 6 hours, and an old newest copy raises an alert after one run could have finished, within two periods and no later than 192 hours."
+    formula: >-
+      0 < code_nonprod_backup_period_hours <= 168 and 0 < code_nonprod_backup_max_run_hours <= 6
+      and code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours
+      < alert_weekly_backup_stale_hours <= 2 * code_nonprod_backup_period_hours
+      and alert_weekly_backup_stale_hours <= 192
+
   R-021.machine-lost-loss:
     kind: claim
     of: R-021
-    says: "If the physical machine is destroyed, at most 48 hours of production data are lost."
+    says: "If the physical machine is destroyed, or the rescue plane is down too, at most 48 hours of production data are lost."
     formula: "machine_lost_hours_of_data_lost <= 48"
 
   R-021.cold-kept:
     kind: claim
     of: R-021
-    says: "No machine credential can remove a cold copy for 30 days."
-    formula: "days_a_cold_copy_survives >= 30"
+    says: "No machine credential can remove a cold copy while it is locked."
+    formula: "days_a_cold_copy_survives > 0"
 
   R-021.machine-lost-restore:
     kind: claim
     of: R-021
-    says: "If the physical machine is destroyed, production is back from the cold copy within 72 hours."
+    says: "If the physical machine is destroyed, or the rescue plane is down too, every service is back from the cold copy within 72 hours."
     formula: "machine_lost_hours_to_restore <= 72"
+
+  R-021.machine-lost-work:
+    kind: claim
+    of: R-021
+    says: "In that case the operating steps and the data transfer together take at most one day."
+    formula: "machine_lost_hours_of_work_and_transfer <= 24"
 
   R-021.plane-alive-loss:
     kind: claim
     of: R-021
-    says: "If production data is damaged while the management plane survives, at most 1 hour of data is lost."
+    says: "With the rescue and management planes alive and the application plane down, at most 1 hour of production data is lost."
     formula: "plane_alive_hours_of_data_lost <= 1"
-    not_yet: "Hourly copies arrive with Storage00 (#301), by the owner's choice; until then the newest hot copy can be 26 hours old."
+    not_yet: "Hourly copies arrive with Storage00 (#301), by the owner's choice; until then the newest copy can be 26 hours old (24 between runs plus 2 to land), or 48 after one failed run (27 + 19 + 2)."
+
+  R-021.plane-alive-restore:
+    kind: claim
+    of: R-021
+    says: "With the rescue and management planes alive and the application plane down, production is back within 6 hours."
+    formula: "plane_alive_hours_to_restore <= 6"
+    not_yet: "The time to notice plus the time to restore from a copy has never been measured, and no design value bounds either (wangzitian0/infra3#382)."
+
+  R-021.rescue-only-loss:
+    kind: claim
+    of: R-021
+    says: "With only the rescue plane alive, at most 48 hours of production data are lost."
+    formula: "rescue_only_hours_of_data_lost <= 48"
+
+  R-021.rescue-only-restore:
+    kind: claim
+    of: R-021
+    says: "With only the rescue plane alive, production is back within 24 hours."
+    formula: "rescue_only_hours_to_restore <= 24"
+    not_yet: "The wait until the rebuild starts plus the rebuild and load (assumed at most 24 hours) must fit in 24, which leaves no time to notice and start, and no rebuild has been timed (wangzitian0/infra3#382)."
+
+  R-021.staging-loss:
+    kind: claim
+    of: R-021
+    says: "At most 48 hours of staging data are lost."
+    formula: "staging_hours_of_data_lost <= 48"
+    not_yet: "Non-production is backed up weekly: 192 to alert plus 168 between runs plus 6 to land is 366 hours (wangzitian0/infra3#282)."
+
+  R-021.staging-restore:
+    kind: claim
+    of: R-021
+    says: "Staging can be restored within 72 hours."
+    formula: "staging_hours_to_restore <= 72"
+    not_yet: "No staging restore has been run or timed (wangzitian0/infra3#382)."
+
+  R-021.stopped-backup-found:
+    kind: claim
+    of: R-021
+    says: "A stopped backup is found within 24 hours."
+    formula: "prod_stopped_backup_hours_to_find <= 24 and staging_stopped_backup_hours_to_find <= 24"
+    not_yet: "Counted from the last good copy, the missing-copy alert is 27 hours and the non-production alert 192; with one production run a day an alert on the age of the copy cannot go below 26 (24 + 2) (wangzitian0/infra3#300)."
+
+  R-021.nothing-left-out:
+    kind: claim
+    of: R-021
+    says: "No new database or storage bucket is silently left out of backup."
+    formula: "no_new_database_or_bucket_is_left_out_silently"
+    not_yet: "New buckets and new Postgres or Redis on the production machine are collected, but no check covers every kind of store (wangzitian0/infra3#282)."
+
+unstated:
+  R-021:
+    - "Kept VMs cannot be deleted by accident; disposable ones are rebuildable from code."
+    - "Only the owner controls the backup account, and a cold copy stays locked longer than verifying it plus restoring from it."
+    - "Mount check and 200 GiB headroom before writing; object store and driver capability limits."
+    - "means: off-site copies in scheduled batches, with no write coupling between sites."
+    - "scope: staging has no hot copy, and preview is not backed up."

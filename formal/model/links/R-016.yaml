@@ -21,3 +21,12 @@ links:
       clauses:
         - module_encapsulation_clean
         - stratified_downward_fault_immunity
+    # The restore drill on staging.
+    - sentence: "5d6e48db04d70b9e"
+      note: "no formula reads this: see the R-016 lines on the proof board"
+    # The platform restore drill.
+    - sentence: "32364769bc98270f"
+      note: "no formula reads this: see the R-016 lines on the proof board"
+    # The recovery card.
+    - sentence: "fbe860ec1c95db0e"
+      note: "no formula reads this: see the R-016 lines on the proof board"

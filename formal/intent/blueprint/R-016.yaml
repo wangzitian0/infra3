@@ -65,6 +65,34 @@ nodes:
     formula: "a_fault_above_leaves_every_layer_below_healthy_and_repairable"
     not_yet: "No drill breaks an upper layer and reads the layers below (wangzitian0/infra3#318)."
 
+  R-016.staging-whole-drill:
+    kind: claim
+    of: R-016
+    says: "A drill that takes the whole of staging down and restores it passes, and its pass stands for production."
+    formula: "a_whole_staging_restore_drill_has_passed"
+    not_yet: "No such drill has run (wangzitian0/infra3#382)."
+
+  R-016.one-backup-restore-code:
+    kind: claim
+    of: R-016
+    says: "Staging and production back up and restore with the same code, differing only in a few environment values."
+    formula: "staging_and_production_share_one_backup_and_restore_code"
+    not_yet: "No restore has run in either environment, and nothing compares the two (wangzitian0/infra3#382)."
+
+  R-016.platform-drill-apart:
+    kind: claim
+    of: R-016
+    says: "Restoring the management plane or the whole machine is drilled on a separate throwaway machine with the same code, not on staging."
+    formula: "platform_restores_are_drilled_on_a_throwaway_machine"
+    not_yet: "No such drill has run (wangzitian0/infra3#382)."
+
+  R-016.recovery-card:
+    kind: claim
+    of: R-016
+    says: "The recovery card has one copy in Google Drive, one in 1Password and one printed copy kept away from the machine."
+    formula: "the_recovery_card_is_in_all_three_places"
+    not_yet: "No check reads where the card is kept (wangzitian0/infra3#295)."
+
 unstated:
   R-016:
     - "means: who installs PVE and opens Cloudflare and Tailscale, and that cornerstone builds ops00."

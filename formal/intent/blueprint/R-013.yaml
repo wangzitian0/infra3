@@ -26,6 +26,38 @@ nodes:
     formula: "secrets_given_to_a_container_through_its_environment == 0"
     not_yet: "Four services get VAULT_SECRET_ID through the environment, which Docker and Dokploy write to disk (wangzitian0/infra3#161)."
 
+  vault_copy_alert:
+    kind: rule
+    says: "Failed vault copies raise an alert at most the vault-copy alert age after the last good copy."
+    formula: "vault_hours_to_alert_after_two_failures <= vault_copy_stale_alert_hours"
+
+  MOD-08.vault-copy-alert:
+    kind: promise
+    module: MOD-08
+    says: "A vault copy that is older than 192 hours at the most raises an alert."
+    formula: "0 < vault_copy_stale_alert_hours <= 192"
+
+  R-013.vault-copy-daily:
+    kind: claim
+    of: R-013
+    says: "An offline copy of the password vaults is made every day."
+    formula: "an_offline_vault_copy_is_made_every_day"
+    not_yet: "No code here makes the copy, and the export that is designed is weekly (wangzitian0/infra3#295)."
+
+  R-013.vault-copy-alert:
+    kind: claim
+    of: R-013
+    says: "Two failed vault copies in a row raise an alert within 48 hours."
+    formula: "vault_hours_to_alert_after_two_failures <= 48"
+    not_yet: "The vault copy raises an alert only when it is 192 hours old (wangzitian0/infra3#295)."
+
+  R-013.vault-copy-kept:
+    kind: claim
+    of: R-013
+    says: "Vault copies are kept for 3 months."
+    formula: "vault_copies_are_kept_for_3_months"
+    not_yet: "No check reads how long the copies are kept (wangzitian0/infra3#295)."
+
   R-013.one-source-by-origin:
     kind: claim
     of: R-013
