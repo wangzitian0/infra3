@@ -1,0 +1,79 @@
+nodes:
+  MOD-04.preview-stops-a-bad-version:
+    kind: promise
+    module: MOD-04
+    says: "Preview runs a version on infra3, and a version that it rejects gets no release train."
+    formula: "preview_runs_the_version_on_infra3 and version_that_preview_rejects_gets_no_train"
+    not_yet: "Preview boots the app on a hosted CI runner against the SDK's stand-ins, not on infra3; the version that production already runs may also boot without its journey (wangzitian0/infra3#499)."
+
+  MOD-04.one-train-everywhere:
+    kind: promise
+    module: MOD-04
+    says: "Staging deploys only the train issued for its commit, and a production release equals its train."
+    formula: "staging_deploys_only_the_train_of_its_commit and release_must_equal_its_train"
+
+  MOD-04.red-app-falls-back-alone:
+    kind: promise
+    module: MOD-04
+    says: "An app that fails preview falls back to its last good version, and the other apps still get their train."
+    formula: "not red_app_holds_back_the_others"
+    not_yet: "A failed app turns the whole preview run red, so no train is issued for any app (wangzitian0/infra3#500)."
+
+  MOD-06.agent-walk:
+    kind: promise
+    module: MOD-06
+    says: "An agent can walk through the To Do app as a user."
+    formula: "agent_can_walk_todo_as_a_user"
+    not_yet: "The journey runs only as a step of a deployment; no agent routine walks the app (wangzitian0/infra3#501)."
+
+  MOD-06.walk-coverage:
+    kind: promise
+    module: MOD-06
+    says: "One walk through To Do uses every infra3 component that an application uses."
+    formula: "app_components_left_out_by_one_walk == 0"
+    not_yet: "Nothing lists which components the walk leaves out (wangzitian0/infra3#501)."
+
+  MOD-06.walk-trigger:
+    kind: promise
+    module: MOD-06
+    says: "The walk can be started on its own, or runs once a day."
+    formula: "todo_walk_can_be_started_on_its_own or todo_walk_runs_daily"
+    not_yet: "The walk runs only after a deployment (wangzitian0/infra3#501)."
+
+  R-020.unrun-version-stopped:
+    kind: claim
+    of: R-020
+    says: "A version that does not run on infra3 is stopped in preview and reaches neither staging nor production."
+    formula: >-
+      preview_runs_the_version_on_infra3 and version_that_preview_rejects_gets_no_train
+      and staging_deploys_only_the_train_of_its_commit and release_not_verified_by_staging_is_refused
+
+  R-020.one-train:
+    kind: claim
+    of: R-020
+    says: "Preview, staging and production take the same train: the same commit and the same images."
+    formula: "staging_deploys_only_the_train_of_its_commit and release_must_equal_its_train"
+
+  R-020.red-app-falls-back:
+    kind: claim
+    of: R-020
+    says: "An app that goes red before production falls back to its last good version and holds no other app back."
+    formula: "not red_app_holds_back_the_others"
+
+  R-020.agent-walks-todo:
+    kind: claim
+    of: R-020
+    says: "An agent can walk through the To Do app as a user."
+    formula: "agent_can_walk_todo_as_a_user"
+
+  R-020.walk-covers-components:
+    kind: claim
+    of: R-020
+    says: "One walk through To Do covers every infra3 component that an application uses."
+    formula: "app_components_left_out_by_one_walk == 0"
+
+  R-020.walk-on-demand-or-daily:
+    kind: claim
+    of: R-020
+    says: "The owner starts the walk on demand, or it runs once a day."
+    formula: "todo_walk_can_be_started_on_its_own or todo_walk_runs_daily"

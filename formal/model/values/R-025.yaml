@@ -1,0 +1,4 @@
+units:
+  MOD-06.glue:
+    glue_to_service_config_ratio_limit: 4
+    app_test_copies_in_repository: 0

@@ -1,0 +1,4 @@
+unstated:
+  R-003:
+    - "means: the monthly availability ledger that records overrides; no claim states how the real downtime of a year is measured."
+    - "means: the eight named outage estimates and the named rejected measures."

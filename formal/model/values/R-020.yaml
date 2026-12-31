@@ -1,0 +1,12 @@
+units:
+  MOD-04.train:
+    preview_runs_the_version_on_infra3: false
+    version_that_preview_rejects_gets_no_train: true
+    staging_deploys_only_the_train_of_its_commit: true
+    red_app_holds_back_the_others: true
+  MOD-06.walk:
+    # No test reads this: nothing lets an agent walk the app, so nothing can show one walking.
+    # wangzitian0/infra3#501 brings the routine and its test.
+    agent_can_walk_todo_as_a_user: false
+    todo_walk_can_be_started_on_its_own: false
+    todo_walk_runs_daily: false

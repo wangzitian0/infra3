@@ -1,0 +1,13 @@
+nodes:
+  MOD-02.cold-boot-drilled:
+    kind: promise
+    module: MOD-02
+    says: "Three cold starts in a row, the modem's power cut in them too, have brought every service back with no one touching anything."
+    formula: "cold_boot_drills_passed_in_a_row >= 3"
+    not_yet: "No cold-boot drill has been run (wangzitian0/infra3#318)."
+
+  R-019.unattended-cold-start:
+    kind: claim
+    of: R-019
+    says: "After a power cut, the modem's included, every service comes back with no one touching anything, as three cold starts in a row show."
+    formula: "cold_boot_drills_passed_in_a_row >= 3"

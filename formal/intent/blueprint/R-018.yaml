@@ -1,0 +1,74 @@
+nodes:
+  MOD-01.main-leaves-production:
+    kind: promise
+    module: MOD-01
+    says: "A merge to main without a new release runs no production deployment, and a production host follows only the commit that the release pins."
+    formula: >-
+      not merge_without_a_release_deploys_production
+      and not production_hosts_follow_an_unreleased_commit
+
+  MOD-01.release-review:
+    kind: promise
+    module: MOD-01
+    says: "The release file names the owner as the one who reviews it."
+    formula: "release_file_needs_owner_review"
+
+  MOD-01.release-is-a-train:
+    kind: promise
+    module: MOD-01
+    says: "Only a preview that passed issues a train, and a release is refused when it differs from its train, or when staging did not verify it and production never ran it."
+    formula: >-
+      only_a_green_preview_issues_a_train and release_must_equal_its_train
+      and release_not_verified_by_staging_is_refused
+
+  MOD-01.no-self-rollback:
+    kind: promise
+    module: MOD-01
+    says: "Nothing rolls production back by itself."
+    formula: "not production_rolls_back_by_itself"
+
+  main_takes_a_release_only_with_the_owners_review:
+    kind: assumption
+    says: "The main branch takes a change of the release file only after the owner approved its head commit."
+
+  production_asks_no_second_approval:
+    kind: assumption
+    says: "After the owner approved a release, the production environment waits for no further approval."
+
+  R-018.merge-leaves-production:
+    kind: claim
+    of: R-018
+    says: "Merging into main changes nothing in the live applications, network or data of production."
+    formula: >-
+      not merge_without_a_release_deploys_production
+      and not production_hosts_follow_an_unreleased_commit
+
+  R-018.only-approved-release:
+    kind: claim
+    of: R-018
+    says: "Production runs only the pinned release that the owner approved."
+    formula: >-
+      release_file_needs_owner_review and main_takes_a_release_only_with_the_owners_review
+      and release_must_equal_its_train and not production_hosts_follow_an_unreleased_commit
+
+  R-018.one-approval:
+    kind: claim
+    of: R-018
+    says: "Going live, and going back, each take one approval by the owner."
+    formula: "release_file_needs_owner_review and production_asks_no_second_approval"
+
+  R-018.verified-train:
+    kind: claim
+    of: R-018
+    says: "Production takes only a train that preview issued and staging verified, or one that it ran before."
+    formula: >-
+      only_a_green_preview_issues_a_train and release_must_equal_its_train
+      and release_not_verified_by_staging_is_refused
+
+  R-018.rollback-approved:
+    kind: claim
+    of: R-018
+    says: "Production is rolled back only with the owner's approval; an automatic fallback happens only before production."
+    formula: >-
+      not production_rolls_back_by_itself and release_file_needs_owner_review
+      and main_takes_a_release_only_with_the_owners_review
