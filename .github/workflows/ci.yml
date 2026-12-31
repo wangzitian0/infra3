@@ -47,6 +47,12 @@ jobs:
 
       - uses: ./.github/actions/setup-ci
 
+      - name: Install conftest and yamllint for the plan policy tests
+        uses: ./.github/actions/iac/setup-tools
+        with:
+          cloudflared: "false"
+          tfcmt: "false"
+
       - name: Run lint, SSOT checks, formal gates, script/playbook syntax, and fast tests
         env:
           BEFORE: ${{ github.event.before }}

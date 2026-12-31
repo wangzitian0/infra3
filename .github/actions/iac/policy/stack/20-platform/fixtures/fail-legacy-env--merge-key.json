@@ -1,0 +1,32 @@
+{
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "child_modules": [
+        {
+          "child_modules": [
+            {
+              "resources": [
+                {
+                  "address": "module.platform.dokploy_compose.stack[\"otlp\"]",
+                  "type": "dokploy_compose",
+                  "name": "stack",
+                  "values": {
+                    "env": {
+                      "PUBLIC_DOMAIN": "signoz.example.com",
+                      "OPTIONAL": null
+                    },
+                    "raw": {
+                      "compose_file": "x-env: &e\n  ANALYTICS_COOKIE_SECRET: x\nservices:\n  a:\n    environment:\n      <<: *e\n"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "resource_changes": []
+}

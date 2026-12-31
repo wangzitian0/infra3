@@ -1,0 +1,51 @@
+{
+  "format_version": "1.2",
+  "planned_values": {
+    "root_module": {
+      "child_modules": [
+        {
+          "child_modules": [
+            {
+              "resources": [
+                {
+                  "address": "module.platform.tls_private_key.deploy[0]",
+                  "type": "tls_private_key",
+                  "name": "deploy",
+                  "values": {}
+                },
+                {
+                  "address": "module.platform.dokploy_domain.route[\"a\"]",
+                  "type": "dokploy_domain",
+                  "name": "route",
+                  "values": {}
+                },
+                {
+                  "address": "module.platform.dokploy_compose.stack[\"otlp\"]",
+                  "type": "dokploy_compose",
+                  "name": "stack",
+                  "values": {
+                    "env": {
+                      "PUBLIC_DOMAIN": "signoz.example.com",
+                      "OPTIONAL": null
+                    },
+                    "raw": {
+                      "compose_file": "services:\n  otlp:\n    image: alpine:3.20\n"
+                    },
+                    "deploy": {
+                      "resources": [
+                        {
+                          "limits": 1
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "resource_changes": []
+}

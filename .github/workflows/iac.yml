@@ -664,6 +664,7 @@ jobs:
           set -euo pipefail
           cp production.json "$RUNNER_TEMP/production.json"
           cp .github/actions/iac/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"
+          cp -R .github/actions/iac/policy "$RUNNER_TEMP/policy"
           cp .github/actions/iac/tfcmt.yaml "$RUNNER_TEMP/tfcmt.yaml"
           cp .github/actions/iac/approle_creds.py "$RUNNER_TEMP/approle_creds.py"
           cp .github/actions/iac/train.py "$RUNNER_TEMP/train.py"
