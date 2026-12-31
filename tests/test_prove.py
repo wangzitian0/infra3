@@ -408,6 +408,6 @@ def test_v22_complete_30_laws_id_set_and_r025_param_bounds() -> None:
     bad_r25 = copy.deepcopy(laws)
     for law in bad_r25:
         if law["id"] == "R-025":
-            law["params"]["max_glue_to_compose_ratio"] = 4
+            law["params"]["max_glue_to_compose_ratio"] = 5
     errs = validate_laws(bad_r25, facts=load_facts(FACTS_PATH), priors=load_priors())
     assert any("max_glue_to_compose_ratio" in e for e in errs)
