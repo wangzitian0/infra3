@@ -244,6 +244,7 @@ def test_a_required_outside_value_that_is_absent_is_named(run):
     [
         (Bao(cas_fails=True), {}),
         (Bao(STORE), {"LLM_API_KEY": "has'quote-secret"}),
+        (Bao(STORE), {"LLM_API_KEY": "has\x00nul-secret"}),
         (Bao(STORE), {"POSTGRES_PASSWORD": "typed-secret"}),
         (Bao(STORE), {"LLM_APIKEY": "typo-secret"}),
         (Bao(STORE), {"LLM_API_KEY": ""}),
@@ -370,6 +371,14 @@ def test_a_service_issued_value_stays_synced_without_external_input(
     assert invoke("--apply", OPENPANEL_CLIENT_SECRET="sec_1")[0] == 0
     assert bao.data["OPENPANEL_CLIENT_SECRET"] == "sec_1"
     code, said = invoke()
+    assert code == 0 and "nothing to do" in said and "not compared" not in said
+    default_manifest = tmp_path / "default-manifest.json"
+    default_manifest.write_text(json.dumps({"fields": [{"env": "DATABASE_URL", "required": True}]}))
+    code = provision.main(
+        ["--app", "canary", "--env", "staging", "--manifest", str(default_manifest)],
+        {"BAO_ADDR": "http://bao", "BAO_TOKEN": "tok"},
+    )
+    said = capsys.readouterr().out
     assert code == 0 and "nothing to do" in said and "not compared" not in said
     code, said = invoke("--apply", OPENPANEL_CLIENT_SECRET="sec_2")
     assert code == 0 and bao.data["OPENPANEL_CLIENT_SECRET"] == "sec_2"
@@ -537,3 +546,47 @@ def test_approle_host_dokploy00_creates_0600_and_is_idempotent(monkeypatch, caps
     assert provision.main([*argv, "--apply"], settings) == 0
     assert len(issued) == 3
     assert "nothing to do" in capsys.readouterr().out
+
+
+def test_multiline_external_value_syncs_and_second_run_without_service_vars_exits_zero(
+    tmp_path, monkeypatch, capsys
+):
+    manifest = tmp_path / "multiline-manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "fields": [
+                    {"env": "DATABASE_URL", "required": True},
+                    {"env": "NOTIFY_URLS", "source": "external", "required": True},
+                    {"env": "LLM_API_KEY", "source": "external", "required": True},
+                    {"env": "OPENPANEL_CLIENT_SECRET", "source": "service"},
+                ]
+            }
+        )
+    )
+    notify = "reminder=mailtos://a-secret\nmail=mailtos://b-secret"
+    bao = Bao({**STORE, "NOTIFY_URLS": notify})
+    monkeypatch.setattr(provision, "call", bao.call)
+
+    def invoke(*args, **external):
+        settings = {"BAO_ADDR": "http://bao", "BAO_TOKEN": "tok"}
+        settings |= {f"EXTERNAL_{k}": v for k, v in external.items()}
+        argv = ["--app", "canary", "--env", "staging", "--manifest", str(manifest), *args]
+        code = provision.main(argv, settings)
+        captured = capsys.readouterr()
+        said = captured.out + captured.err
+        assert "a-secret" not in said and "b-secret" not in said
+        return code, said
+
+    assert (
+        invoke(
+            "--apply",
+            NOTIFY_URLS=notify,
+            LLM_API_KEY="llm-secret",
+            OPENPANEL_CLIENT_SECRET="sec-1",
+        )[0]
+        == 0
+    )
+    assert bao.data["NOTIFY_URLS"] == notify
+    code, said = invoke(NOTIFY_URLS=notify, LLM_API_KEY="llm-secret")
+    assert code == 0 and "nothing to do" in said and "not compared" not in said
