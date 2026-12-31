@@ -23,6 +23,7 @@ import yaml
 from lib.repo_reading.hcl import load_hcl_file
 from lib.ssot import is_strict_int, machines_by_tier
 from tests.design_fakes import alert_evaluator, healthy_report
+from tests.guard_priors import priors
 
 ROOT = Path(__file__).resolve().parents[1]
 GUARD = ROOT / "scripts/runtime_guards.sh"
@@ -36,11 +37,6 @@ OUTAGE_PROBES = 200
 @cache
 def facts() -> dict[str, Any]:
     return yaml.safe_load((ROOT / "facts.yaml").read_text(encoding="utf-8"))
-
-
-@cache
-def priors() -> dict[str, Any]:
-    return yaml.safe_load((ROOT / "formal/pinned/priors.yaml").read_text(encoding="utf-8"))
 
 
 def pool() -> list[str]:

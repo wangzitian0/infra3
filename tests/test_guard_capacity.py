@@ -1,6 +1,6 @@
 """Guards on capacity: the backup disk, the object store, Docker storage, pool RAM and disks.
 
-The bounds come from `formal/pinned/priors.yaml`; the values come from `facts.yaml`, the Compose
+The bounds come from the priors; the values come from `facts.yaml`, the Compose
 files, the host playbooks and `stacks/00-foundation`.
 """
 
@@ -18,6 +18,7 @@ from lib.repo_reading.hcl import load_hcl_file
 from lib.repo_reading.inventory import compute_disk_summary, compute_ram_summary
 from lib.repo_reading.parsers import extract_hcl_disks, extract_rustfs_image_tags, parse_mem_bytes
 from lib.ssot import machines_by_tier
+from tests.guard_priors import priors
 
 ROOT = Path(__file__).resolve().parents[1]
 VM_KIND = '"proxmox_virtual_environment_vm"'
@@ -36,11 +37,6 @@ DATABASE_IMAGES = (
 @cache
 def facts() -> dict[str, Any]:
     return yaml.safe_load((ROOT / "facts.yaml").read_text(encoding="utf-8"))
-
-
-@cache
-def priors() -> dict[str, Any]:
-    return yaml.safe_load((ROOT / "formal/pinned/priors.yaml").read_text(encoding="utf-8"))
 
 
 def tier(*names: str) -> dict[str, dict[str, Any]]:

@@ -19,6 +19,7 @@ import yaml
 from lib.repo_reading.hcl import load_hcl_file
 from lib.ssot import machines_by_tier
 from tests.design_fakes import alert_evaluator, healthy_report, private_module
+from tests.guard_priors import priors
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKUP = ROOT / "scripts/storage_backup.sh"
@@ -30,11 +31,6 @@ DISPOSABLE_TIERS = ("net_gateway", "nonprod_app", "bot_sandbox")
 @cache
 def facts() -> dict[str, Any]:
     return yaml.safe_load((ROOT / "facts.yaml").read_text(encoding="utf-8"))
-
-
-@cache
-def priors() -> dict[str, Any]:
-    return yaml.safe_load((ROOT / "formal/pinned/priors.yaml").read_text(encoding="utf-8"))
 
 
 def policy() -> dict[str, int]:
