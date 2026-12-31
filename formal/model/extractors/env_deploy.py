@@ -49,12 +49,13 @@ from formal.model.extractors.env_hcl import (
     Typed,
     top_blocks,
 )
+from lib.repo_reading.compose import interpolations as _interpolations
+from lib.repo_reading.compose import leaves as _leaves
+from lib.repo_reading.compose import passed_through as _passed_through
 from lib.ssot import load_yaml_text
 
 __all__ = ["add_b4_b5", "add_b7"]
 
-_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_COMPOSE_OPERATORS = (":-", ":?", ":+", "-", "?", "+")
 _JS_MEMBER_RE = re.compile(r"\benv\??\.([A-Z][A-Z0-9_]*)\b")
 _JS_SUBSCRIPT_RE = re.compile(r"\benv\s*(?:\?\.)?\s*\[([^\]]*)\]")
 _JS_LITERAL_RE = re.compile(r"""\s*(["'`])([A-Za-z_][A-Za-z0-9_]*)\1\s*""")
@@ -303,61 +304,6 @@ def _deployments(
             dep = _deployment(root, key, entry(), ev, names_doc, module, errors)
             if dep is not None:
                 out.append(dep)
-    return out
-
-
-def _interpolations(text: str) -> Iterator[tuple[str, str, bool]]:
-    """Yield (name, operator, nested) for every compose interpolation in `text`.
-
-    `$$` is a literal `$`; `$VAR`, `${VAR}` and `${VAR<op>word}` read VAR, and `word` is
-    interpolated too.
-    """
-    i, depth = 0, 0
-    while i < len(text):
-        if text.startswith("$$", i):
-            i += 2
-            continue
-        if text[i] == "$":
-            braced = text.startswith("${", i)
-            m = _NAME_RE.match(text, i + (2 if braced else 1))
-            if m:
-                i = m.end()
-                op = ""
-                if braced:
-                    op = next((o for o in _COMPOSE_OPERATORS if text.startswith(o, i)), "")
-                    i += len(op)
-                yield m.group(), op, depth > 0
-                if op:
-                    depth += 1
-                elif braced and text.startswith("}", i):
-                    i += 1
-                continue
-        elif text[i] == "}" and depth:
-            depth -= 1
-        i += 1
-
-
-def _leaves(node: Any) -> Iterator[str]:
-    if isinstance(node, str):
-        yield node
-    elif isinstance(node, dict):
-        for v in node.values():
-            yield from _leaves(v)
-    elif isinstance(node, list):
-        for v in node:
-            yield from _leaves(v)
-
-
-def _passed_through(doc: Any) -> set[str]:
-    """`KEY:` and `- KEY` entries of a service `environment` read KEY from the stack."""
-    out: set[str] = set()
-    services = doc.get("services") if isinstance(doc, dict) else None
-    for service in (services or {}).values():
-        env = service.get("environment") if isinstance(service, dict) else None
-        if isinstance(env, dict):
-            out |= {str(k) for k, v in env.items() if v is None}
-        elif isinstance(env, list):
-            out |= {e for e in env if isinstance(e, str) and "=" not in e}
     return out
 
 

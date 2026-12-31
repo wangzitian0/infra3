@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from formal.model.parsers import hcl_unquote, load_hcl_file
+from lib.repo_reading.hcl import hcl_unquote, load_hcl_file
 from tests.test_design_values import ROOT, design_value
 
 # The tailnet, and the node's or the datacenter's network, firewall, DNS, hosts file and SDN.
