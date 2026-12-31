@@ -26,11 +26,6 @@ nodes:
     formula: "secrets_given_to_a_container_through_its_environment == 0"
     not_yet: "Four services get VAULT_SECRET_ID through the environment, which Docker and Dokploy write to disk (wangzitian0/infra3#161)."
 
-  vault_copy_alert:
-    kind: rule
-    says: "Failed vault copies raise an alert at most the vault-copy alert age plus the wait until something reads the age, after the last good copy, when there is a copy to read."
-    formula: "vault_hours_to_alert_after_two_failures <= vault_copy_stale_alert_hours + vault_copy_check_wait_hours"
-
   MOD-08.vault-copy-alert:
     kind: promise
     module: MOD-08

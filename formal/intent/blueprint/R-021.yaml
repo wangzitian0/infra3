@@ -38,10 +38,10 @@ nodes:
 
   cold_restore:
     kind: rule
-    says: "Coming back from the cold copy takes at most 48 hours until the rebuild starts plus 24 hours to rebuild and load, plus the restore of a lost rescue plane by hand and of the services beyond the platform, if the landed copy restores."
+    says: "Coming back from the cold copy takes at most 48 hours until the rebuild starts plus 24 hours to rebuild and load, if the landed copy restores."
     formula: >-
       implies(replacement_machine_within_48h and cold_rebuild_within_24h and landed_cold_copy_restores,
-      machine_lost_hours_to_restore <= 48 + 24 + rescue_plane_hand_restore_hours + other_service_restore_hours)
+      machine_lost_hours_to_restore <= 48 + 24)
 
   silent_failure_loss:
     kind: rule
@@ -50,39 +50,6 @@ nodes:
       implies(stale_cold_copy_replaced_within_19h and landed_cold_copy_restores,
       machine_lost_hours_of_data_lost
       <= alert_missing_cold_copy_hours + missing_copy_check_wait_hours + 19 + code_prod_backup_max_run_hours)
-
-  rescue_only_loss:
-    kind: rule
-    says: "With only the rescue plane alive, the data lost is at most the missing-copy alert time plus the wait until something reads the age, 19 hours to replace a failed copy and the time a backup takes to land, if the landed copy restores."
-    formula: >-
-      implies(stale_cold_copy_replaced_within_19h and landed_cold_copy_restores,
-      rescue_only_hours_of_data_lost
-      <= alert_missing_cold_copy_hours + missing_copy_check_wait_hours + 19 + code_prod_backup_max_run_hours)
-
-  work_and_transfer:
-    kind: rule
-    says: "After the machine or the rescue plane is lost, the operating steps and the data transfer are the restore of the rescue plane by hand plus the rebuild and load on a ready machine, at most 24 hours, and the restore of the services beyond the platform, if the landed copy restores."
-    formula: >-
-      implies(cold_rebuild_within_24h and landed_cold_copy_restores,
-      machine_lost_hours_of_work_and_transfer <= 24 + rescue_plane_hand_restore_hours + other_service_restore_hours)
-
-  staging_loss:
-    kind: rule
-    says: "Staging data lost is at most the non-production stale-backup alert time plus the wait until something reads the age, one non-production backup interval and the time a backup takes to land, if the landed copy restores."
-    formula: >-
-      implies(stale_alert_repaired_by_next_run and landed_cold_copy_restores,
-      staging_hours_of_data_lost
-      <= alert_weekly_backup_stale_hours + nonprod_backup_check_wait_hours + code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours)
-
-  stopped_prod_backup_found:
-    kind: rule
-    says: "A stopped production backup is found at most the missing-copy alert time plus the wait until something reads the age, after the last good copy."
-    formula: "prod_stopped_backup_hours_to_find <= alert_missing_cold_copy_hours + missing_copy_check_wait_hours"
-
-  stopped_staging_backup_found:
-    kind: rule
-    says: "A stopped non-production backup is found at most the non-production stale-backup alert time plus the wait until something reads the age, after the last good copy."
-    formula: "staging_stopped_backup_hours_to_find <= alert_weekly_backup_stale_hours + nonprod_backup_check_wait_hours"
 
   MOD-08.cold-schedule:
     kind: promise
@@ -134,8 +101,8 @@ nodes:
     kind: claim
     of: R-021
     says: "If the physical machine is destroyed, or the rescue plane is down too, every service is back from the cold copy within 72 hours."
-    formula: "machine_lost_hours_to_restore <= 72"
-    not_yet: "Nothing has drilled it: restoring a lost rescue plane by hand and the services beyond the platform has no time, and the 48 and 24 hour premises are read by no check (wangzitian0/infra3#382)."
+    formula: "machine_lost_hours_to_restore_every_service <= 72"
+    not_yet: "Nothing has drilled it: the cold restore rule covers the platform after the loss of the machine, not a lost rescue plane or every service, and no check reads its premises (wangzitian0/infra3#382)."
 
   R-021.machine-lost-work:
     kind: claim
@@ -163,7 +130,7 @@ nodes:
     of: R-021
     says: "With only the rescue plane alive, at most 48 hours of production data are lost."
     formula: "rescue_only_hours_of_data_lost <= 48"
-    not_yet: "The age of a copy is read only when the daily run runs; a run that stops shows only as a missed heartbeat, and no design value bounds that wait, and 27 + 19 + 2 already takes all 48 hours (wangzitian0/infra3#300, #361)."
+    not_yet: "27 hours to alert, 19 to replace and 2 to land already take all 48, before the wait until something reads the age of a copy, which no design value bounds (wangzitian0/infra3#300, #361)."
 
   R-021.rescue-only-restore:
     kind: claim
