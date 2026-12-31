@@ -2,7 +2,7 @@
 
 Written by `python3 formal/model/grounding.py --write`. Do not edit. This page reads code: it shows that a test or a reading names a source, not that the check is a good one. The verdicts are on the [proof board](Proof.md).
 
-Sources in use that something outside the graph checks: 63 of 76.
+Sources in use that something outside the graph checks: 62 of 76.
 
 | Source | Kind | Says | Checked by |
 |---|---|---|---|
@@ -25,10 +25,10 @@ Sources in use that something outside the graph checks: 63 of 76.
 | `stopped_deploy_console_is_alerted` | value | stopped_deploy_console_is_alerted is False | tests/test_design_values.py |
 | `silent_physical_host_is_alerted` | value | silent_physical_host_is_alerted is False | tests/test_design_values.py |
 | `silent_ops00_is_alerted` | value | silent_ops00_is_alerted is False | tests/test_design_values.py |
-| `closed_rescue_path_is_alerted` | value | closed_rescue_path_is_alerted is False | tests/test_design_values.py |
+| `closed_rescue_path_is_alerted` | value | closed_rescue_path_is_alerted is False | **nothing yet** |
 | `production_faults_reach_the_production_chat` | value | production_faults_reach_the_production_chat is True | tests/test_design_values.py |
 | `unread_host_reading_reads_unknown` | value | unread_host_reading_reads_unknown is False | tests/test_design_values.py |
-| `report_marks_unread_containers_as_missing` | value | report_marks_unread_containers_as_missing is False | tests/test_design_values.py |
+| `report_marks_unread_containers_as_missing` | value | report_marks_unread_containers_as_missing is False | tests/test_issue321_silent_ubuntu102_unknown.py |
 | `nonproduction_alerts_stay_off_the_production_chat` | value | nonproduction_alerts_stay_off_the_production_chat is False | tests/test_design_values.py |
 | `alert_warn_pct` | value | alert_warn_pct is 75 | tests/test_design_values.py |
 | `operator_reaction_days` | value | operator_reaction_days is 2 | tests/test_design_values.py |

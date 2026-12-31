@@ -19,6 +19,8 @@ units:
     stopped_deploy_console_is_alerted: false
     silent_physical_host_is_alerted: false
     silent_ops00_is_alerted: false
+    # No test reads this: no guard measures a rescue path, so nothing can show a closed one
+    # alerted. wangzitian0/infra3#320 brings the reading and its test.
     closed_rescue_path_is_alerted: false
     production_faults_reach_the_production_chat: true
     unread_host_reading_reads_unknown: false

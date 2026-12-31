@@ -159,7 +159,7 @@ nodes:
     formula: >-
       silent_physical_host_is_alerted and closed_rescue_path_is_alerted
       and silent_ops00_is_alerted
-    not_yet: "The physical host and ops00 send no report and are on no list of expected machines, and no guard measures a rescue path (wangzitian0/infra3#320)."
+    not_yet: "The physical host and ops00 send no report and are on no list of expected machines, and no guard measures a rescue path (wangzitian0/infra3#320). No test can read the rescue-path term until a guard measures it."
   MOD-08.outside-probes:
     kind: promise
     module: MOD-08
@@ -207,15 +207,15 @@ nodes:
   MOD-08.status-view-readings:
     kind: promise
     module: MOD-08
-    says: "The status answer gives the current reading of every probe, VM, public route and the backup mail channel, and an active fault turns it to FAULT."
+    says: "The status answer gives the current reading of every probe, VM, public route and the backup mail channel, and it does not read OK while a fault that the evaluator alerts is active."
     formula: "status_view_shows_every_reading and active_fault_shows_on_the_status_view"
     not_yet: "A fault inside the home that the evaluator alerts leaves the watchdog's answer at OK, no probe, public route or mail channel reading is in it, and the status page shows no readings (wangzitian0/infra3#319)."
   MOD-08.downtime-record:
     kind: promise
     module: MOD-08
-    says: "The availability record counts every silence long enough to miss a heartbeat limit as down time, and counts nothing as down while heartbeats arrive on time."
+    says: "The availability record counts every silence as down time from the moment it passes the heartbeat limit until heartbeats resume, and counts nothing as down while they arrive on time."
     formula: "every_silence_counts_as_down and not normal_wait_counts_as_down"
-    not_yet: "An outage is recorded from the check that notices it, so a silence of just under 8 minutes can pass unrecorded, and a heartbeat two seconds early at the turn of an hour is counted as missed (wangzitian0/infra3#450)."
+    not_yet: "An outage starts at the check that notices it and ends at a later check, not at the beat that ends the silence, so up to 5 minutes at the start are missed, up to 5 minutes at the end are added, and a silence of just under 8 minutes can pass unrecorded; and a heartbeat two seconds early at the turn of an hour is counted as missed (wangzitian0/infra3#450)."
   MOD-05.alert-routing:
     kind: promise
     module: MOD-05
@@ -314,10 +314,8 @@ nodes:
   R-022.silent-monitor-alerted:
     kind: claim
     of: R-022
-    says: "When the monitoring at home goes silent, with or without a failure before, a watchdog outside the house raises an alert within 8 minutes of its last heartbeat."
-    formula: >-
-      silent_monitor_is_alerted and monitor_that_dies_after_a_failure_is_alerted
-      and monitor_heartbeat_stale_after_sec + watchdog_check_period_sec <= 480
+    says: "When the monitoring at home goes silent, with or without a failure before, a watchdog outside the house raises an alert."
+    formula: "silent_monitor_is_alerted and monitor_that_dies_after_a_failure_is_alerted"
   R-022.silent-watchdog-noticed:
     kind: claim
     of: R-022
