@@ -439,8 +439,8 @@ links:
         - im_alerts_only_on_real_fault
         - public_fallback_enum_sanitized
       note: "the weekly mail formula also asks a daily send cap, which no sentence states"
-    # 7. The monitoring cannot change the data it reads, and its alerts go out by a path ...
-    - sentence: "71f7b11d4ff15f24"
+    # 7. The monitoring is read-only: it can change neither what it watches nor the data ...
+    - sentence: "fda93fbbe184f9c6"
       clauses:
         - monitor_zero_prod_write_creds
       missing: "the formula only looks for deploy and cloud token names: it asks neither that the account which reads cannot write nor that alerts have a path of their own"

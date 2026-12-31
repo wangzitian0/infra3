@@ -818,6 +818,81 @@ def test_the_monitor_reads_without_writing_and_alerts_without_the_store(
     three_checks()
     assert bool(chats) is design_value("alerts_go_out_while_the_data_store_is_down")
 
+    otlp = ROOT / "services/otlp"
+    stack = yaml.safe_load((otlp / "compose.yaml").read_text(encoding="utf-8"))["services"]
+
+    def waits_for(name: str) -> set[str]:
+        direct = set(stack[name].get("depends_on") or ())
+        return direct.union(*map(waits_for, direct))
+
+    starts = "clickhouse" not in waits_for("alert-bridge")
+    assert starts is design_value("evaluator_starts_while_the_data_store_is_down")
+    config = yaml.safe_load((otlp / "otel-collector-config.yaml").read_text(encoding="utf-8"))
+    open_receivers = [
+        p for p in config["receivers"]["otlp"]["protocols"].values() if "auth" not in p
+    ]
+    shared = set(stack["alert-bridge"]["networks"]) & set(stack["otel-collector"]["networks"])
+    adds = bool(open_receivers and shared)
+    assert adds is design_value("monitor_can_add_records_it_reads")
+
+
+# Each name that a part of the monitoring is handed. None is itself a credential that deploys;
+# what WATCHDOG_REPORT_CONFIG_JSON holds does not show in the repository.
+CANNOT_DEPLOY = """
+    CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET CF_ACCESS_STAGING_CLIENT_ID
+    CF_ACCESS_STAGING_CLIENT_SECRET FEISHU_API_BASE FEISHU_APP_ID FEISHU_APP_SECRET FEISHU_CHAT_ID
+    HEARTBEAT_TOKEN WATCHDOG_STATUS_TOKEN WATCHDOG_AUTH_TOKEN RESEND_API_KEY ALERT_EMAIL_TO
+    ALERT_EMAIL_FROM GITHUB_TOKEN WATCHDOG_REPORT_CONFIG_JSON PORT INTERNAL_DOMAIN
+    EXPECTED_PROD_APP_CONTAINERS ALERTING_ENV_FILE ALERTS_CONFIG_FILE ALERT_STATE_DIR
+""".split()
+
+
+def test_what_the_monitoring_is_given_to_deploy_or_write() -> None:
+    with (ROOT / "stacks/10-base/watchdog.tf").open(encoding="utf-8") as file:
+        resources = hcl2.load(file)["resource"]
+    kind = '"cloudflare_workers_script"'
+    [script] = [resource[kind] for resource in resources if kind in resource]
+    bindings = script['"watchdog"']["bindings"]
+    worker = {b["name"].strip('"') for b in bindings if b["type"] == '"secret_text"'}
+    workflows = ROOT / ".github/workflows"
+    workflow = (workflows / "watchdog.yml").read_text(encoding="utf-8")
+    # The daily drift job hands its secrets to the workflow that plans production.
+    drift = yaml.safe_load((workflows / "drift.yml").read_text(encoding="utf-8"))
+    planners = [ROOT / job["uses"] for job in drift["jobs"].values() if "uses" in job]
+    jobs = workflow + "".join(path.read_text(encoding="utf-8") for path in planners)
+    job_secrets = set(re.findall(r"secrets\.(\w+)", jobs))
+    stack = yaml.safe_load((ROOT / "services/otlp/compose.yaml").read_text(encoding="utf-8"))
+    evaluator, store = (stack["services"][name] for name in ("alert-bridge", "clickhouse"))
+    unknown = (worker | job_secrets | set(evaluator["environment"])) - set(CANNOT_DEPLOY)
+    assert bool(unknown) is design_value("monitor_is_given_a_deploy_credential"), unknown
+    # The daily run also archives, so the job is given the backup bucket's write key. The
+    # evaluator mounts the file that the store reads its admin password from.
+    secret_files = set(evaluator["volumes"]) & set(store["volumes"])
+    writes = "--also-archive" in workflow or "secrets:/secrets:ro" in secret_files
+    assert writes is design_value("monitor_is_given_a_key_that_writes")
+    # The vault agent ranges over every key of the path into that file, so no list of names
+    # shows what the evaluator holds. Once it is handed named keys, scan those names above.
+    # Two limits. The term is read from the volume that the store mounts too: a store that stops
+    # mounting `secrets` turns it false, whatever the evaluator is handed. And while the deploy
+    # value above is true, a new secret name no longer fails this scan.
+    agent = " ".join(stack["services"]["vault-agent"]["entrypoint"])
+    whole = "range $$k, $$v := .Data.data" in agent and "secrets:/secrets:ro" in secret_files
+    assert whole is design_value("evaluator_is_handed_its_whole_secret_path")
+
+
+def test_what_the_host_guard_does_to_the_host_it_reports_on(tmp_path: Path) -> None:
+    calls = tmp_path / "calls"
+    docker = tmp_path / "docker"
+    docker.write_text(f'#!/bin/sh\necho "$*" >> {calls}\n', encoding="utf-8")
+    docker.chmod(0o755)
+    command = [BASH, str(GUARD), "--check-storage", "--mock-pct", "99"]
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
+    subprocess.run(command, env=env, check=True, capture_output=True)
+    prunes = "image prune" in calls.read_text(encoding="utf-8")
+    playbook = (ROOT / "hosts/common/runtime_guards.yml").read_text(encoding="utf-8")
+    changes = prunes or "docker start " in playbook
+    assert changes is design_value("host_guard_changes_the_host_it_reports_on")
+
 
 def test_every_app_the_infrastructure_deploys_has_the_default_alert(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path

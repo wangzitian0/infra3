@@ -37,7 +37,7 @@ units:
     silent_sandbox_is_alerted: false
     incomplete_report_is_alerted: true
     stopped_shared_service_is_alerted: false
-    every_app_outage_is_alerted: false
+    every_app_outage_is_alerted: true
     stopped_deploy_console_is_alerted: false
     silent_physical_host_is_alerted: false
     silent_ops00_is_alerted: false
@@ -50,7 +50,12 @@ units:
     nonproduction_alerts_stay_off_the_production_chat: false
     monitor_reads_with_an_account_that_can_write: true
     monitor_posts_records_it_reads: false
+    monitor_can_add_records_it_reads: true
+    monitor_is_given_a_deploy_credential: true
+    monitor_is_given_a_key_that_writes: true
+    evaluator_is_handed_its_whole_secret_path: true
     alerts_go_out_while_the_data_store_is_down: true
+    evaluator_starts_while_the_data_store_is_down: false
     deployed_apps_without_a_default_alert: 2
   MOD-08.homer:
     alert_warn_pct: 75
@@ -58,6 +63,7 @@ units:
     storage_halt_pct: 85
     max_daily_ingest_growth_pct: 5
     pool_vms_without_health_reporter: 0
+    host_guard_changes_the_host_it_reports_on: true
     host_report_period_sec: 30
     host_report_timer_slack_sec: 5
     host_report_run_max_sec: 25
@@ -79,7 +85,7 @@ units:
     status_view_needs_sign_in: true
     active_fault_shows_on_the_status_view: false
     status_view_shows_every_reading: false
-    monitor_that_dies_after_a_failure_is_alerted: false
+    monitor_that_dies_after_a_failure_is_alerted: true
     every_silence_counts_as_down: false
     normal_wait_counts_as_down: true
     backup_mail_test_period_days: 7

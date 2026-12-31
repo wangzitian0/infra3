@@ -9,6 +9,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+import yaml
+
 from formal.model.extractors.release_train import extract_release_train_facts
 from tests.pinned_copy import CANARY_IMAGE, pin_canary_to_production
 
@@ -344,24 +347,58 @@ def test_preview_train_generates_zero_secret_compose_overrides_and_pinback(
     assert not work_dir.exists()
 
 
+# A recording `docker`. `images.json` maps a part of an image reference (`*`: any) to what that
+# image holds: with an entry, /app/check.py and the stand-ins it names; `check.py` then prints
+# `out` and exits `rc`.
 _DOCKER_STUB = """#!/usr/bin/env python3
 import json, os, sys
-with open(os.path.join(os.environ["DOCKER_CONFIG"], "calls.jsonl"), "a") as log:
-    log.write(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ)}) + "\\n")
-sys.exit(1 if sys.argv[1:3] == ["network", "inspect"] else 0)
+argv, state = sys.argv[1:], os.environ["DOCKER_CONFIG"]
+with open(os.path.join(state, "calls.jsonl"), "a") as log:
+    log.write(json.dumps({"argv": argv, "env": dict(os.environ)}) + "\\n")
+images_path = os.path.join(state, "images.json")
+images = json.load(open(images_path)) if os.path.exists(images_path) else {}
+booted_path = os.path.join(state, "booted")
+def held_by(ref):
+    return next((held for part, held in images.items() if part in ref), images.get("*"))
+if argv[0] == "run":
+    ref = argv[argv.index("python") - 1]
+    image = held_by(ref)
+    if "-c" in argv:
+        open(booted_path, "w").write(ref)
+        print(image is not None)
+    elif "fragment-env" in argv:
+        print(image["env"], end="")
+    else:
+        net = argv[argv.index("fragment") + 2]  # after `fragment --network`
+        services = {n: {"networks": ["standins"], **b} for n, b in image["services"].items()}
+        doc = {"services": services, "networks": {"standins": {"name": net, "external": True}}}
+        print(image.get("fragment") or json.dumps({**doc, **image.get("top", {})}))
+elif argv[0] == "exec" and "check.py" in argv[-1]:
+    image = held_by(open(booted_path).read())
+    print(image["out"], end="")
+    sys.exit(image["rc"])
+sys.exit(1 if argv[:2] == ["network", "inspect"] else 0)
+"""
+
+# As `fragment-env` prints it: a value with quotes, a `$` and a line break.
+_STANDIN_ENV = """export NOTIFY_URLS='mail=a
+reminder=b'
+export TESTKIT_LLM_ANSWER='{"headline": "$HOME it'\\''s"}'
 """
 
 
-def test_preview_train_runs_every_compose_project_as_preview_with_required_inputs(
-    tmp_path: Path,
-) -> None:
-    """Run the wrapper against a recording `docker` and read what compose would have received."""
+def _run_preview(
+    tmp_path: Path, images: dict | None = None, repo: Path = ROOT
+) -> tuple[subprocess.CompletedProcess, list]:
+    """Run the wrapper against the recording `docker`; return the result and the calls."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "docker").write_text(_DOCKER_STUB, encoding="utf-8")
     (bin_dir / "docker").chmod(0o755)
+    (tmp_path / "images.json").write_text(json.dumps(images or {}), encoding="utf-8")
     env = {
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "REPO_ROOT": str(repo),
         "HOME": str(tmp_path),
         "DOCKER_CONFIG": str(tmp_path),  # one of the few variables the wrapper passes on
         "DOCKER_HOST": "unix:///nonexistent",  # a real docker could reach nothing
@@ -372,15 +409,33 @@ def test_preview_train_runs_every_compose_project_as_preview_with_required_input
     res = subprocess.run(
         ["bash", str(WRAPPER), "preview-train"], env=env, capture_output=True, text=True
     )
-    assert res.returncode == 0 and "PREVIEW_OK" in res.stdout, res.stdout + res.stderr
     log = (tmp_path / "calls.jsonl").read_text(encoding="utf-8").splitlines()
-    calls = [c for c in map(json.loads, log) if c["argv"][0] == "compose"]
+    return res, [json.loads(line) for line in log]
+
+
+def test_preview_train_runs_every_compose_project_as_preview_with_required_inputs(
+    tmp_path: Path,
+) -> None:
+    """Run the wrapper against a recording `docker` and read what compose would have received.
+
+    The production pin with no `check.py` keeps the health check, says so, and gets no stand-in.
+    """
+    repo = tmp_path / "repo"
+    shutil.copytree(ROOT / "services", repo / "services")
+    shutil.copy2(ROOT / "production.json", repo / "production.json")
+    pin_canary_to_production(repo)
+    res, all_calls = _run_preview(tmp_path, repo=repo)
+    assert res.returncode == 0 and "PREVIEW_OK" in res.stdout, res.stdout + res.stderr
+    assert "NOT CHECKED journey: the image has no check.py" in res.stdout.splitlines()
+    assert not [c for c in all_calls if "infra2_sdk.testkit" in c["argv"]]
+    calls = [c for c in all_calls if c["argv"][0] == "compose"]
     booted: set[str] = set()
     required_re = re.compile(r"(?<!\$)\$\{([A-Za-z_]\w*):?\?")
     for call in calls:
         argv, got = call["argv"], call["env"]
         assert got.get("ENVIRONMENT") == "preview", argv
         files = [Path(argv[i + 1]) for i, a in enumerate(argv) if a == "-f"]
+        assert not [f for f in files if f.name.endswith(".standins.yaml")], argv
         base = next(f for f in files if f.name == "compose.yaml")
         required = set(required_re.findall(base.read_text(encoding="utf-8")))
         assert sorted(v for v in required if not got.get(v)) == [], (base.parent.name, argv)
@@ -390,9 +445,151 @@ def test_preview_train_runs_every_compose_project_as_preview_with_required_input
     assert booted == {"rustfs", *apps}
 
 
-def test_preview_workflow_uses_zero_secrets_and_no_tunnel() -> None:
-    import yaml
+_PASSED = "PASS journey health\nPASS mail the reminder\n"
 
+
+def _image(out: str = _PASSED, rc: int = 0, **more: object) -> dict:
+    """An App image with `check.py`, as the recording `docker` answers for it."""
+    services = {"otlp": {}, "llm": {"healthcheck": {}}}
+    return {"services": services, "env": _STANDIN_ENV, "out": out, "rc": rc, **more}
+
+
+@pytest.mark.parametrize(
+    ("out", "rc", "passes"),
+    [
+        (_PASSED, 0, True),
+        (_PASSED + "NOT CHECKED mail of trace 1: nowhere to read it\n", 0, False),
+        ("PASS journey health\nFAIL journey summary: HTTP 502\n", 1, False),
+        ("PASS journey health\nCANNOT TELL logs: HTTP 500\n", 3, False),
+        ("", 0, False),
+    ],
+    ids=["pass", "not-checked", "fail", "cannot-tell", "silence"],
+)
+def test_preview_runs_the_journey_of_the_image_against_its_stand_ins(
+    tmp_path: Path, out: str, rc: int, passes: bool
+) -> None:
+    res, calls = _run_preview(tmp_path, {"*": _image(out, rc)})
+    assert (res.returncode == 0 and "PREVIEW_OK" in res.stdout) is passes, res.stdout + res.stderr
+    assert ("FAIL: journey: canary/preview" in res.stdout) is not passes
+
+    network = "infra3-preview-43-canary-standins"
+    argvs = [c["argv"] for c in calls]
+    assert ["network", "create", "--internal", network] in argvs
+    assert ["network", "rm", network] in argvs
+    up = next(a for a in argvs if "up" in a and "infra3-preview-43-canary" in a)
+    files = [Path(up[i + 1]) for i, a in enumerate(up) if a == "-f"]
+    assert files[-1].name == "canary.standins.yaml"
+
+    override = yaml.safe_load(files[1].read_text(encoding="utf-8"))["services"]
+    for name in ("app", "worker", "reminders"):
+        assert "standins" in override[name]["networks"], name
+    assert override["app"]["depends_on"] == {
+        "otlp": {"condition": "service_started"},
+        "llm": {"condition": "service_healthy"},
+    }
+
+    # Run the writer of the env file as compose would, then source what it wrote. Compose reads
+    # `$$` as `$` and fills in any other `$`, so none may be left alone.
+    written = tmp_path / "app.env"
+    script = override["vault-agent"]["entrypoint"][2]
+    assert "$" not in script.replace("$$", "")
+    script = script.replace("$$", "$")
+    script = script.replace("/secrets/app.env", str(written))
+    script = script.replace("/tmp/.token", str(tmp_path / "token"))
+    subprocess.run(["sh", "-c", script.replace("exec tail -f /dev/null", "true")], check=True)
+    names = ("NOTIFY_URLS", "TESTKIT_LLM_ANSWER", "APP_PUBLIC_URL", "AUTH_TOKEN_SECRET")
+    read = f'. {written} && printf "%s\\0" ' + " ".join(f'"${name}"' for name in names)
+    got = subprocess.run(["sh", "-c", read], capture_output=True, text=True, check=True)
+    notify, answer, public_url, secret, _ = got.stdout.split("\0")
+    assert notify == "mail=a\nreminder=b"
+    assert answer == '{"headline": "$HOME it\'s"}'
+    assert len(secret) >= 32
+
+    check = next(a[-1] for a in argvs if a[0] == "exec" and "check.py" in a[-1])
+    assert check.startswith(". /secrets/app.env && ")
+    assert check.endswith(f"/app/check.py {public_url} --summary")
+
+
+_BROKEN = _image("FAIL journey summary: HTTP 503\n", 1)
+
+
+@pytest.mark.parametrize(
+    ("candidate", "production", "reason"),
+    [
+        (_BROKEN, None, "FAIL: journey: canary/preview v9.9.9 (check.py exit 1)"),
+        (_BROKEN, _image(), "FAIL: journey: canary/preview v9.9.9 (check.py exit 1)"),
+        (None, _image(), "FAIL: journey: canary/preview v9.9.9 has no check.py"),
+        (None, None, "FAIL: journey: canary/preview v9.9.9 has no check.py"),
+    ],
+    ids=["journey-fails", "journey-fails-production-passes", "journey-gone", "new-without-one"],
+)
+def test_preview_is_red_when_a_candidate_fails_though_production_boots_in_its_place(
+    tmp_path: Path, candidate: dict | None, production: dict | None, reason: str
+) -> None:
+    repo = tmp_path / "repo"
+    shutil.copytree(ROOT / "services", repo / "services")
+    shutil.copy2(ROOT / "production.json", repo / "production.json")
+    prod_version, _ = pin_canary_to_production(repo)
+    compose = repo / "services" / "canary" / "compose.yaml"
+    ahead = "infra2-canary-todo:v9.9.9@sha256:" + "b" * 64
+    compose.write_text(re.sub(CANARY_IMAGE, ahead, compose.read_text("utf-8")), encoding="utf-8")
+    images = {":v9.9.9@": candidate, f":{prod_version}@": production}
+
+    res, calls = _run_preview(tmp_path, images, repo)
+
+    said = res.stdout + res.stderr
+    summary = next(x for x in res.stdout.splitlines() if x.startswith("PREVIEW_OK "))
+    pinned_back = json.loads(summary.removeprefix("PREVIEW_OK "))["pinned_back"]
+    booted = {
+        c["env"].get("SERVICE_VERSION")
+        for c in calls
+        if "up" in c["argv"] and "infra3-preview-43-canary" in c["argv"]
+    }
+    assert res.returncode != 0 and reason in res.stdout, said
+    assert "preview candidate failed for canary" in res.stderr, said
+    assert pinned_back == ["canary"] and prod_version in booted, said
+
+
+@pytest.mark.parametrize(
+    ("standin", "top", "offending"),
+    [
+        ({"privileged": True}, {}, "key 'privileged'"),
+        ({"ports": ["9000:9000"]}, {}, "key 'ports'"),
+        ({"volumes": ["/var/run/docker.sock:/var/run/docker.sock"]}, {}, "docker.sock"),
+        ({"volumes": ["secrets:/s"]}, {"volumes": {"secrets": {}}}, "volume 'secrets'"),
+        ({"networks": ["standins", "egress"]}, {}, "key 'networks'"),
+        ({}, {"include": ["/etc/compose.yaml"]}, "top-level key 'include'"),
+        ({}, {"services": {"vault-agent": {"networks": ["standins"]}}}, "service 'vault-agent'"),
+        ({}, {"services": {"sidecar": {"networks": ["standins"]}}}, "service 'sidecar'"),
+    ],
+    ids=["privileged", "port", "host-mount", "app-secrets", "network", "include", "override",
+         "unknown-name"],
+)
+def test_preview_refuses_a_stand_in_file_that_asks_for_more_than_a_stand_in(
+    tmp_path: Path, standin: dict, top: dict, offending: str
+) -> None:
+    image = _image(top=top)
+    image["services"] = {"llm": standin}
+    res, calls = _run_preview(tmp_path, {"*": image})
+
+    assert res.returncode != 0, res.stdout + res.stderr
+    assert "FAIL: refused the stand-ins of" in res.stderr and offending in res.stderr, res.stderr
+    assert not [c for c in calls if "--internal" in c["argv"]]
+    assert not [c for c in calls if "up" in c["argv"] and "infra3-preview-43-canary" in c["argv"]]
+
+
+def test_preview_refuses_a_service_name_that_compose_would_read_as_the_apps(tmp_path: Path) -> None:
+    fragment = (
+        "services:\n  ? !!binary YXBw\n  : {networks: [standins]}\n"
+        "networks:\n  standins: {name: infra3-preview-43-canary-standins, external: true}\n"
+    )
+    res, calls = _run_preview(tmp_path, {"*": _image(fragment=fragment)})
+
+    assert res.returncode != 0 and "service b'app'" in res.stderr, res.stdout + res.stderr
+    assert not [c for c in calls if "up" in c["argv"] and "infra3-preview-43-canary" in c["argv"]]
+
+
+def test_preview_workflow_uses_zero_secrets_and_no_tunnel() -> None:
     rt = extract_release_train_facts(ROOT, ROOT / "production.json")
     assert rt["preview_workflow_present"] is True
     assert rt["dual_mode_triggers_all_envs"] is True

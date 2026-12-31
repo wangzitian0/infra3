@@ -161,7 +161,7 @@ nodes:
     formula: >-
       stopped_shared_service_is_alerted and every_app_outage_is_alerted
       and stopped_deploy_console_is_alerted
-    not_yet: "The analytics API, worker and three stores and the OTLP ZooKeeper have no probe, so they stop without an alert (wangzitian0/infra3#446). An app that stopped once is never marked recovered, so its next outage sends no alert (wangzitian0/infra3#433). No probe aims at the deploy console (wangzitian0/infra3#446)."
+    not_yet: "The analytics API, worker and three stores and the OTLP ZooKeeper have no probe, so they stop without an alert (wangzitian0/infra3#446). No probe aims at the deploy console (wangzitian0/infra3#446)."
   MOD-05.foundations-watched:
     kind: promise
     module: MOD-05
@@ -208,7 +208,6 @@ nodes:
     module: MOD-08
     says: "A monitor that goes silent after it reported a failure is alerted as silent as soon as any silent monitor."
     formula: "monitor_that_dies_after_a_failure_is_alerted"
-    not_yet: "The alert for its death is taken for a repeat of the alert for its failure and waits up to 6 hours (wangzitian0/infra3#442)."
   MOD-08.status-view:
     kind: promise
     module: MOD-08
@@ -255,14 +254,37 @@ nodes:
   MOD-05.reader-read-only:
     kind: promise
     module: MOD-05
-    says: "The evaluator reads the telemetry store with an account that cannot write, and posts no record under a name that it reads."
-    formula: "not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads"
-    not_yet: "The evaluator reads with the default account of the store, which can write (wangzitian0/infra3#456)."
+    says: "The evaluator reads the telemetry store with an account that cannot write, and neither posts nor can add a record under a name that it reads."
+    formula: >-
+      not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads
+      and not monitor_can_add_records_it_reads
+    not_yet: "The evaluator reads with the default account of the store, which can write (wangzitian0/infra3#456). The collector takes a record from anything that reaches it, so the evaluator can add one under a name that it reads (wangzitian0/infra3#463)."
+  MOD-08.monitor-holds-no-write-key:
+    kind: promise
+    module: MOD-08
+    says: "No part of the monitoring is given a credential that deploys, or a key that writes."
+    formula: "not monitor_is_given_a_deploy_credential and not monitor_is_given_a_key_that_writes"
+    not_yet: "The daily drift job is given the production plan's secrets, the deploy console's key and the vault token among them, the scheduled report job is given the write key of the backup bucket that it audits, and the evaluator mounts the secret file that holds the store's admin password (wangzitian0/infra3#463)."
+  MOD-05.evaluator-named-secrets:
+    kind: promise
+    module: MOD-05
+    says: "The evaluator is handed only the secrets that it names, not every key of a secret path."
+    formula: "not evaluator_is_handed_its_whole_secret_path"
+    not_yet: "The vault agent renders every key of the platform secret path into the file that the evaluator mounts, so nothing here says what it is given (wangzitian0/infra3#463)."
+  MOD-08.guard-leaves-the-host:
+    kind: promise
+    module: MOD-08
+    says: "The host guard changes nothing on the host that it reports on."
+    formula: "not host_guard_changes_the_host_it_reports_on"
+    not_yet: "The guard removes unused images when the disk is over the cleanup line, which R-023 plans on, and starts the Traefik proxy when it failed to start (wangzitian0/infra3#472)."
   MOD-05.alerts-own-path:
     kind: promise
     module: MOD-05
-    says: "The evaluator sends its alerts while the telemetry store is down."
-    formula: "alerts_go_out_while_the_data_store_is_down"
+    says: "The evaluator starts, and sends its alerts, while the telemetry store is down."
+    formula: >-
+      alerts_go_out_while_the_data_store_is_down
+      and evaluator_starts_while_the_data_store_is_down
+    not_yet: "The evaluator starts only once the store is healthy, so after a deploy during a store outage only the watchdog's silent-monitor alert remains (wangzitian0/infra3#462)."
   MOD-05.default-app-alerts:
     kind: promise
     module: MOD-05
@@ -412,13 +434,20 @@ nodes:
   R-022.monitoring-read-only:
     kind: claim
     of: R-022
-    says: "The monitoring cannot change the data it reads."
-    formula: "not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads"
+    says: "The monitoring is read-only: it can change neither what it watches nor the data it reads."
+    formula: >-
+      not monitor_is_given_a_deploy_credential and not monitor_is_given_a_key_that_writes
+      and not evaluator_is_handed_its_whole_secret_path
+      and not host_guard_changes_the_host_it_reports_on
+      and not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads
+      and not monitor_can_add_records_it_reads
   R-022.alerts-own-path:
     kind: claim
     of: R-022
     says: "Alerts go out by a path of their own: they still leave while the store that the monitoring reads is down."
-    formula: "alerts_go_out_while_the_data_store_is_down"
+    formula: >-
+      alerts_go_out_while_the_data_store_is_down
+      and evaluator_starts_while_the_data_store_is_down
   R-022.deployed-apps-alerted:
     kind: claim
     of: R-022
