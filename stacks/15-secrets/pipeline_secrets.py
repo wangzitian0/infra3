@@ -44,9 +44,10 @@ RECORD = "SECRETS_SYNC_RECORD"
 SEEN = "seen "
 # GitHub gives each run this one itself.
 BUILT_IN = {"GITHUB_TOKEN"}
-# `secrets.NAME` or `secrets['NAME']`; anything else between the brackets is computed.
+# A secret is reachable only inside an expression, as `secrets.NAME` or `secrets['NAME']`.
+EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 SECRET = re.compile(r"\bsecrets(?:\.([A-Za-z_]\w*)|\[\s*'([A-Za-z_]\w*)'\s*\])")
-COMPUTED = re.compile(r"\bsecrets\[(?!\s*'[A-Za-z_]\w*'\s*\])")
+LITERAL = re.compile(r"'[^']*'")
 
 
 def strings(node):
@@ -65,10 +66,12 @@ def strings(node):
 def names_in(node) -> set[str]:
     found: set[str] = set()
     for text in strings(node):
-        if COMPUTED.search(text):
-            raise CannotTell("a workflow computes a secret name; the needed names are unknown")
-        # GitHub reads a secret name without regard to case and stores it in upper case.
-        found.update((dotted or quoted).upper() for dotted, quoted in SECRET.findall(text))
+        for expression in EXPRESSION.findall(text):
+            # GitHub reads a secret name without regard to case and stores it in upper case.
+            named = SECRET.findall(expression)
+            found.update((dotted or quoted).upper() for dotted, quoted in named)
+            if re.search(r"\bsecrets\b", LITERAL.sub("", SECRET.sub("", expression))):
+                raise CannotTell("a workflow computes a secret name; the needed names are unknown")
     return found - BUILT_IN
 
 
@@ -129,8 +132,28 @@ def present(environment: str) -> dict[str, str]:
 def record_of(environment: str) -> dict[str, str]:
     for item in listed(environment, "variables"):
         if item["name"] == RECORD:
-            return json.loads(item["value"])
+            record = json.loads(item["value"])
+            if isinstance(record, dict) and all(isinstance(v, str) for v in record.values()):
+                return record
+            raise CannotTell(f"{RECORD} of {environment} is not a record of times")
     return {}
+
+
+def guarded(names, held: dict[str, str], record: dict[str, str], overwrite) -> list[str]:
+    """Held values that this script did not write, or that were touched since."""
+    return sorted(
+        name
+        for name in set(names) & held.keys()
+        if record.get(name) != held[name] and name not in overwrite
+    )
+
+
+def refuse(names: list[str], environment: str, say) -> int:
+    say(
+        f"refused, this script did not write what {environment} holds: {', '.join(names)}; "
+        "name each with --overwrite NAME"
+    )
+    return 1
 
 
 def keep(environment: str, entries: dict[str, str]) -> None:
@@ -212,17 +235,8 @@ def compare(args, settings, wanted: dict[str, set[str]], say) -> int:
         if not supplied:
             raise CannotTell("nothing was supplied to write; give SRC_<NAME>")
         # GitHub shows no value, so a replaced one is gone for good.
-        guarded = sorted(
-            name
-            for name in supplied.keys() & held.keys()
-            if record.get(name) != held[name] and name not in args.overwrite
-        )
-        if guarded:
-            say(
-                "refused, this script did not write what is there: "
-                f"{', '.join(guarded)}; name each with --overwrite NAME"
-            )
-            return 1
+        if refused := guarded(supplied, held, record, args.overwrite):
+            return refuse(refused, args.env, say)
         write(args.env, supplied, say)
     else:
         say("something to do" if pending else "nothing to do")
@@ -247,6 +261,17 @@ def issue(args, settings, wanted: dict[str, set[str]], say) -> int:
     if not targets:
         raise CannotTell(f"no job uses {secret_name}")
     say(f"{role}: {role_name} and {secret_name} go to {', '.join(targets)}")
+    if unknown := sorted(set(args.overwrite) - {role_name, secret_name}):
+        raise CannotTell(f"--overwrite of a name the pair does not write: {', '.join(unknown)}")
+    # Read every target first: one that cannot be written must not leave half a pair.
+    code = 0
+    for environment in targets:
+        names = {role_name, secret_name} & wanted[environment]
+        held, record = present(environment), record_of(environment)
+        if refused := guarded(names, held, record, args.overwrite):
+            code = refuse(refused, environment, say)
+    if code:
+        return code
     if not args.apply:
         say("nothing written; --apply issues a new secret id and writes the pair")
         return 1
@@ -254,10 +279,6 @@ def issue(args, settings, wanted: dict[str, set[str]], say) -> int:
         raise CannotTell(f"not set: {', '.join(missing)}")
     base = f"{settings['BAO_ADDR'].rstrip('/')}/v1/auth/approle/role/{role}"
     headers = {"X-Vault-Token": settings["BAO_TOKEN"]}
-    # Read every target first: one that cannot be read must not leave half a pair.
-    for environment in targets:
-        present(environment)
-        record_of(environment)
     status, body = call("GET", f"{base}/role-id", headers)
     if status != 200:
         raise CannotTell(f"reading the role id of {role} returned {status}")
@@ -282,8 +303,8 @@ def main(argv: list[str] | None = None, settings=None, say=print) -> int:
     action.add_argument("--adopt", action="store_true", help="record the present times only")
     parser.add_argument("--overwrite", action="append", default=[], metavar="NAME")
     args = parser.parse_args(argv)
-    if args.issue and (args.adopt or args.overwrite):
-        parser.error("--issue takes only --apply")
+    if args.issue and args.adopt:
+        parser.error("--issue takes no --adopt")
     settings = os.environ if settings is None else settings
     try:
         wanted = needed(ROOT / ".github" / "workflows")
