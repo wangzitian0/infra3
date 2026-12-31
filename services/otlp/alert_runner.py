@@ -264,7 +264,6 @@ def build_probe_specs(cfg: dict[str, str]) -> list[dict[str, Any]]:
             "kind": "clickhouse_otlp",
             "ch_url": "http://otlp-clickhouse:8123/",
             "ch_pw": ch_pw,
-            "otlp_url": "http://otlp-collector:4318/v1/logs",
             "depends_on": None,
             "is_public": False,
         },
@@ -345,39 +344,7 @@ def run_probe(spec: dict[str, Any]) -> tuple[bool, str]:
             q = urllib.parse.urlencode({"query": "SELECT 1"})
             hdr = {"X-ClickHouse-User": "alert_reader", "X-ClickHouse-Key": spec["ch_pw"]}
             st_ch, _ = _http_req(f"{spec['ch_url']}?{q}", headers=hdr, timeout=6.0)
-            if st_ch != 200:
-                return False, f"clickhouse_http={st_ch}"
-            now_ns = str(int(time.time() * 1_000_000_000))
-            canary = {
-                "resourceLogs": [
-                    {
-                        "resource": {
-                            "attributes": [
-                                {"key": "service.name", "value": {"stringValue": "infra3-canary"}}
-                            ]
-                        },
-                        "scopeLogs": [
-                            {
-                                "logRecords": [
-                                    {
-                                        "timeUnixNano": now_ns,
-                                        "severityText": "DEBUG",
-                                        "body": {"stringValue": "otlp-roundtrip"},
-                                    }
-                                ]
-                            }
-                        ],
-                    }
-                ]
-            }
-            st_otlp, _ = _http_req(
-                spec["otlp_url"],
-                method="POST",
-                headers={"Content-Type": "application/json"},
-                body=json.dumps(canary).encode("utf-8"),
-                timeout=6.0,
-            )
-            return (st_otlp == 200, "ok" if st_otlp == 200 else f"otlp_http={st_otlp}")
+            return (st_ch == 200, "ok" if st_ch == 200 else f"clickhouse_http={st_ch}")
         status, _ = _http_req(spec["url"], timeout=6.0)
         ok = status in spec["statuses"]
         return ok, f"http={status}"

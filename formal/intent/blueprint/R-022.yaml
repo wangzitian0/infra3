@@ -123,21 +123,20 @@ nodes:
     formula: >-
       not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads
       and not monitor_can_add_records_it_reads
-    not_yet: "The evaluator reads with the default account of the store, which can write (wangzitian0/infra3#456). The collector takes a record from anything that reaches it, so the evaluator can add one under a name that it reads (wangzitian0/infra3#463)."
+    not_yet: "The evaluator no longer shares a Docker network with the collector or posts synthetic logs, but the collector still binds host ports 4317/4318 without auth and the evaluator has egress, so it can still reach them via host or bridge IP (wangzitian0/infra3#463)."
 
   MOD-08.monitor-holds-no-write-key:
     kind: promise
     module: MOD-08
     says: "No part of the monitoring is given a credential that deploys, or a key that writes."
     formula: "not monitor_is_given_a_deploy_credential and not monitor_is_given_a_key_that_writes"
-    not_yet: "The daily drift job is given the production plan's secrets, the deploy console's key and the vault token among them, the scheduled report job is given the write key of the backup bucket that it audits, and the evaluator mounts the secret file that holds the store's admin password (wangzitian0/infra3#463)."
+    not_yet: "The daily drift job is given the production plan's secrets, the deploy console's key and the vault token among them, and the scheduled report job is given the write key of the backup bucket that it audits (wangzitian0/infra3#463)."
 
   MOD-05.evaluator-named-secrets:
     kind: promise
     module: MOD-05
     says: "The evaluator is handed only the secrets that it names, not every key of a secret path."
     formula: "not evaluator_is_handed_its_whole_secret_path"
-    not_yet: "The vault agent renders every key of the platform secret path into the file that the evaluator mounts, so nothing here says what it is given (wangzitian0/infra3#463)."
 
   MOD-08.guard-leaves-the-host:
     kind: promise
@@ -153,7 +152,6 @@ nodes:
     formula: >-
       alerts_go_out_while_the_data_store_is_down
       and evaluator_starts_while_the_data_store_is_down
-    not_yet: "The evaluator starts only once the store is healthy, so after a deploy during a store outage only the watchdog's silent-monitor alert remains (wangzitian0/infra3#462)."
 
   MOD-05.default-app-alerts:
     kind: promise
