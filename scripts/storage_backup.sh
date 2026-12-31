@@ -6,9 +6,12 @@ umask 077
 STALE_HOURS=27 OP_STALE_HOURS=192 MIN_FREE_DEF=5368709120 QUOTA_DEF=4294967296 CHANGED=false CFG="" TD="" CLEAN_TGT=""
 PROD_BACKUP_INTERVAL_HOURS=24 PROD_BACKUP_MAX_RUN_HOURS=2 NONPROD_BACKUP_INTERVAL_HOURS=168 NONPROD_BACKUP_MAX_RUN_HOURS=6 AUTO_INTEGRITY_VERIFY_HOURS=24
 PG_SQL="SELECT table_name || ':' || (xpath('/row/cnt/text()', query_to_xml(format('SELECT count(*) AS cnt FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_schema='public' ORDER BY table_name;"
+VERIFY_CIDS=()
+OV_CID=""
 
 cleanup() {
-  local rc=$?
+  local rc=$? cid
+  for cid in "${VERIFY_CIDS[@]}"; do docker rm -fv "$cid" >/dev/null 2>&1 || true; done
   [ -z "$TD" ] || rm -rf "$TD"
   [ "$rc" -eq 0 ] || [ -z "$CLEAN_TGT" ] || rm -rf "$CLEAN_TGT"
 }
@@ -278,13 +281,43 @@ open(sys.argv[2],"wb").write(gzip.compress(("\n".join(out)+"\nCOMMIT;\n").encode
   [ ! -s "$TD/err.txt" ]
 }
 
+verify_openbao_snap() {
+  local snap="$1" img="$2" key_file="$3" cid="infra3-bao-verify-$$-$RANDOM" tok uk
+  [ -s "$key_file" ] || die "openbao unseal key file missing: $key_file" 2
+  OV_CID="$cid"
+  trap 'docker rm -fv "$OV_CID" >/dev/null 2>&1 || true' EXIT
+  docker run -d --network none --name "$cid" "$img" sh -c 'mkdir -p /tmp/raft && printf "storage \"raft\" { path = \"/tmp/raft\"\n node_id = \"v1\" }\nlistener \"tcp\" { address = \"127.0.0.1:8200\"\n cluster_address = \"127.0.0.1:8201\"\n tls_disable = 1 }\napi_addr = \"http://127.0.0.1:8200\"\ncluster_addr = \"http://127.0.0.1:8201\"\n" > /tmp/bao.hcl && exec bao server -config=/tmp/bao.hcl' >/dev/null || die "openbao verify container failed"
+  for _ in $(seq 1 30); do docker exec "$cid" wget -qO- http://127.0.0.1:8200/v1/sys/seal-status >/dev/null 2>&1 && break; sleep 1; done
+  read -r uk tok < <(docker exec "$cid" env VAULT_ADDR=http://127.0.0.1:8200 bao operator init -key-shares=1 -key-threshold=1 -format=json | jq -er '[.unseal_keys_b64[0], .root_token] | @tsv') || die "openbao scratch init failed"
+  jq -nc --arg k "$uk" '{key:$k}' | docker exec -i "$cid" wget -qO- --header='Content-Type: application/json' --post-file=/dev/stdin http://127.0.0.1:8200/v1/sys/unseal | jq -e '.sealed == false' >/dev/null || die "openbao scratch unseal failed"
+  docker exec -u 0 -i "$cid" sh -c 'cat > /tmp/bao.snap && chmod 0644 /tmp/bao.snap' < "$snap" || die "openbao snap copy failed"
+  docker exec "$cid" env VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN="$tok" bao operator raft snapshot restore -force /tmp/bao.snap >/dev/null || die "openbao raft snapshot restore failed"
+  docker restart "$cid" >/dev/null
+  for _ in $(seq 1 30); do docker exec "$cid" wget -qO- http://127.0.0.1:8200/v1/sys/seal-status >/dev/null 2>&1 && break; sleep 1; done
+  jq -Rrs 'sub("[\r\n]+$"; "") | {key:.}' "$key_file" | docker exec -i "$cid" wget -qO- --header='Content-Type: application/json' --post-file=/dev/stdin http://127.0.0.1:8200/v1/sys/unseal | jq -e '.sealed == false' >/dev/null || die "openbao restored snapshot failed to unseal"
+  docker exec "$cid" wget -qO- http://127.0.0.1:8200/v1/sys/seal-status | jq -ec 'select(.sealed == false) | {loaded_into_store:true,sealed:.sealed,storage_type:.storage_type}'
+  docker rm -fv "$cid" >/dev/null 2>&1 || true
+}
+
+verify_tfstate_decrypt() {
+  local fp="$1" rel="$2" key_file="$3" srel="${2#owner/tfstate/}" kjson d="$TD/tfchk"
+  srel="${srel%/*}"
+  [ -s "$key_file" ] || die "tfstate key file missing: $key_file" 2
+  rm -rf "$d"; mkdir -p "$d"; cp "$fp" "$d/s.tfstate"
+  printf 'terraform {\n  backend "local" { path = "s.tfstate" }\n}\n' > "$d/main.tf"
+  kjson="$(jq -Rs --arg s "$srel" 'sub("[\r\n]+$"; "") + ":state:" + $s' "$key_file")"
+  TF_ENCRYPTION="$(printf 'key_provider "pbkdf2" "dedicated_state_key" { passphrase = %s }\nmethod "aes_gcm" "dedicated_state_method" { keys = key_provider.pbkdf2.dedicated_state_key }\nstate { method = method.aes_gcm.dedicated_state_method }\n' "$kjson")"
+  TF_ENCRYPTION="$TF_ENCRYPTION" tofu -chdir="$d" init -input=false >/dev/null 2>&1 || true
+  TF_ENCRYPTION="$TF_ENCRYPTION" tofu -chdir="$d" state pull 2>/dev/null | jq -ec '{tfstate_encrypted:true,tfstate_decrypted:true,state_version:.version,resource_count:((.resources//[])|length)}' || die "tfstate decrypt failed: $rel"
+}
+
 cmd_restore() {
   declare -A O=([date]=latest [pg-user]=postgres [pg-db-prefix]=restored_ [s3-restore-bucket-prefix]=restored-)
   local date_set=0
   while [ "$#" -ge 2 ]; do
     case "$1" in
       --date) O[date]="$2"; date_set=1 ;;
-      --package|--ssh-src|--pg-container|--pg-user|--pg-db-prefix|--s3-restore-endpoint|--s3-restore-ak|--s3-restore-sk|--s3-restore-bucket-prefix|--identity|--target-dir|--report) O["${1#--}"]="$2" ;;
+      --package|--ssh-src|--pg-container|--pg-user|--pg-db-prefix|--redis-container|--openbao-verify-image|--openbao-unseal-key-file|--tfstate-key-file|--tfstate-nonprod-key-file|--s3-restore-endpoint|--s3-restore-ak|--s3-restore-sk|--s3-restore-bucket-prefix|--identity|--target-dir|--report) O["${1#--}"]="$2" ;;
       *) die "unknown restore flag: $1" 2 ;;
     esac
     shift 2
@@ -311,7 +344,7 @@ cmd_restore() {
     printf '[RST]\ntype = s3\nprovider = Other\nforce_path_style = true\nendpoint = %s\naccess_key_id = %s\nsecret_access_key = %s\n' "${s3_ep%/}" "${O[s3-restore-ak]:-}" "${O[s3-restore-sk]:-}" > "$TD/rclone.conf"
     export RCLONE_CONFIG="$TD/rclone.conf"
   fi
-  local src sha cu rel fp extra sf cname db got bd bn rb
+  local src sha cu rel fp extra sf cname db got bd bn rb rf bao_e tf_e
   while IFS=$'\t' read -r src sha cu rel; do
     fp="$tgt/$rel"
     [ -f "$fp" ] || die "missing file: $src"
@@ -333,6 +366,15 @@ cmd_restore() {
         done < <(find "$tgt/unpacked/$src" -type f -name postgres.sql \( -path '*/postgres/*/postgres.sql' -o -path '*/databases/*/postgres.sql' \) | sort)
         [ ! -s "$TD/pg.jsonl" ] || extra="$(jq -s '{db_row_counts:(add//{})}' "$TD/pg.jsonl")"
       fi
+      if [ -n "${O[redis-container]:-}" ] && [ -d "$tgt/unpacked/$src/redis" ]; then
+        while IFS= read -r rf; do
+          if ! docker cp "$rf" "${O[redis-container]}:/data/dump.rdb" >/dev/null || ! docker restart "${O[redis-container]}" >/dev/null; then
+            die "redis restore failed"
+          fi
+          for _ in $(seq 1 20); do docker exec "${O[redis-container]}" redis-cli ping >/dev/null 2>&1 && break; sleep 1; done
+          extra="$(jq -nc --argjson e "$extra" --arg r "$(basename "$(dirname "$rf")")" --argjson c "$(docker exec "${O[redis-container]}" redis-cli DBSIZE)" '$e + {redis_dbsize:((($e.redis_dbsize//{}) + {($r):$c}))}')"
+        done < <(find "$tgt/unpacked/$src/redis" -type f -name dump.rdb | sort)
+      fi
       if [ -n "$s3_ep" ] && [ -d "$tgt/unpacked/$src/buckets" ]; then
         : > "$TD/bk.jsonl"
         for bd in "$tgt/unpacked/$src"/buckets/*; do
@@ -353,9 +395,19 @@ cmd_restore() {
       [ -f "$TD/bao_$src/SHA256SUMS.sealed" ] || die "openbao seal missing"
       (cd "$TD/bao_$src" && sha256sum -c --status SHA256SUMS) || die "openbao SHA256SUMS check failed"
       extra="$(jq -ec '(.Index // .index // 0) as $idx | select($idx > 0) | {raft_index:$idx}' "$TD/bao_$src/meta.json")" || die "openbao meta index <= 0"
+      if [ -n "${O[openbao-verify-image]:-}" ] && [ -n "${O[openbao-unseal-key-file]:-}" ]; then
+        bao_e="$(verify_openbao_snap "$TD/bao.snap" "${O[openbao-verify-image]}" "${O[openbao-unseal-key-file]}")"
+        extra="$(jq -nc --argjson a "$extra" --argjson b "$bao_e" '$a + $b')"
+      fi
     elif [[ "$rel" == owner/tfstate/* ]]; then
       jq -e '(type=="object") and (has("resources")|not) and (has("version")|not) and (has("outputs")|not) and ((.encrypted_data|type)=="string") and ((.encrypted_data|length)>0) and ((.meta|type)=="object") and ((.meta|length)>0)' "$fp" >/dev/null || die "tfstate not encrypted envelope: $rel"
       extra='{"tfstate_encrypted":true}'
+      if [ -n "${O[tfstate-key-file]:-}" ]; then
+        tf_kf="${O[tfstate-key-file]}"
+        [[ "$rel" != owner/tfstate/stacks/30-apps/staging/* ]] || [ -z "${O[tfstate-nonprod-key-file]:-}" ] || tf_kf="${O[tfstate-nonprod-key-file]}"
+        tf_e="$(verify_tfstate_decrypt "$fp" "$rel" "$tf_kf")"
+        extra="$tf_e"
+      fi
     elif [[ "$rel" == owner/1password/*.age ]]; then
       if [[ "$rel" == *.json.zst.age ]]; then
         extra="$(age -d -i "$ident" "$fp" | zstd -d -q | jq -ec 'select(type == "object" and ((.vaults // []) | length) > 0) | {vault_count: (.vaults | length)}')" || die "1password decrypt/validate failed: $rel"
@@ -381,6 +433,68 @@ with sqlite3.connect(sys.argv[1]) as c:
   jq -e '(.missing // []) == []' "$tgt/package-manifest.json" >/dev/null || { CLEAN_TGT=""; die "restored what was there, but this package is incomplete: see .missing in the report"; }
 }
 
+cmd_load() {
+  declare -A O=([pg-user]=postgres) DBMAP=()
+  while [ "$#" -ge 2 ]; do
+    case "$1" in
+      --pg-db-map) DBMAP["${2%%=*}"]="${2#*=}" ;;
+      --restore-dir|--pg-container|--pg-user|--s3-endpoint|--s3-ak|--s3-sk|--s3-sk-file|--report) O["${1#--}"]="$2" ;;
+      *) die "unknown load flag: $1" 2 ;;
+    esac
+    shift 2
+  done
+  if [ "$#" -ne 0 ] || [ ! -d "${O[restore-dir]:-}/unpacked" ] || [ -z "${O[report]:-}" ]; then
+    die "usage: load --restore-dir <dir> --report <file> [--pg-container ...] [--s3-endpoint ...]" 2
+  fi
+  local rdir="${O[restore-dir]}" s3_ep="${O[s3-endpoint]:-}" s3_sk="${O[s3-sk]:-}" sf cname db exists n_tbl bd bn bkt_list got
+  [ -z "${O[s3-sk-file]:-}" ] || s3_sk="$(tr -d '\r\n' < "${O[s3-sk-file]}")"
+  TD="$(mktemp -d)"; : > "$TD/pg.jsonl"; : > "$TD/bk.jsonl"
+  mapfile -t pg_files < <(find "$rdir/unpacked" -type f -name postgres.sql \( -path '*/postgres/*/postgres.sql' -o -path '*/databases/*/postgres.sql' \) | sort)
+  mapfile -t s3_dirs < <(find "$rdir/unpacked" -mindepth 3 -maxdepth 3 -type d -path '*/buckets/*' | sort)
+  if [ -n "${O[pg-container]:-}" ] && [ "${#pg_files[@]}" -gt 0 ]; then
+    for sf in "${pg_files[@]}"; do
+      cname="$(basename "$(dirname "$sf")")"; db="${DBMAP[$cname]:-$cname}"
+      exists="$(docker exec "${O[pg-container]}" psql -U "${O[pg-user]}" -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname='$db'")"
+      if [ "$exists" = "1" ]; then
+        n_tbl="$(docker exec "${O[pg-container]}" psql -U "${O[pg-user]}" -d "$db" -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public'")"
+        [ "$n_tbl" -eq 0 ] || die "refusing load: target database $db holds $n_tbl table(s)" 2
+      fi
+    done
+  fi
+  if [ -n "$s3_ep" ] && [ "${#s3_dirs[@]}" -gt 0 ]; then
+    printf '[RST]\ntype = s3\nprovider = Other\nforce_path_style = true\nendpoint = %s\naccess_key_id = %s\nsecret_access_key = %s\n' "${s3_ep%/}" "${O[s3-ak]:-}" "$s3_sk" > "$TD/rclone.conf"
+    export RCLONE_CONFIG="$TD/rclone.conf"
+    bkt_list="$(rclone lsjson --dirs-only "RST:")" || die "cannot list target buckets" 2
+    for bd in "${s3_dirs[@]}"; do
+      bn="$(basename "$bd")"
+      if jq -e --arg b "$bn" 'any(.[]; .Name == $b)' <<<"$bkt_list" >/dev/null; then
+        [ "$(rclone lsjson --files-only -R "RST:$bn" | jq 'length')" -eq 0 ] || die "refusing load: target bucket $bn is not empty" 2
+      fi
+    done
+  fi
+  if [ -n "${O[pg-container]:-}" ]; then
+    for sf in "${pg_files[@]}"; do
+      cname="$(basename "$(dirname "$sf")")"; db="${DBMAP[$cname]:-$cname}"
+      [ "$(docker exec "${O[pg-container]}" psql -U "${O[pg-user]}" -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname='$db'")" = "1" ] || docker exec "${O[pg-container]}" createdb -U "${O[pg-user]}" "$db" >/dev/null
+      docker exec -i "${O[pg-container]}" psql -v ON_ERROR_STOP=1 -U "${O[pg-user]}" -d "$db" < "$sf" >/dev/null || die "pg load failed: $db"
+      got="$(docker exec "${O[pg-container]}" psql -U "${O[pg-user]}" -d "$db" -Atc "$PG_SQL")"
+      [ ! -f "$(dirname "$sf")/postgres_counts.txt" ] || [ "$got" = "$(cat "$(dirname "$sf")/postgres_counts.txt")" ] || die "pg row count mismatch after load: $db"
+      jq -nc --arg c "$db" --arg g "$got" '{($c):($g|split("\n")|map(select(length>0)|split(":")|{(.[0]):(.[1]|tonumber)})|add//{})}' >> "$TD/pg.jsonl"
+    done
+  fi
+  if [ -n "$s3_ep" ]; then
+    for bd in "${s3_dirs[@]}"; do
+      bn="$(basename "$bd")"
+      if ! rclone mkdir "RST:$bn" >/dev/null || ! rclone copy --immutable "$bd" "RST:$bn" >/dev/null || ! rclone check --size-only "$bd" "RST:$bn" >/dev/null 2>&1; then
+        die "s3 load failed: $bn"
+      fi
+      jq -nc --arg b "$bn" --argjson c "$(find "$bd" -type f | wc -l)" '{($b):$c}' >> "$TD/bk.jsonl"
+    done
+  fi
+  mkdir -p "$(dirname "${O[report]}")"
+  jq -n --slurpfile p "$TD/pg.jsonl" --slurpfile b "$TD/bk.jsonl" '{ok:true,databases:($p|add//{}),buckets:($b|add//{})}' | tee "${O[report]}"
+}
+
 cmd="${1:-}"
 shift || true
 case "$cmd" in
@@ -388,5 +502,6 @@ case "$cmd" in
   setup) cmd_setup "$@" ;;
   daily-run | export) cmd_store "$cmd" "$@" ;;
   restore) cmd_restore "$@" ;;
-  *) die "usage: storage_backup.sh <show-policy|setup|daily-run|export|restore> ..." 2 ;;
+  load) cmd_load "$@" ;;
+  *) die "usage: storage_backup.sh <show-policy|setup|daily-run|export|restore|load> ..." 2 ;;
 esac

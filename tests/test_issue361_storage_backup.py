@@ -1353,3 +1353,163 @@ elif cmd == "deletefile":
     assert not any(
         b"top-secret" in p.read_bytes() for p in tgt_op.rglob("*") if p.is_file()
     )
+
+
+def test_restore_tfstate_decryption_and_load_empty_vs_nonempty(
+    tmp_path: Path, rustfs_env: dict[str, Any], own_containers: None
+) -> None:
+    if not shutil.which("tofu"):
+        pytest.skip("tofu not installed")
+    # 1. Create a real OpenTofu encrypted local state for stacks/demo.
+    tf_src = tmp_path / "tf_src"
+    tf_src.mkdir()
+    (tf_src / "main.tf").write_text(
+        'terraform {\n  backend "local" { path = "s.tfstate" }\n}\noutput "hi" { value = "ok" }\n',
+        encoding="utf-8",
+    )
+    key_file = tmp_path / "state.key"
+    bad_key_file = tmp_path / "bad.key"
+    key_file.write_text("correct-passphrase-123456\n", encoding="utf-8")
+    bad_key_file.write_text("wrong-passphrase-123456\n", encoding="utf-8")
+    tf_enc = (
+        'key_provider "pbkdf2" "dedicated_state_key" {\n'
+        '  passphrase = "correct-passphrase-123456:state:stacks/demo"\n'
+        "}\n"
+        'method "aes_gcm" "dedicated_state_method" {\n'
+        "  keys = key_provider.pbkdf2.dedicated_state_key\n"
+        "}\n"
+        "state { method = method.aes_gcm.dedicated_state_method }\n"
+    )
+    env_tf = {**os.environ, "TF_ENCRYPTION": tf_enc}
+    subprocess.run(["tofu", f"-chdir={tf_src}", "init", "-input=false"], env=env_tf, check=True)
+    subprocess.run(
+        ["tofu", f"-chdir={tf_src}", "apply", "-auto-approve", "-input=false"],
+        env=env_tf,
+        check=True,
+    )
+    tf_bytes = (tf_src / "s.tfstate").read_bytes()
+
+    # 2. Build a minimal age-encrypted package containing that tfstate + unpacked pg/s3 dirs.
+    bin_dir = tmp_path / "bin"
+    _make_age_shims(bin_dir)
+    _make_rclone_shim(bin_dir, rustfs_env["rc_bin"], tmp_path / "drive")
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    ident = tmp_path / "id.txt"
+    pub = subprocess.check_output(
+        ["age-keygen", "-o", str(ident)], env=env, text=True, stderr=subprocess.STDOUT
+    )
+    pub = next(ln.split(": ", 1)[1].strip() for ln in pub.splitlines() if "Public key:" in ln)
+    tf_rel = "owner/tfstate/stacks/demo/terraform.tfstate"
+    man = json.dumps(
+        {
+            "created_utc": "2026-12-31T12:00:00Z",
+            "missing": [],
+            "sources": [
+                {
+                    "source": "tfstate/stacks/demo",
+                    "path": tf_rel,
+                    "sha256": hashlib.sha256(tf_bytes).hexdigest(),
+                    "copy_utc": "2026-12-31T12:00:00Z",
+                }
+            ],
+        }
+    ).encode()
+    pkg_tar = _tar_bytes({tf_rel: tf_bytes, "package-manifest.json": man})
+    pkg_age = tmp_path / "tf_pkg.tar.age"
+    pkg_age.write_bytes(
+        subprocess.run(
+            ["age", "-r", pub], input=pkg_tar, env=env, capture_output=True, check=True
+        ).stdout
+    )
+    base_cmd = ["bash", str(SCRIPT), "restore", "--package", str(pkg_age), "--identity", str(ident)]
+    bad_r = subprocess.run(
+        [
+            *base_cmd,
+            "--target-dir",
+            str(tmp_path / "r_bad"),
+            "--report",
+            str(tmp_path / "bad.json"),
+            "--tfstate-key-file",
+            str(bad_key_file),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert bad_r.returncode != 0 and "tfstate decrypt" in bad_r.stderr
+
+    good_dir = tmp_path / "r_good"
+    good_rep = tmp_path / "good.json"
+    good_r = subprocess.run(
+        [
+            *base_cmd,
+            "--target-dir",
+            str(good_dir),
+            "--report",
+            str(good_rep),
+            "--tfstate-key-file",
+            str(key_file),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert good_r.returncode == 0, good_r.stderr
+    src_rep = json.loads(good_rep.read_text("utf-8"))["sources"][0]
+    assert src_rep["tfstate_decrypted"] is True and src_rep["state_version"] == 4
+
+    # 3. Prepare unpacked Postgres + S3 payload under good_dir/unpacked and test `load`.
+    pg_dir = good_dir / "unpacked" / "prod00" / "postgres" / "app-pg"
+    pg_dir.mkdir(parents=True)
+    (pg_dir / "postgres.sql").write_text(
+        "CREATE TABLE items (id int primary key, name text);\n"
+        "INSERT INTO items VALUES (1, 'marker');\n",
+        encoding="utf-8",
+    )
+    (pg_dir / "postgres_counts.txt").write_text("items:1\n", encoding="utf-8")
+    bkt_dir = good_dir / "unpacked" / "data00" / "buckets" / "load-test-382"
+    bkt_dir.mkdir(parents=True)
+    (bkt_dir / "marker.txt").write_text("hello-382", encoding="utf-8")
+
+    pg_cid = subprocess.check_output(
+        ["docker", "run", "-d", "--rm", "-e", "POSTGRES_HOST_AUTH_METHOD=trust", PG_IMAGE],
+        text=True,
+    ).strip()
+    try:
+        for _ in range(30):
+            rdy = subprocess.run(
+                ["docker", "exec", pg_cid, "pg_isready", "-U", "postgres"], capture_output=True
+            )
+            if rdy.returncode == 0:
+                break
+            time.sleep(1)
+        load_cmd = [
+            "bash",
+            str(SCRIPT),
+            "load",
+            "--restore-dir",
+            str(good_dir),
+            "--pg-container",
+            pg_cid,
+            "--pg-db-map",
+            "app-pg=loaded_app",
+            "--s3-endpoint",
+            rustfs_env["endpoint"],
+            "--s3-ak",
+            rustfs_env["root_ak"],
+            "--s3-sk",
+            rustfs_env["root_sk"],
+            "--report",
+            str(tmp_path / "load_rep.json"),
+        ]
+        ok = subprocess.run(load_cmd, env=env, capture_output=True, text=True)
+        assert ok.returncode == 0, ok.stderr
+        lrep = json.loads((tmp_path / "load_rep.json").read_text("utf-8"))
+        assert lrep["databases"]["loaded_app"]["items"] == 1
+        assert lrep["buckets"]["load-test-382"] == 1
+
+        # Re-running load against the now non-empty target MUST refuse with exit 2.
+        refused = subprocess.run(load_cmd, env=env, capture_output=True, text=True)
+        assert refused.returncode == 2 and "refusing load" in refused.stderr
+    finally:
+        subprocess.run(["docker", "rm", "-fv", pg_cid], capture_output=True)
