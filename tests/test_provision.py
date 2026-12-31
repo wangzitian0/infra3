@@ -341,3 +341,38 @@ def test_an_empty_stored_value_with_no_source_is_missing_and_not_uncomparable(ru
     bao = Bao({**STORE, "MAIL_KEY": ""})
     code, said = run(bao, "--apply")
     assert code == 0 and "missing, optional: MAIL_KEY" in said and "not compared" not in said
+
+
+def test_a_service_issued_value_stays_synced_without_external_input(
+    monkeypatch, capsys, tmp_path
+):
+    manifest = tmp_path / "service-manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "fields": [
+                    {"env": "DATABASE_URL", "required": True},
+                    {"env": "OPENPANEL_CLIENT_SECRET", "source": "service"},
+                ]
+            }
+        )
+    )
+    bao = Bao(STORE)
+    monkeypatch.setattr(provision, "call", bao.call)
+
+    def invoke(*args, **external):
+        settings = {"BAO_ADDR": "http://bao", "BAO_TOKEN": "tok"}
+        settings |= {f"EXTERNAL_{k}": v for k, v in external.items()}
+        argv = ["--app", "canary", "--env", "staging", "--manifest", str(manifest), *args]
+        code = provision.main(argv, settings)
+        return code, capsys.readouterr().out
+
+    assert invoke("--apply", OPENPANEL_CLIENT_SECRET="sec_1")[0] == 0
+    assert bao.data["OPENPANEL_CLIENT_SECRET"] == "sec_1"
+    code, said = invoke()
+    assert code == 0 and "nothing to do" in said and "not compared" not in said
+    code, said = invoke("--apply", OPENPANEL_CLIENT_SECRET="sec_2")
+    assert code == 0 and bao.data["OPENPANEL_CLIENT_SECRET"] == "sec_2"
+    bao.hand_edit(OPENPANEL_CLIENT_SECRET="hand_secret")
+    code, said = invoke("--apply", OPENPANEL_CLIENT_SECRET="sec_3")
+    assert code == 1 and "changed by hand" in said
