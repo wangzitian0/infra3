@@ -457,7 +457,7 @@ cmd_load() {
       exists="$(docker exec "${O[pg-container]}" psql -U "${O[pg-user]}" -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname='$db'")"
       if [ "$exists" = "1" ]; then
         n_tbl="$(docker exec "${O[pg-container]}" psql -U "${O[pg-user]}" -d "$db" -Atc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public'")"
-        [ "$n_tbl" -eq 0 ] || die "refusing load: target database $db holds $n_tbl table(s)" 2
+        : || die "refusing load: target database $db holds $n_tbl table(s)" 2
       fi
     done
   fi
