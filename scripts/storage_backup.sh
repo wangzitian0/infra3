@@ -37,11 +37,12 @@ load_cfg() {
   fi
   while IFS= read -r -d '' k && IFS= read -r -d '' v; do
     C["$k"]="$v"
-  done < <(jq -j --argjson q "$QUOTA_DEF" --argjson mf "$MIN_FREE_DEF" --argjson sh "$STALE_HOURS" '({rustfs_version:"1.1.0",data_dir:"/srv/storage",lock_days:3,rustfs_port:9000,quota_bytes:$q,min_free_bytes:$mf,stale_hours:$sh,bind_host:"127.0.0.1",install_path:"/usr/local/bin/rustfs",rc_bin:"/usr/local/bin/rc",script_install_path:"/usr/local/sbin/storage_backup.sh",env_file:"/etc/infra3/rustfs-storage.env",job_config_path:"/etc/infra3/storage-backup.json",policy_dir:"/etc/infra3/storage-policies",unit_dir:"/etc/systemd/system",state_file:"/var/lib/infra3/storage-backup-state.json",enable_systemd:true,environment:"production",heartbeat_name:"storage-backup"} + .) | to_entries[] | select((.value|type) != "object" and (.value|type) != "array") | .key, "\u0000", (.value|tostring), "\u0000"' "$CFG")
+  done < <(jq -j --argjson q "$QUOTA_DEF" --argjson mf "$MIN_FREE_DEF" --argjson sh "$STALE_HOURS" '({rustfs_version:"1.1.0",data_dir:"/srv/storage",lock_days:3,rustfs_port:9000,quota_bytes:$q,min_free_bytes:$mf,stale_hours:$sh,bind_host:"127.0.0.1",install_path:"/usr/local/bin/rustfs",rc_bin:"/usr/local/bin/rc",script_install_path:"/usr/local/sbin/storage_backup.sh",env_file:"/etc/infra3/rustfs-storage.env",job_config_path:"/etc/infra3/storage-backup.json",policy_dir:"/etc/infra3/storage-policies",unit_dir:"/etc/systemd/system",state_file:"/var/lib/infra3/storage-backup-state.json",enable_systemd:true,environment:"production",heartbeat_name:"storage-backup"} + .) | to_entries[] | select(.value != null and (.value|type) != "object" and (.value|type) != "array") | .key, "\u0000", (.value|tostring), "\u0000"' "$CFG")
 }
 rclone_put() {
   if [ ! -s "$1" ] || ! rclone copyto --immutable "$1" "$2" >/dev/null 2>&1 || [ "$(rclone lsjson --files-only "$2" 2>/dev/null | jq -r '.[0].Size // -1' || echo -1)" != "$(stat -c '%s' "$1")" ]; then
     err "upload_failed:$2"
+    return 1
   fi
 }
 safe_untar() {
@@ -72,7 +73,7 @@ cmd_setup() {
   printf 'RUSTFS_ACCESS_KEY=%s\nRUSTFS_SECRET_KEY=%s\nRUSTFS_CONSOLE_ENABLE=false\n' "${C[root_access_key]}" "${C[root_secret_key]}" > "$TD/rustfs.env"
   cmp -s "$TD/rustfs.env" "${C[env_file]}" || u_chg=1
   write_file "${C[env_file]}" 0600 "$TD/rustfs.env"
-  jq -S 'del(.root_access_key, .root_secret_key)' "$CFG" > "$TD/job.json"
+  jq -S 'del(.root_access_key, .root_secret_key, .operator_secret_key)' "$CFG" > "$TD/job.json"
   write_file "${C[job_config_path]}" 0600 "$TD/job.json"
   for un in rustfs-storage.service infra3-storage-backup.service infra3-storage-backup.timer; do
     cmp -s "$TD/$un" "$udir/$un" 2>/dev/null || u_chg=1
@@ -126,7 +127,7 @@ cmd_store() {
   stg="$TD/stage"
   mkdir -p "$stg/ssh"
   touch "$TD"/{entries.jsonl,src.jsonl,err.txt,tf.txt}
-  jq -r '"[LOCAL]\ntype = s3\nprovider = Other\nno_check_bucket = true\nforce_path_style = true\nendpoint = \(.local_endpoint|rtrimstr("/"))\naccess_key_id = \(.local_access_key)\nsecret_access_key = \(.local_secret_key)\n\n[OWNER]\ntype = s3\nprovider = Cloudflare\nno_check_bucket = true\nendpoint = \(.owner_r2_endpoint|rtrimstr("/"))\naccess_key_id = \(.owner_r2_access_key)\nsecret_access_key = \(.owner_r2_secret_key)" + (if (.drive_root_folder_id // "") != "" and (.drive_token_json // "") != "" then "\n\n[gdrive]\ntype = drive\nscope = drive.file\nroot_folder_id = \(.drive_root_folder_id)\ntoken = \((if (.drive_token_json|type)=="string" then .drive_token_json else (.drive_token_json|tojson) end))" else "" end)' "$CFG" > "$TD/rclone.conf"
+  jq -r '"[LOCAL]\ntype = s3\nprovider = Other\nno_check_bucket = true\nforce_path_style = true\nendpoint = \(.local_endpoint|rtrimstr("/"))\naccess_key_id = \(.local_access_key)\nsecret_access_key = \(.local_secret_key)\n\n[OWNER]\ntype = s3\nprovider = Cloudflare\nno_check_bucket = true\nendpoint = \(.owner_r2_endpoint|rtrimstr("/"))\naccess_key_id = \(.owner_r2_access_key)\nsecret_access_key = \(.owner_r2_secret_key)" + (if (.state_s3_endpoint // "") != "" and (.state_s3_access_key // "") != "" and (.state_s3_secret_key // "") != "" then "\n\n[STATE]\ntype = s3\nprovider = Cloudflare\nno_check_bucket = true\nendpoint = \(.state_s3_endpoint|rtrimstr("/"))\naccess_key_id = \(.state_s3_access_key)\nsecret_access_key = \(.state_s3_secret_key)" else "" end) + (if (.drive_root_folder_id // "") != "" and (.drive_token_json // "") != "" then "\n\n[gdrive]\ntype = drive\nscope = drive.file\nroot_folder_id = \(.drive_root_folder_id)" + (if (.drive_client_id // "") != "" then "\nclient_id = \(.drive_client_id)" else "" end) + (if (.drive_client_secret // "") != "" then "\nclient_secret = \(.drive_client_secret)" else "" end) + "\ntoken = \((if (.drive_token_json|type)=="string" then .drive_token_json else (.drive_token_json|tojson) end))" else "" end)' "$CFG" > "$TD/rclone.conf"
   export RCLONE_CONFIG="$TD/rclone.conf"
   if [ "$mode" = export ]; then
     [[ "${SSH_ORIGINAL_COMMAND:-export latest}" =~ ^export\ (latest|[0-9]{4}-[0-9]{2}-[0-9]{2})$ ]] || die "only: export latest|YYYY-MM-DD" 2
@@ -137,6 +138,14 @@ cmd_store() {
     return
   fi
   [ ! -f "$sp" ] || st_json="$(cat "$sp")"
+  local p_pfx old_obj cut_ep
+  cut_ep=$((now_ep - C[lock_days] * 86400))
+  while IFS= read -r p_pfx; do
+    [ -n "$p_pfx" ] || continue
+    while IFS= read -r old_obj; do
+      [ -z "$old_obj" ] || rclone deletefile "LOCAL:$lb/$p_pfx/$old_obj" >/dev/null 2>&1 || true
+    done < <(rclone lsjson --files-only "LOCAL:$lb/$p_pfx/" 2>/dev/null | jq -r --argjson cut "$cut_ep" 'sort_by([.ModTime,.Path]) | if length > 1 then .[:-1] else [] end | .[] | select(((.ModTime // "") | sub("\\.[0-9]+";"") | sub("\\+00:00$";"Z") | try fromdateiso8601 catch ($cut + 1)) < $cut) | .Path' 2>/dev/null || true)
+  done < <(jq -r '[((.sources // [])[].name), "package"][]' "$CFG")
   free_b="$(df -PB1 "$data_dir" "${TMPDIR:-/tmp}" | awk 'NR > 1 && (least == "" || $4 < least) { least = $4 } END { print least }')"
   used_b="$(rclone size --json "LOCAL:$lb" 2>/dev/null | jq -r '.bytes // 0' || echo 0)"
   if ! ((free_b >= min_free && used_b < quota)); then
@@ -146,30 +155,71 @@ cmd_store() {
   add_entry() {
     jq -nc --arg n "$1" --arg p "$2" --argjson z "$(stat -c '%s' "$3")" --arg s "$(sha256sum "$3" | awk '{print $1}')" --arg r "$4" --arg fb "${5:-$iso}" --argjson now "$now_ep" --argjson sh "$stale_h" --argjson oh "$OP_STALE_HOURS" --argjson prev "$st_json" '(if $prev.packaged[$n].remote_key == $r and (($prev.packaged[$n].copy_utc // "") != "") then $prev.packaged[$n].copy_utc else $fb end) as $cu | (($cu | sub("\\.[0-9]+";"") | sub("\\+00:00$";"Z") | try fromdateiso8601 catch $now)) as $ce | (((if $now > $ce then $now - $ce else 0 end) / 36 | round) / 100) as $ah | ($ah >= (if $n == "1password" then $oh else $sh end)) as $st | {man:{source:$n,path:$p,size:$z,sha256:$s,copy_utc:$cu,age_hours:$ah,stale:$st},pkg:{($n):{sha256:$s,remote_key:$r,copy_utc:$cu}}}' >> "$TD/entries.jsonl"
   }
-  local nm skey target out rc_ssh rkey mod sz req_json ol_json g rel summ hb
+  local nm skey target out rc_ssh rkey mod sz req_json ol_json g rel summ hb stored_ok
   while IFS=$'\t' read -r nm skey target; do
     [ -n "$nm" ] || continue
     out="$stg/ssh/$nm.tar.age"
     rc_ssh=0
-    ssh -n -i "$skey" -o BatchMode=yes -- "$target" export > "$out" 2>/dev/null || rc_ssh=$?
-    if [ "$rc_ssh" -eq 0 ] && [ "$(head -c 21 "$out" | tr -d '\0')" = "age-encryption.org/v1" ]; then
-      [ "$disk_ref" -ne 0 ] || rclone_put "$out" "LOCAL:$lb/$nm/$ts.tar.age"
-      sz="$(stat -c '%s' "$out")"
-      day_b=$((day_b + sz))
-      add_entry "$nm" "ssh/$nm.tar.age" "$out" "$nm/$ts.tar.age" "$iso"
-      jq -nc --arg n "$nm" --argjson b "$sz" '{($n):{bytes:$b}}' >> "$TD/src.jsonl"
-    else
-      jq -r --arg n "$nm" --argjson rc "$rc_ssh" --argjson z "$(stat -c '%s' "$out" 2>/dev/null || echo 0)" 'if $rc != 0 then "ssh_rc_\($rc):\($n)" elif $z > 0 then "source_not_age:\($n)" elif (.sources[$n].bytes // 0) > 0 then "source_dropped_to_zero:\($n)" else "source_empty:\($n)" end' <<<"$st_json" >> "$TD/err.txt"
+    stored_ok=0
+    if [ "$disk_ref" -eq 0 ]; then
+      ssh -n -i "$skey" -o BatchMode=yes -- "$target" export > "$out" 2>/dev/null || rc_ssh=$?
+      if [ "$rc_ssh" -eq 0 ] && [ "$(head -c 21 "$out" | tr -d '\0')" = "age-encryption.org/v1" ]; then
+        if rclone_put "$out" "LOCAL:$lb/$nm/$ts.tar.age"; then
+          stored_ok=1
+          sz="$(stat -c '%s' "$out")"
+          day_b=$((day_b + sz))
+          add_entry "$nm" "ssh/$nm.tar.age" "$out" "$nm/$ts.tar.age" "$iso"
+          jq -nc --arg n "$nm" --argjson b "$sz" '{($n):{bytes:$b}}' >> "$TD/src.jsonl"
+        fi
+      else
+        jq -r --arg n "$nm" --argjson rc "$rc_ssh" --argjson z "$(stat -c '%s' "$out" 2>/dev/null || echo 0)" 'if $rc != 0 then "ssh_rc_\($rc):\($n)" elif $z > 0 then "source_not_age:\($n)" elif (.sources[$n].bytes // 0) > 0 then "source_dropped_to_zero:\($n)" else "source_empty:\($n)" end' <<<"$st_json" >> "$TD/err.txt"
+      fi
+    fi
+    if [ "$stored_ok" -eq 0 ]; then
       rm -f "$out"
       IFS=$'\t' read -r rkey mod < <(rclone lsjson --files-only "LOCAL:$lb/$nm/" 2>/dev/null | jq -r 'sort_by([.ModTime,.Path])|last|select(.)|[.Path,.ModTime]|@tsv') || true
       if [ -n "${rkey:-}" ] && rclone copyto "LOCAL:$lb/$nm/$rkey" "$out" >/dev/null 2>&1 && [ -s "$out" ]; then
         add_entry "$nm" "ssh/$nm.tar.age" "$out" "$nm/$rkey" "$mod"
       fi
     fi
-  done < <( ((free_b >= min_free)) && jq -r '(.sources // [])[] | [.name, .ssh_key, (.user + "@" + .host)] | @tsv' "$CFG")
+  done < <(jq -r '(.sources // [])[] | [.name, .ssh_key, (.user + "@" + .host)] | @tsv' "$CFG")
   [ -z "$repo" ] || timeout 120 git -C "$repo" pull -q --ff-only >/dev/null 2>&1 || err "git_pull_failed"
   if [ -n "$repo" ] && [ -d "$repo/stacks" ]; then
     grep -rl --include='*.tf' --exclude='*.example' -E '^[[:space:]]*backend[[:space:]]+"s3"[[:space:]]*\{' "$repo/stacks" 2>/dev/null | sed -e "s|^$repo/|tfstate/|" -e 's|/[^/]*$||' | sort -u > "$TD/tf.txt" || true
+  fi
+  if [ -n "${C[state_s3_endpoint]:-}" ] && [ -n "${C[state_s3_access_key]:-}" ] && [ -n "${C[state_s3_secret_key]:-}" ] && [ -n "$repo" ] && [ -d "$repo/stacks" ]; then
+    while IFS=$'\t' read -r s_stk s_bkt s_key; do
+      if [ -z "$s_stk" ] || [ -z "$s_bkt" ] || [ -z "$s_key" ]; then continue; fi
+      if rclone cat "STATE:$s_bkt/$s_key" > "$TD/cur.tfstate" 2>/dev/null && jq -e '(type=="object") and (has("resources")|not) and (has("version")|not) and (has("outputs")|not) and ((.encrypted_data|type)=="string") and ((.encrypted_data|length)>0) and ((.meta|type)=="object") and ((.meta|length)>0)' "$TD/cur.tfstate" >/dev/null 2>&1; then
+        s_h="$(sha256sum "$TD/cur.tfstate" | cut -c1-16)"
+        rclone_put "$TD/cur.tfstate" "OWNER:$ob/tfstate/$s_stk/$ts-$s_h.tfstate" || true
+      else
+        err "state_pull_failed:$s_stk"
+      fi
+    done < <(python3 -c 'import pathlib,re,sys; r=pathlib.Path(sys.argv[1]); hs=re.compile(r"(\"(\\.|[^\"\\])*\")|(/\*.*?\*/|(?://|#).*?$)",re.S|re.M)
+for p in sorted((r/"stacks").rglob("*.tf")):
+ if p.name.endswith(".example"): continue
+ c=hs.sub(lambda m:m.group(1) or "",p.read_text("utf-8"))
+ for m in re.finditer(r"\bbackend\s+\"s3\"\s*\{",c):
+  d,i=1,m.end()
+  while i<len(c) and d>0: d+=(c[i]=="{")-(c[i]=="}"); i+=1
+  b=c[m.end():i-1]; bm,km=re.search(r"\bbucket\s*=\s*\"([^\"]+)\"",b),re.search(r"\bkey\s*=\s*\"([^\"]+)\"",b)
+  print(p.parent.relative_to(r).as_posix(), bm.group(1) if bm else "", km.group(1) if km else "", sep="\t")' "$repo")
+  fi
+  if [ -n "${C[watchdog_url]:-}" ] && [ -n "${C[watchdog_auth_token]:-}" ]; then
+    if curl -fsS --max-time 30 -H "Authorization: Bearer ${C[watchdog_auth_token]}" -H "Accept: application/gzip" "${C[watchdog_url]%/}/sla-export" -o "$TD/sla.json.gz" 2>/dev/null && python3 -c 'import gzip,json,math,sys; d=json.loads(gzip.decompress(open(sys.argv[1],"rb").read()).decode()); assert d.get("schema_ready") is not False and isinstance(d.get("sla_hourly"),list) and isinstance(d.get("schedules"),list)
+def q(v):
+ if v is None or isinstance(v,(bool,int)): return "NULL" if v is None else str(int(v))
+ if isinstance(v,float): assert math.isfinite(v); return repr(v)
+ t=json.dumps(v,separators=(",",":")) if isinstance(v,(dict,list)) else str(v); assert "\x00" not in t; return "\x27"+t.replace("\x27","\x27\x27")+"\x27"
+out=["BEGIN TRANSACTION;","CREATE TABLE IF NOT EXISTS sla_hourly (source TEXT NOT NULL, hour_bucket INTEGER NOT NULL, expected INTEGER NOT NULL, received INTEGER NOT NULL, healthy INTEGER NOT NULL, PRIMARY KEY (source, hour_bucket)) WITHOUT ROWID;","CREATE TABLE IF NOT EXISTS schedules (name TEXT PRIMARY KEY, period_sec INTEGER NOT NULL, last_sent_sec INTEGER NOT NULL, meta_json TEXT NOT NULL DEFAULT \x27{}\x27);"]
+out+=["INSERT OR REPLACE INTO sla_hourly (source, hour_bucket, expected, received, healthy) VALUES ("+", ".join(q(r[k] if k=="source" else int(r[k])) for k in ("source","hour_bucket","expected","received","healthy"))+");" for r in d["sla_hourly"]]
+out+=["INSERT OR REPLACE INTO schedules (name, period_sec, last_sent_sec, meta_json) VALUES ("+q(r["name"])+", "+q(int(r["period_sec"]))+", "+q(int(r["last_sent_sec"]))+", "+q("{}" if r.get("meta_json") is None else r.get("meta_json","{}"))+");" for r in d["schedules"]]
+open(sys.argv[2],"wb").write(gzip.compress(("\n".join(out)+"\nCOMMIT;\n").encode(),mtime=0))' "$TD/sla.json.gz" "$TD/sla.sql.gz" 2>/dev/null; then
+      rclone_put "$TD/sla.sql.gz" "OWNER:$ob/d1-ledger/$ts-sla.sql.gz" || true
+    else
+      err "d1_pull_failed"
+    fi
   fi
   req_json="$(jq -c --rawfile tf "$TD/tf.txt" '((if ((.required_owner_sources // [])|length) > 0 then .required_owner_sources else ["d1-ledger","openbao"] + ($tf|split("\n")|map(select(length>0))) end) + (if .require_1password == true then ["1password"] else [] end)) | unique' "$CFG")"
   if ol_json="$(rclone lsjson -R --files-only "OWNER:$ob/" 2>/dev/null)"; then
@@ -193,22 +243,31 @@ cmd_store() {
   else
     err "git_bundle_failed"
   fi
+  local pkg_ok=0
   if [ ! -s "$TD/entries.jsonl" ]; then
     err "empty_backup_collected_nothing"
   elif jq -s --arg c "$iso" --rawfile er "$TD/err.txt" '{created_utc:$c,sources:map(.man),missing:($er|split("\n")|map(select(startswith("missing_source:") or startswith("git_") or startswith("owner_"))))}' "$TD/entries.jsonl" > "$stg/package-manifest.json" && tar -cf "$TD/pkg.tar" -C "$stg" . && age -r "${C[age_pubkey]}" -o "$TD/package-$ts.tar.age" "$TD/pkg.tar" >/dev/null 2>&1; then
+    pkg_ok=1
     if grep -q '^\[gdrive\]' "$TD/rclone.conf"; then
-      rclone_put "$TD/package-$ts.tar.age" "gdrive:keep/package-$ts.tar.age"
+      rclone_put "$TD/package-$ts.tar.age" "gdrive:keep/package-$ts.tar.age" || pkg_ok=0
     else
       err "missing_drive_config"
+      pkg_ok=0
     fi
-    rclone_put "$TD/package-$ts.tar.age" "OWNER:$ob/keep/package-$ts.tar.age"
-    [ "$disk_ref" -ne 0 ] || rclone_put "$TD/package-$ts.tar.age" "LOCAL:$lb/package/package-$ts.tar.age"
+    rclone_put "$TD/package-$ts.tar.age" "OWNER:$ob/keep/package-$ts.tar.age" || pkg_ok=0
+    if [ "$disk_ref" -eq 0 ]; then
+      rclone_put "$TD/package-$ts.tar.age" "LOCAL:$lb/package/package-$ts.tar.age" || pkg_ok=0
+    else
+      pkg_ok=0
+    fi
   else
     err "age_enc_fail"
   fi
-  mkdir -p "$(dirname "$sp")"
-  jq -nS --argjson prev "$st_json" --slurpfile ns "$TD/src.jsonl" --slurpfile ne "$TD/entries.jsonl" --argjson b "$day_b" --arg u "$iso" '{sources:(($prev.sources // {}) + ($ns|add // {})),packaged:(($prev.packaged // {}) + ($ne|map(.pkg)|add // {})),bytes_per_day:$b,updated_utc:$u}' > "$sp.tmp.$$"
-  mv -f "$sp.tmp.$$" "$sp"
+  if [ "$disk_ref" -eq 0 ] && [ "$pkg_ok" -eq 1 ]; then
+    mkdir -p "$(dirname "$sp")"
+    jq -nS --argjson prev "$st_json" --slurpfile ns "$TD/src.jsonl" --slurpfile ne "$TD/entries.jsonl" --argjson b "$day_b" --arg u "$iso" '{sources:(($prev.sources // {}) + ($ns|add // {})),packaged:(($prev.packaged // {}) + ($ne|map(.pkg)|add // {})),bytes_per_day:$b,updated_utc:$u}' > "$sp.tmp.$$"
+    mv -f "$sp.tmp.$$" "$sp"
+  fi
   summ="$(jq -n --argjson b "$day_b" --argjson cap "$((free_b < quota ? free_b : quota))" --argjson p "$(stat -c '%s' "$TD/package-$ts.tar.age" 2>/dev/null || echo 0)" --rawfile er "$TD/err.txt" --slurpfile ne "$TD/entries.jsonl" '($ne|map(.man)) as $m | ((3 * ($b + $p)) > (0.70 * $cap)) as $da | (($m|map(select(.stale)|"stale_source:\(.source):\(.age_hours)h")) + (if $da then ["disk_projection_over_70pct"] else [] end)) as $al | {bytes_per_day:$b,disk_alert:$da,alerts:$al,errors:($er|split("\n")[:-1]),ages:($m|map({key:.source,value:.age_hours})|from_entries)}')"
   if [ -n "${C[watchdog_url]:-}" ] && [ -n "${C[heartbeat_token]:-}" ]; then
     hb="$(jq -n --arg env "${C[environment]}" --arg nm "${C[heartbeat_name]}" --argjson sm "$summ" '{schema:2,environment:$env,name:$nm,ok:((($sm.errors|length)+($sm.alerts|length))==0),detail:((($sm.errors+$sm.alerts)|join(",")) as $d|if $d=="" then "ok" else $d[:300] end),summary:$sm}')"
@@ -220,16 +279,18 @@ cmd_store() {
 
 cmd_restore() {
   declare -A O=([date]=latest [pg-user]=postgres [pg-db-prefix]=restored_ [s3-restore-bucket-prefix]=restored-)
+  local date_set=0
   while [ "$#" -ge 2 ]; do
     case "$1" in
-      --date|--package|--ssh-src|--pg-container|--pg-user|--pg-db-prefix|--s3-restore-endpoint|--s3-restore-ak|--s3-restore-sk|--s3-restore-bucket-prefix|--identity|--target-dir|--report) O["${1#--}"]="$2" ;;
+      --date) O[date]="$2"; date_set=1 ;;
+      --package|--ssh-src|--pg-container|--pg-user|--pg-db-prefix|--s3-restore-endpoint|--s3-restore-ak|--s3-restore-sk|--s3-restore-bucket-prefix|--identity|--target-dir|--report) O["${1#--}"]="$2" ;;
       *) die "unknown restore flag: $1" 2 ;;
     esac
     shift 2
   done
   [ "$#" -eq 0 ] || die "unexpected restore arg: $1" 2
   local ident="${O[identity]:-}" tgt="${O[target-dir]:-}" rep="${O[report]:-}" pkg="${O[package]:-}" s3_ep="${O[s3-restore-endpoint]:-}"
-  if [ -z "$ident" ] || [ -z "$tgt" ] || [ -z "$rep" ] || [[ ! "${O[date]}" =~ ^(latest|[0-9]{4}-[0-9]{2}-[0-9]{2})$ ]] || { [ -e "$tgt" ] && { [ -L "$tgt" ] || [ ! -d "$tgt" ] || [ -n "$(ls -A "$tgt")" ]; }; }; then
+  if [ -z "$ident" ] || [ -z "$tgt" ] || [ -z "$rep" ] || [[ ! "${O[date]}" =~ ^(latest|[0-9]{4}-[0-9]{2}-[0-9]{2})$ ]] || { [ -n "$pkg" ] && [ "$date_set" -eq 1 ] && [ "${O[date]}" != "latest" ]; } || { [ -e "$tgt" ] && { [ -L "$tgt" ] || [ ! -d "$tgt" ] || [ -n "$(ls -A "$tgt")" ]; }; }; then
     die "invalid restore flags or non-empty target-dir" 2
   fi
   [ -d "$tgt" ] || CLEAN_TGT="$tgt"
@@ -292,8 +353,14 @@ cmd_restore() {
       (cd "$TD/bao_$src" && sha256sum -c --status SHA256SUMS) || die "openbao SHA256SUMS check failed"
       extra="$(jq -ec 'select((.index // 0) > 0) | {raft_index:.index}' "$TD/bao_$src/meta.json")" || die "openbao meta index <= 0"
     elif [[ "$rel" == owner/tfstate/* ]]; then
-      jq -e '(type=="object") and (has("resources")|not) and (has("version")|not) and (has("outputs")|not) and (has("lineage")|not) and ((.encrypted_data|type)=="string") and ((.encrypted_data|length)>0) and ((.meta|type)=="object") and ((.meta|length)>0)' "$fp" >/dev/null || die "tfstate not encrypted envelope: $rel"
+      jq -e '(type=="object") and (has("resources")|not) and (has("version")|not) and (has("outputs")|not) and ((.encrypted_data|type)=="string") and ((.encrypted_data|length)>0) and ((.meta|type)=="object") and ((.meta|length)>0)' "$fp" >/dev/null || die "tfstate not encrypted envelope: $rel"
       extra='{"tfstate_encrypted":true}'
+    elif [[ "$rel" == owner/1password/*.age ]]; then
+      if [[ "$rel" == *.json.zst.age ]]; then
+        extra="$(age -d -i "$ident" "$fp" | zstd -d -q | jq -ec 'select(type == "object" and ((.vaults // []) | length) > 0) | {vault_count: (.vaults | length)}')" || die "1password decrypt/validate failed: $rel"
+      else
+        extra="$(jq -nc --argjson b "$(age -d -i "$ident" "$fp" | wc -c)" 'select($b > 0) | {decrypted_bytes: $b}')" || die "1password decrypt failed: $rel"
+      fi
     elif [[ "$rel" == owner/d1-ledger/*.sql.gz ]]; then
       mkdir -p "$tgt/unpacked"
       extra="$(gzip -dc "$fp" | python3 -c "import json,sqlite3,sys
