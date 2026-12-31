@@ -6,18 +6,13 @@ import json
 import re
 import subprocess
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from formal.engine.priors import parse_strict_semver
 from formal.model.extractors.env_hcl import Evaluator, Obj, top_blocks
 from formal.model.parsers import hcl_unquote, load_hcl_file, strict_yaml_load, walk_hcl_tokens
-
-TrainEnv = Literal["preview", "staging", "production"]
-TrainEvent = Literal["deploy", "benchmark", "audit", "reset"]
-TrainPhase = Literal["pre", "op", "post"]
-HookKey = tuple[TrainEnv, TrainEvent, TrainPhase]
+from lib.release_tasks import RELEASE_TASKS, RELEASE_TRAIN_HOOKS, HookKey, ReleaseTask
 
 _ANY_RESET_SLA_MENTION_RE = re.compile(r"\bRESET_SLA_SECONDS\s*=")
 _STRICT_RESET_SLA_LINE_RE = re.compile(
@@ -37,57 +32,6 @@ _FORBIDDEN_STAGING_PROD_DATA_PATHS = (
     "/srv/infra3-prod",
     "/srv/rustfs/data",
 )
-
-
-@dataclass(frozen=True)
-class ReleaseTask:
-    """Reusable timing-decoupled verification or lifecycle task (MOD-04 / MOD-06)."""
-
-    name: str
-    owner: Literal["MOD-04", "MOD-06"]
-    writes: bool
-    needs_dataset: bool
-    timeout_sec: int
-
-
-RELEASE_TASKS: dict[str, ReleaseTask] = {
-    "health_probe": ReleaseTask(
-        "health_probe", "MOD-06", writes=False, needs_dataset=False, timeout_sec=60
-    ),
-    "schema_check": ReleaseTask(
-        "schema_check", "MOD-06", writes=False, needs_dataset=False, timeout_sec=120
-    ),
-    "stack_converge": ReleaseTask(
-        "stack_converge", "MOD-04", writes=True, needs_dataset=False, timeout_sec=600
-    ),
-    "app_verify": ReleaseTask(
-        "app_verify", "MOD-06", writes=True, needs_dataset=False, timeout_sec=300
-    ),
-    "app_benchmark": ReleaseTask(
-        "app_benchmark", "MOD-06", writes=True, needs_dataset=True, timeout_sec=600
-    ),
-    "readonly_smoke": ReleaseTask(
-        "readonly_smoke", "MOD-06", writes=False, needs_dataset=False, timeout_sec=120
-    ),
-    "staging_seed_reset": ReleaseTask(
-        "staging_seed_reset", "MOD-04", writes=True, needs_dataset=False, timeout_sec=300
-    ),
-}
-
-RELEASE_TRAIN_HOOKS: dict[HookKey, tuple[str, ...]] = {
-    ("preview", "deploy", "pre"): ("schema_check",),
-    ("preview", "deploy", "op"): ("stack_converge",),
-    ("preview", "deploy", "post"): ("health_probe", "app_verify"),
-    ("staging", "deploy", "pre"): ("schema_check",),
-    ("staging", "deploy", "op"): ("stack_converge",),
-    ("staging", "deploy", "post"): ("health_probe", "app_verify"),
-    ("staging", "benchmark", "op"): ("app_benchmark",),
-    ("staging", "reset", "op"): ("staging_seed_reset",),
-    ("production", "deploy", "pre"): ("schema_check",),
-    ("production", "deploy", "op"): ("stack_converge",),
-    ("production", "deploy", "post"): ("health_probe", "readonly_smoke"),
-    ("production", "audit", "op"): ("health_probe", "readonly_smoke"),
-}
 
 
 def extract_staging_reset_sla_sec(root: Path) -> tuple[int | None, str | None]:

@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from formal.model.probes.analytics_events import ensure_analytics_clients  # noqa: E402
+from lib.probes.analytics_events import ensure_analytics_clients  # noqa: E402
 
 p = argparse.ArgumentParser()
 p.add_argument("--app", required=True)

@@ -16,11 +16,11 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from formal.model.probes.app_acceptance import ACCESS, facts_of, gated, names_of
 from lib.names import encode as encode_name
+from lib.probes.app_acceptance import ACCESS, facts_of, gated, names_of
 from lib.ssot import load_facts
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 _TRACE_RE = re.compile(r"^[0-9a-f]{32}\Z")
 
 

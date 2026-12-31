@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from formal.model.probes import analytics_events as ae
+from lib.probes import analytics_events as ae
 
 TRACE = "a" * 32
 
