@@ -315,7 +315,7 @@ cmd_restore() {
   while [ "$#" -ge 2 ]; do
     case "$1" in
       --date) O[date]="$2"; date_set=1 ;;
-      --package|--ssh-src|--pg-container|--pg-user|--pg-db-prefix|--redis-container|--openbao-verify-image|--openbao-unseal-key-file|--tfstate-key-file|--s3-restore-endpoint|--s3-restore-ak|--s3-restore-sk|--s3-restore-bucket-prefix|--identity|--target-dir|--report) O["${1#--}"]="$2" ;;
+      --package|--ssh-src|--pg-container|--pg-user|--pg-db-prefix|--redis-container|--openbao-verify-image|--openbao-unseal-key-file|--tfstate-key-file|--tfstate-nonprod-key-file|--s3-restore-endpoint|--s3-restore-ak|--s3-restore-sk|--s3-restore-bucket-prefix|--identity|--target-dir|--report) O["${1#--}"]="$2" ;;
       *) die "unknown restore flag: $1" 2 ;;
     esac
     shift 2
@@ -366,7 +366,9 @@ cmd_restore() {
       fi
       if [ -n "${O[redis-container]:-}" ] && [ -d "$tgt/unpacked/$src/redis" ]; then
         while IFS= read -r rf; do
-          docker cp "$rf" "${O[redis-container]}:/data/dump.rdb" >/dev/null && docker restart "${O[redis-container]}" >/dev/null || die "redis restore failed"
+          if ! docker cp "$rf" "${O[redis-container]}:/data/dump.rdb" >/dev/null || ! docker restart "${O[redis-container]}" >/dev/null; then
+            die "redis restore failed"
+          fi
           for _ in $(seq 1 20); do docker exec "${O[redis-container]}" redis-cli ping >/dev/null 2>&1 && break; sleep 1; done
           extra="$(jq -nc --argjson e "$extra" --arg r "$(basename "$(dirname "$rf")")" --argjson c "$(docker exec "${O[redis-container]}" redis-cli DBSIZE)" '$e + {redis_dbsize:((($e.redis_dbsize//{}) + {($r):$c}))}')"
         done < <(find "$tgt/unpacked/$src/redis" -type f -name dump.rdb | sort)
@@ -399,7 +401,9 @@ cmd_restore() {
       jq -e '(type=="object") and (has("resources")|not) and (has("version")|not) and (has("outputs")|not) and ((.encrypted_data|type)=="string") and ((.encrypted_data|length)>0) and ((.meta|type)=="object") and ((.meta|length)>0)' "$fp" >/dev/null || die "tfstate not encrypted envelope: $rel"
       extra='{"tfstate_encrypted":true}'
       if [ -n "${O[tfstate-key-file]:-}" ]; then
-        tf_e="$(verify_tfstate_decrypt "$fp" "$rel" "${O[tfstate-key-file]}")"
+        tf_kf="${O[tfstate-key-file]}"
+        [[ "$rel" != owner/tfstate/stacks/30-apps/staging/* ]] || [ -z "${O[tfstate-nonprod-key-file]:-}" ] || tf_kf="${O[tfstate-nonprod-key-file]}"
+        tf_e="$(verify_tfstate_decrypt "$fp" "$rel" "$tf_kf")"
         extra="$tf_e"
       fi
     elif [[ "$rel" == owner/1password/*.age ]]; then
@@ -437,7 +441,9 @@ cmd_load() {
     esac
     shift 2
   done
-  [ "$#" -eq 0 ] && [ -d "${O[restore-dir]:-}/unpacked" ] && [ -n "${O[report]:-}" ] || die "usage: load --restore-dir <dir> --report <file> [--pg-container ...] [--s3-endpoint ...]" 2
+  if [ "$#" -ne 0 ] || [ ! -d "${O[restore-dir]:-}/unpacked" ] || [ -z "${O[report]:-}" ]; then
+    die "usage: load --restore-dir <dir> --report <file> [--pg-container ...] [--s3-endpoint ...]" 2
+  fi
   local rdir="${O[restore-dir]}" s3_ep="${O[s3-endpoint]:-}" s3_sk="${O[s3-sk]:-}" sf cname db exists n_tbl bd bn bkt_list got
   [ -z "${O[s3-sk-file]:-}" ] || s3_sk="$(tr -d '\r\n' < "${O[s3-sk-file]}")"
   TD="$(mktemp -d)"; : > "$TD/pg.jsonl"; : > "$TD/bk.jsonl"
@@ -477,7 +483,9 @@ cmd_load() {
   if [ -n "$s3_ep" ]; then
     for bd in "${s3_dirs[@]}"; do
       bn="$(basename "$bd")"
-      rclone mkdir "RST:$bn" >/dev/null && rclone copy --immutable "$bd" "RST:$bn" >/dev/null && rclone check --size-only "$bd" "RST:$bn" >/dev/null 2>&1 || die "s3 load failed: $bn"
+      if ! rclone mkdir "RST:$bn" >/dev/null || ! rclone copy --immutable "$bd" "RST:$bn" >/dev/null || ! rclone check --size-only "$bd" "RST:$bn" >/dev/null 2>&1; then
+        die "s3 load failed: $bn"
+      fi
       jq -nc --arg b "$bn" --argjson c "$(find "$bd" -type f | wc -l)" '{($b):$c}' >> "$TD/bk.jsonl"
     done
   fi
