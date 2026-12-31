@@ -1,0 +1,6 @@
+units:
+  MOD-03:
+    machines_besides_the_gateway_that_the_code_joins_to_the_overlay: 0
+    gateway_names_every_internal_machine: true
+  MOD-04.edge:
+    public_dns_records_made_from_the_machine_list: 0

@@ -12,9 +12,9 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 - [R-008](proof/R-008.md) Zero-Client Browser Rescue, Mobile Terminal, and VPN-Free Corporate Access · **open** no part yet; not approved as stated in full
 
-- [R-010](proof/R-010.md) Zero Inbound WAN Exposure and No Public IPv6 RA · **open** no part yet; not approved as stated in full
+- [R-010](proof/R-010.md) Zero Inbound WAN Exposure and No Public IPv6 RA · **open** 0 of 1 parts derived; not approved as stated in full
 
-- [R-012](proof/R-012.md) Single Source of Truth, Private Internal DNS, and Bijective Naming · **open** no part yet; not approved as stated in full
+- [R-012](proof/R-012.md) Single Source of Truth, Private Internal DNS, and Bijective Naming · **open** 1 of 3 parts derived; not approved as stated in full
 
 - [R-017](proof/R-017.md) Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root · **open** 6 of 13 parts derived; not approved as stated in full
 
@@ -24,13 +24,13 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 - [R-005](proof/R-005.md) Rescue Base Excluded from IaC and Manual Auto-Rollback Lock · **open** no part yet; not approved as stated in full
 
-- [R-011](proof/R-011.md) Cross-Subnet, Cross-Role, and Credential Isolation · **open** no part yet; not approved as stated in full
+- [R-011](proof/R-011.md) Cross-Subnet, Cross-Role, and Credential Isolation · **open** 0 of 4 parts derived; not approved as stated in full
 
-- [R-026](proof/R-026.md) Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover · **open** no part yet; not approved as stated in full
+- [R-026](proof/R-026.md) Single-Layer Memory Overcommit, Capacity Bounds, Tiered Storage, and Reversible Cutover · **open** 0 of 2 parts derived; not approved as stated in full
 
 ### `V-M2-02` Foundation pool VMs, gateway00 firewall, and bot_os golden snapshot
 
-- [R-024](proof/R-024.md) Zero-Intrusion Internal VM Expansion and Single-Layer Control · **open** no part yet; not approved as stated in full
+- [R-024](proof/R-024.md) Zero-Intrusion Internal VM Expansion and Single-Layer Control · **open** 2 of 3 parts derived; not approved as stated in full
 
 ### `V-M2-03` dokploy00 OpenBao auto-unseal retries and Swarm address
 
@@ -66,7 +66,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M3-06` Old VPS stopped and 7-day home autonomy soak
 
-- [R-009](proof/R-009.md) Single-Center Home Autonomy and Decoupled External VPS · **open** no part yet; not approved as stated in full
+- [R-009](proof/R-009.md) Single-Center Home Autonomy and Decoupled External VPS · **open** 0 of 1 parts derived; not approved as stated in full
 
 ### `V-M3-07` Dual restore drills and glue-to-compose ceiling before VPS wipe
 

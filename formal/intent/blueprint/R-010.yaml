@@ -1,0 +1,11 @@
+nodes:
+  R-010.no-open-port:
+    kind: claim
+    of: R-010
+    says: "A scan from the public internet finds no open port on the home network, over IPv4 or IPv6."
+    formula: "open_ports_a_scan_from_the_internet_finds == 0"
+    not_yet: "No check scans the home network from outside (wangzitian0/infra3#512)."
+
+unstated:
+  R-010:
+    - "means: the host does not accept public IPv6 Router Advertisements (accept_ra = 0)."

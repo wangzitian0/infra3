@@ -1,0 +1,6 @@
+units:
+  MOD-01:
+    github_secrets_added_for_a_new_application: 4
+    pipeline_files_edited_for_a_new_application: 3
+  MOD-03:
+    code_files_that_hold_a_machine_address: 0
