@@ -1,55 +1,36 @@
 name: setup-ci
 description: Install verified CI binaries, Python dependencies, and OpenTofu
 
-inputs:
-  profile:
-    description: "Dependency profile (full or proof)"
-    required: false
-    default: "full"
-
 runs:
   using: composite
   steps:
     - name: Install verified gitleaks and restic CLIs and check preinstalled shellcheck
       shell: bash
-      env:
-        PROFILE: ${{ inputs.profile }}
       run: |
         set -euo pipefail
-        case "$PROFILE" in
-          full|proof) ;;
-          *) echo "FAIL: unsupported setup-ci profile: ${PROFILE}" >&2; exit 2 ;;
-        esac
         curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.16.0/gitleaks_8.16.0_linux_x64.tar.gz" -o "$RUNNER_TEMP/gitleaks.tar.gz"
         echo "f8d4fabedaeaabd2a3e7e7b96394b8ddeff0be32941a1719aedee08fc8678601  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
         tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
         sudo install -m 0755 "$RUNNER_TEMP/gitleaks" /usr/local/bin/gitleaks
         rm -f "$RUNNER_TEMP/gitleaks.tar.gz" "$RUNNER_TEMP/gitleaks"
-        if [ "$PROFILE" = "full" ]; then
-          command -v shellcheck >/dev/null 2>&1 || {
-            echo "cannot tell: shellcheck not preinstalled on runner" >&2
-            exit 1
-          }
-          curl -fsSL "https://github.com/restic/restic/releases/download/v0.18.1/restic_0.18.1_linux_amd64.bz2" -o "$RUNNER_TEMP/restic.bz2"
-          echo "680838f19d67151adba227e1570cdd8af12c19cf1735783ed1ba928bc41f363d  $RUNNER_TEMP/restic.bz2" | sha256sum -c -
-          bunzip2 -f "$RUNNER_TEMP/restic.bz2"
-          sudo install -m 0755 "$RUNNER_TEMP/restic" /usr/local/bin/restic
-          rm -f "$RUNNER_TEMP/restic"
-        fi
+        command -v shellcheck >/dev/null 2>&1 || {
+          echo "cannot tell: shellcheck not preinstalled on runner" >&2
+          exit 1
+        }
+        curl -fsSL "https://github.com/restic/restic/releases/download/v0.18.1/restic_0.18.1_linux_amd64.bz2" -o "$RUNNER_TEMP/restic.bz2"
+        echo "680838f19d67151adba227e1570cdd8af12c19cf1735783ed1ba928bc41f363d  $RUNNER_TEMP/restic.bz2" | sha256sum -c -
+        bunzip2 -f "$RUNNER_TEMP/restic.bz2"
+        sudo install -m 0755 "$RUNNER_TEMP/restic" /usr/local/bin/restic
+        rm -f "$RUNNER_TEMP/restic"
 
     - name: Set up Python and dependencies
       shell: bash
-      env:
-        PROFILE: ${{ inputs.profile }}
       run: |
         set -euo pipefail
-        extra="dev"
-        [ "$PROFILE" != "proof" ] || extra="proof"
         uv venv --python 3.12 .venv
-        uv pip install --python .venv/bin/python -e ".[${extra}]"
+        uv pip install --python .venv/bin/python -e ".[dev]"
 
     - name: Set up OpenTofu
-      if: inputs.profile != 'proof'
       uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
       with:
         tofu_version: "1.13.13"

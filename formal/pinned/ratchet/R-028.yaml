@@ -1,5 +1,0 @@
-pinned_clauses:
-  R-028:
-    wg_home_initiated_only: "7df6439692ae9c72"
-    vps_non_wg_ports_zero: "fee4f617e0990176"
-    vps_no_home_or_ctrl_init: "e5f59d3e1adfc3f0"

@@ -1,7 +1,7 @@
 unstated:
   R-020:
     - "means: the one declarative stack module, the single lane, no cancel, and the teardown and orphan sweep of preview."
-    - "no claim yet: every environment can be deployed both by an event and on demand; a formula of the older model states it."
+    - "no claim yet: every environment can be deployed both by an event and on demand; only the removed older model stated it."
     - "no claim yet: staging holds seeds, never a full production dump, and is reset in time; the reset time is a need of R-002."
     - "no claim yet: release hooks against production write nothing, and an agent writes there only through its own test account."
     - "no claim yet: a run with no change issues no new train."

@@ -322,8 +322,6 @@ def test_drift_and_the_pr_plan_call_one_job_that_plans_every_drift_stack() -> No
     ]
     conditions = {s["name"]: s.get("if") for s in PLAN_STEPS if s not in carries_on}
     assert {n: c for n, c in conditions.items() if c} == {
-        "Set up formal plan verifier environment": "${{ !inputs.drift }}",
-        "Snapshot formal verifier from PR head": "${{ !inputs.drift }}",
         "Resolve target commit and tfcmt environment": "${{ !inputs.drift }}",
         "Check out the pinned production.json .iac commit while keeping main wrapper": (
             "${{ inputs.drift }}"

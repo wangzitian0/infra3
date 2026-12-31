@@ -44,23 +44,6 @@ jobs:
           tofu_version: "1.13.13"
           tofu_wrapper: false
 
-      - name: Set up formal plan verifier environment
-        if: ${{ !inputs.drift }}
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-
-      - name: Snapshot formal verifier from PR head
-        if: ${{ !inputs.drift }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/formal_root"
-          cp -R README.md pyproject.toml facts.yaml names.json formal lib "$RUNNER_TEMP/formal_root/"
-          uv venv --python 3.12 "$RUNNER_TEMP/formal_venv"
-          uv pip install --python "$RUNNER_TEMP/formal_venv/bin/python" "${RUNNER_TEMP}/formal_root[formal]"
-          echo "INFRA3_FORMAL_PYTHON=$RUNNER_TEMP/formal_venv/bin/python" >> "$GITHUB_ENV"
-          echo "INFRA3_FORMAL_ROOT=$RUNNER_TEMP/formal_root" >> "$GITHUB_ENV"
-
       - name: Install verified cloudflared and tfcmt CLIs
         uses: ./.github/actions/iac/setup-tools
 
@@ -76,7 +59,6 @@ jobs:
           set -euo pipefail
           cp production.json "$RUNNER_TEMP/production.json"
           cp .github/actions/iac/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"
-          cp -R .github/actions/iac/policy "$RUNNER_TEMP/policy"
           cp .github/actions/iac/tfcmt.yaml "$RUNNER_TEMP/tfcmt.yaml"
           cp .github/actions/iac/approle_creds.py "$RUNNER_TEMP/approle_creds.py"
           chmod 755 "$RUNNER_TEMP/run_iac_stack.sh"

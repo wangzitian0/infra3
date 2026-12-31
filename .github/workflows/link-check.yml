@@ -25,7 +25,7 @@ jobs:
       - name: Probe all external source URLs in formal/ and lib/pinned/
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
-          args: --no-progress --max-retries 2 'formal/intent/*.yaml' 'formal/pinned/*.yaml' 'lib/pinned/*.yaml'
+          args: --no-progress --max-retries 2 'formal/intent/*.yaml' 'lib/pinned/*.yaml'
           fail: true
           failIfEmpty: true
           output: lychee/out.md

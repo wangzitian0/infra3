@@ -1,7 +1,0 @@
-schema_version: 1
-assumptions:
-  host_rollback_timer_minutes:
-    discharge: drill
-    how: "Make a harmless host edit and let the rollback timer undo it."
-    issue: 267
-    since: 2026-12-29

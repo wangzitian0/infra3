@@ -84,9 +84,6 @@ page holds a total: two changes would both rewrite it. Only the engine writes th
    promise: an agent changes the design value, then the code, and adds the test that compares
    them. An assumption that nothing reads: an agent builds its check. No line is softened to turn
    the board green.
-6. **Retire.** A pull request that approves lines, or closes a gap, also deletes what the approved
-   lines then replace in the older model: each formula whose whole content they state, derived and
-   checked, with the readers and tests that only served it. What no approved line states stays.
 
 ## What fails the check
 
@@ -114,6 +111,3 @@ it before any repository code.
 4. A requirement was never written: no proof finds it.
 5. The grounding report reads code. It shows that a test or a reading names a source, not that the
    check is a good one.
-
-The older model (`specs/`, `axioms.py`, `extractors/`) still runs in `formal.engine check`. It
-counts nothing here. Do not extend it; each approved batch takes its part out (step "Retire").

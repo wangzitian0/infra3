@@ -13,6 +13,4 @@
 - [ ] `python3 -m lib.names --check`
 - [ ] `python3 -I lib/hygiene.py`
 - [ ] `python3 -I formal/engine/graph.py --check`
-- [ ] `python3 -m formal.engine check`
-- [ ] `python3 -m formal.engine ratchet`
 - [ ] `pytest -q`

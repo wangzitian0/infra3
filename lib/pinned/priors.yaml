@@ -69,7 +69,6 @@ rejected_mitigations:
     target_prior: operator_config_error
 
 vendor_and_platform_priors:
-  # Key name retained for compatibility with locked formal/engine references.
   # Connect Server is rejected due to vault-wide static tokens, lack of generation/rotation/tmpfs,
   # and dokploy00's 3 GB RAM budget (account-wide limit applies across plans).
   onepassword_individual_quota:

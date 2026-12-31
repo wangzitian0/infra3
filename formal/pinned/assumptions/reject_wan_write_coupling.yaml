@@ -1,7 +1,0 @@
-schema_version: 1
-assumptions:
-  reject_wan_write_coupling:
-    discharge: decision
-    how: "The owner says whether a production write may wait for an offsite copy."
-    issue: 267
-    since: 2026-12-29

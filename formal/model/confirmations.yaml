@@ -1,7 +1,0 @@
-# What an agent last saw of each assumed fact of formal/pinned/assumptions/.
-# An entry: {confirmed_by: wangzitian-ai, confirmed_on: YYYY-MM-DD, evidence: "..."}.
-# The owner's own confirmation goes in assumptions/ (owner_confirmed_on), and a `decision`
-# can only be confirmed there.
-# A confirmation lasts 90 days. Write one only after looking.
-schema_version: 1
-confirmations: {}

@@ -1,9 +1,0 @@
-undecided_clauses:
-  - R-013/ci_secrets_o1_bounded  # baseline 23 non-allowlist secrets in workflows (#135 Slice 2/3)
-pinned_clauses:
-  R-013:
-    secrets_tmpfs_only: "7d7cac7c5773d556"
-    ci_secrets_ratchet_held: "87940bb6944ff0f8"
-    ci_secrets_o1_bounded: "3e1a8ab0d9e891cc"
-    env_required_is_provided: "1e39db3df90c54f0"
-    env_sensitive_not_plain: "f7a5330ab9659a6e"

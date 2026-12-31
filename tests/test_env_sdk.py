@@ -7,9 +7,10 @@ import json
 import shutil
 from pathlib import Path
 
-from formal.engine.paths import REPO_ROOT
-from formal.model.extractors.common import extract_glue_to_compose_ratio_facts
-from formal.model.extractors.env_sdk import PIN_PATH, load_sdk_contract
+from lib.repo_reading.env_sdk import PIN_PATH, load_sdk_contract
+from lib.repo_reading.files import extract_glue_to_compose_ratio_facts
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_repo_sdk_contract_is_pinned_and_loads() -> None:

@@ -10,16 +10,15 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from collections import defaultdict
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 
-from formal.engine.laws import load_confirmed_laws
-from formal.engine.modules import compute_stratum_poset, load_modules
-from formal.engine.registry import RepoIR
-from formal.model.extractors.env_graph import build_env_graph
 from lib.repo_reading.ci_gates import check_plan_closure_and_gates, check_workflows_hygiene
 from lib.repo_reading.compose import interpolations, leaves, passed_through
+from lib.repo_reading.env_graph import build_env_graph
 from lib.repo_reading.files import iter_repo_text_files, parse_codeowners
 from lib.repo_reading.layers import (
     extract_compose_edges,
@@ -27,6 +26,7 @@ from lib.repo_reading.layers import (
     extract_stack_edges_and_encap,
     is_main_ref_conjunctive,
 )
+from lib.repo_reading.modules import compute_stratum_poset, load_modules
 from lib.repo_reading.workflows import local_workflow
 from lib.ssot import load_facts, load_yaml_text
 from tests.test_design_values import ROOT, design_value
@@ -119,6 +119,10 @@ CREDENTIAL = re.compile(
     r"(?:SECRET_ID|SECRET|TOKEN|PASSWORD|API_KEY|ACCESS_KEY|SECRET_KEY|PRIVATE_KEY|"
     r"ENCRYPTION_KEY)$"
 )
+
+
+def load_confirmed_laws() -> list[dict]:
+    return load_yaml_text(_text(ROOT / "formal" / "intent" / "confirmed.yaml"))["laws"]
 
 
 def _workflows() -> dict[str, dict]:
@@ -288,7 +292,7 @@ def test_plan_comments_carry_counts_and_names() -> None:
     allowed = {"Vars", "ExitCode", "Result", "HasDestroy"}
     allowed |= {f"{kind}Resources" for kind in ("Created", "Updated", "Replaced", "Deleted")}
     passed_in = set(re.findall(r'-var "(\w+):', _text(iac / "run_iac_stack.sh")))
-    names = {"target", "formal_status", "destroy_targets", "changeset_sha256"}
+    names = {"target", "destroy_targets", "changeset_sha256"}
     names |= {"pr_head_sha", "bind_sha"}
     # A call of `gh api` writes when it sends a field, a body or a writing method.
     flags = r"-f|-F|--field|--raw-field|--input|(?:-X|--method)[ =]?(?:POST|PATCH|PUT)"
@@ -402,7 +406,7 @@ def test_keys_that_stand_in_for_another() -> None:
 
 def test_no_layer_needs_one_above_it() -> None:
     facts, modules = load_facts(), load_modules()
-    ir = RepoIR(facts=facts, priors={})
+    ir = SimpleNamespace(unit_edges_by_kind=defaultdict(dict))
     # An app on the external VPS counts against its layer until the law R-028 is confirmed.
     laws = load_confirmed_laws()
     confirmed = any(law["id"] == "R-028" and law.get("status") == "Confirmed" for law in laws)

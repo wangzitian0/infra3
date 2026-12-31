@@ -13,7 +13,7 @@ import yaml
 from hcl2.api import parses_to_tree
 from lark import Token, Tree
 
-from formal.model.parsers import load_hcl_file
+from lib.repo_reading.hcl import load_hcl_file
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCALS_TF = ROOT / "stacks" / "00-foundation" / "locals.tf"
@@ -265,7 +265,7 @@ def _strip_lan_cond_ws(text: str) -> str:
 def check_pool_outbound_home_lan_drop(locals_tf: Path, facts_path: Path) -> list[str]:
     """Verify non-gateway pool VMs emit an unconditional outbound home-LAN DROP rule first.
 
-    Parses locals_tf via formal.model.parsers.load_hcl_file and hcl2's Lark AST so commented
+    Parses locals_tf via lib.repo_reading.hcl.load_hcl_file and hcl2's Lark AST so commented
     blocks are ignored and concat(...) rule ordering is preserved accurately.
     """
     errs: list[str] = []

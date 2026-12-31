@@ -1,8 +1,0 @@
-undecided_clauses:
-  - R-002/bot_rollback_le_derived  # no measured rollback time yet
-pinned_clauses:
-  R-002:
-    bot_rollback_le_derived: "d78b83603b664a5b"
-    bot_memory_external: "461a9fee54951cd6"
-    bot_memory_versioned: "cd5636fa4992b15f"
-    staging_reset_le_derived: "a9f2e519dc4bbf98"

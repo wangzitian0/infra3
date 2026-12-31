@@ -1,9 +1,0 @@
-undecided_clauses:
-  - R-003/costly_mitigation_saves_floor  # general rule; the repository holds no value for it
-pinned_clauses:
-  R-003:
-    baseline_within_budget: "3ce932eafa9320e8"
-    drift_2x_within_budget: "13ea379b81b98568"
-    fiber_shock_within_budget: "e415b42c9c5dd65e"
-    costly_mitigation_saves_floor: "3eb57b4b721930b8"
-    rejected_mitigations_pruned: "f8633cb81fc1fc1a"

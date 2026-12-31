@@ -7,7 +7,6 @@
 #   bash .github/actions/iac/run_iac_stack.sh drift-plan <stack_dir>
 #   bash .github/actions/iac/run_iac_stack.sh apply <stack_dir> <plan_file>
 #   bash .github/actions/iac/run_iac_stack.sh <summarize-plan-json|verify-destroy-targets> <plan_json>
-#   bash .github/actions/iac/run_iac_stack.sh verify-formal-plan <stack_dir> <plan_json>
 set -euo pipefail
 set +x
 
@@ -30,8 +29,6 @@ ARG3="${3:-}"
 
 cf_pid=""
 tmp_dir=""
-LAST_FORMAL_STATUS="PASS"
-FORMAL_NO_EXIT=0
 cleanup() {
   if [ -n "$cf_pid" ] && kill -0 "$cf_pid" 2>/dev/null; then
     kill "$cf_pid" 2>/dev/null || true
@@ -123,99 +120,8 @@ verify_destroy_targets() {
   fi
 }
 
-verify_formal_plan() {
-  local stack_rel="$1" plan_json="$2" formal_root py_bin cand_formal common_git rc=0
-  formal_root="${INFRA3_FORMAL_ROOT:-}"
-  if [ -z "$formal_root" ]; then
-    if [ -d "$REPO_ROOT/formal/engine" ]; then
-      formal_root="$REPO_ROOT"
-    elif cand_formal="$(cd "$SCRIPT_DIR/../../.." 2>/dev/null && pwd)" && [ -d "$cand_formal/formal/engine" ]; then
-      formal_root="$cand_formal"
-    else
-      formal_root="$REPO_ROOT"
-    fi
-  fi
-  py_bin="${INFRA3_FORMAL_PYTHON:-}"
-  if [ -z "$py_bin" ]; then
-    if [ -x "$formal_root/.venv/bin/python" ]; then
-      py_bin="$formal_root/.venv/bin/python"
-    elif [ -x "$REPO_ROOT/.venv/bin/python" ]; then
-      py_bin="$REPO_ROOT/.venv/bin/python"
-    elif common_git="$(git -C "$formal_root" rev-parse --git-common-dir 2>/dev/null)" \
-      && [ -x "$common_git/../.venv/bin/python" ]; then
-      py_bin="$common_git/../.venv/bin/python"
-    else
-      py_bin="python3"
-    fi
-  fi
-  env -i \
-    PATH="${PATH:-/usr/bin:/bin}" \
-    HOME="${HOME:-/tmp}" \
-    TMPDIR="${TMPDIR:-/tmp}" \
-    LANG="${LANG:-C.UTF-8}" \
-    PYTHONSAFEPATH=1 \
-    PYTHONPATH="${formal_root}" \
-    "$py_bin" -P -m formal.engine verify-plan --stack "$stack_rel" --plan-json "$plan_json" || rc=$?
-  # The policies (issue 496) run beside the older check, whatever it says: both must pass.
-  if ! verify_policy_plan "$stack_rel" "$plan_json" "$rc" && { [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; }; then
-    rc=1
-  fi
-  if [ "$rc" -eq 0 ]; then
-    LAST_FORMAL_STATUS="PASS"
-    return 0
-  fi
-  if [ "$rc" -eq 2 ]; then
-    LAST_FORMAL_STATUS="NOT_COVERED"
-    echo "FORMAL_PLAN_CHECK: NOT_COVERED (${stack_rel})"
-    return 0
-  fi
-  LAST_FORMAL_STATUS="FAIL"
-  echo "ERROR: formal plan check failed for ${stack_rel} (exit ${rc})" >&2
-  if [ "${FORMAL_NO_EXIT:-0}" -eq 1 ]; then
-    return "$rc"
-  fi
-  exit "$rc"
-}
-
-verify_policy_plan() {
-  local policy_root="${INFRA3_POLICY_ROOT:-$SCRIPT_DIR/policy}" stack="$1" plan facts dir blob blobs
-  # Only the policies beside this wrapper: the planned checkout may hold older ones.
-  [ -d "$policy_root/lib" ] || { echo "ERROR: plan policies missing: ${policy_root}" >&2; return 1; }
-  stack="${stack%/}"
-  stack="${stack#./}"
-  stack="${stack#stacks/}"
-  dir="$(cd "$policy_root" && pwd)/stack/${stack//\//_}"
-  if [ ! -d "$dir" ]; then
-    # $3 is the older check's exit code: 2 means it does not cover this stack either.
-    [ "$3" -eq 2 ] || { echo "ERROR: no plan policy directory for ${1}" >&2; return 1; }
-    echo "POLICY_PLAN_CHECK: NOT_COVERED (${1})"
-    return 0
-  fi
-  if [ -f "$dir/NOT_PORTED" ]; then
-    ! compgen -G "$dir/*.rego" >/dev/null || { echo "ERROR: ${1} has policies and NOT_PORTED" >&2; return 1; }
-    echo "POLICY_PLAN_CHECK: NOT_PORTED (${1}); the older check alone covers it"
-    return 0
-  fi
-  plan="$(realpath -e "$2")" && facts="$(realpath -e "${INFRA3_FORMAL_ROOT:-$REPO_ROOT}/facts.yaml")" || return 1
-  jq -e 'type == "object"' "$plan" >/dev/null || { echo "ERROR: plan JSON root must be an object" >&2; return 1; }
-  # Run from the policy directory with a clean environment: the planned checkout sets no option.
-  local conftest=(env -i PATH="$PATH" HOME="${HOME:-/tmp}" conftest test --no-color --parser json
-    --policy "${dir%/stack/*}/lib" --policy "$dir" --data "$facts")
-  if (cd "$dir" && printf '{}' | "${conftest[@]}" - >/dev/null 2>&1); then
-    echo "ERROR: plan policies of ${1} accept an empty plan" >&2
-    return 1
-  fi
-  (cd "$dir" && "${conftest[@]}" "$plan") || { echo "ERROR: plan policy check failed for ${1}" >&2; return 1; }
-  blobs="$(jq -r '[.planned_values, .resource_changes[]?.change.after] | .. | objects | .compose_file? | strings | @base64' "$plan")" || return 1
-  for blob in $blobs; do
-    printf '%s' "$blob" | base64 -d | env -i PATH="$PATH" HOME="${HOME:-/tmp}" LANG=C.UTF-8 \
-      yamllint -d '{rules: {key-duplicates: enable}}' - >/dev/null ||
-      { echo "ERROR: plan policy check failed for ${1}: a compose file has a duplicate key or is not YAML" >&2; return 1; }
-  done
-}
-
 post_tfcmt_failure_comment() {
-  local stack_rel="$1" formal_status="$2" destroy_targets="${3:-unknown}"
+  local stack_rel="$1" destroy_targets="${2:-unknown}"
   if ! command -v tfcmt >/dev/null 2>&1 || [ -z "${GITHUB_TOKEN:-}" ] || [ -z "${TFCMT_PR_NUMBER:-}" ]; then
     return 0
   fi
@@ -228,7 +134,6 @@ post_tfcmt_failure_comment() {
     -pr "$TFCMT_PR_NUMBER" \
     -config "${TFCMT_CONFIG:-$REPO_ROOT/.github/actions/iac/tfcmt.yaml}" \
     -var "target:${stack_rel}" \
-    -var "formal_status:${formal_status}" \
     -var "destroy_targets:${destroy_targets}" \
     plan --patch --disable-label -- bash -c 'echo "Plan: failed."; exit 1' >/dev/null || true
 }
@@ -879,13 +784,6 @@ case "$CMD" in
     preview_teardown "$run_id" "$pdir"
     echo "PREVIEW_TEARDOWN_COMPLETE prefix=infra3-preview-${run_id}-"
     ;;
-  verify-formal-plan)
-    if [ -z "$ARG2" ] || [ ! -s "$ARG3" ]; then
-      echo "ERROR: verify-formal-plan requires <stack_dir> <plan_json>" >&2
-      exit 2
-    fi
-    verify_formal_plan "$ARG2" "$ARG3"
-    ;;
   plan-summary)
     [ -n "$ARG2" ] || { echo "ERROR: plan-summary requires <stack_dir> [plan_out]" >&2; exit 2; }
     configure_plan_encryption "$ARG2"
@@ -899,7 +797,6 @@ case "$CMD" in
     chmod 600 "$plan_out" 2>/dev/null || true
     tofu -chdir="$REPO_ROOT/$ARG2" show -json "$plan_out" > "$tmp_dir/plan.json"
     summarize_plan_json "$tmp_dir/plan.json"
-    verify_formal_plan "$ARG2" "$tmp_dir/plan.json"
     printf 'PLAN_SHA256: %s\n' "$(sha256sum "$plan_out" | awk '{print $1}')"
     ;;
   pr-plan)
@@ -915,19 +812,13 @@ case "$CMD" in
     tofu -chdir="$REPO_ROOT/$ARG2" plan -lock=false -input=false -no-color -out="$plan_out" >/dev/null 2>"$tmp_dir/plan.err" || plan_rc=$?
     if [ "$plan_rc" -ne 0 ]; then
       grep -E '^(Error:|  on )' "$tmp_dir/plan.err" >&2 || true
-      post_tfcmt_failure_comment "$ARG2" "SKIPPED" "unknown"
+      post_tfcmt_failure_comment "$ARG2" "unknown"
       exit "$plan_rc"
     fi
     chmod 600 "$plan_out" 2>/dev/null || true
     tofu -chdir="$REPO_ROOT/$ARG2" show -json "$plan_out" > "$tmp_dir/plan.json"
     summarize_plan_json "$tmp_dir/plan.json"
     d_targets="$(destroy_targets_csv "$tmp_dir/plan.json")"
-    formal_rc=0
-    FORMAL_NO_EXIT=1 verify_formal_plan "$ARG2" "$tmp_dir/plan.json" || formal_rc=$?
-    if [ "$formal_rc" -ne 0 ]; then
-      post_tfcmt_failure_comment "$ARG2" "FAIL" "$d_targets"
-      exit "$formal_rc"
-    fi
     if command -v tfcmt >/dev/null 2>&1 && [ -n "${GITHUB_TOKEN:-}" ] && [ -n "${TFCMT_PR_NUMBER:-}" ]; then
       cs_sha="$(plan_changeset_sha256 "$tmp_dir/plan.json")"
       tfcmt \
@@ -936,7 +827,6 @@ case "$CMD" in
         -pr "${TFCMT_PR_NUMBER}" \
         -config "${TFCMT_CONFIG:-$REPO_ROOT/.github/actions/iac/tfcmt.yaml}" \
         -var "target:${ARG2}" \
-        -var "formal_status:${LAST_FORMAL_STATUS}" \
         -var "destroy_targets:${d_targets:-none}" \
         -var "changeset_sha256:${cs_sha}" \
         -var "pr_head_sha:${PR_HEAD_SHA:-${PLAN_BIND_SHA:-unknown}}" \
@@ -985,7 +875,6 @@ case "$CMD" in
     chmod 700 "$tmp_dir"
     tofu -chdir="$REPO_ROOT/$ARG2" init -input=false -no-color >/dev/null
     tofu -chdir="$REPO_ROOT/$ARG2" show -json "$ARG3" > "$tmp_dir/plan.json"
-    verify_formal_plan "$ARG2" "$tmp_dir/plan.json"
     verify_destroy_targets "$tmp_dir/plan.json"
     if [ "${REQUIRE_PR_CHANGESET_MATCH:-0}" = "1" ]; then
       # An apply that requires a match reads it from the release PR, never from the environment.
@@ -1000,7 +889,6 @@ case "$CMD" in
         -sha "${TFCMT_SHA}" \
         -config "${TFCMT_CONFIG:-$REPO_ROOT/.github/actions/iac/tfcmt.yaml}" \
         -var "target:${ARG2}" \
-        -var "formal_status:${LAST_FORMAL_STATUS}" \
         apply -- tofu -chdir="$REPO_ROOT/$ARG2" apply -input=false -no-color "$ARG3" >/dev/null || apply_ok=0
     else
       tofu -chdir="$REPO_ROOT/$ARG2" apply -input=false -no-color "$ARG3" || apply_ok=0

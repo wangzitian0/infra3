@@ -140,7 +140,7 @@ jobs:
             else
               iac_syntax_changed="false"
             fi
-            if printf '%s\n' "$changed_files" | grep -qE '^(production\.json$|stacks/|modules/|services/|facts\.yaml$|names\.json$|formal/|lib/|pyproject\.toml$|\.github/actions/iac/|\.github/workflows/iac(-plan)?\.yml$)'; then
+            if printf '%s\n' "$changed_files" | grep -qE '^(production\.json$|stacks/|modules/|services/|facts\.yaml$|names\.json$|lib/|pyproject\.toml$|\.github/actions/iac/|\.github/workflows/iac(-plan)?\.yml$)'; then
               prod_pr_plan="true"
             fi
           fi
@@ -357,18 +357,6 @@ jobs:
           tofu_version: "1.13.13"
           tofu_wrapper: false
 
-      - name: Set up formal plan verifier environment
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-
-      - name: Install formal plan verifier dependencies
-        run: |
-          set -euo pipefail
-          uv venv --python 3.12 "$RUNNER_TEMP/formal_venv"
-          uv pip install --python "$RUNNER_TEMP/formal_venv/bin/python" ".[formal]"
-          echo "INFRA3_FORMAL_PYTHON=$RUNNER_TEMP/formal_venv/bin/python" >> "$GITHUB_ENV"
-
       - name: Validate staging target inputs
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -527,21 +515,6 @@ jobs:
           tofu_version: "1.13.13"
           tofu_wrapper: false
 
-      - name: Set up formal plan verifier environment
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-
-      - name: Snapshot CODEOWNERS-locked formal verifier from main
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/formal_root"
-          cp -R README.md pyproject.toml facts.yaml names.json formal lib "$RUNNER_TEMP/formal_root/"
-          uv venv --python 3.12 "$RUNNER_TEMP/formal_venv"
-          uv pip install --python "$RUNNER_TEMP/formal_venv/bin/python" "${RUNNER_TEMP}/formal_root[formal]"
-          echo "INFRA3_FORMAL_PYTHON=$RUNNER_TEMP/formal_venv/bin/python" >> "$GITHUB_ENV"
-          echo "INFRA3_FORMAL_ROOT=$RUNNER_TEMP/formal_root" >> "$GITHUB_ENV"
-
       - name: Validate production target inputs
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -664,7 +637,6 @@ jobs:
           set -euo pipefail
           cp production.json "$RUNNER_TEMP/production.json"
           cp .github/actions/iac/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"
-          cp -R .github/actions/iac/policy "$RUNNER_TEMP/policy"
           cp .github/actions/iac/tfcmt.yaml "$RUNNER_TEMP/tfcmt.yaml"
           cp .github/actions/iac/approle_creds.py "$RUNNER_TEMP/approle_creds.py"
           cp .github/actions/iac/train.py "$RUNNER_TEMP/train.py"

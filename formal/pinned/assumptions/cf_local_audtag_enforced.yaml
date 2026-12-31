@@ -1,7 +1,0 @@
-schema_version: 1
-assumptions:
-  cf_local_audtag_enforced:
-    discharge: host_probe
-    how: "Read the audTag rule in the cloudflared config of the L1 host."
-    issue: 267
-    since: 2026-12-29

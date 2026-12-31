@@ -437,9 +437,7 @@ def page(top: dict[str, Any], mine: list[dict[str, Any]], homes: dict[str, str])
     lines = [
         f"# {name} · {top['says']}",
         "",
-        "Written by `python -I formal/engine/graph.py --write`. Do not edit. "
-        f"[Board](../Proof.md) · "
-        f"[Older model](../requirements/{name}.md)",
+        "Written by `python -I formal/engine/graph.py --write`. Do not edit. [Board](../Proof.md)",
         "",
         f"Due at `{top['at']}`. Now: {verdict(top)}",
         "",

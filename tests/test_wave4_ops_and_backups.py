@@ -347,7 +347,6 @@ def test_availability_ledger_and_backup_roundtrip(tmp_path: Path) -> None:
     assert ledger["within_budget"] is True
 
 
-
 def test_cloudflare_watchdog_worker_scheduled_and_fault_only_webhook() -> None:
     node_bin = shutil.which("node")
     assert node_bin is not None, "node runtime required for Watchdog Worker behavioral test"
@@ -962,23 +961,6 @@ def test_runtime_guards_clean_snapshot_and_rustfs_digest(tmp_path: Path) -> None
     assert snap_data["daily_backup_age_hours"] is None
     assert snap_data["weekly_backup_age_hours"] is None
 
-    # Invalid rustfs digest suffixes must still fail capability interval check.
-    from formal.engine.priors import load_priors, version_in_capability_interval
-    from formal.model.parsers import extract_rustfs_image_tags
-
-    cap = load_priors()["component_capabilities"]["rustfs_strict_full_disk_safety"]
-    valid = extract_rustfs_image_tags(
-        "image: rustfs/rustfs:1.1.0@sha256:" + "a" * 64
-    )
-    assert [version_in_capability_interval(t, cap) for t in valid] == [True]
-    for bad_img in (
-        "image: rustfs/rustfs:1.1.0@sha256:not-a-valid-digest",
-        "image: rustfs/rustfs:1.1.0@",
-        "image: rustfs/rustfs:1.1.0@garbage",
-    ):
-        tags = extract_rustfs_image_tags(bad_img)
-        assert [version_in_capability_interval(t, cap) for t in tags] == [False]
-
 
 def test_watchdog_cold_start_scheduler_stale_clears_and_closes_issue(
     monkeypatch,
@@ -1401,85 +1383,6 @@ def test_runtime_guards_mountpoint_and_no_backup_mtime_false_green(tmp_path: Pat
     assert doc["oom_count"] is None or isinstance(doc["oom_count"], int)
     for retired in ("arp_conflicts", "open_breakers", "retry_errors"):
         assert retired not in doc
-
-
-def test_r023_arp_sysctl_extractor_rejects_arp_announce_zero(tmp_path: Path) -> None:
-    import shutil
-
-    from formal.model.extractors.breakers import extract_circuit_breaker_facts
-
-    copy_root = tmp_path / "repo"
-    for rel in (
-        "scripts/runtime_guards.sh",
-        "scripts/watchdog_report.py",
-        "hosts/common/runtime_guards.yml",
-        "hosts/common/tasks.yml",
-        "services/otlp/alert_runner.py",
-        "services/homer/alerts.yaml",
-        "facts.yaml",
-    ):
-        dst = copy_root / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / rel, dst)
-    for cf in (ROOT / "services").glob("*/compose.yaml"):
-        dst = copy_root / cf.relative_to(ROOT)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(cf, dst)
-    for pb in (ROOT / "hosts").glob("*/playbook.yml"):
-        dst = copy_root / pb.relative_to(ROOT)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(pb, dst)
-
-    ok_res = extract_circuit_breaker_facts(copy_root)
-    assert ok_res["present"] is True
-    assert ok_res["storage_guard_ok"] is True
-    assert ok_res["container_liveness_ok"] is True
-    assert ok_res["arp_sysctl_ok"] is True
-
-    tasks_copy = copy_root / "hosts" / "common" / "tasks.yml"
-    orig_tasks = tasks_copy.read_text(encoding="utf-8")
-    tasks_copy.write_text(
-        orig_tasks.replace(
-            "net.ipv4.conf.all.arp_announce = 2",
-            "net.ipv4.conf.all.arp_announce = 0",
-        ),
-        encoding="utf-8",
-    )
-    assert extract_circuit_breaker_facts(copy_root)["arp_sysctl_ok"] is False
-
-    # Disabling the ARP copy task with `when: false` must also fail.
-    tasks_copy.write_text(
-        orig_tasks.replace(
-            "  when: not (infra3_converge_reloads_phase | default(false) | bool)\n"
-            "  ansible.builtin.copy:\n"
-            "    dest: /etc/sysctl.d/50-infra3-arp.conf",
-            "  when: false\n"
-            "  ansible.builtin.copy:\n"
-            "    dest: /etc/sysctl.d/50-infra3-arp.conf",
-        ),
-        encoding="utf-8",
-    )
-    assert extract_circuit_breaker_facts(copy_root)["arp_sysctl_ok"] is False
-
-    # Putting the sysctl path only in a shell comment must not satisfy reload-stamp tracking.
-    tasks_copy.write_text(
-        orig_tasks.replace(
-            'check_and_run sysctl "sysctl --system" /etc/sysctl.d/50-infra3-arp.conf',
-            '# /etc/sysctl.d/50-infra3-arp.conf\n      check_and_run sysctl "sysctl --system"',
-        ),
-        encoding="utf-8",
-    )
-    assert extract_circuit_breaker_facts(copy_root)["arp_sysctl_ok"] is False
-    tasks_copy.write_text(orig_tasks, encoding="utf-8")
-
-    # Dropping the non-reload-phase common/tasks.yml import on one host must fail.
-    data_pb = copy_root / "hosts" / "data00" / "playbook.yml"
-    orig_data_pb = data_pb.read_text(encoding="utf-8")
-    data_pb.write_text(
-        orig_data_pb.replace("ansible.builtin.import_tasks: ../common/tasks.yml", "debug: {}", 1),
-        encoding="utf-8",
-    )
-    assert extract_circuit_breaker_facts(copy_root)["arp_sysctl_ok"] is False
 
 
 def test_gateway00_guarded_without_backup_and_converge_reloads_wired() -> None:

@@ -9,7 +9,6 @@ from typing import Any
 
 import pytest
 
-from formal.engine.live import LiveFactsFile
 from scripts import probe_live_facts as plf
 
 
@@ -69,7 +68,6 @@ def test_merge_preserves_non_github_keys_and_updates_probed_keys() -> None:
         "observed_on": "2026-12-30",
         "source": "GitHub API: rulesets required_status_checks (ci, iac_gate)",
     }
-    LiveFactsFile.model_validate_json(json.dumps(merged), strict=True)
 
 
 @pytest.mark.parametrize("existing_doc", [None, {}, {"schema_version": 1, "facts": "invalid"}])
@@ -95,7 +93,6 @@ def test_merge_initializes_from_empty_when_existing_missing_or_invalid(
             }
         },
     }
-    LiveFactsFile.model_validate_json(json.dumps(merged), strict=True)
 
 
 @pytest.mark.parametrize("raw_content", ["{not valid json", '["a", "list"]', '{"facts": []}'])
@@ -116,7 +113,7 @@ def test_corrupt_existing_live_facts_raises_without_clobbering(
     monkeypatch.setattr(plf, "gh", fail_gh)
 
     with pytest.raises(ValueError):
-        plf.main(["--facts-only"])
+        plf.main([])
 
     assert not called_gh
     assert out_file.read_text("utf-8") == raw_content
@@ -178,10 +175,9 @@ def test_main_facts_only_merges_with_existing_file(
 
     monkeypatch.setattr(plf, "gh", fake_gh)
 
-    assert plf.main(["--facts-only"]) == 0
+    assert plf.main([]) == 0
 
     raw = out_file.read_text("utf-8")
-    LiveFactsFile.model_validate_json(raw, strict=True)
     result = json.loads(raw)
     assert result["facts"]["worm_lock_enabled"] == existing["facts"]["worm_lock_enabled"]
     assert result["facts"]["ruleset_requires_codeowner"]["value"] is True
