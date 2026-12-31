@@ -266,6 +266,16 @@ def test_staging_runs_every_app_of_the_release_and_fails_if_any_fails(tmp_path, 
     assert (done.returncode == 0) == (fail_app == "")
 
 
+def test_partial_release_enumeration_failure_exits_nonzero_with_zero_probes(tmp_path) -> None:
+    repo, pin_sha = repository(tmp_path, PROBE, with_second_app=True)
+    # production.json already pins canary + todo, while pinned commit lacks services/todo/compose.yaml.
+    done = run_step(tmp_path, repo, "production", BAO_TOKEN="t", STUB_SHA=pin_sha)
+    assert done.returncode != 0
+    assert "cannot read the release of production" in done.stderr
+    assert not (tmp_path / "probe.apps").exists()
+    assert not (tmp_path / "urls").exists()
+
+
 @pytest.mark.parametrize(
     ("environment", "extra", "reason"),
     [

@@ -74,11 +74,7 @@ runs:
         module="${probe%.py}"
         module="${module//\//.}"
         inside() { (cd "$code" && env -i PATH="$PATH" HOME="$HOME" PYTHONPATH="$code" "$python" "$@"); }
-        releases=()
-        while IFS=' ' read -r app_name host version image; do
-          [ -n "$app_name" ] || continue
-          releases+=("$app_name $host $version $image")
-        done < <(inside - "$module" "$ENVIRONMENT" <<'PY'
+        raw_releases="$(inside - "$module" "$ENVIRONMENT" <<'PY'
         import importlib, importlib.util, json, sys
         from pathlib import Path
 
@@ -97,15 +93,24 @@ runs:
             )
         if not apps:
             raise SystemExit(f"no apps in the {env} release")
+        lines = []
         for name, item in sorted(apps.items()):
             compose = yaml.safe_load(Path(f"services/{name}/compose.yaml").read_text(encoding="utf-8"))
             ref, _ = compose["services"]["app"]["image"].split("@")
             repository = ref.rsplit(":", 1)[0]
             digest = item["images"]["app"]
             domain = probe.slot_of(name, env)[0]["domain"]
-            print(name, domain, probe.released(name, env), f"{repository}@{digest}")
+            lines.append(f"{name} {domain} {probe.released(name, env)} {repository}@{digest}")
+        print("\n".join(lines))
         PY
-        )
+        )" || fail "cannot read the release of $ENVIRONMENT"
+        releases=()
+        while IFS=' ' read -r app_name host version image; do
+          [ -n "$app_name" ] || continue
+          [[ "$app_name" =~ ^[a-z0-9_-]+$ ]] || fail "invalid app name: $app_name"
+          [[ ! "$image" =~ [\"\'\\[:space:]] ]] || fail "invalid image reference: $image"
+          releases+=("$app_name $host $version $image")
+        done <<< "$raw_releases"
         [ "${#releases[@]}" -gt 0 ] || fail "cannot read the release of $ENVIRONMENT"
 
         bao="https://bao.$(jq -er '.shared.bao.internal_host | split(".in.")[1]' "$code/names.json")"

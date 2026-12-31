@@ -228,8 +228,10 @@ def at(commit: str) -> None:
     for name in reversed(trains()):
         m = manifest_of(name)
         if m and m["iac"] == commit:
-            apps = (yaml.safe_load(file_at(commit, "facts.yaml") or "") or {}).get("apps") or {}
-            if bad := sorted(a for a in m["apps"] if "accept" not in (apps.get(a) or {})):
+            raw = yaml.safe_load(file_at(commit, "facts.yaml") or "")
+            apps = (raw.get("apps") if isinstance(raw, dict) else None) or {}
+            ok = {k for k, v in apps.items() if isinstance((v or {}).get("accept"), dict)}
+            if bad := sorted(set(m["apps"]) - ok):
                 fail(f"staging acceptance does not test {', '.join(bad)}: no facts.yaml accept")
             print(name)
             return

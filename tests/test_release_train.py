@@ -440,6 +440,19 @@ def test_staging_refuses_a_train_that_holds_an_app_acceptance_does_not_test(tmp_
     assert done.returncode != 0 and "does not test todo: no facts.yaml accept" in done.stderr
     assert "PASS: staging deploys" not in done.stdout
 
+    for bad_accept in (False, None):
+        invalid = {
+            **FACTS,
+            "apps": {**FACTS["apps"], "todo": {**FACTS["apps"]["todo"], "accept": bad_accept}},
+        }
+        remote.write("facts.yaml", yaml.safe_dump(invalid))
+        bad_commit = remote.commit(f"invalid accept {bad_accept}")
+        remote.issue(bad_commit, {**APPS, "todo": NEW_APPS["canary"]})
+        done_bad, _, _ = remote.run(_step("staging", "Check out the release train"), bad_commit)
+        assert done_bad.returncode != 0 and "does not test todo: no facts.yaml accept" in (
+            done_bad.stderr
+        )
+
     declared = {**FACTS, "apps": {**FACTS["apps"], "todo": {**FACTS["apps"]["todo"], "accept": {}}}}
     remote.write("facts.yaml", yaml.safe_dump(declared))
     ok = remote.commit("declare accept for todo")
