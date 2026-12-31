@@ -672,6 +672,8 @@ def test_run_iac_stack_copied_to_runner_temp_honors_repo_root(tmp_path: Path) ->
     copied = fake_runner_temp / "run_iac_stack.sh"
     shutil.copy2(ROOT / ".github" / "actions" / "iac" / "run_iac_stack.sh", copied)
     copied.chmod(0o755)
+    # The workflows keep the plan policies beside their copy of the wrapper.
+    shutil.copytree(ROOT / ".github" / "actions" / "iac" / "policy", fake_runner_temp / "policy")
 
     state_file = tmp_path / "state.json"
     log_file = tmp_path / "tofu.log"

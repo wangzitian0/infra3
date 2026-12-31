@@ -156,6 +156,10 @@ verify_formal_plan() {
     PYTHONSAFEPATH=1 \
     PYTHONPATH="${formal_root}" \
     "$py_bin" -P -m formal.engine verify-plan --stack "$stack_rel" --plan-json "$plan_json" || rc=$?
+  # The policies (issue 496) run beside the older check, whatever it says: both must pass.
+  if ! verify_policy_plan "$stack_rel" "$plan_json" "$rc" && { [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; }; then
+    rc=1
+  fi
   if [ "$rc" -eq 0 ]; then
     LAST_FORMAL_STATUS="PASS"
     return 0
@@ -171,6 +175,43 @@ verify_formal_plan() {
     return "$rc"
   fi
   exit "$rc"
+}
+
+verify_policy_plan() {
+  local policy_root="${INFRA3_POLICY_ROOT:-$SCRIPT_DIR/policy}" stack="$1" plan facts dir blob blobs
+  # Only the policies beside this wrapper: the planned checkout may hold older ones.
+  [ -d "$policy_root/lib" ] || { echo "ERROR: plan policies missing: ${policy_root}" >&2; return 1; }
+  stack="${stack%/}"
+  stack="${stack#./}"
+  stack="${stack#stacks/}"
+  dir="$(cd "$policy_root" && pwd)/stack/${stack//\//_}"
+  if [ ! -d "$dir" ]; then
+    # $3 is the older check's exit code: 2 means it does not cover this stack either.
+    [ "$3" -eq 2 ] || { echo "ERROR: no plan policy directory for ${1}" >&2; return 1; }
+    echo "POLICY_PLAN_CHECK: NOT_COVERED (${1})"
+    return 0
+  fi
+  if [ -f "$dir/NOT_PORTED" ]; then
+    ! compgen -G "$dir/*.rego" >/dev/null || { echo "ERROR: ${1} has policies and NOT_PORTED" >&2; return 1; }
+    echo "POLICY_PLAN_CHECK: NOT_PORTED (${1}); the older check alone covers it"
+    return 0
+  fi
+  plan="$(realpath -e "$2")" && facts="$(realpath -e "${INFRA3_FORMAL_ROOT:-$REPO_ROOT}/facts.yaml")" || return 1
+  jq -e 'type == "object"' "$plan" >/dev/null || { echo "ERROR: plan JSON root must be an object" >&2; return 1; }
+  # Run from the policy directory with a clean environment: the planned checkout sets no option.
+  local conftest=(env -i PATH="$PATH" HOME="${HOME:-/tmp}" conftest test --no-color --parser json
+    --policy "${dir%/stack/*}/lib" --policy "$dir" --data "$facts")
+  if (cd "$dir" && printf '{}' | "${conftest[@]}" - >/dev/null 2>&1); then
+    echo "ERROR: plan policies of ${1} accept an empty plan" >&2
+    return 1
+  fi
+  (cd "$dir" && "${conftest[@]}" "$plan") || { echo "ERROR: plan policy check failed for ${1}" >&2; return 1; }
+  blobs="$(jq -r '[.planned_values, .resource_changes[]?.change.after] | .. | objects | .compose_file? | strings | @base64' "$plan")" || return 1
+  for blob in $blobs; do
+    printf '%s' "$blob" | base64 -d | env -i PATH="$PATH" HOME="${HOME:-/tmp}" LANG=C.UTF-8 \
+      yamllint -d '{rules: {key-duplicates: enable}}' - >/dev/null ||
+      { echo "ERROR: plan policy check failed for ${1}: a compose file has a duplicate key or is not YAML" >&2; return 1; }
+  done
 }
 
 post_tfcmt_failure_comment() {
