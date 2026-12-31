@@ -151,7 +151,7 @@ nodes:
     formula: >-
       stopped_shared_service_is_alerted and every_app_outage_is_alerted
       and stopped_deploy_console_is_alerted
-    not_yet: "The analytics API, worker and three stores and the OTLP ZooKeeper have no probe, so they stop without an alert (wangzitian0/infra3#446). An app that stopped once is never marked recovered, so its next outage sends no alert (wangzitian0/infra3#433). No probe aims at the deploy console (wangzitian0/infra3#446)."
+    not_yet: "The analytics API, worker and three stores and the OTLP ZooKeeper have no probe, so they stop without an alert (wangzitian0/infra3#446). No probe aims at the deploy console (wangzitian0/infra3#446)."
   MOD-05.foundations-watched:
     kind: promise
     module: MOD-05

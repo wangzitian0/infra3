@@ -15,7 +15,7 @@ units:
     silent_sandbox_is_alerted: false
     incomplete_report_is_alerted: true
     stopped_shared_service_is_alerted: false
-    every_app_outage_is_alerted: false
+    every_app_outage_is_alerted: true
     stopped_deploy_console_is_alerted: false
     silent_physical_host_is_alerted: false
     silent_ops00_is_alerted: false

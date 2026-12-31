@@ -815,33 +815,40 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
             "is_public": False,
             "public_name": "",
         }
-    optional_set = set(optional_hosts)
+    listed_hosts = (*expected_hosts, *optional_hosts)
     for prev_id in list(items.keys()):
-        if prev_id.startswith("host:") and prev_id not in signals:
-            if not clickhouse_ok:
+        if prev_id in signals or not clickhouse_ok:
+            continue
+        kind, _, rest = prev_id.partition(":")
+        name, _, fault = rest.partition(":")
+        host = "prod00" if kind == "app" else name
+        snap = snapshots.get(host) or {}
+        gen_ts = snap.get("generated_at_unix")
+        fresh = _is_strict_int(gen_ts) and now_ts - gen_ts <= HOST_STALE_SEC
+        if kind == "app":
+            # An app is back only when a fresh report of its host lists it as running.
+            if not (fresh and name in (snap.get("running_containers") or [])):
                 continue
-            parts = prev_id.split(":")
-            host = parts[1] if len(parts) > 1 else "unknown"
+        elif kind == "host":
             # Do not fabricate RESOLVED from a field that the last report did not measure.
-            last = snapshots.get(host) or {}
-            if any(k in last and last[k] is None for k in FAULT_SOURCES.get(parts[-1], ())):
+            if any(k in snap and snap[k] is None for k in FAULT_SOURCES.get(fault, ())):
                 continue
-            # Do not fabricate RESOLVED for an optional host that stopped reporting.
-            if host in optional_set and host not in expected_hosts:
-                snap = snapshots.get(host)
-                if not snap or (now_ts - int(snap.get("generated_at_unix") or 0)) > HOST_STALE_SEC:
-                    continue
-            signals[prev_id] = {
-                "ok": True,
-                "status": "OK",
-                "page": True,
-                "env": "staging" if host in STAGING_HOSTS else "production",
-                "severity": "P1",
-                "target": f"host/{host}",
-                "symptom": "ok",
-                "is_public": False,
-                "public_name": "",
-            }
+            # Nor from silence: a host that is still listed recovers only by a fresh report.
+            if host in listed_hosts and not fresh:
+                continue
+        else:
+            continue
+        signals[prev_id] = {
+            "ok": True,
+            "status": "OK",
+            "page": True,
+            "env": "staging" if host in STAGING_HOSTS else "production",
+            "severity": "P1",
+            "target": f"{kind}/{name}",
+            "symptom": "ok",
+            "is_public": False,
+            "public_name": "",
+        }
 
     delivery_ok = True
     delivery_err = ""

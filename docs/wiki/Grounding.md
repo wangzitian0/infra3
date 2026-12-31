@@ -21,7 +21,7 @@ Sources in use that something outside the graph checks: 72 of 86.
 | `silent_sandbox_is_alerted` | value | silent_sandbox_is_alerted is False | tests/test_design_values.py |
 | `incomplete_report_is_alerted` | value | incomplete_report_is_alerted is True | tests/test_design_values.py |
 | `stopped_shared_service_is_alerted` | value | stopped_shared_service_is_alerted is False | tests/test_design_values.py |
-| `every_app_outage_is_alerted` | value | every_app_outage_is_alerted is False | tests/test_design_values.py |
+| `every_app_outage_is_alerted` | value | every_app_outage_is_alerted is True | tests/test_design_values.py |
 | `stopped_deploy_console_is_alerted` | value | stopped_deploy_console_is_alerted is False | tests/test_design_values.py |
 | `silent_physical_host_is_alerted` | value | silent_physical_host_is_alerted is False | tests/test_design_values.py |
 | `silent_ops00_is_alerted` | value | silent_ops00_is_alerted is False | tests/test_design_values.py |
