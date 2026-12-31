@@ -1,0 +1,110 @@
+"""Tests for deterministic app compose generation from services/<app>/app.yaml (#453)."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+from lib.compose import render_app_compose
+
+ROOT = Path(__file__).resolve().parents[1]
+
+_DUMMY_ENV = {
+    "VAULT_AGENT_CONTAINER": "vault-test",
+    "VAULT_ADDR": "http://bao.invalid:8200",
+    "SECRET_PATH": "canary/staging/app",
+    "POSTGRES_CONTAINER": "pg-test",
+    "REDIS_CONTAINER": "rd-test",
+    "APP_CONTAINER": "app-test",
+    "DATA_ROOT": "/srv/test",
+    "S3_ENDPOINT": "http://s3.invalid:9000",
+    "S3_BUCKET": "test",
+    "ENVIRONMENT": "staging",
+    "SERVICE_VERSION": "v4.19.14",
+    "INFRA_SERVICE_ID": "canary/app",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://otlp.invalid:4318",
+    "PUBLIC_DOMAIN": "app.example.invalid",
+}
+
+
+def test_canary_app_yaml_is_concise_and_compose_matches_generator() -> None:
+    lines = (ROOT / "services/canary/app.yaml").read_text(encoding="utf-8").splitlines()
+    assert len(lines) <= 30
+    proc = subprocess.run(
+        [sys.executable, "-m", "lib.compose", "--check"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_hand_edited_generated_compose_fails_check(tmp_path: Path) -> None:
+    shutil.copy2(ROOT / "facts.yaml", tmp_path / "facts.yaml")
+    dst = tmp_path / "services/canary"
+    dst.mkdir(parents=True)
+    shutil.copy2(ROOT / "services/canary/app.yaml", dst / "app.yaml")
+    shutil.copy2(ROOT / "services/canary/compose.yaml", dst / "compose.yaml")
+
+    ok = subprocess.run(
+        [sys.executable, "-m", "lib.compose", "--check", "--root", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+
+    compose_path = dst / "compose.yaml"
+    compose_path.write_text(compose_path.read_text(encoding="utf-8") + "# hand edit\n", "utf-8")
+    drifted = subprocess.run(
+        [sys.executable, "-m", "lib.compose", "--check", "--root", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert drifted.returncode != 0
+    assert "services/canary/compose.yaml" in drifted.stderr
+
+
+def test_minimal_postgres_only_app_omits_unused_services() -> None:
+    rendered = render_app_compose(
+        "widget",
+        {"image": "ghcr.io/example/widget:v1.0.0@sha256:" + "a" * 64, "port": 8080},
+        {"stores": ["postgres"]},
+    )
+    doc = yaml.safe_load(rendered)
+    assert set(doc["services"]) == {"vault-agent", "postgres", "app"}
+    assert "redis" not in doc["services"]
+    assert "prefect" not in doc["services"]
+    assert "s3-init" not in doc["services"]
+    assert "PREFECT_API_URL" not in doc["services"]["app"]["environment"]
+    assert "S3_ENDPOINT" not in doc["services"]["app"]["environment"]
+    assert doc["services"]["app"]["depends_on"] == {"postgres": {"condition": "service_healthy"}}
+
+
+def test_canary_compose_config_matches_baseline() -> None:
+    if shutil.which("docker") is None:
+        return
+    base_txt = subprocess.check_output(
+        ["git", "-C", str(ROOT), "show", "HEAD:services/canary/compose.yaml"],
+        text=True,
+    )
+    gen_txt = (ROOT / "services/canary/compose.yaml").read_text(encoding="utf-8")
+
+    def cfg(content: str) -> dict:
+        proc = subprocess.run(
+            ["docker", "compose", "-f", "-", "config"],
+            input=content,
+            env={**_DUMMY_ENV, "PATH": "/usr/local/bin:/usr/bin:/bin"},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return yaml.safe_load(proc.stdout)
+
+    assert cfg(gen_txt) == cfg(base_txt)
