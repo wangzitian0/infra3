@@ -245,14 +245,25 @@ nodes:
   MOD-05.reader-read-only:
     kind: promise
     module: MOD-05
-    says: "The evaluator reads the telemetry store with an account that cannot write, and posts no record under a name that it reads."
-    formula: "not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads"
-    not_yet: "The evaluator reads with the default account of the store, which can write (wangzitian0/infra3#456)."
+    says: "The evaluator reads the telemetry store with an account that cannot write, and neither posts nor can add a record under a name that it reads."
+    formula: >-
+      not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads
+      and not monitor_can_add_records_it_reads
+    not_yet: "The evaluator reads with the default account of the store, which can write (wangzitian0/infra3#456). The collector takes a record from anything that reaches it, so the evaluator can add one under a name that it reads (wangzitian0/infra3#463)."
+  MOD-08.monitor-holds-no-write-key:
+    kind: promise
+    module: MOD-08
+    says: "No part of the monitoring is given a credential that deploys, or a key that writes."
+    formula: "not monitor_is_given_a_deploy_credential and not monitor_is_given_a_key_that_writes"
+    not_yet: "The scheduled report job is given the write key of the backup bucket that it audits, and the evaluator mounts the secret file that holds the store's admin password (wangzitian0/infra3#463)."
   MOD-05.alerts-own-path:
     kind: promise
     module: MOD-05
-    says: "The evaluator sends its alerts while the telemetry store is down."
-    formula: "alerts_go_out_while_the_data_store_is_down"
+    says: "The evaluator starts, and sends its alerts, while the telemetry store is down."
+    formula: >-
+      alerts_go_out_while_the_data_store_is_down
+      and evaluator_starts_while_the_data_store_is_down
+    not_yet: "The evaluator starts only once the store is healthy, so after a deploy during a store outage only the watchdog's silent-monitor alert remains (wangzitian0/infra3#462)."
   MOD-05.default-app-alerts:
     kind: promise
     module: MOD-05
@@ -402,13 +413,18 @@ nodes:
   R-022.monitoring-read-only:
     kind: claim
     of: R-022
-    says: "The monitoring cannot change the data it reads."
-    formula: "not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads"
+    says: "The monitoring is read-only: it can change neither what it watches nor the data it reads."
+    formula: >-
+      not monitor_is_given_a_deploy_credential and not monitor_is_given_a_key_that_writes
+      and not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads
+      and not monitor_can_add_records_it_reads
   R-022.alerts-own-path:
     kind: claim
     of: R-022
     says: "Alerts go out by a path of their own: they still leave while the store that the monitoring reads is down."
-    formula: "alerts_go_out_while_the_data_store_is_down"
+    formula: >-
+      alerts_go_out_while_the_data_store_is_down
+      and evaluator_starts_while_the_data_store_is_down
   R-022.deployed-apps-alerted:
     kind: claim
     of: R-022

@@ -818,6 +818,55 @@ def test_the_monitor_reads_without_writing_and_alerts_without_the_store(
     three_checks()
     assert bool(chats) is design_value("alerts_go_out_while_the_data_store_is_down")
 
+    otlp = ROOT / "services/otlp"
+    stack = yaml.safe_load((otlp / "compose.yaml").read_text(encoding="utf-8"))["services"]
+
+    def waits_for(name: str) -> set[str]:
+        direct = set(stack[name].get("depends_on") or ())
+        return direct.union(*map(waits_for, direct))
+
+    starts = "clickhouse" not in waits_for("alert-bridge")
+    assert starts is design_value("evaluator_starts_while_the_data_store_is_down")
+    config = yaml.safe_load((otlp / "otel-collector-config.yaml").read_text(encoding="utf-8"))
+    open_receivers = [
+        p for p in config["receivers"]["otlp"]["protocols"].values() if "auth" not in p
+    ]
+    shared = set(stack["alert-bridge"]["networks"]) & set(stack["otel-collector"]["networks"])
+    adds = bool(open_receivers and shared)
+    assert adds is design_value("monitor_can_add_records_it_reads")
+
+
+# Each name that a part of the monitoring is handed. None is itself a credential that deploys;
+# what WATCHDOG_REPORT_CONFIG_JSON holds does not show in the repository. A new name fails the
+# test until it is added here or the design value says otherwise.
+CANNOT_DEPLOY = """
+    CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET CF_ACCESS_STAGING_CLIENT_ID
+    CF_ACCESS_STAGING_CLIENT_SECRET FEISHU_API_BASE FEISHU_APP_ID FEISHU_APP_SECRET FEISHU_CHAT_ID
+    HEARTBEAT_TOKEN WATCHDOG_STATUS_TOKEN WATCHDOG_AUTH_TOKEN RESEND_API_KEY ALERT_EMAIL_TO
+    ALERT_EMAIL_FROM GITHUB_TOKEN WATCHDOG_REPORT_CONFIG_JSON PORT INTERNAL_DOMAIN
+    EXPECTED_PROD_APP_CONTAINERS ALERTING_ENV_FILE ALERTS_CONFIG_FILE ALERT_STATE_DIR
+""".split()
+
+
+def test_what_the_monitoring_is_given_to_deploy_or_write() -> None:
+    with (ROOT / "stacks/10-base/watchdog.tf").open(encoding="utf-8") as file:
+        resources = hcl2.load(file)["resource"]
+    kind = '"cloudflare_workers_script"'
+    [script] = [resource[kind] for resource in resources if kind in resource]
+    bindings = script['"watchdog"']["bindings"]
+    worker = {b["name"].strip('"') for b in bindings if b["type"] == '"secret_text"'}
+    workflow = (ROOT / ".github/workflows/watchdog.yml").read_text(encoding="utf-8")
+    report_job = set(re.findall(r"secrets\.(\w+)", workflow))
+    stack = yaml.safe_load((ROOT / "services/otlp/compose.yaml").read_text(encoding="utf-8"))
+    evaluator, store = (stack["services"][name] for name in ("alert-bridge", "clickhouse"))
+    unknown = (worker | report_job | set(evaluator["environment"])) - set(CANNOT_DEPLOY)
+    assert bool(unknown) is design_value("monitor_is_given_a_deploy_credential"), unknown
+    # The daily run also archives, so the job is given the backup bucket's write key. The
+    # evaluator mounts the file that the store reads its admin password from.
+    secret_files = set(evaluator["volumes"]) & set(store["volumes"])
+    writes = "--also-archive" in workflow or "secrets:/secrets:ro" in secret_files
+    assert writes is design_value("monitor_is_given_a_key_that_writes")
+
 
 def test_every_app_the_infrastructure_deploys_has_the_default_alert(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path

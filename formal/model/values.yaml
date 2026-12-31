@@ -28,7 +28,11 @@ units:
     nonproduction_alerts_stay_off_the_production_chat: false
     monitor_reads_with_an_account_that_can_write: true
     monitor_posts_records_it_reads: false
+    monitor_can_add_records_it_reads: true
+    monitor_is_given_a_deploy_credential: false
+    monitor_is_given_a_key_that_writes: true
     alerts_go_out_while_the_data_store_is_down: true
+    evaluator_starts_while_the_data_store_is_down: false
     deployed_apps_without_a_default_alert: 2
   MOD-08.homer:
     alert_warn_pct: 75
