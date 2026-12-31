@@ -67,6 +67,8 @@ class _Module:
     merges_extra: bool
     env_is_rendered: bool  # each dokploy_compose takes `env` from `rendered_env`
     locals_: dict[str, Any]
+    apps_tree: Any = None
+    apps_locals: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -128,13 +130,17 @@ def _parse(path: Path) -> Any:
 
 
 def _stack_sources(root: Path) -> Iterator[tuple[str, list[Path]]]:
-    """Every directory under `stacks/` with a `compose_stacks` argument, at any depth."""
+    """Every directory under `stacks/` passing `compose_stacks` or `app_environment`."""
     by_dir: dict[Path, list[Path]] = {}
     for tf in sorted((root / "stacks").rglob("*.tf")):
         if ".terraform" not in tf.parts:
             by_dir.setdefault(tf.parent, []).append(tf)
     for directory, files in by_dir.items():
-        if any("compose_stacks" in f.read_text(encoding="utf-8") for f in files):
+        if any(
+            k in f.read_text(encoding="utf-8")
+            for f in files
+            for k in ("compose_stacks", "app_environment")
+        ):
             yield directory.relative_to(root).as_posix(), files
 
 
@@ -155,19 +161,31 @@ def _read_module(root: Path, path: str) -> _Module | None:
         return None
     keys, _ = _env_keys(tree, ("rendered_env",))
     composes, _dups, _err = extract_hcl_resources(main, frozenset({"dokploy_compose"}))
+    apps_path = root / path / "apps.tf"
+    apps_tree = _parse(apps_path) if apps_path.is_file() else None
+    apps_locals = _locals(top_blocks(apps_tree)) if apps_tree is not None else None
     return _Module(
         path=path,
         named=frozenset(keys),
         merges_extra=".extra_env" in str(locals_["rendered_env"].serialize()),
         env_is_rendered=bool(composes) and all(b.get("env") == _MODULE_ENV for *_, b in composes),
         locals_=locals_,
+        apps_tree=apps_tree,
+        apps_locals=apps_locals,
     )
 
 
 def _delivered(module: _Module, key: str, entry: Obj) -> frozenset[str] | None:
     """Evaluate `local.rendered_env[key]` of the module: the keys that get a value."""
-    variables = Obj({"compose_stacks": lambda: Obj({key: lambda: entry})})
-    ev = Evaluator(module.path, module.locals_, {}, variables)
+    variables = Obj(
+        {
+            "compose_stacks": lambda: Obj({key: lambda: entry}),
+            "app_environment": lambda: None,
+        }
+    )
+    merged_locals = {**(module.apps_locals or {}), **module.locals_}
+    docs = {"names.json": {"instances": {}, "shared": {"bao": {"internal_host": "", "port": 0}}}}
+    ev = Evaluator(module.path, merged_locals, docs, variables)
     rendered = ev.eval(module.locals_["rendered_env"])
     env = rendered[key]() if isinstance(rendered, Obj) and key in rendered else None
     if not isinstance(env, Obj):
@@ -270,7 +288,7 @@ def _deployments(
     )
     out: list[_Deployment] = []
     for kind, attrs in blocks:
-        if kind != "module" or "compose_stacks" not in attrs:
+        if kind != "module" or ("compose_stacks" not in attrs and "app_environment" not in attrs):
             continue
         source = ev.eval(attrs["source"]) if "source" in attrs else UNKNOWN
         module = None
@@ -283,12 +301,33 @@ def _deployments(
             errors.append(f"module_does_not_merge_extra_env:{source}")
         if not module.env_is_rendered:
             errors.append(f"module_env_is_not_rendered_env:{source}")
-        entries = ev.eval(attrs["compose_stacks"])
+        if "compose_stacks" in attrs:
+            target_ev = ev
+            entries = ev.eval(attrs["compose_stacks"])
+        else:
+            if not module.apps_locals or "app_compose_stacks" not in module.apps_locals:
+                errors.append(f"module_without_app_compose_stacks:{source}")
+                continue
+            _, app_templates = _env_keys(module.apps_tree, _STACK_ENV_ATTRS)
+            for t in sorted(set(app_templates) - {_CONTAINER_KEYS}):
+                errors.append(f"unmodelled_for_key_template:{t[:80]}")
+            docs: dict[str, Any] = {}
+            if names_doc:
+                docs["names.json"] = names_doc
+            prod_path = root / "production.json"
+            if prod_path.is_file():
+                try:
+                    docs["production.json"] = json.loads(prod_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    errors.append(f"production.json_unreadable:{type(exc).__name__}")
+            mod_vars = Obj({k: ev.lazy(v, {}) for k, v in attrs.items()})
+            target_ev = Evaluator(module.path, module.apps_locals, docs, mod_vars, root=root)
+            entries = target_ev.eval(module.apps_locals["app_compose_stacks"])
         if not isinstance(entries, Obj):
             errors.append("unmodelled_compose_stacks")
             continue
         for key, entry in sorted(entries.items()):
-            dep = _deployment(root, key, entry(), ev, names_doc, module, errors)
+            dep = _deployment(root, key, entry(), target_ev, names_doc, module, errors)
             if dep is not None:
                 out.append(dep)
     return out

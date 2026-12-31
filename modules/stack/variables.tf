@@ -28,6 +28,56 @@ variable "force_destroy_projects" {
   default     = false
 }
 
+variable "app_environment" {
+  description = "When set (staging, production, or preview), derive app compose stacks from names.json and services/*/compose.yaml."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.app_environment == null || contains(["staging", "production", "preview"], var.app_environment)
+    error_message = "app_environment must be null, staging, production, or preview."
+  }
+}
+
+variable "openbao_addr" {
+  description = "Internal or Access-protected OpenBao endpoint URL for derived app stacks."
+  type        = string
+  default     = ""
+}
+
+variable "approle_credentials" {
+  description = "Map of app name => { role_id, secret_id } for derived app stack OpenBao AppRoles."
+  type = map(object({
+    role_id   = string
+    secret_id = string
+  }))
+  sensitive = true
+  default   = {}
+
+  validation {
+    condition = alltrue([
+      for k, v in var.approle_credentials :
+      trimspace(v.role_id) != "" && trimspace(v.secret_id) != ""
+    ])
+    error_message = "Every entry in approle_credentials must provide non-empty role_id and secret_id."
+  }
+}
+
+variable "server_ids" {
+  description = "Map of machine name => registered Dokploy server ID for remote app environments."
+  type        = map(string)
+  default     = {}
+}
+
+variable "app_overrides" {
+  description = "Optional per-app candidate version and sha256 digest overrides for non-production app environments."
+  type = map(object({
+    version = optional(string, "")
+    digest  = optional(string, "")
+  }))
+  default = {}
+}
+
 variable "compose_stacks" {
   description = "Compose stacks managed through the single Dokploy provider encapsulation."
   type = map(object({

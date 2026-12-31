@@ -65,6 +65,7 @@ def test_wave3_no_certresolver_no_authentik_no_hardcoded_ips() -> None:
     ip_re = re.compile(r"\b(?:10\.73\.\d+\.\d+|192\.168\.\d+\.\d+|100\.\d+\.\d+\.\d+)\b")
     for sub in (
         "services",
+        "modules/stack",
         "stacks/20-platform",
         "stacks/30-apps",
     ):
@@ -127,8 +128,8 @@ def test_rustfs_mount_guard_subdir_and_no_create_host_path() -> None:
     assert data_binds[0]["type"] == "bind"
     assert data_binds[0]["bind"]["create_host_path"] is False
 
-    prod_tf = (ROOT / "stacks/30-apps/production/main.tf").read_text(encoding="utf-8")
-    assert 'DATA_PATH = "/srv/rustfs/data"' in prod_tf
+    apps_tf = (ROOT / "modules/stack/apps.tf").read_text(encoding="utf-8")
+    assert 'rustfs_paths   = { production = "/srv/rustfs/data"' in apps_tf
 
     pb_text = (ROOT / "hosts/data00/playbook.yml").read_text(encoding="utf-8")
     assert "RequiresMountsFor" not in pb_text

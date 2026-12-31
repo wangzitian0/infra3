@@ -148,11 +148,12 @@ def _unprovided(root: Path) -> set[tuple[str, str]]:
 
 def test_sdk_env_is_not_a_pass_through(tmp_path: Path) -> None:
     root = _repo_copy(tmp_path)
-    _edit(root, _PROD, "          SECRET_PATH           = cfg.inst.secret_paths.app\n", "")
-    anchor = '        ENVIRONMENT                 = "production"\n'
+    apps_tf = "modules/stack/apps.tf"
+    _edit(root, apps_tf, "          SECRET_PATH           = cfg.inst.secret_paths.app\n", "")
+    anchor = "        ENVIRONMENT                 = local.app_env\n"
     _edit(
         root,
-        _PROD,
+        apps_tf,
         anchor,
         anchor + "        SECRET_PATH                 = cfg.inst.secret_paths.app\n",
     )
