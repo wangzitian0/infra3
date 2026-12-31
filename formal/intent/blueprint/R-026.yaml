@@ -1,0 +1,19 @@
+nodes:
+  R-026.applications-move-one-by-one:
+    kind: claim
+    of: R-026
+    says: "The applications leave the VPS one at a time."
+    formula: "most_applications_moved_off_the_vps_at_once <= 1"
+    not_yet: "The move has not started (wangzitian0/infra3#309)."
+
+  R-026.old-copy-goes-after-two-restores:
+    kind: claim
+    of: R-026
+    says: "The old copy of an application on the VPS is deleted only after two full restores of it have succeeded."
+    formula: "full_restores_passed_before_an_old_copy_is_deleted >= 2"
+    not_yet: "No full restore of an application has passed, and nothing stops a deletion before two have (wangzitian0/infra3#309)."
+
+unstated:
+  R-026:
+    - "means: the host and virtual machine sizes, CPU weights, ballooning, swap and disk limits."
+    - "the upload copies and crawl backups are backup needs of R-021."

@@ -1,0 +1,33 @@
+nodes:
+  R-011.non-production-stays-out-of-production:
+    kind: claim
+    of: R-011
+    says: "No non-production machine and no digital worker's machine gets a connection into production or live data, except to report telemetry."
+    formula: "connections_from_non_production_into_production_or_live_data == 0"
+    not_yet: "The rules are in the code, but no check tries the connections on the running machines (wangzitian0/infra3#267)."
+
+  R-011.pool-stays-out-of-the-home-network:
+    kind: claim
+    of: R-011
+    says: "No internal virtual machine gets a connection to a household device."
+    formula: "connections_from_internal_machines_to_household_devices == 0"
+    not_yet: "No check tries the connections on the running machines (wangzitian0/infra3#267)."
+
+  R-011.household-stays-out-of-the-console:
+    kind: claim
+    of: R-011
+    says: "No household device gets a connection to the operator console."
+    formula: "connections_from_household_devices_to_the_operator_console == 0"
+    not_yet: "The console's firewall is set outside the code, and no check tries the connection (wangzitian0/infra3#267)."
+
+  R-011.non-production-key-opens-nothing:
+    kind: claim
+    of: R-011
+    says: "A key of a non-production environment or of the digital worker opens nothing in production."
+    formula: "things_in_production_a_non_production_key_opens == 0"
+    not_yet: "Only the deployment console has been tried; the object stores, the secret store and the digital worker's keys have not (wangzitian0/infra3#267)."
+
+unstated:
+  R-011:
+    - "means: the IP filter of each virtual machine and the access rules of the overlay network."
+    - "undecided: the digital worker's path to the deployment and secret consoles; the owner's need names production and live data."

@@ -1,0 +1,12 @@
+nodes:
+  R-009.home-runs-without-the-vps:
+    kind: claim
+    of: R-009
+    says: "With the VPS unplugged for 7 days, production, staging, the digital worker, monitoring and releases keep working at home."
+    formula: "days_the_home_site_keeps_working_without_the_vps >= 7"
+    not_yet: "The live applications still run on the VPS, and it has never been unplugged (wangzitian0/infra3#309)."
+
+unstated:
+  R-009:
+    - "means: no declared flow couples home machines to the VPS."
+    - "means: the federation and canary interfaces stay disabled until R-028 is ratified."

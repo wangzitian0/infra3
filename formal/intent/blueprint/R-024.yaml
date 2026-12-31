@@ -1,0 +1,43 @@
+nodes:
+  MOD-03.overlay-only-on-the-gateway:
+    kind: promise
+    module: MOD-03
+    says: "The host code installs the overlay network on no machine but the gateway."
+    formula: "machines_besides_the_gateway_that_the_code_joins_to_the_overlay == 0"
+
+  MOD-03.gateway-names-every-machine:
+    kind: promise
+    module: MOD-03
+    says: "The gateway gives every internal machine of the inventory its internal name."
+    formula: "gateway_names_every_internal_machine"
+
+  MOD-04.machine-makes-no-public-record:
+    kind: promise
+    module: MOD-04
+    says: "No public DNS record is made from the list of machines."
+    formula: "public_dns_records_made_from_the_machine_list == 0"
+
+  R-024.new-machine-needs-no-overlay-or-public-record:
+    kind: claim
+    of: R-024
+    says: "Adding an internal virtual machine installs no overlay software on it and changes no public DNS record."
+    formula: "machines_besides_the_gateway_that_the_code_joins_to_the_overlay == 0 and public_dns_records_made_from_the_machine_list == 0"
+
+  R-024.new-machine-reached-by-its-internal-name:
+    kind: claim
+    of: R-024
+    says: "An internal virtual machine added to the inventory is reached by its internal name."
+    formula: "gateway_names_every_internal_machine"
+
+  R-024.code-joins-no-workload-machine:
+    kind: claim
+    of: R-024
+    says: "The code joins no workload machine and no digital worker's machine to the overlay network."
+    formula: "machines_besides_the_gateway_that_the_code_joins_to_the_overlay == 0"
+
+  R-024.no-workload-machine-on-the-overlay:
+    kind: claim
+    of: R-024
+    says: "No workload machine and no digital worker's machine is on the overlay network."
+    formula: "workload_machines_on_the_overlay_network == 0"
+    not_yet: "No check reads which devices have joined the overlay network (wangzitian0/infra3#267)."
