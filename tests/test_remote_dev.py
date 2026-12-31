@@ -113,6 +113,8 @@ def test_bootstrap_bot_os_accepts_single_matching_vault_via_bot_env(tmp_path: Pa
 
     bin_dir = tmp_path / "fakebin"
     _write_fake_op(bin_dir, '[{"name":"bot-vault"}]')
+    (bin_dir / "podman").write_text("#!/bin/sh\n", encoding="utf-8")
+    (bin_dir / "podman").chmod(0o755)
 
     env = dict(os.environ)
     env["HOME"] = str(tmp_path)

@@ -284,7 +284,7 @@ else:
 
 
 @pytest.fixture(scope="module")
-def rustfs_env(tmp_path_factory: pytest.TempPathFactory) -> Any:
+def rustfs_env(tmp_path_factory: pytest.TempPathFactory, own_containers: None) -> Any:
     if not shutil.which("docker"):
         pytest.fail("docker is required for live RustFS 1.1.0 tests")
     ak, sk = "rootadmin", "rootsecret12345"

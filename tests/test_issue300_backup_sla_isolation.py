@@ -44,6 +44,9 @@ def test_runtime_guards_splits_failed_backup_verify_unit(tmp_path: Path) -> None
     bin_dir = _make_stub_systemctl(
         tmp_path, ["infra3-backup-verify.service", "foo.service"]
     )
+    # A host with no container: every read succeeds and lists nothing.
+    (bin_dir / "docker").write_text("#!/bin/sh\n", encoding="utf-8")
+    (bin_dir / "docker").chmod(0o755)
     snap_file = tmp_path / "snapshot.json"
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
 
@@ -107,7 +110,7 @@ def test_runtime_guards_splits_failed_backup_verify_unit(tmp_path: Path) -> None
             "--host-name",
             "prod00",
         ],
-        env={**os.environ, "PATH": f"{clean_bin}:{os.environ['PATH']}"},
+        env={**env, "PATH": f"{clean_bin}:{env['PATH']}"},
         capture_output=True,
         text=True,
         check=True,
