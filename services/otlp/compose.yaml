@@ -112,6 +112,7 @@ services:
       - |
         . /secrets/app.env
         export CLICKHOUSE_PASSWORD="$${OTLP_CLICKHOUSE_PASSWORD:-$${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD is required}}"
+        export CLICKHOUSE_READONLY_PASSWORD="$${OTLP_CLICKHOUSE_READER_PASSWORD:?OTLP_CLICKHOUSE_READER_PASSWORD is required}"
         exec /entrypoint.sh
     environment:
       CLICKHOUSE_DB: signoz
