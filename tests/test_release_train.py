@@ -301,9 +301,12 @@ def test_staging_checks_out_the_train_issued_for_its_commit(tmp_path: Path) -> N
     assert "no release train is issued for" in refused.stderr
 
 
-def _run_record(sha: str, *, branch: str = "main", event: str = "push", run_id: int = 1) -> dict:
+def _run_record(
+    sha: str, *, branch: str = "main", event: str = "push", run_id: int = 1, updated: int = 59
+) -> dict:
     return {
         "id": run_id,
+        "updated_at": f"2026-01-01T00:{updated:02d}:59Z",
         "head_sha": sha,
         "head_branch": branch,
         "event": event,
@@ -762,3 +765,62 @@ def test_the_formal_reading_follows_the_job_that_mints(
     assert reading() is False
     path.write_text(text.replace(find, replace, 1), encoding="utf-8")
     assert reading() is True
+
+
+def _pin_step() -> dict:
+    workflow = yaml.safe_load((TRAIN_PY.parents[2] / "workflows" / "drift.yml").read_text("utf-8"))
+    steps = workflow["jobs"]["drift_staging"]["steps"]
+    (step,) = [s for s in steps if "staging-holds" in s.get("run", "")]
+    return step
+
+
+def test_the_drift_check_plans_what_staging_last_applied_with_mains_wrapper(tmp_path: Path) -> None:
+    remote = Remote(tmp_path)
+    remote.write(".github/actions/iac/run_iac_stack.sh", "old wrapper")
+    remote.write(".github/actions/iac/approle_creds.py", "")
+    applied = remote.commit("applied")
+    remote.write(".github/actions/iac/run_iac_stack.sh", "main wrapper")
+    tip = remote.commit("only planned, never applied")
+    remote.actions(
+        [
+            _run_record(tip, event="workflow_dispatch", run_id=3),
+            _run_record(tip, run_id=2),
+            _run_record(applied, run_id=1),
+        ],
+        {
+            "3": [_staging(accept="skipped", at=3)],  # a manual plan deploys nothing
+            "2": [{**_staging(at=2), "conclusion": "skipped", "steps": []}],  # no train
+            "1": [_staging("failure", "skipped", at=1)],  # applied in part: it wrote the state
+        },
+    )
+
+    done, _, clone = remote.run(_pin_step(), tip)
+
+    assert done.returncode == 0, done.stderr
+    assert _git(clone, "rev-parse", "HEAD") == applied
+    copy = tmp_path / f"temp-{remote.runs}" / "run_iac_stack.sh"
+    assert copy.read_text("utf-8") == "main wrapper"
+
+
+def test_a_later_rerun_of_an_older_run_is_what_staging_holds(tmp_path: Path) -> None:
+    remote = Remote(tmp_path)
+    remote.write(".github/actions/iac/run_iac_stack.sh", "")
+    remote.write(".github/actions/iac/approle_creds.py", "")
+    older = remote.commit("older")
+    newer = remote.commit("newer")
+    remote.actions(
+        [_run_record(newer, run_id=2, updated=20), _run_record(older, run_id=1, updated=55)],
+        {"2": [_staging(at=20)], "1": [_staging(at=50, attempt=2)]},
+    )
+
+    done, _, clone = remote.run(_pin_step(), newer)
+
+    assert done.returncode == 0, done.stderr
+    assert _git(clone, "rev-parse", "HEAD") == older
+
+
+def test_a_drift_check_with_nothing_applied_fails(tmp_path: Path) -> None:
+    remote = Remote(tmp_path)
+    done, _, _ = remote.run(_pin_step(), _git(remote.work, "rev-parse", "HEAD"))
+    assert done.returncode != 0
+    assert "nothing to compare with" in done.stderr
