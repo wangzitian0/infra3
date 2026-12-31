@@ -145,8 +145,10 @@ def test_the_install_step_refuses_another_yamllint(
     version: str, passes: bool, tmp_path: Path
 ) -> None:
     (step,) = yaml.safe_load(SETUP.read_text("utf-8"))["runs"]["steps"]
-    for name in ("curl", "sha256sum", "tar", "sudo", "rm"):
+    for name in ("curl", "tar", "rm"):
         _fake(tmp_path, name, "exit 0")
+    _fake(tmp_path, "sha256sum", "cat >/dev/null")
+    _fake(tmp_path, "sudo", 'if [ "$1" = ln ]; then exec "$@"; fi')
     # A venv whose pip installs `version`, while the runner's own yamllint is on PATH.
     _fake(tmp_path, "yamllint", "echo yamllint 1.38.0")
     _fake(
@@ -156,17 +158,14 @@ def test_the_install_step_refuses_another_yamllint(
         f'printf "#!/bin/bash\\necho yamllint {version}\\n" > "$3/bin/yamllint"\n'
         'chmod 755 "$3/bin/pip" "$3/bin/yamllint"',
     )
-    added = tmp_path / "github_path"
     env = {
         "PATH": f"{tmp_path}:{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path),
-        "GITHUB_PATH": str(added),
         "INSTALL_CF": "false", "INSTALL_TFCMT": "false", "INSTALL_CONFTEST": "true",
     }  # fmt: skip
     done = subprocess.run(
         ["bash", "-c", step["run"]], env=env, capture_output=True, text=True, check=False
     )
     assert (done.returncode == 0) is passes, done.stderr
-    assert added.read_text("utf-8").strip() == str(tmp_path / "yamllint-bin")
 
 
 @pytest.mark.parametrize("workflow, job", [("iac.yml", "production"), ("iac-plan.yml", "plan")])

@@ -48,9 +48,7 @@ runs:
           # The runner image ships its own yamllint, and pipx can neither replace it nor pin it.
           python3 -m venv "$RUNNER_TEMP/yamllint-venv"
           "$RUNNER_TEMP/yamllint-venv/bin/pip" install --quiet yamllint==1.38.0
-          mkdir -p "$RUNNER_TEMP/yamllint-bin"
-          ln -sf "$RUNNER_TEMP/yamllint-venv/bin/yamllint" "$RUNNER_TEMP/yamllint-bin/yamllint"
-          echo "$RUNNER_TEMP/yamllint-bin" >> "$GITHUB_PATH"
-          export PATH="$RUNNER_TEMP/yamllint-bin:$PATH"
+          # Take the place of whichever yamllint PATH finds first.
+          sudo ln -sf "$RUNNER_TEMP/yamllint-venv/bin/yamllint" "$(command -v yamllint || echo /usr/local/bin/yamllint)"
           [ "$(yamllint --version)" = "yamllint 1.38.0" ] || { echo "FAIL: yamllint on PATH is not 1.38.0" >&2; exit 1; }
         fi
