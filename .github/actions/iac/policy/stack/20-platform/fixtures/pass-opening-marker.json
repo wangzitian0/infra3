@@ -17,7 +17,7 @@
                       "OPTIONAL": null
                     },
                     "raw": {
-                      "compose_file": "%YAML 1.2\n# comment\n\n--- # one document\nservices:\n  a:\n    image: alpine:3.20\n    command: |\n      ---\n      ...\n"
+                      "compose_file": "# comment\n\n--- # one document\nservices:\n  a:\n    image: alpine:3.20\n    command: |\n      ---\n      ...\n"
                     }
                   }
                 }
