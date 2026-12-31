@@ -340,13 +340,9 @@ def test_availability_ledger_and_backup_roundtrip(tmp_path: Path) -> None:
     inc = tmp_path / "incidents.jsonl"
     now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     inc.write_text(json.dumps({"timestamp": now_iso, "duration_minutes": 60}) + "\n")
-    res = subprocess.run(
-        [sys.executable, str(SCRIPTS / "availability_ledger.py"), "--incidents", str(inc)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    ledger = json.loads(res.stdout)
+    from scripts.availability_ledger import compute_ledger
+
+    ledger = compute_ledger(ROOT / "formal/pinned/priors.yaml", inc)
     assert ledger["annual_budget_hours"] == 43.8
     assert ledger["trailing_365d_downtime_hours"] == 1.0
     assert ledger["remaining_budget_hours"] == 42.8

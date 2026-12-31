@@ -600,9 +600,9 @@ def _check_prefix_freshness(name: str, targets: dict[str, int], ls_fn: Any, now:
     pfx = "cannot_tell:" if any(x.startswith("cannot_tell:") for x in bad) else ""
     return (name, False, pfx + ",".join(bad))
 
-def check_owner_bucket_lock(gov: dict[str, Any], *, http_json_fn: Any = None,
-                            delete_probe_fn: Any = None) -> tuple[str, bool, str]:
-    """Verify owner R2 bucket lock covers the whole bucket for >= 30d (REST API or 403 probe)."""
+def check_owner_bucket_lock(gov: dict[str, Any], *,
+                            http_json_fn: Any = None) -> tuple[str, bool, str]:
+    """Verify owner R2 bucket lock covers the whole bucket for >= 30d (REST API)."""
     min_sec = MIN_OWNER_BUCKET_LOCK_DAYS * 86400
     acct, bucket, tok = (str(gov.get(k) or "").strip() for k in (
         "owner_cf_account_id", "owner_r2_bucket", "owner_cf_watchdog_ro_token"))
@@ -633,14 +633,7 @@ def check_owner_bucket_lock(gov: dict[str, Any], *, http_json_fn: Any = None,
                 "lock_prefix_narrowed" if narrowed
                 else ("lock_disabled" if disabled else "lock_missing_rule")))
             return ("owner_r2_bucket_lock", bool(best_ok), det)
-        if delete_probe_fn is None:
-            return ("owner_r2_bucket_lock", False, f"cannot_tell:http_{code}")
-    if delete_probe_fn is not None:
-        raw = delete_probe_fn()
-        pc = int(raw[0] if isinstance(raw, tuple) else raw)
-        return ("owner_r2_bucket_lock", pc == 403, "delete_refused:403" if pc == 403 else (
-            f"lock_delete_allowed:{pc}" if pc in (200, 204)
-            else f"cannot_tell:delete_probe_{pc}"))
+        return ("owner_r2_bucket_lock", False, f"cannot_tell:http_{code}")
     return ("owner_r2_bucket_lock", False, "cannot_tell:missing_owner_lock_config")
 
 def check_owner_bucket_sources(gov: dict[str, Any], *, now_utc: datetime | None = None,
