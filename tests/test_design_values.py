@@ -796,6 +796,7 @@ def test_the_monitor_reads_without_writing_and_alerts_without_the_store(
     for name in ("APP_ID", "APP_SECRET", "PUSH_CHAT_ID", "STAGING_CHAT_ID"):
         monkeypatch.setenv(f"FEISHU_{name}", "x")
     monkeypatch.setenv("OTLP_CLICKHOUSE_PASSWORD", "x")
+    monkeypatch.setenv("OTLP_CLICKHOUSE_READER_PASSWORD", "x")
 
     def three_checks() -> None:
         for _ in range(3):
