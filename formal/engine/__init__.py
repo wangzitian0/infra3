@@ -1,4 +1,4 @@
-"""Locked formal verification engine and Stage 0 repository hygiene guards."""
+"""Locked formal verification engine."""
 
 from __future__ import annotations
 

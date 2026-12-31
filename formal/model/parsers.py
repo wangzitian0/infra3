@@ -13,7 +13,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.constructor import DuplicateKeyError
 from ruamel.yaml.error import YAMLError
 
-from formal.engine.hygiene import _PKG_MODULES, _SVC_MODULES, iter_ansible_tasks
+from lib.hygiene import _PKG_MODULES, _SVC_MODULES, iter_ansible_tasks
 
 _RUSTFS_IMG_LINE_RE = re.compile(
     r"(?:image\s*[:=]\s*[\"']?(?:[\w.:-]+/)*rustfs(?:/rustfs)?:([^\s\"',\]}]+)"

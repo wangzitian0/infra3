@@ -13,10 +13,27 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+import yaml
 from yamllint import config as yamllint_config
 from yamllint import linter as yamllint_linter
 
-from formal.engine.paths import FACTS_PATH, REPO_ROOT, load_facts, load_yaml_text
+# This module is owner-locked on its own, so it takes no helper from another file of lib/.
+# The gate runs it as `python -I lib/hygiene.py`: an unowned lib/hygiene/ package would win over
+# `-m lib.hygiene`, and -I keeps every file of this repository out of its imports.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+FACTS_PATH = REPO_ROOT / "facts.yaml"
+_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+def load_yaml_text(text: str) -> Any:
+    return yaml.load(text, Loader=_SAFE_LOADER)
+
+
+def load_facts(path: Path = FACTS_PATH) -> dict[str, Any]:
+    data = load_yaml_text(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must parse to a YAML mapping")
+    return data
+
 
 _PKG_MODULES = frozenset({
     "ansible.builtin.apt", "apt", "ansible.builtin.package", "package",
@@ -489,7 +506,7 @@ def run_all_hygiene(root: Path = REPO_ROOT) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     if (sys.argv[1:] if argv is None else argv):
-        print("ERROR: formal.engine.hygiene takes no arguments", file=sys.stderr)
+        print("ERROR: lib/hygiene.py takes no arguments", file=sys.stderr)
         return 2
     errors = run_all_hygiene(REPO_ROOT)
     if errors:

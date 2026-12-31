@@ -6,6 +6,7 @@
 /formal/intent/ @wangzitian0
 /formal/pinned/ @wangzitian0
 /lib/__init__.py @wangzitian0
+/lib/hygiene.py @wangzitian0
 /production.json @wangzitian0
 /pyproject.toml @wangzitian0
 /scripts/ansible_pull_run.sh @wangzitian0

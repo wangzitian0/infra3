@@ -6,13 +6,6 @@ from pathlib import Path
 import pytest
 
 from formal.engine import load_laws, load_priors, load_ratchet, verify_repo
-from formal.engine.hygiene import (
-    cjk_file_stats,
-    validate_harness_links,
-    validate_host_playbooks,
-    validate_public_hygiene,
-    validate_workflows,
-)
 from formal.engine.registry import SPECS, build_axioms, ensure_formal_registered
 from formal.model.ir_inventory import (
     RepoIR,
@@ -21,6 +14,13 @@ from formal.model.ir_inventory import (
     validate_production_json,
 )
 from formal.model.world import build_world
+from lib.hygiene import (
+    cjk_file_stats,
+    validate_harness_links,
+    validate_host_playbooks,
+    validate_public_hygiene,
+    validate_workflows,
+)
 from lib.ssot import FACTS_PATH, load_facts
 
 

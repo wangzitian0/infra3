@@ -650,7 +650,7 @@ def test_codeowners_locked_wrappers_and_foundation_firewall_triggers() -> None:
 
 
 def test_validate_workflows_rejects_duplicate_yaml_keys(tmp_path: Path) -> None:
-    from formal.engine.hygiene import validate_workflows
+    from lib.hygiene import validate_workflows
 
     wf_dir = tmp_path / ".github" / "workflows"
     wf_dir.mkdir(parents=True)
