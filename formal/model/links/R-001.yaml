@@ -32,6 +32,9 @@ links:
     - sentence: "5db81aed5297e2e2"
       clauses: []
       note: "No formula of the older model states it; see R-001.recovery-card-three-copies on the proof board."
+    - sentence: "656134f67ef5e62d"
+      clauses: []
+      note: "No formula of the older model states it; see R-001.bucket-key-only-writes on the proof board."
 unstated:
   - clause: R-001/no_fourth_entry_account
     note: "Only the deprecated R-006 states that there is no fourth entry account."

@@ -29,8 +29,9 @@ nodes:
   MOD-08.vault-copy-alert:
     kind: promise
     module: MOD-08
-    says: "The storage backup job marks a vault copy that it reads as stale at an age of at most 192 hours."
-    formula: "0 < vault_copy_stale_alert_hours <= 192"
+    says: "The storage backup job marks a vault copy that it reads as stale at an age of at most 48 hours."
+    formula: "0 < vault_copy_stale_alert_hours <= 48"
+    not_yet: "The designed line is 192 hours (wangzitian0/infra3#295)."
 
   R-013.vault-copy-daily:
     kind: claim

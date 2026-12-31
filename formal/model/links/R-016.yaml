@@ -1,11 +1,11 @@
 schema_version: 1
 links:
   R-016:
-    # 1. The entire infrastructure must be rebuildable from bare metal using at most 3 ...
-    - sentence: "ea5c1023f3bc7f4a"
-      note: "no formula counts the sources a rebuild reads: see the R-016 lines on the proof board"
+    # 1. The entire infrastructure must be rebuildable from bare metal with the AI account ...
+    - sentence: "5a0e3a43b183d374"
+      note: "no formula reads a rebuild: see the R-016 lines on the proof board"
     # 2. No persistent server stores irreplaceable state solely on local VM disks outside ...
-    - sentence: "6cfd32cc0962bfdd"
+    - sentence: "7ae22a4e108416d0"
       note: "no formula reads what is on a disk: see the R-016 lines on the proof board"
     # 3. Owner intent: PVE is installed on site, the Cloudflare and Tailscale doors open, ...
     - sentence: "d1359a2d88b0c344"
@@ -30,3 +30,9 @@ links:
     # The recovery card.
     - sentence: "fbe860ec1c95db0e"
       note: "no formula reads this: see the R-016 lines on the proof board"
+    - sentence: "00c17943ceaf692f"
+      clauses: []
+      note: "No formula of the older model states it; see R-016.worst-case-sources on the proof board."
+    - sentence: "8d4b2d1066bb64e6"
+      clauses: []
+      note: "No formula of the older model states it; see R-016.proven-by-drills on the proof board."

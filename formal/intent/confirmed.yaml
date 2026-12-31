@@ -18,6 +18,7 @@ laws:
       - "Repository rulesets on `$INFRA_REPO` must grant `$OWNER_GITHUB` bypass rights so owner-authored pull requests cannot deadlock on self-review."
       - "With the AI account and every server lost, the owner can still sign in and decrypt the backups with a recovery card and their own vault."
       - "The owner keeps one copy of the recovery card in their own Google Drive, one in their own 1Password and one printed away from the machine."
+      - "Owner intent: the key to the locked backup bucket on a server is used only to write."
 
   - id: R-002
     title: Full-Plane Rapid Reversion SLA
@@ -54,6 +55,7 @@ laws:
       - "Annual allowed downtime is capped at `43.80` hours (`99.50%` availability out of `8760` hours), measured monthly by an availability ledger that records observed overrides."
       - "The sum of the 8 empirical outage priors in `formal/pinned/priors.yaml` (`16.55` h/yr baseline) must remain `<= 43.80` h/yr both under a `2x` baseline drift (`33.10` h/yr) and under a single `20.00`-hour fiber-cut shock (`36.55` h/yr)."
       - "Any availability measure with recurring cost or maintenance overhead that saves less than `4.40` h/yr (`10%` of budget) must be rejected (pruning UPS `0.01h`, NVMe RAID1 `0.24h`, NIC auto-reset `1.00h`, smart power plug `2.00h`, and auto-prod-rollback `2.00h`)."
+      - "Owner intent: the `72h` restore after a lost machine, which happens once in years, is not counted in the yearly downtime budget."
 
   - id: R-004
     title: Dual Outbound Rescue Channels and Local Fail-Closed Auth
@@ -71,7 +73,7 @@ laws:
     clauses:
       - "`$HOST_NODE_NAME` runs two host-direct outbound rescue channels bypassing `gateway00`: `$RESCUE_TUNNEL_NAME` (5 HTTPS Access apps for `$AI_EMAIL`: `$RESCUE_PVE_URL`, `$RESCUE_OPS_URL`, `$RESCUE_ONT_URL`, `$RESCUE_AP1_URL`, `$RESCUE_AP2_URL`) and Tailscale (`$OWNER_EMAIL` and `$AI_EMAIL` to `$TS_HOST_IP` and `$TS_OPS_IP`)."
       - "When `gateway00` is down and either single rescue channel fails, `$AI_EMAIL` (via the surviving channel) and `$OWNER_EMAIL` (when Tailscale survives) must retain access to `$HOST_NODE_NAME`, `ops00`, and `$ONT_LAN_IP`/AP admin surfaces."
-      - "Rescue connectors enforce local `access.required: true` with `audTag` verification (returning `403` even if edge Access policy is deleted), `$HOST_NODE_NAME` disables `root` SSH in favor of `$HOST_SSH_USER` and `PermitOpen`-restricted `$ROUTERFWD_SSH_USER`, and Tailscale runs on `<= 3` nodes (`$HOST_NODE_NAME`, `ops00`, `gateway00`) with host flags `--accept-dns=false --accept-routes=false --auto-update=false`."
+      - "Rescue connectors enforce local `access.required: true` with `audTag` verification (returning `403` even if edge Access policy is deleted), `$HOST_NODE_NAME` disables `root` SSH in favor of `$HOST_SSH_USER` and `PermitOpen`-restricted `$ROUTERFWD_SSH_USER`, and Tailscale runs with host flags `--accept-dns=false --accept-routes=false --auto-update=false`."
       - "While the management plane is broken, the owner still gets in and outsiders are still kept out."
 
   - id: R-005
@@ -271,13 +273,15 @@ laws:
       - "https://docs.docker.com/reference/compose-file/configs/"
       - "https://opentofu.org/docs/language/modules/develop/"
     clauses:
-      - "The entire infrastructure must be rebuildable from bare metal using at most `3` external authorities that survive the loss of `$AI_EMAIL`: GitHub (`$INFRA_REPO`), keys the owner keeps offline, and the locked backups in the owner-only R2 account."
-      - "No persistent server stores irreplaceable state solely on local VM disks outside declarative IaC and the `3` external rebuild sources."
+      - "The entire infrastructure must be rebuildable from bare metal with `$AI_EMAIL` lost."
+      - "No persistent server stores irreplaceable state solely on local VM disks outside declarative IaC and the sources that a rebuild may rely on."
       - "Owner intent: PVE is installed on site, the Cloudflare and Tailscale doors open, `ops00` is set up by script, and the rest is IaC (board `V-M2-10`). The bootstrap chain is scripted, not IaC: `$OWNER_GITHUB` installs PVE on site, Cloudflare makes the host reachable from the web, Tailscale gives SSH from other machines, and `ops00` is built by the `cornerstone` repository (environment install and skill sync only) plus a separate VM build step; apart from the `R-005` host-script exception, everything after it, including every new container and machine, is IaC."
       - "Owner intent: rescue by hand from a clear document, management `100%` by script, business `100%` by IaC (board `V-M2-10`). Rebuild follows three planes: the rescue plane is restored by hand plus scripts with no IaC, following one clear document that names the link to open at each step (held privately, `R-017`); the management plane is restored `100%` by scripts, keeping IaC where it already is IaC; the business plane is `100%` IaC with no manual operation."
       - "Owner intent: a drill that takes the whole of staging down and restores it passes, and its pass stands for production, so staging and production back up and restore with the same code, differing only in a few environment values."
       - "Owner intent: restoring the management plane or the whole machine is drilled on a separate throwaway machine with the same code, not on staging, which shares the management plane with production."
       - "Owner intent: the recovery card is kept in three places: one copy in Google Drive, one in 1Password and one printed copy kept away from the machine."
+      - "Owner intent: the worst case may rely on 1Password, GitHub, Cloudflare and Google Drive; the data cannot be more reliable than they are."
+      - "Owner intent: rescue and recovery are proven by drills; a walk through the To Do app does not stand for them."
       - "The repository respects the declared module encapsulation boundaries in `formal/pinned/modules.yaml` and satisfies stratified downward fault immunity (`upper/parallel crash + fault => lower Healthy and Convergeable`) across `unit_run_dep`, `unit_converge_dep`, and `unit_can_damage`."
 
   - id: R-017
@@ -362,7 +366,7 @@ laws:
       - "Every service deploys through one declarative `modules/stack` invocation, and `preview`, `staging`, and `production` each support both passive event/batch scheduling and active on-demand dispatch."
       - "`preview` advances strictly serially (`active_runs <= 1`, `cancel-in-progress: false`) from `train_prev -> train_next`, running upstream `app_verify` on ephemeral empty stores, destroying temporary containers and volumes afterward regardless of outcome (`> 2h` orphan sweep), and minting immutable `train-X.Y.Z` tags only after all-green runs (`diff == 0` exits without minting; red apps pin back to `last_green >= prod_pin`)."
       - "Owner intent: the real `M2` goal is that the agent uses the To Do app itself and checks monitoring (board `V-M2-10`). The `M2` goal is that the agent itself, as a standard routine, creates, reads, updates and deletes items in the deployed To Do app (`canary`), uploads a file to it, and checks that monitoring recorded the run. In `production` it writes only through its own test account and only what that account made (`AGENTS.md`, Production reservation); release hooks against `production` stay read-only."
-      - "All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `staging` holds representative small-sample seeds (`staging-reset <= 300s`, never full production dumps) and runs `app_benchmark`, while on `production` only the named `stack_converge` task on `Hook(production, deploy, op)` may mutate state to apply the approved manifest and every `pre`, `post`, and `audit` hook task satisfies `writes == false`."
+      - "All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `staging` holds representative small-sample seeds (never full production dumps) and runs `app_benchmark`, while on `production` only the named `stack_converge` task on `Hook(production, deploy, op)` may mutate state to apply the approved manifest and every `pre`, `post`, and `audit` hook task satisfies `writes == false`."
 
   - id: R-021
     title: Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups
@@ -381,6 +385,7 @@ laws:
     clauses:
       - "Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_batch`, off-site copies in scheduled batches; how often a copy is taken and how long it is kept are design."
       - "Owner intent: recovery is designed in three classes, kept apart: (1) with the rescue and management planes alive and the application plane down, at most `1h` of production data is lost and production is back within `6h`, while the hot copy is running; (2) with only the rescue plane alive, at most `48h` are lost and production is back within `24h`; (3) with the machine destroyed, or the rescue plane down too, at most `48h` are lost and every service is back within `72h`, the operating steps and the data transfer together within one day."
+      - "Owner intent: the third class holds also when every device of the owner is lost and only the bought third-party services are left."
       - "Owner intent: staging has no hot-copy requirement and one floor, at most `48h` of data lost and restorable within `72h`; preview and other ephemeral environments are not backed up."
       - "Owner intent: a stopped backup is found within `24h`."
       - "Owner intent: no new database or storage bucket is silently left out of backup."
@@ -440,7 +445,7 @@ laws:
     clauses:
       - "Adding an internal pool VM requires zero Tailscale installation and zero public DNS record changes, routing exclusively through `gateway00` and `*.$INTERNAL_DOMAIN`."
       - "The `bot_sandbox` host (`ubuntu102`) never installs or runs `tailscale`/`tailscaled`, keeping its network path inside the pool firewall envelope."
-      - "Tailscale remains strictly restricted to the declared rescue/management node set (`<= 3` nodes) without expanding onto workload or sandbox VMs."
+      - "Tailscale remains strictly restricted to the declared rescue/management node set without expanding onto workload or sandbox VMs."
 
   - id: R-025
     title: Control-Plane Custom Glue Ceiling and Open-Source Reuse
@@ -473,7 +478,7 @@ laws:
       - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
     clauses:
       - "Define host usable RAM constant `HOST_USABLE_RAM_GB = 60` (`60.51 GiB` measured) and single-cluster width constant `HOST_CLUSTER_VCPU = 8`."
-      - "Total vCPU overcommit is permitted provided every VM satisfies `vcpu <= HOST_CLUSTER_VCPU` and `prod_app`/`net_gateway` carry strictly higher CPU weight than all lower tiers."
+      - "Total vCPU overcommit is permitted provided every VM satisfies `vcpu <= HOST_CLUSTER_VCPU`."
       - "No VM may enable dynamic memory overcommit simultaneously at both the host balloon driver layer and the guest container `cgroup v2` layer."
       - "The `net_gateway` role locks `min_ram == max_ram` on the host, disables ballooning, and sets VM `swap == 0`."
       - "Stateful roles (`prod_app`, `shared_data`, `deploy_ctrl`) lock `min_ram == max_ram` on the host, disable ballooning, permit memory bounding only at the inner container layer, and disable swap on database containers (`memswap_limit == mem_limit`)."
@@ -481,4 +486,4 @@ laws:
       - "Net pool guaranteed RAM floor: define `POOL_RAM_BUDGET_GB = HOST_USABLE_RAM_GB - HOST_RESERVED_RAM_GB - OPS00_RAM_GB` (every size comes from `facts.yaml`); the sum of all pool VM `min_ram` values must satisfy `<= floor(POOL_RAM_BUDGET_GB * 2 / 3)`."
       - "Net pool overcommit RAM ceiling: the sum of all pool VM `max_ram` values must satisfy `<= floor(POOL_RAM_BUDGET_GB * 4 / 3)`."
       - "Thin-pool disk limit: total virtual disks plus `ops00` and the host backup volume must not exceed `85%` of thin-pool capacity (sizes in `facts.yaml`), and every virtual disk enables `discard`."
-      - "User-upload buckets keep an encrypted append-only copy, lagging the source by at most 24 hours, with a daily object list, under the `keep/` prefix of the locked backup bucket while crawl buckets use home RustFS plus encrypted `T-1` offsite backups, and VPS cutover migrates apps sequentially while retaining old VPS copies until `>= 2` restore drills pass."
+      - "User-upload buckets keep an encrypted append-only copy, with a daily object list, under the `keep/` prefix of the locked backup bucket while crawl buckets use home RustFS plus encrypted offsite backups, and VPS cutover migrates apps sequentially while retaining old VPS copies until `>= 2` restore drills pass."

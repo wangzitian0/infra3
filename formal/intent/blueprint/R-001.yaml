@@ -13,6 +13,13 @@ nodes:
     formula: "the_owner_key_on_a_server_reaches_one_bucket_and_cannot_undo_its_lock"
     not_yet: "The locked bucket and its key are not made yet, and no check reads them (wangzitian0/infra3#295)."
 
+  R-001.bucket-key-only-writes:
+    kind: claim
+    of: R-001
+    says: "The key to the locked backup bucket on a server is used only to write."
+    formula: "the_owner_key_on_a_server_can_only_write"
+    not_yet: "Wanted, and no long-lived R2 token gives it: the least that writes an object also reads and lists. Only temporary credentials of at most 7 days can name single actions, and nothing here issues them (wangzitian0/infra3#295)."
+
   R-001.no-owner-credential-on-a-server:
     kind: claim
     of: R-001

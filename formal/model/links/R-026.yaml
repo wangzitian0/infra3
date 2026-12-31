@@ -7,10 +7,9 @@ links:
         - usable_ram_matches_prior
         - cluster_vcpu_matches_prior
     # 2. Total vCPU overcommit is permitted provided every VM satisfies vcpu <= ...
-    - sentence: "e8a8ba2ad9d581a0"
+    - sentence: "486311a4410b394d"
       clauses:
         - max_vm_vcpu_le_cluster
-        - prod_weight_gt_nonprod
     # 3. No VM may enable dynamic memory overcommit simultaneously at both the host ...
     - sentence: "4efcefef394bfd2b"
       clauses:
@@ -47,12 +46,14 @@ links:
       clauses:
         - disk_within_thin_pool_limit
         - all_disks_discard_enabled
-    # 10. User-upload buckets keep an encrypted append-only copy, lagging the source ...
-    - sentence: "442bbb146f24a42c"
+    # 10. User-upload buckets keep an encrypted append-only copy, with a daily object list ...
+    - sentence: "149d694d0398789b"
       clauses:
         - vps_min_restore_drills_ge_2
         - vps_restore_drills_ge_min
-      missing: "encrypted append-only upload copies lagging the source by at most 24 hours with a daily object list under keep/, crawl buckets on RustFS with T-1 backups, one app at a time"
+      missing: "encrypted append-only upload copies with a daily object list under keep/, crawl buckets on RustFS with offsite backups, one app at a time"
 unstated:
   - clause: R-026/prod_s3_dedicated_disk_isolated
     note: "No sentence asks for a dedicated production object storage disk of 300 GiB."
+  - clause: R-026/prod_weight_gt_nonprod
+    note: "The owner dropped as a need that online services are not slowed by batch load (wangzitian0/infra3#435); a CPU weight was its means."

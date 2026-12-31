@@ -54,35 +54,35 @@ nodes:
   MOD-08.cold-schedule:
     kind: promise
     module: MOD-08
-    says: "Production is backed up off-site every 24 hours, a run lands within 2 hours, and a newest copy older than 48 hours raises an alert."
+    says: "Production is backed up off-site every 24 hours, a run lands within 2 hours, and a newest copy older than 24 hours raises an alert."
     formula: >-
       code_prod_backup_period_hours == 24 and 0 < code_prod_backup_max_run_hours <= 2
-      and alert_daily_backup_stale_hours == 48
+      and 0 < alert_daily_backup_stale_hours <= 24
+    not_yet: "The stale-backup alert is 48 hours; with one run a day an alert on the age of the copy cannot go below 26 (24 + 2), so the backup has to run more often (wangzitian0/infra3#300)."
 
   MOD-08.cold-missing-alert:
     kind: promise
     module: MOD-08
-    says: "An alert fires when no new good copy of a source has reached an off-site package for 27 hours, including when a run fails or is skipped."
+    says: "An alert fires when no new good copy of a source has reached an off-site package for 24 hours, including when a run fails or is skipped."
     formula: >-
-      code_prod_backup_period_hours + code_prod_backup_max_run_hours
-      < alert_missing_cold_copy_hours <= 27 and the_missing_copy_alert_fires_without_a_daily_run
-    not_yet: "The 27 hour flag is computed inside the daily run; with no run only the missed heartbeat speaks, and nothing ties it to the age of a copy (wangzitian0/infra3#300)."
+      0 < alert_missing_cold_copy_hours <= 24 and the_missing_copy_alert_fires_without_a_daily_run
+    not_yet: "The designed line is 27 hours, and the 27 hour flag is computed inside the daily run; with no run only the missed heartbeat speaks, and nothing ties it to the age of a copy (wangzitian0/infra3#300)."
 
   MOD-08.cold-retention:
     kind: promise
     module: MOD-08
-    says: "Cold copies stay locked for at least 30 days."
-    formula: "worm_retention_days >= 30"
+    says: "Cold copies stay locked for a number of days that the design chooses, more than none."
+    formula: "worm_retention_days > 0"
 
   MOD-08.nonprod-schedule:
     kind: promise
     module: MOD-08
-    says: "Non-production is backed up at least every 168 hours, a run lands within 6 hours, and an old newest copy raises an alert after one run could have finished, within two periods and no later than 192 hours."
+    says: "Staging is backed up often enough that a period and a run fit in 48 hours, a run lands within 6 hours, and a newest copy older than 24 hours raises an alert."
     formula: >-
-      0 < code_nonprod_backup_period_hours <= 168 and 0 < code_nonprod_backup_max_run_hours <= 6
-      and code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours
-      < alert_weekly_backup_stale_hours <= 2 * code_nonprod_backup_period_hours
-      and alert_weekly_backup_stale_hours <= 192
+      0 < code_nonprod_backup_period_hours and 0 < code_nonprod_backup_max_run_hours <= 6
+      and code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours <= 48
+      and 0 < alert_weekly_backup_stale_hours <= 24
+    not_yet: "Non-production is backed up every 168 hours and alerts at 192 (wangzitian0/infra3#282)."
 
   R-021.machine-lost-loss:
     kind: claim
@@ -94,8 +94,10 @@ nodes:
   R-021.cold-kept:
     kind: claim
     of: R-021
-    says: "No machine credential can remove a cold copy while it is locked."
-    formula: "days_a_cold_copy_survives > 0"
+    says: "Neither a machine nor the AI account can remove or shorten the lock of a cold copy."
+    formula: >-
+      days_a_cold_copy_survives > 0 and neither_a_machine_nor_the_ai_account_can_shorten_the_lock
+    not_yet: "No check reads what the AI account can do to the lock (wangzitian0/infra3#295)."
 
   R-021.machine-lost-restore:
     kind: claim
@@ -111,11 +113,18 @@ nodes:
     formula: "machine_lost_hours_of_work_and_transfer <= 24"
     not_yet: "Restoring the rescue plane by hand has never been timed and comes on top of up to 24 hours of rebuild and load (wangzitian0/infra3#382)."
 
+  R-021.owner-devices-lost:
+    kind: claim
+    of: R-021
+    says: "With every device of the owner lost and only the bought services left, the figures of the destroyed machine still hold."
+    formula: "the_third_class_holds_with_every_device_of_the_owner_lost"
+    not_yet: "No recovery drill has started without a device of the owner (wangzitian0/infra3#382)."
+
   R-021.plane-alive-loss:
     kind: claim
     of: R-021
-    says: "With the rescue and management planes alive and the application plane down, at most 1 hour of production data is lost."
-    formula: "plane_alive_hours_of_data_lost <= 1"
+    says: "With the rescue and management planes alive and the application plane down, at most 1 hour of production data is lost while the hot copy is running."
+    formula: "implies(the_hot_copy_is_running, plane_alive_hours_of_data_lost <= 1)"
     not_yet: "Hourly copies arrive with Storage00 (#301), by the owner's choice; until then the newest copy can be 26 hours old (24 between runs plus 2 to land), or 48 after one failed run (27 + 19 + 2)."
 
   R-021.plane-alive-restore:

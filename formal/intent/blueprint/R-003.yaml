@@ -30,6 +30,13 @@ nodes:
     says: "The planned downtime of a year stays within 43.8 hours with one long fibre cut on top of the estimate."
     formula: "planned_yearly_downtime_hours + planned_long_fiber_cut_hours <= 43.8"
 
+  R-003.real-downtime-capped:
+    kind: claim
+    of: R-003
+    says: "The real downtime of a year stays within 43.8 hours, the 72-hour restore after a lost machine, once in years, not counted."
+    formula: "real_yearly_downtime_hours <= 43.8"
+    not_yet: "No check reads how long production was really down in a year; the claims above read a plan estimate only (wangzitian0/infra3#521)."
+
   R-003.no-poor-measure:
     kind: claim
     of: R-003

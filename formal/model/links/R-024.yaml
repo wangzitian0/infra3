@@ -12,9 +12,10 @@ links:
       clauses:
         - bot_sandbox_no_tailscale
     # 3. Tailscale remains strictly restricted to the declared rescue/management node set ...
-    - sentence: "fcef5b5a0f395e76"
+    - sentence: "67476ca669be6899"
       clauses:
         - bot_sandbox_no_tailscale
-        - R-004/ts_node_count_bounded
-        - ts_max_nodes_le_3
-      missing: "no workload VM runs Tailscale: the node count is derived from the inventory, not measured"
+      missing: "no workload VM runs Tailscale: which machines joined is not measured"
+unstated:
+  - clause: R-024/ts_max_nodes_le_3
+    note: "The owner dropped the bound on standing overlay-network nodes as a need (wangzitian0/infra3#435); the formula goes with wangzitian0/infra3#496."
