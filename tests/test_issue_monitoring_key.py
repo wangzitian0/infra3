@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 SPEC = importlib.util.spec_from_file_location(
-    "issue_monitoring_key", Path(__file__).resolve().parents[1] / "scripts/issue_monitoring_key.py"
+    "issue_monitoring_key", Path(__file__).resolve().parents[1] / "stacks/15-secrets/issue_monitoring_key.py"
 )
 issuer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(issuer)
