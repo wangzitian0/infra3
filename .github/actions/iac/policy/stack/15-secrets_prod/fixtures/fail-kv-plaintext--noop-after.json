@@ -1,0 +1,232 @@
+{
+ "planned_values": {
+  "root_module": {
+   "resources": [
+    {
+     "address": "vault_mount.kv",
+     "type": "vault_mount",
+     "name": "kv",
+     "values": {
+      "path": "kv",
+      "type": "kv"
+     }
+    },
+    {
+     "address": "vault_auth_backend.approle",
+     "type": "vault_auth_backend",
+     "name": "approle",
+     "values": {
+      "path": "approle",
+      "type": "approle"
+     }
+    },
+    {
+     "address": "vault_policy.ci_nonprod",
+     "type": "vault_policy",
+     "name": "ci_nonprod",
+     "values": {
+      "name": "infra3-ci-nonprod",
+      "policy": "path \"kv/data/+/staging/*\" {\n  capabilities = [\"create\", \"read\", \"update\", \"delete\", \"list\"]\n}\npath \"kv/metadata/+/staging/*\" {\n  capabilities = [\"create\", \"read\", \"update\", \"delete\", \"list\"]\n}\npath \"sys/mounts\" {\n  capabilities = [\"read\"]\n}\npath \"sys/mounts/*\" {\n  capabilities = [\"read\"]\n}\npath \"sys/auth\" {\n  capabilities = [\"read\"]\n}\npath \"kv/data/+/production/*\" {\n  capabilities = [\"deny\"]\n}\npath \"kv/metadata/+/production/*\" {\n  capabilities = [\"deny\"]\n}\npath \"sys/policies/*\" {\n  capabilities = [\"deny\"]\n}\npath \"auth/approle/role/*\" {\n  capabilities = [\"deny\"]\n}\n"
+     }
+    },
+    {
+     "address": "vault_approle_auth_backend_role.ci_nonprod",
+     "type": "vault_approle_auth_backend_role",
+     "name": "ci_nonprod",
+     "values": {
+      "role_name": "infra3-ci-nonprod",
+      "token_policies": [
+       "infra3-ci-nonprod"
+      ]
+     }
+    },
+    {
+     "address": "vault_policy.openbao_snapshot",
+     "type": "vault_policy",
+     "name": "openbao_snapshot",
+     "values": {
+      "name": "infra3-openbao-snapshot",
+      "policy": "path \"sys/storage/raft/snapshot\" {\n  capabilities = [\"read\"]\n}\npath \"kv/data/*\" {\n  capabilities = [\"deny\"]\n}\n"
+     }
+    },
+    {
+     "address": "vault_approle_auth_backend_role.openbao_snapshot",
+     "type": "vault_approle_auth_backend_role",
+     "name": "openbao_snapshot",
+     "values": {
+      "role_name": "infra3-openbao-snapshot",
+      "token_policies": [
+       "infra3-openbao-snapshot"
+      ],
+      "token_type": "batch"
+     }
+    },
+    {
+     "address": "vault_policy.snapshot_trigger",
+     "type": "vault_policy",
+     "name": "snapshot_trigger",
+     "values": {
+      "name": "infra3-snapshot-trigger",
+      "policy": "path \"kv/metadata/*\" {\n  capabilities = [\"read\", \"list\"]\n}\npath \"sys/policies/acl\" {\n  capabilities = [\"list\"]\n}\npath \"sys/policies/acl/*\" {\n  capabilities = [\"read\", \"list\"]\n}\npath \"kv/data/*\" {\n  capabilities = [\"deny\"]\n}\n"
+     }
+    },
+    {
+     "address": "vault_approle_auth_backend_role.snapshot_trigger",
+     "type": "vault_approle_auth_backend_role",
+     "name": "snapshot_trigger",
+     "values": {
+      "role_name": "infra3-snapshot-trigger",
+      "token_policies": [
+       "infra3-snapshot-trigger"
+      ],
+      "token_type": "batch"
+     }
+    },
+    {
+     "address": "vault_policy.prod_apps[\"canary:production\"]",
+     "type": "vault_policy",
+     "name": "prod_apps",
+     "values": {
+      "name": "infra3-production-canary",
+      "policy": "path \"kv/data/canary/production/app\" {\n  capabilities = [\"read\"]\n}\npath \"kv/data/+/staging/*\" {\n  capabilities = [\"deny\"]\n}\n"
+     },
+     "index": "canary:production"
+    },
+    {
+     "address": "vault_approle_auth_backend_role.prod_apps[\"canary:production\"]",
+     "type": "vault_approle_auth_backend_role",
+     "name": "prod_apps",
+     "values": {
+      "role_name": "infra3-production-canary",
+      "token_policies": [
+       "infra3-production-canary"
+      ]
+     },
+     "index": "canary:production"
+    },
+    {
+     "address": "vault_policy.staging_apps[\"canary:staging\"]",
+     "type": "vault_policy",
+     "name": "staging_apps",
+     "values": {
+      "name": "infra3-staging-canary",
+      "policy": "path \"kv/data/canary/staging/app\" {\n  capabilities = [\"read\"]\n}\npath \"kv/data/+/production/*\" {\n  capabilities = [\"deny\"]\n}\n"
+     },
+     "index": "canary:staging"
+    },
+    {
+     "address": "vault_approle_auth_backend_role.staging_apps[\"canary:staging\"]",
+     "type": "vault_approle_auth_backend_role",
+     "name": "staging_apps",
+     "values": {
+      "role_name": "infra3-staging-canary",
+      "token_policies": [
+       "infra3-staging-canary"
+      ]
+     },
+     "index": "canary:staging"
+    },
+    {
+     "address": "vault_policy.prod_backups[\"dokploy00\"]",
+     "type": "vault_policy",
+     "name": "prod_backups",
+     "values": {
+      "name": "infra3-backup-production-dokploy00",
+      "policy": "path \"kv/data/backup/production/dokploy00\" {\n  capabilities = [\"read\"]\n}\n"
+     },
+     "index": "dokploy00"
+    },
+    {
+     "address": "vault_approle_auth_backend_role.prod_backups[\"dokploy00\"]",
+     "type": "vault_approle_auth_backend_role",
+     "name": "prod_backups",
+     "values": {
+      "role_name": "infra3-backup-production-dokploy00",
+      "token_policies": [
+       "infra3-backup-production-dokploy00"
+      ],
+      "token_type": "batch"
+     },
+     "index": "dokploy00"
+    },
+    {
+     "address": "vault_policy.ci_monitoring[\"staging\"]",
+     "type": "vault_policy",
+     "name": "ci_monitoring",
+     "values": {
+      "name": "infra3-ci-staging-monitoring",
+      "policy": "path \"kv/data/ci/staging/monitoring\" {\n  capabilities = [\"read\"]\n}\n"
+     },
+     "index": "staging"
+    },
+    {
+     "address": "vault_approle_auth_backend_role.ci_monitoring[\"staging\"]",
+     "type": "vault_approle_auth_backend_role",
+     "name": "ci_monitoring",
+     "values": {
+      "role_name": "infra3-ci-staging-monitoring",
+      "token_policies": [
+       "infra3-ci-staging-monitoring"
+      ],
+      "token_type": "batch"
+     },
+     "index": "staging"
+    },
+    {
+     "address": "vault_kv_secret_v2.app",
+     "type": "vault_kv_secret_v2",
+     "name": "app",
+     "values": {
+      "mount": "kv",
+      "name": "canary/production/app"
+     }
+    },
+    {
+     "address": "vault_kv_secret_v2.backup",
+     "type": "vault_kv_secret_v2",
+     "name": "backup",
+     "values": {
+      "mount": "kv",
+      "name": "backup/production/data00"
+     }
+    },
+    {
+     "address": "vault_kv_secret_v2.monitoring",
+     "type": "vault_kv_secret_v2",
+     "name": "monitoring",
+     "values": {
+      "mount": "kv",
+      "name": "ci/production/monitoring"
+     }
+    },
+    {
+     "address": "vault_kv_secret_v2.x",
+     "type": "vault_kv_secret_v2",
+     "name": "x",
+     "values": {
+      "mount": "kv",
+      "name": "canary/staging/x"
+     }
+    }
+   ]
+  }
+ },
+ "resource_changes": [
+  {
+   "address": "vault_kv_secret_v2.x",
+   "type": "vault_kv_secret_v2",
+   "name": "x",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "before": null,
+    "after": {
+     "mount": "kv",
+     "name": "canary/staging/x",
+     "data_json": "{}"
+    }
+   }
+  }
+ ]
+}
