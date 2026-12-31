@@ -62,6 +62,8 @@ variable "compose_stacks" {
       CONFIGURATION_SHA256        = optional(string)
       RELEASE_ID                  = optional(string)
       INFRA_SERVICE_ID            = optional(string)
+      FORWARDED_ALLOW_IPS         = optional(string)
+      GITHUB_ACTIONS              = optional(string)
     }))
     extra_env = optional(map(string), {})
     domains = optional(map(object({

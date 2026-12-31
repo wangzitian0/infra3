@@ -78,6 +78,8 @@ locals {
         OTEL_SERVICE_NAME           = "infra3-${app}-production"
         OPENPANEL_API_URL           = "http://${local.an_shared.internal_host}:${local.an_shared.port}"
         OPENPANEL_SCRIPT_URL        = "https://${local.an_shared.ingest_host}/op1.js"
+        FORWARDED_ALLOW_IPS         = "127.0.0.1,::1"
+        GITHUB_ACTIONS              = "false"
       }
       extra_env = merge(
         {

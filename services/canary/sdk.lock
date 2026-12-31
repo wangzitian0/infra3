@@ -1,8 +1,8 @@
 {
-  "tag": "v4.19.9",
+  "tag": "v4.19.14",
   "source": "infra2-sdk canary/todo/env.manifest.json and src/infra2_sdk/data/shared_env.yaml at the tag",
   "sha256": {
-    "env.manifest.json": "8b920c4645705656f1dfc568bab8d5c646bafc6f61c465902b1c490cfdd9c512",
-    "sdk_shared_env.yaml": "df9fbf371ead20e4f8be3ce218b7d439eacfa547ec187a36f161d0bf1914fb24"
+    "env.manifest.json": "ca1b661a0d2439381c4bebcf21e3c27da670c212ce133253c85407b980e4f666",
+    "sdk_shared_env.yaml": "59050c66262f1497bf970b6df741e4fdbd6b494fde5454d950f9f02a7bfbd278"
   }
 }

@@ -74,6 +74,8 @@ locals {
           CONFIGURATION_SHA256        = s.sdk_env.CONFIGURATION_SHA256
           RELEASE_ID                  = s.sdk_env.RELEASE_ID
           INFRA_SERVICE_ID            = s.sdk_env.INFRA_SERVICE_ID
+          FORWARDED_ALLOW_IPS         = s.sdk_env.FORWARDED_ALLOW_IPS
+          GITHUB_ACTIONS              = s.sdk_env.GITHUB_ACTIONS
         } : ek => ev if ev != null
       },
       s.extra_env,
