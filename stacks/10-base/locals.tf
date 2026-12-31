@@ -90,17 +90,30 @@ locals {
 
   # Candidate public routes derived strictly from names.json; enabled via facts.yaml public_routes (+ var.enabled_public_route_keys).
   # allow_ci_staging: the staging acceptance run reads the shared monitoring store through `otlp`.
-  candidate_shared_routes = {
-    for k, s in local.names.shared : k => {
-      name             = "Infra3 Shared ${k}"
-      hostname         = s.public_host
-      service          = "https://${s.at}.${local.internal_domain}:443"
-      access           = lookup(local.facts.shared[k], "access", "human")
-      allow_ci_staging = k == "otlp"
-      environment      = "production"
-      health_path      = lookup(local.facts.shared[k], "health_path", "/")
-    } if s.public_host != null
-  }
+  candidate_shared_routes = merge(
+    {
+      for k, s in local.names.shared : k => {
+        name             = "Infra3 Shared ${k}"
+        hostname         = s.public_host
+        service          = "https://${s.at}.${local.internal_domain}:443"
+        access           = lookup(local.facts.shared[k], "access", "human")
+        allow_ci_staging = k == "otlp" || k == "analytics"
+        environment      = "production"
+        health_path      = lookup(local.facts.shared[k], "health_path", "/")
+      } if s.public_host != null
+    },
+    {
+      for k, s in local.names.shared : "${k}:ingest" => {
+        name             = "Infra3 Shared ${k} ingest"
+        hostname         = s.ingest_host
+        service          = "https://${s.at}.${local.internal_domain}:443"
+        access           = "public"
+        allow_ci_staging = false
+        environment      = "production"
+        health_path      = "/healthcheck"
+      } if try(s.ingest_host, null) != null
+    },
+  )
 
   candidate_app_routes = {
     for k, inst in local.names.instances : k => {

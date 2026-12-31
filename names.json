@@ -23,7 +23,9 @@
       "port": 3000,
       "internal_host": "analytics.in.zitian.party",
       "public_label": "openpanel",
-      "public_host": "openpanel.zitian.party"
+      "public_host": "openpanel.xiaozai.win",
+      "ingest_label": "events",
+      "ingest_host": "events.xiaozai.win"
     }
   },
   "instances": {

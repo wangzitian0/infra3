@@ -125,6 +125,10 @@ def extract_m3_gate_facts(
         else:
             shared_cands = {
                 k for k, s in (names_doc.get("shared") or {}).items() if s.get("public_label")
+            } | {
+                f"{k}:ingest"
+                for k, s in (names_doc.get("shared") or {}).items()
+                if s.get("ingest_host")
             }
             inst_map = names_doc.get("instances") or {}
             prod_apps = prod_doc.get("apps") or {}

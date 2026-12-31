@@ -158,6 +158,9 @@ shared:
     port: 3000
     internal_label: analytics
     public_label: openpanel
+    ingest_label: events
+    domain: xiaozai.win
+    health_path: /api/healthcheck
     access: human
 
 # Opt-in public route keys from names.json exposed via stacks/10-base. Each gets a Cloudflare Access
@@ -167,6 +170,8 @@ public_routes:
   - canary:staging
   - canary:production
   - otlp
+  - analytics
+  - analytics:ingest
 
 apps:
   finance_report:

@@ -207,6 +207,17 @@ services:
       - "traefik.http.services.analytics-api.loadbalancer.server.port=3000"
       - "traefik.http.middlewares.analytics-api-strip.stripprefix.prefixes=/api"
       - "traefik.http.routers.analytics-api.middlewares=analytics-api-strip@docker"
+      - "traefik.http.routers.analytics-ingest-track.rule=Host(`${INGEST_DOMAIN}`) && (Path(`/track`) || Path(`/healthcheck`))"
+      - "traefik.http.routers.analytics-ingest-track.entrypoints=websecure"
+      - "traefik.http.routers.analytics-ingest-track.tls=true"
+      - "traefik.http.routers.analytics-ingest-track.priority=30"
+      - "traefik.http.routers.analytics-ingest-track.service=analytics-api"
+      - "traefik.http.routers.analytics-ingest-api-track.rule=Host(`${INGEST_DOMAIN}`) && Path(`/api/track`)"
+      - "traefik.http.routers.analytics-ingest-api-track.entrypoints=websecure"
+      - "traefik.http.routers.analytics-ingest-api-track.tls=true"
+      - "traefik.http.routers.analytics-ingest-api-track.priority=30"
+      - "traefik.http.routers.analytics-ingest-api-track.service=analytics-api"
+      - "traefik.http.routers.analytics-ingest-api-track.middlewares=analytics-api-strip@docker"
 
   op-dashboard:
     init: true
@@ -250,6 +261,11 @@ services:
       - "traefik.http.routers.analytics-dashboard.priority=10"
       - "traefik.http.routers.analytics-dashboard.service=analytics-dashboard"
       - "traefik.http.services.analytics-dashboard.loadbalancer.server.port=3000"
+      - "traefik.http.routers.analytics-ingest-script.rule=Host(`${INGEST_DOMAIN}`) && Path(`/op1.js`)"
+      - "traefik.http.routers.analytics-ingest-script.entrypoints=websecure"
+      - "traefik.http.routers.analytics-ingest-script.tls=true"
+      - "traefik.http.routers.analytics-ingest-script.priority=30"
+      - "traefik.http.routers.analytics-ingest-script.service=analytics-dashboard"
 
   op-worker:
     init: true
