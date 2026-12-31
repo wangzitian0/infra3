@@ -236,17 +236,17 @@ def test_a_null_from_names_json_is_not_a_provided_key(tmp_path: Path) -> None:
     root = _repo_copy(tmp_path)
     assert _unprovided(root) == set()
     doc = json.loads((root / "names.json").read_text(encoding="utf-8"))
-    doc["instances"]["canary:production"]["s3_target"] = None
+    doc["instances"]["canary:production"]["secret_paths"]["app"] = None
     (root / "names.json").write_text(json.dumps(doc), encoding="utf-8")
-    assert {(_CANARY, "S3_BUCKET"), (_CANARY, "S3_ENDPOINT")} <= _unprovided(root)
+    assert (_CANARY, "SECRET_PATH") in _unprovided(root)
 
 
 def test_the_module_filters_apply_to_what_is_delivered(tmp_path: Path) -> None:
     sdk = _repo_copy(tmp_path / "sdk")
-    _edit(sdk, _STACK_MODULE, _FILTER, _FILTER + ' && ek != "S3_BUCKET"')
-    assert (_CANARY, "S3_BUCKET") in _unprovided(sdk)
+    _edit(sdk, _STACK_MODULE, _FILTER, _FILTER + ' && ek != "SERVICE_VERSION"')
+    assert (_CANARY, "SERVICE_VERSION") in _unprovided(sdk)
     g = build_env_graph(sdk)
-    assert ("B4.stacks/30-apps/production", "S3_BUCKET") not in g.edges["env_cons"]
+    assert ("B4.stacks/30-apps/production", "SERVICE_VERSION") not in g.edges["env_cons"]
 
     extra = _repo_copy(tmp_path / "extra")
     filtered = '{ for k, v in s.extra_env : k => v if k != "SECRET_PATH" },'

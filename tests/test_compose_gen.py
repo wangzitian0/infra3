@@ -21,12 +21,9 @@ _DUMMY_ENV = {
     "REDIS_CONTAINER": "rd-test",
     "APP_CONTAINER": "app-test",
     "DATA_ROOT": "/srv/test",
-    "S3_ENDPOINT": "http://s3.invalid:9000",
-    "S3_BUCKET": "test",
     "ENVIRONMENT": "staging",
     "SERVICE_VERSION": "v4.19.14",
     "INFRA_SERVICE_ID": "canary/app",
-    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://otlp.invalid:4318",
     "PUBLIC_DOMAIN": "app.example.invalid",
 }
 
@@ -87,27 +84,48 @@ def test_minimal_postgres_only_app_omits_unused_services() -> None:
     assert doc["services"]["app"]["depends_on"] == {"postgres": {"condition": "service_healthy"}}
 
 
-def test_canary_compose_config_matches_baseline() -> None:
-    if shutil.which("docker") is None:
-        return
-    base_txt = subprocess.check_output(
-        ["git", "-C", str(ROOT), "show", "HEAD:services/canary/compose.yaml"],
-        text=True,
-    )
-    gen_txt = (ROOT / "services/canary/compose.yaml").read_text(encoding="utf-8")
-
-    def cfg(content: str) -> dict:
+def test_canary_compose_keeps_only_bootstrap_and_identity_keys() -> None:
+    doc = yaml.safe_load((ROOT / "services/canary/compose.yaml").read_text(encoding="utf-8"))
+    svcs = doc["services"]
+    assert set(svcs["vault-agent"]["environment"]) == {
+        "VAULT_ADDR",
+        "VAULT_ROLE_ID",
+        "VAULT_SECRET_ID",
+        "SECRET_PATH",
+    }
+    assert set(svcs["app"]["environment"]) == {
+        "PORT",
+        "ENVIRONMENT",
+        "SERVICE_VERSION",
+        "GIT_COMMIT_SHA",
+        "IMAGE_DIGEST",
+        "CONFIGURATION_SHA256",
+        "RELEASE_ID",
+        "INFRA_SERVICE_ID",
+    }
+    for proc in ("worker", "reminders"):
+        assert set(svcs[proc]["environment"]) == {
+            "ENVIRONMENT",
+            "SERVICE_VERSION",
+            "INFRA_SERVICE_ID",
+        }
+    assert "environment" not in svcs["s3-init"]
+    if shutil.which("docker") is not None:
         proc = subprocess.run(
             ["docker", "compose", "-f", "-", "config"],
-            input=content,
+            input=(ROOT / "services/canary/compose.yaml").read_text(encoding="utf-8"),
             env={**_DUMMY_ENV, "PATH": "/usr/local/bin:/usr/bin:/bin"},
             capture_output=True,
             text=True,
             check=True,
         )
-        return yaml.safe_load(proc.stdout)
-
-    assert cfg(gen_txt) == cfg(base_txt)
+        cfg = yaml.safe_load(proc.stdout)
+        assert "${OTEL_SERVICE_NAME:-infra3-canary}-worker" in " ".join(
+            cfg["services"]["worker"]["command"]
+        )
+        assert "PREFECT_RUNNER_POLL_FREQUENCY=2" in " ".join(
+            cfg["services"]["reminders"]["command"]
+        )
 
 
 def test_resolve_app_settings_across_environments() -> None:

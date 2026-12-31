@@ -295,9 +295,6 @@ def _s3_init_lines(image_ref: str) -> list[str]:
         "    depends_on:",
         "      vault-agent:",
         "        condition: service_healthy",
-        "    environment:",
-        '      S3_ENDPOINT: "${S3_ENDPOINT:?S3_ENDPOINT is required}"',
-        '      S3_BUCKET: "${S3_BUCKET:?S3_BUCKET is required}"',
         "    command:",
         "      - sh",
         "      - -c",
@@ -329,10 +326,6 @@ def render_app_compose(
     image_ref = f"&{anchor} {image}" if has_bucket else image
     app_image_ref = f"*{anchor}" if has_bucket else image
     processes: dict[str, dict[str, Any]] = dict(app_spec.get("processes") or {})
-    default_otel_name = str(
-        (app_spec.get("environment") or {}).get("OTEL_SERVICE_NAME")
-        or f"${{OTEL_SERVICE_NAME:-infra3-{app_name}}}"
-    )
 
     sections: list[list[str]] = [["services:"], _vault_agent_lines()]
     if has_postgres:
@@ -364,24 +357,6 @@ def render_app_compose(
         "RELEASE_ID": "${RELEASE_ID:-}",
         "INFRA_SERVICE_ID": "${INFRA_SERVICE_ID:?INFRA_SERVICE_ID is required}",
     }
-    if has_bucket:
-        app_env["S3_ENDPOINT"] = "${S3_ENDPOINT:?S3_ENDPOINT is required}"
-        app_env["S3_BUCKET"] = "${S3_BUCKET:?S3_BUCKET is required}"
-        app_env["S3_REGION"] = "${S3_REGION:-us-east-1}"
-    app_extra_env = dict(app_spec.get("environment") or {})
-    for key in ("LLM_BASE_URL", "LLM_PROVIDER", "LLM_SMALL_MODEL"):
-        if key in app_extra_env:
-            app_env[key] = app_extra_env.pop(key)
-    app_env["OTEL_EXPORTER_OTLP_ENDPOINT"] = (
-        "${OTEL_EXPORTER_OTLP_ENDPOINT:?OTEL_EXPORTER_OTLP_ENDPOINT is required}"
-    )
-    app_env["OTEL_SERVICE_NAME"] = app_extra_env.pop("OTEL_SERVICE_NAME", default_otel_name)
-    app_env["OPENPANEL_API_URL"] = "${OPENPANEL_API_URL:-}"
-    app_env["OPENPANEL_CLIENT_ID"] = "${OPENPANEL_CLIENT_ID:-}"
-    app_env["OPENPANEL_SCRIPT_URL"] = "${OPENPANEL_SCRIPT_URL:-}"
-    app_env.update(app_extra_env)
-    if has_prefect:
-        app_env.setdefault("PREFECT_API_URL", "http://prefect:4200/api")
 
     app_command = str(app_spec.get("command") or "exec python /app/app.py").strip()
     app_networks = (["backend"] if uses_backend else []) + ["egress", "dokploy-network"]
@@ -441,15 +416,13 @@ def render_app_compose(
             "ENVIRONMENT": "${ENVIRONMENT:?ENVIRONMENT is required}",
             "SERVICE_VERSION": "${SERVICE_VERSION:?SERVICE_VERSION is required}",
             "INFRA_SERVICE_ID": "${INFRA_SERVICE_ID:?INFRA_SERVICE_ID is required}",
-            "OTEL_EXPORTER_OTLP_ENDPOINT": (
-                "${OTEL_EXPORTER_OTLP_ENDPOINT:?OTEL_EXPORTER_OTLP_ENDPOINT is required}"
-            ),
-            "OTEL_SERVICE_NAME": f"{default_otel_name}{proc.get('otel_suffix', f'-{proc_name}')}",
         }
-        proc_env.update(dict(proc.get("environment") or {}))
+        otel_suffix = proc.get("otel_suffix", f"-{proc_name}")
+        prefix_exports = [
+            f'export OTEL_SERVICE_NAME="$${{OTEL_SERVICE_NAME:-infra3-{app_name}}}{otel_suffix}"'
+        ]
         if has_prefect and "prefect" in proc_deps:
-            proc_env.setdefault("PREFECT_API_URL", "http://prefect:4200/api")
-            proc_env.setdefault("PREFECT_RUNNER_POLL_FREQUENCY", "2")
+            prefix_exports.append("export PREFECT_RUNNER_POLL_FREQUENCY=2")
         proc_lines = [
             f"  {proc_name}:",
             f"    image: {app_image_ref}",
@@ -465,12 +438,13 @@ def render_app_compose(
         _emit_resources(proc_lines, "    ", dict(proc.get("resources") or {}))
         _emit_depends_on(proc_lines, "    ", proc_deps)
         proc_cmd = str(proc["command"]).strip()
+        joined_cmd = " && ".join([". /secrets/app.env", *prefix_exports, proc_cmd])
         proc_lines.extend(
             [
                 "    command:",
                 "      - sh",
                 "      - -c",
-                f"      - {_yaml_quote(f'. /secrets/app.env && {proc_cmd}')}",
+                f"      - {_yaml_quote(joined_cmd)}",
                 "    environment:",
             ]
         )

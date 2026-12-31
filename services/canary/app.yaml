@@ -4,15 +4,14 @@ resources: {mem_limit: 384m, cpus: 0.5, cpu_shares: 512}
 postgres_db: todo
 prefect: true
 command: python -m infra2_sdk.delivery start-schema --manifest /app/runtime-hooks.manifest.json && exec python /app/app.py
-environment:
-  LLM_BASE_URL: "${LLM_BASE_URL:-https://api.z.ai/api/coding/paas/v4}"
-  LLM_PROVIDER: "${LLM_PROVIDER:-zai}"
-  LLM_SMALL_MODEL: "${LLM_SMALL_MODEL:-glm-5.3-flash}"
-  OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-infra3-canary-todo}"
-  CANARY_DOMAIN: "${PUBLIC_DOMAIN:?PUBLIC_DOMAIN is required}"
-  CANARY_SERVICE_NAME: "canary-${ENVIRONMENT}"
-  REDIS_KEY_PREFIX: "canary:${ENVIRONMENT}:"
-  S3_KEY_PREFIX: "canary/${ENVIRONMENT}/"
+settings:
+  LLM_BASE_URL: "https://api.z.ai/api/coding/paas/v4"
+  LLM_PROVIDER: "zai"
+  LLM_SMALL_MODEL: "glm-5.3-flash"
+  CANARY_DOMAIN: "{domain}"
+  CANARY_SERVICE_NAME: "canary-{env}"
+  REDIS_KEY_PREFIX: "canary:{env}:"
+  S3_KEY_PREFIX: "canary/{env}/"
 processes:
   worker:
     command: exec python /app/worker.py --interval 30 --health-url http://app:8000/health
@@ -26,5 +25,4 @@ processes:
     depends_on: [prefect, app]
     otel_suffix: -reminder
     healthcheck: ". /secrets/app.env && python /app/reminders.py --registered"
-    environment: {OPENPANEL_API_URL: "${OPENPANEL_API_URL:-}", OPENPANEL_CLIENT_ID: "${OPENPANEL_CLIENT_ID:-}", CANARY_SERVICE_NAME: "canary-${ENVIRONMENT}", REDIS_KEY_PREFIX: "canary:${ENVIRONMENT}:"}
     networks: [backend, egress]
