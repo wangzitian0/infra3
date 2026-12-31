@@ -309,7 +309,7 @@ _PROVE_INPUTS = (
     LAWS,
     "formal/model/proposals.yaml",
     RATCHET,
-    "formal/pinned/priors.yaml",
+    "lib/pinned/priors.yaml",
     MODULES,
 )
 

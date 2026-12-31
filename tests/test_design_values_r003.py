@@ -10,7 +10,7 @@ from tests.test_design_values import design_value
 
 
 def _priors() -> dict:
-    return yaml.safe_load((ROOT / "formal/pinned/priors.yaml").read_text(encoding="utf-8"))
+    return yaml.safe_load((ROOT / "lib/pinned/priors.yaml").read_text(encoding="utf-8"))
 
 
 def test_the_yearly_downtime_estimate_is_the_sum_of_the_planned_outages() -> None:

@@ -6,8 +6,8 @@ links:
       clauses:
         - baseline_within_budget
       missing: "the monthly availability ledger that records overrides"
-    # 2. The sum of the 8 empirical outage priors in formal/pinned/priors.yaml (16.55 ...
-    - sentence: "c78559a42de3966c"
+    # 2. The sum of the 8 empirical outage priors in lib/pinned/priors.yaml (16.55 ...
+    - sentence: "fcaed3963beddb09"
       clauses:
         - baseline_within_budget
         - drift_2x_within_budget

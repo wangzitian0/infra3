@@ -96,7 +96,7 @@ Sources: https://www.wireguard.com/quickstart/, https://pve.proxmox.com/pve-docs
 2. Activates `ubuntu101` at `$RESERVED_EGRESS_VM_IP` (`networks.reserved_egress_vm`) routing outbound-only proxy egress via `$VPS_PUBLIC_IP`, and reserves `$RESERVED_NODE2_CIDR` (`networks.reserved_node2`) for a second physical host.
 3. Even if `ubuntu101` or its egress proxy is compromised, zero inbound flows into `$HOME_LAN_CIDR`, `prod00`, `data00:9000`, or `dokploy00` are permitted, preserving `R-011` non-production isolation.
 
-## Empirical Priors & External Citations (`formal/pinned/priors.yaml`)
+## Empirical Priors & External Citations (`lib/pinned/priors.yaml`)
 
 Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-cut shock: `36.55` h/yr, budget: `43.80` h/yr). 1Password backoff 11th call: `t = 3675s` (`> 3600s`, `<= 10/hr`).
 
@@ -123,7 +123,7 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 | `transient_api_glitch` breaker `k` | `3` | `p^k <= 0.1%` |
 | `backup_staging_footprint` | `200 GiB` | min `/srv/backup` |
 
-### Component Capability Intervals (`formal/pinned/priors.yaml`)
+### Component Capability Intervals (`lib/pinned/priors.yaml`)
 
 | Capability | Component | Supported / Interval | Source |
 | --- | --- | --- | --- |
@@ -141,7 +141,7 @@ Baseline expected downtime: `16.55` h/yr (2x drift: `33.10` h/yr, +20.00h fiber-
 
 | Unit | Module | Stratum | Plane | Provides | Consumes | Enforces | Owned Paths |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `MOD-01` | `MOD-01` | `L0_Cloud` | `cloud` | `codeowners_trust_root`, `production_pin_manifest`, `formal_verification_engine` | - | `R-001`, `R-013`, `R-017`, `R-018` | `.github/`, `.agents/skills/infra3-formal/`, `.agents/skills/infra3-promote/`, `.claude/skills`, `AGENTS.md`, `CLAUDE.md`, `formal/__init__.py`, `formal/engine/`, `formal/intent/`, `formal/pinned/`, `lib/__init__.py`, `lib/hygiene.py`, `production.json`, `pyproject.toml` |
+| `MOD-01` | `MOD-01` | `L0_Cloud` | `cloud` | `codeowners_trust_root`, `production_pin_manifest`, `formal_verification_engine` | - | `R-001`, `R-013`, `R-017`, `R-018` | `.github/`, `.agents/skills/infra3-formal/`, `.agents/skills/infra3-promote/`, `.claude/skills`, `AGENTS.md`, `CLAUDE.md`, `formal/__init__.py`, `formal/engine/`, `formal/intent/`, `formal/pinned/`, `lib/__init__.py`, `lib/hygiene.py`, `lib/pinned/`, `production.json`, `pyproject.toml` |
 | `MOD-02` | `MOD-02` | `L1_Rescue` | `rescue` | `pve_pool_api`, `dual_out_of_band_rescue` | - | `R-004`, `R-005`, `R-008`, `R-009`, `R-019`, `R-027` | `.agents/skills/remote-dev/`, `RUNBOOK.md`, `lib/remote_dev.py` |
 | `MOD-03` | `MOD-03` | `L2_HomeNet` | `home` | `pool_vms`, `internal_dns_in_domain`, `zero_trust_firewall_flows` | `pve_pool_api`, `dual_out_of_band_rescue` | `R-004`, `R-005`, `R-010`, `R-011`, `R-012`, `R-024`, `R-028`, `R-030` | `stacks/00-foundation/`, `hosts/gateway00/`, `hosts/common/tasks.yml`, `facts.yaml` |
 | `MOD-04.edge` | `MOD-04` | `L2_CloudEdge` | `cloud` | `cloudflare_edge_routing`, `access_service_auth_apps` | `codeowners_trust_root`, `production_pin_manifest` | `R-011`, `R-012`, `R-013`, `R-016`, `R-018`, `R-019`, `R-020`, `R-028`, `R-030` | `stacks/10-base/` |

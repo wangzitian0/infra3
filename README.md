@@ -8,12 +8,13 @@ Declarative home-centric infrastructure, SSOT naming, formal legislative checks,
 |---|---|
 | [`facts.yaml`](facts.yaml) | Single human-edited source of machines, networks, envs, shared services, apps, and flows |
 | [`formal/intent/`](formal/intent/confirmed.yaml) | Owner-locked intent, what the owner reads: ratified laws (`confirmed.yaml`) and milestones (`milestones.yaml`) |
-| [`formal/pinned/`](formal/pinned/ratchet.yaml) | Owner-locked pinned data: priors (`priors.yaml`), modules (`modules.yaml`), clause pins (`ratchet.yaml`, `ratchet/`), env contract and SDK pin, and dated live readings (`live_facts.json`, `live_env_keys.json`) |
+| [`formal/pinned/`](formal/pinned/ratchet.yaml) | Owner-locked pinned data: modules (`modules.yaml`), clause pins (`ratchet.yaml`, `ratchet/`), env contract and SDK pin, and dated live readings (`live_facts.json`, `live_env_keys.json`) |
 | [`docs/wiki/Proof.md`](docs/wiki/Proof.md) | Generated proof board, one page for each requirement under `docs/wiki/proof/` (`DO NOT EDIT`) |
 | [`docs/wiki/Requirements.md`](docs/wiki/Requirements.md) | Generated requirements matrix of the older model, one page for each requirement under `docs/wiki/requirements/` (`DO NOT EDIT`) |
 | [`formal/engine/`](formal/engine/__init__.py) | Owner-locked verification engine: canonical paths, Z3 prover/verifier/plan gate, clause-pin & entailment checks, and live-facts loader |
 | [`formal/model/`](formal/model/__init__.py) | Unlocked domain model: `World`, causal `axioms.py`, Z3 `specs/`, Stage 1 declarative `extractors/` & `plan_verify.py`, black-box `probes/`, and `proposals.yaml` (see [`.agents/skills/infra3-formal/SKILL.md`](.agents/skills/infra3-formal/SKILL.md)) |
 | [`lib/hygiene.py`](lib/hygiene.py) | Owner-locked Stage 0 hygiene guard of this public repository (`gitleaks`, IP/CJK `<= 5%`, `yamllint`/`actionlint`/`zizmor`, harness symlinks, host playbooks) |
+| [`lib/pinned/`](lib/pinned/priors.yaml) | Owner-locked pinned data; `priors.yaml` holds the empirical priors: vendor caps, outage rates and measured baselines with their sources |
 | [`lib/ssot.py`](lib/ssot.py) | Standalone runtime accessor layer and tier/endpoint helpers over `facts.yaml` (stdlib + `yaml` only) |
 | [`lib/names.py`](lib/names.py) | Bidirectional coordinate/name codec generating `names.json` |
 | [`names.json`](names.json) | Generated forward and reverse name lookup tables (`DO NOT EDIT`) |

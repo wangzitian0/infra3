@@ -22,10 +22,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Probe all external source URLs in formal/
+      - name: Probe all external source URLs in formal/ and lib/pinned/
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
-          args: --no-progress --max-retries 2 'formal/intent/*.yaml' 'formal/pinned/*.yaml'
+          args: --no-progress --max-retries 2 'formal/intent/*.yaml' 'formal/pinned/*.yaml' 'lib/pinned/*.yaml'
           fail: true
           failIfEmpty: true
           output: lychee/out.md
@@ -43,7 +43,7 @@ jobs:
           existing="$(gh issue list --repo "$REPO" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
           body_file="$(mktemp)"
           {
-            echo "Scheduled weekly check detected unreachable URL(s) in the law files under \`formal/\`:"
+            echo "Scheduled weekly check detected unreachable URL(s) in the law files under \`formal/\` and \`lib/pinned/\`:"
             echo ""
             cat lychee/out.md
             echo ""
