@@ -239,7 +239,7 @@ def test_the_public_scan_is_part_of_the_required_check() -> None:
         step
         for step in scan_job["steps"]
         if re.search(
-            r"^\s*\.venv/bin/python -m lib\.hygiene\s*$", step.get("run", ""), re.M
+            r"^\s*\.venv/bin/python -I lib/hygiene\.py\s*$", step.get("run", ""), re.M
         )
         and step["run"].startswith("set -euo pipefail")
         and not {"if", "continue-on-error"} & set(step)

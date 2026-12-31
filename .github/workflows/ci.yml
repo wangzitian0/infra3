@@ -53,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           .venv/bin/ruff check .
-          .venv/bin/python -m lib.hygiene
+          .venv/bin/python -I lib/hygiene.py
           .venv/bin/python -m lib.names --check
           bash -n scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
           shellcheck scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh

@@ -33,7 +33,7 @@ uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 bash scripts/check.sh  # local CI gate (--pre | --fix | --python-only | --full)
 .venv/bin/ruff check .
-.venv/bin/python -m lib.hygiene
+.venv/bin/python -I lib/hygiene.py
 .venv/bin/python -m lib.names --check
 .venv/bin/python -m formal.engine check
 .venv/bin/python -m formal.engine --check-wiki

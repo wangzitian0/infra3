@@ -18,6 +18,8 @@ from yamllint import config as yamllint_config
 from yamllint import linter as yamllint_linter
 
 # This module is owner-locked on its own, so it takes no helper from another file of lib/.
+# The gate runs it as `python -I lib/hygiene.py`: an unowned lib/hygiene/ package would win over
+# `-m lib.hygiene`, and -I keeps every file of this repository out of its imports.
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FACTS_PATH = REPO_ROOT / "facts.yaml"
 _SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -504,7 +506,7 @@ def run_all_hygiene(root: Path = REPO_ROOT) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     if (sys.argv[1:] if argv is None else argv):
-        print("ERROR: lib.hygiene takes no arguments", file=sys.stderr)
+        print("ERROR: lib/hygiene.py takes no arguments", file=sys.stderr)
         return 2
     errors = run_all_hygiene(REPO_ROOT)
     if errors:

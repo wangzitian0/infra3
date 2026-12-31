@@ -28,7 +28,7 @@ need_tool() {
 if [ "$DO_FIX" -eq 1 ]; then "$PY" -m lib.names --generate && "$PY" -m formal.engine render-wiki; fi
 "$PY" -I formal/engine/graph.py --check
 "$RUFF" check .
-if [ "$PRE_ONLY" -eq 0 ]; then "$PY" -m lib.hygiene; fi
+if [ "$PRE_ONLY" -eq 0 ]; then "$PY" -I lib/hygiene.py; fi
 "$PY" -m lib.names --check
 bash -n scripts/*.sh .github/actions/iac/*.sh stacks/00-foundation/run.sh
 if need_tool "shellcheck" "$(command -v shellcheck 2>/dev/null || true)"; then

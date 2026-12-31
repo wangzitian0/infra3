@@ -12,7 +12,7 @@ links:
         - pr_plan_gate_blocks_broken_plan
     # 3. Tracked files, Wiki pages, and PR tofu plan comments (resource counts and names ...
     - sentence: "836d04c23666b61a"
-      note: "the public scan runs as its own step of the required check (`python3 -m lib.hygiene`), not as a formula"
+      note: "the public scan runs as its own step of the required check (`python3 -I lib/hygiene.py`), not as a formula"
     # 4. Third-party GitHub Actions referenced in workflows must be pinned to full ...
     - sentence: "e196420c820dc881"
       clauses:
