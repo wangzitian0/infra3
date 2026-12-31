@@ -1,0 +1,328 @@
+{
+ "format_version": "1.2",
+ "planned_values": {
+  "root_module": {
+   "resources": []
+  }
+ },
+ "resource_changes": [
+  {
+   "address": "cloudflare_workers_kv_namespace.watchdog",
+   "type": "cloudflare_workers_kv_namespace",
+   "name": "watchdog",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "title": "infra3-watchdog-state"
+    },
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "cloudflare_d1_database.watchdog",
+   "type": "cloudflare_d1_database",
+   "name": "watchdog",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "infra3-watchdog"
+    },
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "cloudflare_zero_trust_tunnel_cloudflared_config.gateway00",
+   "type": "cloudflare_zero_trust_tunnel_cloudflared_config",
+   "name": "gateway00",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {},
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "cloudflare_zero_trust_access_service_token.watchdog",
+   "type": "cloudflare_zero_trust_access_service_token",
+   "name": "watchdog",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "infra3-watchdog-probe"
+    },
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "cloudflare_zero_trust_access_application.tcp_endpoints[\"dokploy_tcp\"]",
+   "type": "cloudflare_zero_trust_access_application",
+   "name": "tcp_endpoints",
+   "index": "dokploy_tcp",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "gate dokploy_tcp",
+     "domain": "dokploy_tcp.example.com",
+     "destinations": [
+      {
+       "type": "public",
+       "uri": "dokploy_tcp.example.com"
+      }
+     ],
+     "policies": [
+      {
+       "decision": "non_identity",
+       "include": [
+        {
+         "service_token": {
+          "token_id": "probe"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "cloudflare_dns_record.tunnel_cnames[\"dokploy_ui\"]",
+   "type": "cloudflare_dns_record",
+   "name": "tunnel_cnames",
+   "index": "dokploy_ui",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "dokploy.example.com"
+    },
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "cloudflare_dns_record.tunnel_cnames[\"otlp\"]",
+   "type": "cloudflare_dns_record",
+   "name": "tunnel_cnames",
+   "index": "otlp",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "signoz.example.com"
+    },
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "cloudflare_dns_record.tunnel_cnames[\"analytics:ingest\"]",
+   "type": "cloudflare_dns_record",
+   "name": "tunnel_cnames",
+   "index": "analytics:ingest",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "events.example.com"
+    },
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "cloudflare_dns_record.tunnel_cnames[\"canary:staging\"]",
+   "type": "cloudflare_dns_record",
+   "name": "tunnel_cnames",
+   "index": "canary:staging",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "canary-staging.example.com"
+    },
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "cloudflare_zero_trust_access_application.browser_endpoints[\"otlp\"]",
+   "type": "cloudflare_zero_trust_access_application",
+   "name": "browser_endpoints",
+   "index": "otlp",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "gate otlp",
+     "domain": "signoz.example.com",
+     "destinations": [
+      {
+       "type": "public",
+       "uri": "signoz.example.com"
+      }
+     ],
+     "policies": [
+      {
+       "decision": "allow",
+       "include": [
+        {
+         "email": {
+          "email": "owner-address"
+         },
+         "everyone": null
+        }
+       ]
+      },
+      {
+       "decision": "non_identity",
+       "include": [
+        {
+         "service_token": {
+          "token_id": "probe"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "cloudflare_zero_trust_access_application.browser_endpoints[\"canary:staging\"]",
+   "type": "cloudflare_zero_trust_access_application",
+   "name": "browser_endpoints",
+   "index": "canary:staging",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "name": "gate canary:staging",
+     "domain": "canary-staging.example.com",
+     "destinations": [
+      {
+       "type": "public",
+       "uri": "canary-staging.example.com"
+      }
+     ],
+     "policies": [
+      {
+       "decision": "allow",
+       "include": [
+        {
+         "email": {
+          "email": "owner-address"
+         },
+         "everyone": null
+        }
+       ]
+      },
+      {
+       "decision": "non_identity",
+       "include": [
+        {
+         "service_token": {
+          "token_id": "probe"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "cloudflare_workers_script.watchdog[0]",
+   "type": "cloudflare_workers_script",
+   "name": "watchdog",
+   "index": 0,
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "script_name": "infra3-watchdog",
+     "bindings": [
+      {
+       "type": "d1",
+       "name": "WATCHDOG_DB",
+       "id": "d1"
+      },
+      {
+       "type": "plain_text",
+       "name": "WATCHDOG_TARGETS_JSON",
+       "text": "[{\"name\":\"otlp\",\"url\":\"https://signoz.example.com/health\"},{\"name\":\"analytics:ingest\",\"url\":\"https://events.example.com/health\"},{\"name\":\"canary:staging\",\"url\":\"https://canary-staging.example.com/health\"}]"
+      },
+      {
+       "type": "plain_text",
+       "name": "WATCHDOG_HEARTBEATS_JSON",
+       "text": "[{\"name\":\"platform-alerting-probes\",\"intervalSeconds\":60,\"missMultiplier\":3,\"maxAgeSeconds\":180},{\"name\":\"ops-checks-scheduler\",\"maxAgeSeconds\":93600}]"
+      }
+     ]
+    },
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "cloudflare_workers_cron_trigger.watchdog[0]",
+   "type": "cloudflare_workers_cron_trigger",
+   "name": "watchdog",
+   "index": 0,
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "schedules": [
+      {
+       "cron": "*/5 * * * *"
+      }
+     ]
+    },
+    "after_unknown": {}
+   }
+  },
+  {
+   "address": "cloudflare_workers_script_subdomain.watchdog[0]",
+   "type": "cloudflare_workers_script_subdomain",
+   "name": "watchdog",
+   "index": 0,
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "script_name": "infra3-watchdog"
+    },
+    "after_unknown": {}
+   }
+  }
+ ]
+}

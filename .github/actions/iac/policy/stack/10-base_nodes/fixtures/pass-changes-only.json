@@ -1,0 +1,26 @@
+{
+ "format_version": "1.2",
+ "planned_values": {
+  "root_module": {
+   "resources": []
+  }
+ },
+ "resource_changes": [
+  {
+   "address": "module.worker_nodes.dokploy_server.node[\"prod00\"]",
+   "type": "dokploy_server",
+   "name": "node",
+   "index": "prod00",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "ip_address": "prod00.in.example.com"
+    },
+    "after_unknown": {}
+   }
+  }
+ ]
+}

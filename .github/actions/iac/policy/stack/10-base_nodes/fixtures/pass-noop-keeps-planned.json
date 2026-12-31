@@ -1,0 +1,36 @@
+{
+ "format_version": "1.2",
+ "planned_values": {
+  "root_module": {
+   "resources": [
+    {
+     "address": "module.worker_nodes.dokploy_server.node[\"prod00\"]",
+     "type": "dokploy_server",
+     "name": "node",
+     "values": {
+      "ip_address": "prod00.in.example.com"
+     },
+     "index": "prod00"
+    }
+   ]
+  }
+ },
+ "resource_changes": [
+  {
+   "address": "module.worker_nodes.dokploy_server.node[\"prod00\"]",
+   "type": "dokploy_server",
+   "name": "node",
+   "index": "prod00",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "before": null,
+    "after": {
+     "ip_address": "vps00.in.example.com"
+    },
+    "after_unknown": {}
+   }
+  }
+ ]
+}
