@@ -369,7 +369,7 @@ laws:
       - "All three environments promote the identical `train-X.Y.Z` manifest and `sha256` image digests: `staging` holds representative small-sample seeds (never full production dumps) and runs `app_benchmark`, while on `production` only the named `stack_converge` task on `Hook(production, deploy, op)` may mutate state to apply the approved manifest and every `pre`, `post`, and `audit` hook task satisfies `writes == false`."
 
   - id: R-021
-    title: Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups
+    title: Deletion Protection, Dedicated Storage, and Immutable WORM Backups
     status: Confirmed
     priority: P0
     depends_on: [R-003, R-013]

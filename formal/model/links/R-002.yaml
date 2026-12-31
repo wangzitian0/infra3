@@ -17,7 +17,7 @@ links:
       clauses:
         - bot_rollback_le_derived
       missing: "the `300`-second bound: the formula still compares the rollback with the derived `3s * 3 = 9s`, and no fact gives a measured rollback time"
-    # 4. staging-reset restores ubuntu100 within 300 seconds or reports failure.
+    # 4. staging-reset restores ubuntu100 or reports failure.
     - sentence: "6074f5a7210fe841"
       clauses:
         - staging_reset_le_derived

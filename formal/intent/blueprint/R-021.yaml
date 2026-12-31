@@ -54,19 +54,22 @@ nodes:
   MOD-08.cold-schedule:
     kind: promise
     module: MOD-08
-    says: "Production is backed up off-site every 24 hours, a run lands within 2 hours, and a newest copy older than 24 hours raises an alert."
+    says: "Production is backed up off-site more often than once a day, a run lands within 2 hours, and a newest copy raises an alert after one run could have finished, within two periods and no later than 24 hours."
     formula: >-
-      code_prod_backup_period_hours == 24 and 0 < code_prod_backup_max_run_hours <= 2
-      and 0 < alert_daily_backup_stale_hours <= 24
-    not_yet: "The stale-backup alert is 48 hours; with one run a day an alert on the age of the copy cannot go below 26 (24 + 2), so the backup has to run more often (wangzitian0/infra3#300)."
+      0 < code_prod_backup_period_hours and 0 < code_prod_backup_max_run_hours <= 2
+      and code_prod_backup_period_hours + code_prod_backup_max_run_hours
+      < alert_daily_backup_stale_hours <= 2 * code_prod_backup_period_hours
+      and alert_daily_backup_stale_hours <= 24
+    not_yet: "Production is backed up every 24 hours and alerts at 48; an alert within 24 hours that does not fire on a healthy day needs a run more often than daily (wangzitian0/infra3#300)."
 
   MOD-08.cold-missing-alert:
     kind: promise
     module: MOD-08
-    says: "An alert fires when no new good copy of a source has reached an off-site package for 24 hours, including when a run fails or is skipped."
+    says: "An alert fires when no new good copy of a source has reached an off-site package for longer than one period plus one run, and no later than 24 hours, including when a run fails or is skipped."
     formula: >-
-      0 < alert_missing_cold_copy_hours <= 24 and the_missing_copy_alert_fires_without_a_daily_run
-    not_yet: "The designed line is 27 hours, and the 27 hour flag is computed inside the daily run; with no run only the missed heartbeat speaks, and nothing ties it to the age of a copy (wangzitian0/infra3#300)."
+      code_prod_backup_period_hours + code_prod_backup_max_run_hours
+      < alert_missing_cold_copy_hours <= 24 and the_missing_copy_alert_fires_without_a_daily_run
+    not_yet: "The designed line is 27 hours with a run every 24, and the 27 hour flag is computed inside the daily run; with no run only the missed heartbeat speaks, and nothing ties it to the age of a copy (wangzitian0/infra3#300)."
 
   MOD-08.cold-retention:
     kind: promise
@@ -77,11 +80,12 @@ nodes:
   MOD-08.nonprod-schedule:
     kind: promise
     module: MOD-08
-    says: "Staging is backed up often enough that a period and a run fit in 48 hours, a run lands within 6 hours, and a newest copy older than 24 hours raises an alert."
+    says: "Staging is backed up more often than once a day, a run lands within 6 hours, and a newest copy raises an alert after one run could have finished, within two periods and no later than 24 hours."
     formula: >-
       0 < code_nonprod_backup_period_hours and 0 < code_nonprod_backup_max_run_hours <= 6
-      and code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours <= 48
-      and 0 < alert_weekly_backup_stale_hours <= 24
+      and code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours
+      < alert_weekly_backup_stale_hours <= 2 * code_nonprod_backup_period_hours
+      and alert_weekly_backup_stale_hours <= 24
     not_yet: "Non-production is backed up every 168 hours and alerts at 192 (wangzitian0/infra3#282)."
 
   R-021.machine-lost-loss:

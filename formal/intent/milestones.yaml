@@ -105,7 +105,7 @@ gates:
 
   - id: V-M3-03
     phase: M3
-    title: "Dedicated production RustFS storage and T-1 offsite backups"
+    title: "Dedicated production RustFS storage and offsite backups"
     exec_after: [V-M3-01]
     delivers_modules: [MOD-05]
 
