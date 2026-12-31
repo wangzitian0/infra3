@@ -1521,32 +1521,3 @@ def test_restore_tfstate_decryption_and_load_empty_vs_nonempty(
         assert "refusing load: target bucket load-test-382 is not empty" in refused.stderr
     finally:
         subprocess.run(["docker", "rm", "-fv", pg_cid], capture_output=True)
-
-
-def test_tmp_probe_pg_readiness_race(own_containers: None) -> None:
-    """TEMPORARY CI diagnostic (#558): record what each readiness probe sees during startup."""
-    import warnings
-
-    probe = (
-        "s=$(pg_isready -q -U postgres; echo $?); t=$(pg_isready -q -h 127.0.0.1 -U postgres;"
-        " echo $?); q=$(psql -U postgres -d postgres -Atc 'select 1' >/dev/null 2>&1; echo $?);"
-        " echo socket=$s tcp=$t psql=$q"
-    )
-    for run in range(3):
-        cid = subprocess.check_output(
-            ["docker", "run", "-d", "--rm", "-e", "POSTGRES_HOST_AUTH_METHOD=trust", PG_IMAGE],
-            text=True,
-        ).strip()
-        try:
-            seen: list[str] = []
-            start = time.monotonic()
-            while time.monotonic() - start < 8:
-                out = subprocess.run(
-                    ["docker", "exec", cid, "sh", "-c", probe], capture_output=True, text=True
-                ).stdout.strip()
-                if not seen or not seen[-1].endswith(out):
-                    seen.append(f"{time.monotonic() - start:.2f}s {out}")
-                time.sleep(0.02)
-            warnings.warn(f"PROBE run {run}: " + " | ".join(seen), stacklevel=1)
-        finally:
-            subprocess.run(["docker", "rm", "-fv", cid], capture_output=True)
