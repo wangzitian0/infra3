@@ -7,6 +7,7 @@ STALE_HOURS=27 OP_STALE_HOURS=192 MIN_FREE_DEF=5368709120 QUOTA_DEF=4294967296 C
 PROD_BACKUP_INTERVAL_HOURS=24 PROD_BACKUP_MAX_RUN_HOURS=2 NONPROD_BACKUP_INTERVAL_HOURS=168 NONPROD_BACKUP_MAX_RUN_HOURS=6 AUTO_INTEGRITY_VERIFY_HOURS=24
 PG_SQL="SELECT table_name || ':' || (xpath('/row/cnt/text()', query_to_xml(format('SELECT count(*) AS cnt FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_schema='public' ORDER BY table_name;"
 VERIFY_CIDS=()
+OV_CID=""
 
 cleanup() {
   local rc=$? cid
@@ -283,7 +284,8 @@ open(sys.argv[2],"wb").write(gzip.compress(("\n".join(out)+"\nCOMMIT;\n").encode
 verify_openbao_snap() {
   local snap="$1" img="$2" key_file="$3" cid="infra3-bao-verify-$$-$RANDOM" tok uk
   [ -s "$key_file" ] || die "openbao unseal key file missing: $key_file" 2
-  VERIFY_CIDS+=("$cid")
+  OV_CID="$cid"
+  trap 'docker rm -fv "$OV_CID" >/dev/null 2>&1 || true' EXIT
   docker run -d --network none --name "$cid" "$img" sh -c 'mkdir -p /tmp/raft && printf "storage \"raft\" { path = \"/tmp/raft\"\n node_id = \"v1\" }\nlistener \"tcp\" { address = \"127.0.0.1:8200\"\n cluster_address = \"127.0.0.1:8201\"\n tls_disable = 1 }\napi_addr = \"http://127.0.0.1:8200\"\ncluster_addr = \"http://127.0.0.1:8201\"\n" > /tmp/bao.hcl && exec bao server -config=/tmp/bao.hcl' >/dev/null || die "openbao verify container failed"
   for _ in $(seq 1 30); do docker exec "$cid" wget -qO- http://127.0.0.1:8200/v1/sys/seal-status >/dev/null 2>&1 && break; sleep 1; done
   read -r uk tok < <(docker exec "$cid" env VAULT_ADDR=http://127.0.0.1:8200 bao operator init -key-shares=1 -key-threshold=1 -format=json | jq -er '[.unseal_keys_b64[0], .root_token] | @tsv') || die "openbao scratch init failed"
