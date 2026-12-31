@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import hcl2
@@ -997,3 +998,90 @@ def test_wrapper_requires_its_own_state_encryption_key_and_never_falls_back(
         )
         assert p.returncode == 2 and "STATE_ENCRYPTION_KEY" in p.stderr, p.stderr
         assert p.stdout == "" and not called.exists()
+
+
+# Every action sequence in which OpenTofu drops an object from the stack.
+_DROPPING_ACTIONS = (
+    ["delete"],
+    ["forget"],
+    ["delete", "create"],
+    ["create", "delete"],
+    ["forget", "create"],
+)
+
+
+def _dropping_plan(tmp_path: Path, actions: list[str]) -> tuple[Path, Path, Path, str]:
+    state_file, log_file, plan_file = (tmp_path / n for n in ("s.json", "tofu.log", "p.tfplan"))
+    change = {"actions": actions, "before": {}, "after": None}
+    plan = {"resource_changes": [{"address": "vault_mount.kv", "change": change}]}
+    state_file.write_text(json.dumps({"plan": plan}), encoding="utf-8")
+    plan_file.write_text(json.dumps(plan), encoding="utf-8")
+    log_file.write_text("", encoding="utf-8")
+    bin_dir = _make_stub_tofu(tmp_path, state_file, log_file)
+    digest = hashlib.sha256(plan_file.read_bytes()).hexdigest()
+    return bin_dir, log_file, plan_file, digest
+
+
+@pytest.mark.parametrize("actions", _DROPPING_ACTIONS, ids=",".join)
+def test_wrapper_apply_refuses_an_unconfirmed_drop(tmp_path: Path, actions: list[str]) -> None:
+    bin_dir, log_file, plan_file, digest = _dropping_plan(tmp_path, actions)
+    res = _run_wrapper(
+        bin_dir, "apply", "stacks/15-secrets/prod", {"EXPECTED_PLAN_SHA256": digest}, plan_file
+    )
+    assert res.returncode != 0
+    assert "pass exact confirm_destroy_targets" in res.stderr, res.stderr
+    assert " apply " not in log_file.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("actions", _DROPPING_ACTIONS, ids=",".join)
+def test_foundation_apply_refuses_an_unconfirmed_drop(tmp_path: Path, actions: list[str]) -> None:
+    bin_dir, log_file, plan_file, digest = _dropping_plan(tmp_path, actions)
+    repo = tmp_path / "repo"
+    for rel in (
+        "stacks/00-foundation/run.sh",
+        ".github/actions/iac/run_iac_stack.sh",
+        "facts.yaml",
+    ):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, repo / rel)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t"]
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "t", "--no-gpg-sign"]):
+        subprocess.run([*git, *args], check=True, capture_output=True)
+    head = subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    # The script's own python3 needs yaml; a symlink would leave the virtualenv behind.
+    python3 = bin_dir / "python3"
+    python3.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+    python3.chmod(0o755)
+
+    facts = yaml.safe_load((ROOT / "facts.yaml").read_text(encoding="utf-8"))
+    env = dict(os.environ)
+    env.pop("CONFIRM_DESTROY_TARGETS", None)
+    env.update(
+        PATH=f"{bin_dir}:{env['PATH']}",
+        INFRA3_OP_LOADED="1",  # never reach 1Password from a test
+        STATE_ENCRYPTION_KEY="a" * 32,
+        PVE_TOKEN_ID="id",
+        PVE_TOKEN_SECRET="secret",
+        TF_VAR_lan_gateway_ip=str(facts["networks"]["lan"]["reserved"]["router"]),
+    )
+    res = subprocess.run(
+        [
+            "bash",
+            str(repo / "stacks/00-foundation/run.sh"),
+            "apply",
+            "--plan-file",
+            str(plan_file),
+            "--confirm-approved-sha",
+            head,
+            "--expected-plan-sha256",
+            digest,
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode != 0
+    assert "pass exact confirm_destroy_targets" in res.stderr, res.stderr
+    assert " apply " not in log_file.read_text(encoding="utf-8")

@@ -93,6 +93,7 @@ summarize_plan_json() {
       elif ($a == ["delete","create"] or $a == ["create","delete"]) then {k:"replace", d:true, show:true, lbl:($a|join(","))}
       elif $a == ["delete"] then {k:"delete", d:true, show:true, lbl:"delete"}
       elif $a == ["forget"] then {k:"forget", d:true, show:true, lbl:"forget"}
+      elif $a == ["forget","create"] then {k:"replace", d:true, show:true, lbl:"forget,create"}
       elif $a == ["no-op"] then
         if $imp then {k:"import", d:false, show:true, lbl:"import"}
         elif $mv then {k:"move", d:false, show:true, lbl:"move"}
@@ -108,7 +109,7 @@ summarize_plan_json() {
 
 verify_destroy_targets() {
   local plan_json="$1" targets_csv confirm_csv
-  targets_csv="$(jq -r '[ (.resource_changes // [])[] | select((.change.actions // []) | (. == ["delete"] or . == ["forget"] or . == ["delete","create"] or . == ["create","delete"])) | .address ] | unique | sort | join(",")' "$plan_json")"
+  targets_csv="$(jq -r '[ (.resource_changes // [])[] | select((.change.actions // []) | any(. == "delete" or . == "forget")) | .address ] | unique | sort | join(",")' "$plan_json")"
   confirm_csv="$(jq -rn --arg s "${CONFIRM_DESTROY_TARGETS:-}" '$s | gsub("\\s+"; ",") | split(",") | map(select(length > 0 and (ascii_downcase != "none"))) | unique | sort | join(",")')"
   if [ -n "$targets_csv" ] && [ "$confirm_csv" != "$targets_csv" ]; then
     echo "ERROR: plan deletes/replaces [${targets_csv}]; pass exact confirm_destroy_targets to proceed" >&2
@@ -139,7 +140,7 @@ post_tfcmt_failure_comment() {
 }
 
 destroy_targets_csv() {
-  jq -r '[ (.resource_changes // [])[] | select((.change.actions // []) | (. == ["delete"] or . == ["forget"] or . == ["delete","create"] or . == ["create","delete"])) | .address ] | unique | sort | if length == 0 then "none" else join(",") end' "$1"
+  jq -r '[ (.resource_changes // [])[] | select((.change.actions // []) | any(. == "delete" or . == "forget")) | .address ] | unique | sort | if length == 0 then "none" else join(",") end' "$1"
 }
 
 plan_changeset_sha256() {
