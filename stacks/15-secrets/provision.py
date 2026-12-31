@@ -316,10 +316,13 @@ def run(args, settings, say) -> int:
         set(args.overwrite),
     )
     declared = {f["env"] for f in manifest["fields"] if f.get("source") == "external"}
+    service_issued = {f["env"] for f in manifest["fields"] if f.get("source") == "service"}
     # A name that had an outside source keeps it, also after a change by hand was accepted.
-    outside = unpack("outside", metadata) | external.keys()
+    outside = (unpack("outside", metadata) | external.keys()) - service_issued
     unchecked = sorted(
-        name for name in (still | declared | outside) - want.compared if want.data.get(name)
+        name
+        for name in (still | declared | outside) - service_issued - want.compared
+        if want.data.get(name)
     )
     sourced = (still | want.matched) & want.data.keys()
 
