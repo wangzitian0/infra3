@@ -90,9 +90,10 @@ def run(monkeypatch, capsys, tmp_path):
     )
 
     def call(bao, *argv, **external):
-        """A run with the model key supplied; LLM_API_KEY="" leaves it out."""
+        """A run with the model key supplied; None leaves a value out."""
         monkeypatch.setattr(provision, "call", bao.call)
         external = {"LLM_API_KEY": "llm-secret", **external}
+        external = {name: value for name, value in external.items() if value is not None}
         settings = {"BAO_ADDR": "http://bao", "BAO_TOKEN": "writer-secret"}
         settings.update({f"EXTERNAL_{name}": value for name, value in external.items()})
         args = ["--app", "canary", "--env", "staging", "--manifest", str(manifest), *argv]
@@ -133,6 +134,7 @@ def test_adopting_a_hand_filled_store_replaces_no_value(run):
     assert bao.meta == {
         "synced_version": str(len(bao.versions)),
         "source1": "APP_PUBLIC_URL,LLM_API_KEY",
+        "outside1": "LLM_API_KEY",
     }
     code, said = run(bao)
     assert code == 0 and "nothing to do" in said
@@ -181,7 +183,7 @@ def test_an_accepted_rotation_by_hand_is_not_undone_by_the_old_source(run):
     bao = Bao(STORE)
     run(bao, "--apply")
     bao.hand_edit(LLM_API_KEY="urgent-secret")
-    code, said = run(bao, "--apply", "--accept-hand-edits", LLM_API_KEY="")
+    code, said = run(bao, "--apply", "--accept-hand-edits", LLM_API_KEY=None)
     assert code == 3 and "not compared, its source was not supplied: LLM_API_KEY" in said
     code, said = run(bao, "--apply")
     assert code == 1 and "conflict" in said and bao.data["LLM_API_KEY"] == "urgent-secret"
@@ -190,7 +192,7 @@ def test_an_accepted_rotation_by_hand_is_not_undone_by_the_old_source(run):
 
 def test_a_value_never_seen_equal_to_its_source_is_not_replaced(run):
     bao = Bao(STORE)
-    assert run(bao, "--apply", LLM_API_KEY="")[0] == 3
+    assert run(bao, "--apply", LLM_API_KEY=None)[0] == 3
     code, said = run(bao, "--apply", LLM_API_KEY="stale-secret")
     assert code == 1 and "conflict" in said and bao.data["LLM_API_KEY"] == "llm-secret"
 
@@ -198,7 +200,7 @@ def test_a_value_never_seen_equal_to_its_source_is_not_replaced(run):
 def test_a_copied_value_whose_source_is_absent_is_not_called_in_sync(run):
     bao = Bao(STORE)
     run(bao, "--apply")
-    code, said = run(bao, LLM_API_KEY="")
+    code, said = run(bao, LLM_API_KEY=None)
     assert code == 3 and "cannot tell" in said
 
 
@@ -232,7 +234,7 @@ def test_replacing_the_password_of_a_url_keeps_its_host_and_database(run):
 
 def test_a_required_outside_value_that_is_absent_is_named(run):
     bao = Bao({k: v for k, v in STORE.items() if k != "LLM_API_KEY"})
-    code, said = run(bao, "--apply", LLM_API_KEY="")
+    code, said = run(bao, "--apply", LLM_API_KEY=None)
     assert code == 1
     assert "missing: LLM_API_KEY" in said and "missing, optional: MAIL_KEY" in said
 
@@ -244,6 +246,7 @@ def test_a_required_outside_value_that_is_absent_is_named(run):
         (Bao(STORE), {"LLM_API_KEY": "has'quote-secret"}),
         (Bao(STORE), {"POSTGRES_PASSWORD": "typed-secret"}),
         (Bao(STORE), {"LLM_APIKEY": "typo-secret"}),
+        (Bao(STORE), {"LLM_API_KEY": ""}),
     ],
 )
 def test_what_cannot_be_done_is_not_a_pass(run, bao, external):
@@ -317,3 +320,24 @@ def test_a_lost_last_written_version_or_a_deleted_latest_one_is_not_passed_over(
     bao.gone = {len(bao.versions)}
     code, said = run(bao, "--apply")
     assert code == 3 and "is deleted" in said and bao.writes == writes
+
+
+def test_an_accepted_change_by_hand_does_not_make_the_source_forgotten(run):
+    bao = Bao(STORE)
+    run(bao, "--apply", NOTIFY_URLS="mailto://mail-secret")  # no manifest field declares it
+    bao.hand_edit(NOTIFY_URLS="mailto://hand-secret")
+    assert run(bao, "--apply", "--accept-hand-edits")[0] == 3
+    code, said = run(bao)
+    assert code == 3 and "not compared, its source was not supplied: NOTIFY_URLS" in said
+
+
+def test_a_name_that_only_the_compose_file_reads_can_be_supplied(run):
+    bao = Bao()
+    run(bao, "--apply", OPENPANEL_CLIENT_ID="client-id-secret")
+    assert bao.data["OPENPANEL_CLIENT_ID"] == "client-id-secret"
+
+
+def test_an_empty_stored_value_with_no_source_is_missing_and_not_uncomparable(run):
+    bao = Bao({**STORE, "MAIL_KEY": ""})
+    code, said = run(bao, "--apply")
+    assert code == 0 and "missing, optional: MAIL_KEY" in said and "not compared" not in said

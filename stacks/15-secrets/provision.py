@@ -46,7 +46,7 @@ STORES = {
 OBJECT_STORE = ("S3_ACCESS_KEY", "S3_SECRET_KEY")
 GENERATED = ("AUTH_TOKEN_SECRET",)
 # The custom metadata keys of this script; other keys stay as they are.
-OURS = re.compile(r"synced_version|next_version|next_digest|(next_)?source\d+")
+OURS = re.compile(r"synced_version|next_version|next_digest|(next_)?source\d+|outside\d+")
 
 
 def with_password(url: str, password: str) -> str:
@@ -157,7 +157,8 @@ def desired(
         name: bool(field.get("required") or env in field.get("required_in", ()))
         for name, field in fields.items()
     }
-    unknown = sorted(external.keys() - fields.keys() - current.keys())
+    read_by_app = set(re.findall(r"\b[A-Z][A-Z0-9_]+\b", compose))
+    unknown = sorted(external.keys() - fields.keys() - current.keys() - read_by_app)
     if unknown:
         raise CannotTell(f"not a variable of this app: {', '.join(unknown)}; check the spelling")
     want = Desired(current, base, copied, overwrite)
@@ -276,8 +277,10 @@ def run(args, settings, say) -> int:
     external = {
         key.removeprefix("EXTERNAL_"): value
         for key, value in settings.items()
-        if key.startswith("EXTERNAL_") and value
+        if key.startswith("EXTERNAL_")
     }
+    if empty := sorted(f"EXTERNAL_{name}" for name, value in external.items() if not value):
+        raise CannotTell(f"supplied but empty: {', '.join(empty)}")
 
     current, version, metadata = entry.state()
     base, synced, copied = last_written(entry, current, version, metadata)
@@ -313,7 +316,11 @@ def run(args, settings, say) -> int:
         set(args.overwrite),
     )
     declared = {f["env"] for f in manifest["fields"] if f.get("source") == "external"}
-    unchecked = sorted((still | declared) & want.data.keys() - want.compared)
+    # A name that had an outside source keeps it, also after a change by hand was accepted.
+    outside = unpack("outside", metadata) | external.keys()
+    unchecked = sorted(
+        name for name in (still | declared | outside) - want.compared if want.data.get(name)
+    )
     sourced = (still | want.matched) & want.data.keys()
 
     say(f"entry: kv/{path}")
@@ -349,12 +356,13 @@ def run(args, settings, say) -> int:
     if writes:
         # Record the intent first: if the record after the write fails, the next run knows it.
         intent = {**others, "next_version": str(version + 1), "next_digest": digest(want.data)}
-        intent |= pack("next_source", sourced)
+        intent |= pack("next_source", sourced) | pack("outside", outside)
         if synced:
             intent |= {"synced_version": str(synced), **pack("source", copied)}
         entry.record(intent, "nothing was written")
         version = entry.write(want.data, version)
     record = {**others, "synced_version": str(version), **pack("source", sourced)}
+    record |= pack("outside", outside & want.data.keys())
     recorded = bool(want.data) and record != metadata
     if recorded:
         entry.record(
