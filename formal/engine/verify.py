@@ -653,6 +653,13 @@ def verify_repo(
         result.hard_errors.extend(solved_pin_errors(compiled, w.prefix, pinned))
     for raw_lit_err in detect_untracked_ir_literals():
         result.hard_errors.append(f"ASSUMED_BYPASS: {raw_lit_err}")
+    max_allow = int(ratchet.get("max_env_allow", 0))
+    if len(ir.env_edges_by_kind["env_allow"]) > max_allow:
+        result.hard_errors.append(
+            f"ENV_ALLOW_RATCHET: {len(ir.env_edges_by_kind['env_allow'])} "
+            f"formal/pinned/env_contract.yaml allow entries exceed ratchet ceiling {max_allow}"
+        )
+
     by_model = set(ratchet.get("true_by_model") or ())
     undecided: set[str] = set()
     decided: set[str] = set()

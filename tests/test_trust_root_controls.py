@@ -30,7 +30,7 @@ from formal.engine.paths import (
     REPO_ROOT,
 )
 from formal.model import ci_gate_ir
-from formal.model.extractors.env_graph import load_live_env_keys
+from formal.model.extractors.env_graph import load_env_contract, load_live_env_keys
 from formal.model.extractors.env_sdk import PIN_PATH, load_sdk_contract
 
 ENGINE_DIR = Path(engine.__file__).resolve().parent
@@ -110,6 +110,7 @@ def test_a_missing_law_directory_is_an_error_in_every_pin_check(tmp_path: Path) 
     def errors() -> dict[str, list[str]]:
         return {
             "sdk_pin": load_sdk_contract(tmp_path)[1],
+            "env_contract": load_env_contract(tmp_path)[1],
             "live_env_keys": load_live_env_keys(tmp_path, today)[2],
         }
 

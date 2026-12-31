@@ -21,9 +21,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from formal.engine.env_kinds import ENV_EDGE_KINDS, ENV_VAR_KINDS
 from formal.model.extractors.env_sdk import load_sdk_contract
 from formal.model.extractors.env_workflow import UNSCOPED, add_b3, extract_wf_secret_refs
+from lib.ssot import load_yaml_text
 
 __all__ = [
     "EnvGraph",
@@ -35,10 +38,10 @@ __all__ = [
 ]
 
 _Edges = dict[str, dict[tuple[str, ...], str]]
-# `env_cons` is extracted and tested, but no formula reads it, so it is not a Z3 relation.
-_KINDS = (*ENV_EDGE_KINDS, "env_cons", *ENV_VAR_KINDS)
-# Gates whose verdict rests on formal/pinned/live_env_keys.json: R-013 through the B1 edges.
-_LIVE_KEY_GATES = (("R-013", "V-M2-05"),)
+_KINDS = (*ENV_EDGE_KINDS, *ENV_VAR_KINDS)
+# Gates whose verdict rests on formal/pinned/live_env_keys.json: R-013 through the B1 edges,
+# R-015 through the producer/consumer clauses over those edges.
+_LIVE_KEY_GATES = (("R-013", "V-M2-05"), ("R-015", "V-M2-01"))
 
 
 @dataclass
@@ -95,6 +98,56 @@ def load_live_env_keys(root: Path, ref_day: date) -> tuple[dict[str, list[str]],
     return {k: sorted(set(v)) for k, v in sorted(gh_raw.items())}, fresh, []
 
 
+def load_env_contract(root: Path) -> tuple[list[dict[str, str]], list[str]]:
+    """Load formal/pinned/env_contract.yaml: the settings that may be read with no supplier."""
+    path = root / "formal" / "pinned" / "env_contract.yaml"
+    if not path.is_file():
+        partial = not path.parent.is_dir() and not (root / "facts.yaml").is_file()
+        return [], ([] if partial else ["missing"])
+    from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+
+    class _Entry(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        boundary: str
+        var: str
+        reason: str
+
+        @field_validator("reason")
+        @classmethod
+        def _why(cls, v: str) -> str:
+            if len(v.strip()) < 10:
+                raise ValueError("a reason must be a real sentence")
+            return v
+
+    class _Doc(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        schema_version: int
+        allow: list[_Entry]
+
+    try:
+        doc = _Doc.model_validate(load_yaml_text(path.read_text(encoding="utf-8")))
+    except (OSError, yaml.YAMLError, ValidationError) as exc:
+        return [], [f"invalid:{str(exc)[:200]}"]
+    keys = [(e.boundary, e.var) for e in doc.allow]
+    if len(set(keys)) != len(keys) or not all(b and v for b, v in keys):
+        return [], ["allow entries need a unique boundary and var"]
+    return [e.model_dump() for e in doc.allow], []
+
+
+def _add_contract(g: EnvGraph, root: Path) -> None:
+    """Bind the declared entries; each one must still be a read with no supplier."""
+    allow, errs = load_env_contract(root)
+    g.errors.extend(("R-015", "V-M2-01", f"env_contract:{e}") for e in errs)
+    for e in allow:
+        key = (e["boundary"], e["var"])
+        if e["boundary"] not in g.boundaries:
+            g.errors.append(("R-015", "V-M2-01", f"env_contract:unknown_boundary:{key}"))
+        elif key in g.edges["env_prod"] or key not in g.edges["env_cons"]:
+            g.errors.append(("R-015", "V-M2-01", f"env_contract:unused_allow:{key}"))
+        else:
+            g.add("env_allow", key, e["reason"])
+
+
 def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
     """Extract the SDK consumer facts and the B1 and B3 boundaries from `root`."""
     g = EnvGraph()
@@ -139,6 +192,7 @@ def build_env_graph(root: Path, *, as_of: date | None = None) -> EnvGraph:
         if "yaml_error" not in f:
             g.add("env_fallback", (f.split(":", 1)[1],), f"{f.split(':', 1)[0]}: secrets.X || ''")
     add_named_fallbacks(g, root)
+    _add_contract(g, root)
     return g
 
 

@@ -63,11 +63,11 @@ What the formulas of a sentence leave out, or ask beyond it.
 | `R-012` | Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DO… | only the gateway DNS and Tailscale Split DNS resolve the private names |  |
 | `R-013` | Secrets have one source of truth by origin: externally issued secrets … | the whole sentence | no formula reads the vaults, their service accounts, the state files or the items of the agent vault: see the R-013 lines on the proof board |
 | `R-013` | OpenBao uses an encrypted persistent volume on `dokploy00`.… | the whole sentence | no formula reads how a disk is encrypted: see the R-013 lines on the proof board |
-| `R-013` | Application containers receive runtime secrets exclusively via `vault-… | continuous retry until OpenBao unseals, absence of plaintext secrets on persistent server disks or in Git, and that on-disk bootstrap files are limited to 0600 root:root AppRole files and dokploy00's unseal token |  |
+| `R-013` | Application containers receive runtime secrets exclusively via `vault-… | continuous retry until OpenBao unseals, absence of plaintext secrets on persistent server disks or in Git, and that on-disk bootstrap files are limited to 0600 root:root AppRole files and dokploy00's unseal token; a secret also reaches containers through the environment today (#161) |  |
 | `R-015` | Business applications and `infra2-sdk` require zero code changes acros… | only that the shared module passes the settings the vendored contract requires: no formula reads what an upgrade changes in an application |  |
-| `R-015` | No sensitive value is set in the deployment platform's plain-text envi… | a sensitive value under a name that the vendored schema does not mark sensitive (#161) |  |
+| `R-015` | No sensitive value is set in the deployment platform's plain-text envi… | a sensitive value under a name that the vendored schema does not mark sensitive: it is not met today, `VAULT_SECRET_ID` is set in plain text (#161) |  |
 | `R-015` | Every setting that a deployment requires is provided before it goes li… | that the secret store holds the value before the deployment goes live (#241) |  |
-| `R-015` | A missing setting fails at once: no other value and no empty one silen… | shell and JavaScript are not read |  |
+| `R-015` | A missing key fails at once: no other key and no empty value silently … | shell and JavaScript are not read, and it is not met today: six keys have a stand-in and four compose files pass an empty key on (#469) |  |
 | `R-015` | Application repositories release immutable `vX.Y.Z` versions independe… | the whole sentence | no formula reads how an application releases: see the R-015 lines on the proof board |
 | `R-015` | Shared platform telemetry outages (`otlp`, `analytics`) degrade applic… | the whole sentence | no formula stops the telemetry collector and reads health: see the R-015 lines on the proof board |
 | `R-016` | The entire infrastructure must be rebuildable from bare metal using at… | the whole sentence | no formula counts the sources a rebuild reads: see the R-016 lines on the proof board |
@@ -208,14 +208,14 @@ requirement rests on it.
 
 One state for each clause. `python3 -m formal.engine ledger` prints the same as JSON.
 
-proved: 127 · assumed: 40 · not built: 5 · cannot tell: 4 · broken: 0
+proved: 128 · assumed: 40 · not built: 5 · cannot tell: 4 · broken: 0
 
 ### By milestone step
 
 | Step | Title | proved | assumed | not built | cannot tell | broken | Reads | Waits for |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `V-M1-01` | Bare-metal host, dual rescue doors, and out-of-pool ops00 baseline | 20 | 12 | 0 | 0 | 0 | assumed | - |
-| `V-M2-01` | Pool bridge, template, state buckets, and inventory governance | 36 | 22 | 0 | 0 | 0 | assumed | - |
+| `V-M2-01` | Pool bridge, template, state buckets, and inventory governance | 37 | 22 | 0 | 0 | 0 | assumed | - |
 | `V-M2-02` | Foundation pool VMs, gateway00 firewall, and bot_os golden snapshot | 7 | 1 | 0 | 0 | 0 | assumed | - |
 | `V-M2-03` | dokploy00 OpenBao auto-unseal retries and Swarm address | 3 | 0 | 0 | 0 | 0 | assumed | - |
 | `V-M2-04` | Hosted runner Access TCP, provider encapsulation, and rebuild sources | 1 | 0 | 0 | 0 | 0 | assumed | - |
@@ -320,7 +320,7 @@ Sources: https://docs.github.com/en/repositories/managing-your-repositorys-setti
 
 Depends on: R-001 · Enforced by: MOD-07, MOD-08
 Verification: predicate `r002_reversion_sla` · Repo check: unified Z3 spec
-Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_snapshot_rollback_sec=10`, `derived_rollback_sla_sec=9`, `derived_staging_reset_sla_sec=300` (+1 more)
+Omission witness (without `R-002`): `bot_memory_and_r2_versioned=False`, `bot_memory_external_preserved=False`, `bot_snapshot_rollback_sec=0`, `derived_rollback_sla_sec=9`, `derived_staging_reset_sla_sec=300` (+1 more)
 Priors: measured_baselines
 Sources: https://pve.proxmox.com/pve-docs/qm.1.html
 
@@ -345,7 +345,7 @@ Sources: https://controlplane.com/blog/post/cloud-outage-tracker, https://www.to
 
 Depends on: R-001 · Enforced by: MOD-02, MOD-03
 Verification: predicate `r004_dual_rescue` · Repo check: unified Z3 spec
-Omission witness (without `R-004`): `cf_local_audtag_enforced=True`, `cf_up=False`, `gw_up=False`, `rescue_via_cf=False`, `rescue_via_ts=False` (+4 more)
+Omission witness (without `R-004`): `cf_local_audtag_enforced=False`, `cf_up=False`, `gw_up=False`, `rescue_via_cf=False`, `rescue_via_ts=False` (+4 more)
 Priors: tailscale_free_plan
 Sources: https://tailscale.com/pricing, https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/, https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/
 
@@ -419,7 +419,7 @@ Sources: https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt
 
 Depends on: R-001 · Enforced by: MOD-03, MOD-04, MOD-05
 Verification: predicate `r011_isolation` · Repo check: unified Z3 spec
-Omission witness (without `R-011`): `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=False`, `bot_reaches_prod_multihop=False`, `bot_reaches_prod_s3_multihop=False`, `gw_inner_ipfilter_enabled=False` (+14 more)
+Omission witness (without `R-011`): `bot_access_prod_or_backup_r2=False`, `bot_reaches_openbao_or_dokploy_multihop=False`, `bot_reaches_prod_multihop=False`, `bot_reaches_prod_s3_multihop=True`, `gw_inner_ipfilter_enabled=False` (+14 more)
 Sources: https://pve.proxmox.com/wiki/Firewall, https://tailscale.com/kb/1337/policy-syntax
 
 1. Pool VMs inside `$INTERNAL_LAN_CIDR` (single-hop, multi-hop pivot, or spoofed IP) are blocked from initiating connections to any `$HOME_LAN_CIDR` address, and household LAN devices are blocked from directly reaching `$OPS_LAN_IP`.
@@ -470,7 +470,7 @@ Sources: https://12factor.net/config, https://developers.cloudflare.com/cloudfla
 1. Business applications and `infra2-sdk` require zero code changes across infrastructure upgrades.
 2. No sensitive value is set in the deployment platform's plain-text environment. A name that the infra2-sdk `shared_env.yaml` schema v3 marks sensitive is one such value (vendored at `services/canary/`, hashes pinned in `formal/pinned/env_sdk_pin.yaml`).
 3. Every setting that a deployment requires is provided before it goes live.
-4. A missing setting fails at once: no other value and no empty one silently takes its place.
+4. A missing key fails at once: no other key and no empty value silently takes its place.
 5. Application repositories release immutable `vX.Y.Z` versions independently via a self-contained Compose and SDK environment contract check with zero cross-repo ledger coupling.
 6. Legacy self-hosted `authentik` identity middleware is retired in favor of Cloudflare Access; `0` tracked configs, Compose stacks, or OpenTofu modules may deploy or reference `authentik`.
 7. Shared platform telemetry outages (`otlp`, `analytics`) degrade application observability without breaking application `/health` readiness responses.
@@ -492,7 +492,7 @@ Sources: https://docs.docker.com/reference/compose-file/configs/, https://opento
 
 Depends on: R-001 · Enforced by: MOD-01
 Verification: predicate `r017_public_repo_trust_root` · Repo check: unified Z3 spec
-Omission witness (without `R-017`): `actions_sha_pinned=False`, `ai_can_weaken_own_gate=False`, `gh_prod_env_requires_owner_on_main=True`, `pr_plan_gate_blocks_broken_plan=False`, `pre_merge_write_debt_bounded=False` (+4 more)
+Omission witness (without `R-017`): `actions_sha_pinned=False`, `ai_can_weaken_own_gate=True`, `gh_prod_env_requires_owner_on_main=True`, `pr_plan_gate_blocks_broken_plan=False`, `pre_merge_write_debt_bounded=False` (+4 more)
 Priors: github_public_repo_governance
 Sources: https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment, https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners, https://docs.github.com/en/communities/moderating-comments-and-conversations/limiting-interactions-in-your-repository
 
@@ -543,7 +543,7 @@ Sources: https://docs.github.com/en/actions/using-jobs/using-concurrency, https:
 
 Depends on: R-003, R-013 · Enforced by: MOD-05, MOD-08
 Verification: predicate `r021_worm_backup_protection` · Repo check: unified Z3 spec
-Omission witness (without `R-021`): `alert_daily_backup_stale_hours=3`, `alert_weekly_backup_stale_hours=1`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
+Omission witness (without `R-021`): `alert_daily_backup_stale_hours=1`, `alert_weekly_backup_stale_hours=1`, `backup_mount_verified_before_write=False`, `code_auto_integrity_verify_hours=1`, `code_nonprod_backup_max_run_hours=1` (+19 more)
 Priors: replication_topologies, component_capabilities, measured_baselines
 Sources: https://developers.cloudflare.com/r2/buckets/bucket-locks/, https://opentofu.org/docs/language/meta-arguments/lifecycle/, https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html, https://github.com/rustfs/rustfs/releases
 
@@ -597,7 +597,7 @@ Sources: https://tailscale.com/pricing
 
 Depends on: R-003 · Enforced by: MOD-06
 Verification: predicate `r025_control_plane_glue_ratio` · Repo check: unified Z3 spec
-Omission witness (without `R-025`): `control_plane_glue_lines=5`, `declarative_compose_lines=1`, `infra_duplicates_app_test_glue=False`, `max_glue_to_compose_ratio=4`
+Omission witness (without `R-025`): `control_plane_glue_lines=52`, `declarative_compose_lines=1`, `infra_duplicates_app_test_glue=False`, `max_glue_to_compose_ratio=4`
 Sources: https://docs.docker.com/reference/compose-file/, https://opentofu.org/docs/language/modules/
 
 1. Unique imperative control-plane glue across `scripts/`, `.github/actions/`, and `stacks/` (`*.{sh,py}`, deduplicating byte-identical `CODEOWNERS` wrapper mirrors) must remain at most `4:1` in line count relative to declarative service manifests and inlined sidecar configs (`services/**/*.{yaml,yml,xml}`).

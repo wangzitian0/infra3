@@ -19,6 +19,7 @@ from formal.engine.modules import compute_stratum_poset, load_modules
 from formal.engine.registry import RepoIR
 from formal.model.ci_gate_ir import _check_plan_closure_and_gates, _check_workflows_hygiene
 from formal.model.extractors.common import find_authentik_hits, parse_codeowners
+from formal.model.extractors.env_deploy import _interpolations, _leaves, _passed_through
 from formal.model.extractors.env_graph import build_env_graph
 from formal.model.extractors.env_workflow import local_workflow
 from formal.model.modules_ir import _is_main_ref_conjunctive, extract_module_contracts
@@ -262,6 +263,9 @@ def test_the_public_scan_is_part_of_the_required_check() -> None:
     assert required is design_value("the_public_scan_is_part_of_the_required_check")
 
 
+OWN_ISSUE_WRITERS = (".github/actions/iac/drift_report.sh", ".github/workflows/link-check.yml")
+
+
 def test_plan_comments_carry_counts_and_names() -> None:
     iac = ROOT / ".github" / "actions" / "iac"
     config = yaml.safe_load(_text(iac / "tfcmt.yaml"))
@@ -277,11 +281,22 @@ def test_plan_comments_carry_counts_and_names() -> None:
     passed_in = set(re.findall(r'-var "(\w+):', _text(iac / "run_iac_stack.sh")))
     names = {"target", "formal_status", "destroy_targets", "changeset_sha256"}
     names |= {"pr_head_sha", "bind_sha"}
-    others = [
-        path
-        for path in _tracked(".github")
-        if re.search(r"gh pr comment|createComment", _text(path))
-    ]
+    # A call of `gh api` writes when it sends a field, a body or a writing method.
+    flags = r"-f|-F|--field|--raw-field|--input|(?:-X|--method)[ =]?(?:POST|PATCH|PUT)"
+    writes = re.compile(rf"(?:^|\s)(?:{flags})(?:\s|=)")
+    others = []
+    for path in _tracked(".github"):
+        text = _text(path).replace("\\\n", " ")
+        posted = [
+            line
+            for line in text.splitlines()
+            if re.search(r"\bgh api\b.*comments|api\.github\.com.*comments", line)
+            and (writes.search(line) or re.search(r"\bcurl\b.*(?:-d|--data\S*|-X ?POST)", line))
+        ]
+        if posted or re.search(r"gh (?:pr|issue) comment|createComment|addComment", text):
+            others.append(path)
+    # These two write on their own issue, with stack names, exit codes and link results.
+    others = [path for path in others if path not in {ROOT / name for name in OWN_ISSUE_WRITERS}]
     safe = printed <= allowed and passed_in <= names and not others
     assert safe is design_value("plan_comments_carry_counts_and_names_only"), (printed, passed_in)
 
@@ -311,7 +326,6 @@ def test_stack_declarations_that_put_a_secret_into_state() -> None:
 
 def test_credentials_given_to_containers_through_the_environment() -> None:
     given: list[tuple[str, str]] = []
-    empty: list[tuple[str, str]] = []
     for path in sorted((ROOT / "services").glob("*/compose.yaml")):
         for name, service in (load_yaml_text(_text(path)).get("services") or {}).items():
             settings = service.get("environment") or {}
@@ -321,10 +335,28 @@ def test_credentials_given_to_containers_through_the_environment() -> None:
                 if not CREDENTIAL.search(key):
                     continue
                 given.append((path.parent.name, name))
-                if re.fullmatch(r"\$\{\w+:?-\}", str(value)):
-                    empty.append((path.parent.name, name))
     assert len(given) == design_value("secrets_given_to_a_container_through_its_environment")
-    assert len(empty) == design_value("keys_passed_on_empty_when_missing")
+
+
+def _compose_files() -> dict[str, str]:
+    files = sorted((ROOT / "services").glob("*/compose*.y*ml"))
+    assert files, "no compose file was read"
+    return {p.parent.name: _text(p) for p in files}
+
+
+def test_compose_reads_of_a_key_stop_when_it_is_missing() -> None:
+    passed_on: set[tuple[str, str]] = set()
+    for service, text in _compose_files().items():
+        doc = load_yaml_text(text)
+        # `${KEY}`, `$KEY`, `${KEY:-}` and a bare `KEY:` all go on with an empty value.
+        reads = [(name, op) for leaf in _leaves(doc) for name, op, _ in _interpolations(leaf)]
+        reads += [(name, "") for name in _passed_through(doc)]
+        passed_on |= {
+            (service, name)
+            for name, op in reads
+            if CREDENTIAL.search(name) and op not in ("?", ":?")
+        }
+    assert len(passed_on) == design_value("keys_passed_on_empty_when_missing"), passed_on
 
 
 def test_settings_of_the_deployment_platform() -> None:
@@ -351,6 +383,11 @@ def test_keys_that_stand_in_for_another() -> None:
             for key, other in re.findall(pattern, text):
                 if key != other:
                     found.add((path.relative_to(ROOT).as_posix(), key, other))
+    for service, text in _compose_files().items():
+        # A value written into the file stands in for the key just as another key does.
+        for key, _ in re.findall(r"(?<!\$)\$\{(\w+):?-([^}$]+)\}", text):
+            if CREDENTIAL.search(key):
+                found.add((f"services/{service}", key, "a written value"))
     assert len(found) == design_value("keys_with_another_key_standing_in"), sorted(found)
 
 

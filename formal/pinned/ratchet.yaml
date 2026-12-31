@@ -1,6 +1,8 @@
 schema_version: 1
+# The length of the allow list in formal/pinned/env_contract.yaml may only shrink.
 # What was proved before a change may not fall back after it: `formal.engine ratchet` computes
 # that from the base commit, so no list here records progress.
+max_env_allow: 19
 # Built clauses that no fact decides yet. The check fails when such a clause is not listed, and
 # when a listed one reads decided: closing it is an owner decision, because an axiom (not
 # owner-reviewed) could otherwise close it by resting on any true fact. A clause that is not
@@ -103,6 +105,7 @@ pinned_clauses:
     no_authentik_deployed: "bac605a69cc3e5d4"
     sdk_no_code_rewrite: "9fb04f375e8ad75f"
     portal_access_replaces_authentik: "c0f8293e05bac2ec"
+    env_optional_consumer_declared: "18eb9d4a21d32a60"
     env_no_silent_fallback: "1a77c695a9ab42b4"
   R-016:
     module_encapsulation_clean: "d0a4fed54e79fa44"

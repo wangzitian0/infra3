@@ -130,10 +130,6 @@ waivers:
     to: gone
     reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): one-ended settings and alias names are a means."
     decided_on: 2026-12-31
-  - id: clause:R-015/env_optional_consumer_declared
-    to: gone
-    reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): one-ended settings and alias names are a means."
-    decided_on: 2026-12-31
   - id: clause:R-015/env_no_alias_names
     to: gone
     reason: "The owner approved dropping this sentence on 2026-12-31 (wangzitian0/infra3#435): one-ended settings and alias names are a means."

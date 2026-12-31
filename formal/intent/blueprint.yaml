@@ -503,13 +503,13 @@ nodes:
   MOD-04.no-empty-key:
     kind: promise
     module: MOD-04
-    says: "No compose file passes a missing key on as an empty one."
+    says: "No compose file passes a missing key on as an empty one, however it writes the read."
     formula: "keys_passed_on_empty_when_missing == 0"
     not_yet: "Four compose files pass a missing VAULT_SECRET_ID on as an empty string (wangzitian0/infra3#469)."
   MOD-04.dependencies-point-down:
     kind: promise
     module: MOD-04
-    says: "No stack, compose file or declared flow makes a layer need an upper or parallel one, to run or to be converged."
+    says: "No layer needs an upper or parallel one, as far as these say it: the providers of the stacks, the declared flows, and whether the applications or the object store wait for the observability layer to start or to report healthy."
     formula: "dependencies_on_a_layer_above == 0"
   MOD-04.portal-sign-in:
     kind: promise
@@ -637,9 +637,9 @@ nodes:
   R-015.no-other-stand-in:
     kind: claim
     of: R-015
-    says: "Every other missing setting fails at once too: no default, script or template covers it."
-    formula: "no_missing_setting_is_covered_in_any_other_way"
-    not_yet: "No check reads how shell scripts, templates and applications stop on a missing setting (wangzitian0/infra3#469)."
+    says: "Scripts, templates and applications stop at once on a missing key too."
+    formula: "no_missing_key_is_covered_in_any_other_way"
+    not_yet: "No check reads how shell scripts, templates and applications stop on a missing key (wangzitian0/infra3#469)."
   R-015.portal-sign-in:
     kind: claim
     of: R-015
@@ -694,8 +694,14 @@ nodes:
   R-016.lower-needs-no-upper:
     kind: claim
     of: R-016
-    says: "No layer needs an upper or parallel one to run or to be converged, as far as the stacks, compose files and declared flows say."
+    says: "No layer needs an upper or parallel one, as far as these say it: the providers of the stacks, the declared flows, and whether the applications or the object store wait for the observability layer to start or to report healthy."
     formula: "dependencies_on_a_layer_above == 0"
+  R-016.no-other-way-up:
+    kind: claim
+    of: R-016
+    says: "Nothing else that a layer reads or calls makes it need an upper or parallel one."
+    formula: "no_layer_needs_a_layer_above_in_any_other_way"
+    not_yet: "The proof graph reads no other dependency: what a service calls while it runs shows only when an upper layer is broken on purpose (wangzitian0/infra3#318)."
   R-016.upper-fault-contained:
     kind: claim
     of: R-016

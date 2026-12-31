@@ -137,6 +137,7 @@ class ProposalsFileModel(BaseModel):
 class RatchetModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal[1]
+    max_env_allow: Annotated[int, Field(strict=True, ge=0)] = 0
     pinned_clauses: dict[LawId, dict[NonEmptyStr, NonEmptyStr]] = Field(default_factory=dict)
     true_by_model: list[NonEmptyStr] = Field(default_factory=list)  # R-000/clause
     undecided_clauses: list[NonEmptyStr] = Field(default_factory=list)  # R-000/clause
@@ -186,6 +187,11 @@ def load_ratchet(path: Path = RATCHET_PATH) -> dict[str, Any]:
         "true_by_model": list(data.get("true_by_model") or ()),
         "undecided_clauses": list(data.get("undecided_clauses") or ()),
     }
+    if "max_env_allow" in data:
+        val = data["max_env_allow"]
+        if not is_strict_int(val) or val < 0:
+            raise ValueError(f"{path}: max_env_allow must be a non-negative integer")
+        out["max_env_allow"] = val
     return out
 
 

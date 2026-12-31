@@ -506,6 +506,10 @@ def test_legacy_symbols_removed_and_iac_triggers_watchdog() -> None:
     assert 'name = "WATCHDOG_AUTH_TOKEN"' in tf_src
     assert "local.watchdog_cfg.auth_token" in tf_src
 
+    env_contract_path = ROOT / "formal" / "pinned" / "env_contract.yaml"
+    env_contract_src = env_contract_path.read_text(encoding="utf-8")
+    assert "WATCHDOG_AUTH_TOKEN" not in env_contract_src
+
     iac_src = (ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8")
     assert "watchdog-trigger" in iac_src
     assert "inputs.action != 'plan-summary'" in iac_src

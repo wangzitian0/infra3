@@ -245,7 +245,7 @@ laws:
       - "Business applications and `infra2-sdk` require zero code changes across infrastructure upgrades."
       - "No sensitive value is set in the deployment platform's plain-text environment. A name that the infra2-sdk `shared_env.yaml` schema v3 marks sensitive is one such value (vendored at `services/canary/`, hashes pinned in `formal/pinned/env_sdk_pin.yaml`)."
       - "Every setting that a deployment requires is provided before it goes live."
-      - "A missing setting fails at once: no other value and no empty one silently takes its place."
+      - "A missing key fails at once: no other key and no empty value silently takes its place."
       - "Application repositories release immutable `vX.Y.Z` versions independently via a self-contained Compose and SDK environment contract check with zero cross-repo ledger coupling."
       - "Legacy self-hosted `authentik` identity middleware is retired in favor of Cloudflare Access; `0` tracked configs, Compose stacks, or OpenTofu modules may deploy or reference `authentik`."
       - "Shared platform telemetry outages (`otlp`, `analytics`) degrade application observability without breaking application `/health` readiness responses."

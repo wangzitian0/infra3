@@ -42,8 +42,20 @@ def env_secret_clauses(w: World) -> list[Clause]:
 
 
 def env_contract_clauses(w: World) -> list[Clause]:
-    e, (_, v) = w.env, _bv(w)
+    e, (b, v) = w.env, _bv(w)
     return [
+        # An optional consumer with no producer must be declared in env_contract.yaml.
+        (
+            "V-M2-01",
+            "env_optional_consumer_declared",
+            z3.ForAll(
+                [b, v],
+                z3.Implies(
+                    z3.And(e.cons(b, v), z3.Not(e.prod(b, v)), z3.Not(e.req(b, v))),
+                    e.allow(b, v),
+                ),
+            ),
+        ),
         # I5: no variable is read with a silent fallback to another name or to the empty string.
         ("V-M2-01", "env_no_silent_fallback", z3.ForAll([v], z3.Not(e.fallback(v)))),
     ]

@@ -221,7 +221,7 @@ links:
       clauses:
         - secrets_tmpfs_only
         - env_sensitive_not_plain
-      missing: "continuous retry until OpenBao unseals, absence of plaintext secrets on persistent server disks or in Git, and that on-disk bootstrap files are limited to 0600 root:root AppRole files and dokploy00's unseal token"
+      missing: "continuous retry until OpenBao unseals, absence of plaintext secrets on persistent server disks or in Git, and that on-disk bootstrap files are limited to 0600 root:root AppRole files and dokploy00's unseal token; a secret also reaches containers through the environment today (#161)"
     # 4. GitHub Actions workflows reference only the fixed O(1) bootstrap secret ...
     - sentence: "b99e5234dae35d4c"
       clauses:
@@ -237,17 +237,18 @@ links:
     - sentence: "9766e415ff358fda"
       clauses:
         - R-013/env_sensitive_not_plain
-      missing: "a sensitive value under a name that the vendored schema does not mark sensitive (#161)"
+      missing: "a sensitive value under a name that the vendored schema does not mark sensitive: it is not met today, `VAULT_SECRET_ID` is set in plain text (#161)"
     # 3. Every setting that a deployment requires is provided before it goes live.
     - sentence: "bf8a9be529378bd8"
       clauses:
         - R-013/env_required_is_provided
+        - env_optional_consumer_declared
       missing: "that the secret store holds the value before the deployment goes live (#241)"
-    # 4. A missing setting fails at once: no other value and no empty one silently ...
-    - sentence: "b6bd930111df629d"
+    # 4. A missing key fails at once: no other key and no empty value silently takes ...
+    - sentence: "6a8c058545fe8a27"
       clauses:
         - env_no_silent_fallback
-      missing: "shell and JavaScript are not read"
+      missing: "shell and JavaScript are not read, and it is not met today: six keys have a stand-in and four compose files pass an empty key on (#469)"
     # 5. Application repositories release immutable vX.Y.Z versions independently via a ...
     - sentence: "8299e7c74923552e"
       note: "no formula reads how an application releases: see the R-015 lines on the proof board"
