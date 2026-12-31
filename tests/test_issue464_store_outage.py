@@ -34,3 +34,12 @@ def test_a_store_outage_neither_reports_a_vm_silent_nor_resolves_its_alert(
     assert checks(3) == ["P1: host/prod00"]
     down.add("clickhouse-otlp")
     assert checks(3) == ["P0: clickhouse-otlp"]
+    # The cycle reads no report during an outage; the evaluator holds an old one back too.
+    old = {**healthy_report("prod00"), "generated_at_unix": 0}
+    assert not runner.evaluate_host_faults(
+        {"prod00": old},
+        runner.DEFAULT_THRESHOLDS,
+        now_ts=3600,
+        expected_hosts=("prod00",),
+        clickhouse_ok=False,
+    )
