@@ -14,6 +14,8 @@ on:
       - "modules/**"
       - "stacks/**"
       - "services/**"
+      - "hosts/**"
+      - "scripts/**"
       - ".github/actions/**"
       - ".github/workflows/iac.yml"
   workflow_dispatch:
@@ -26,11 +28,6 @@ on:
           - preview
           - staging
           - production
-      candidate_train:
-        description: "Optional candidate train tag (train-X.Y.Z) for preview runs"
-        required: false
-        type: string
-        default: ""
       stack:
         description: "Stack directory relative to repo root"
         required: true
@@ -84,6 +81,9 @@ jobs:
     name: validate
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
     outputs:
       nonprod_changed: ${{ steps.changes.outputs.nonprod_changed }}
       prod_pin_changed: ${{ steps.changes.outputs.prod_pin_changed }}
@@ -110,6 +110,8 @@ jobs:
           iac_syntax_changed="true"
           changed_files=""
           if [ "$EVENT_NAME" = "push" ]; then
+            # nonprod_changed: the push changes what a release `.iac` deploys, so it is previewed,
+            # gets a train and goes to staging. A release pins only a commit that has a train.
             base="$BEFORE_SHA"
             if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
               base="HEAD~1"
@@ -117,7 +119,7 @@ jobs:
             if git rev-parse --verify "$base" >/dev/null 2>&1; then
               changed_files="$(git diff --name-only "$base" HEAD)"
             fi
-            if printf '%s\n' "$changed_files" | grep -qE '^(stacks/30-apps/staging/|modules/stack/|services/|facts\.yaml$|names\.json$)'; then
+            if printf '%s\n' "$changed_files" | grep -qE '^(stacks/|modules/|services/|hosts/|scripts/|facts\.yaml$|names\.json$)'; then
               nonprod_changed="true"
             fi
             if printf '%s\n' "$changed_files" | grep -qE '^production\.json$'; then
@@ -147,6 +149,13 @@ jobs:
             echo "prod_pr_plan=${prod_pr_plan}"
             echo "iac_syntax_changed=${iac_syntax_changed}"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Refuse a release that is not a verified or applied train (R-018)
+        if: github.event_name == 'pull_request' && steps.changes.outputs.prod_pin_changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: python3 .github/actions/iac/train.py verify-release production.json
 
       - name: Set up OpenTofu
         if: steps.changes.outputs.iac_syntax_changed == 'true'
@@ -245,6 +254,8 @@ jobs:
     permissions:
       contents: read
     environment: preview
+    outputs:
+      manifest: ${{ steps.manifest.outputs.manifest }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -255,12 +266,17 @@ jobs:
       - name: Run zero-secret blank-store whole-train preview (R-020)
         env:
           GITHUB_RUN_ID: ${{ github.run_id }}
-          CANDIDATE_TRAIN: ${{ inputs.candidate_train }}
           PREVIEW_WORK_DIR: ${{ runner.temp }}/infra3-preview-${{ github.run_id }}
+          PREVIEW_MANIFEST_FILE: ${{ runner.temp }}/train-candidate.json
         run: |
           set -euo pipefail
           python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends python3-yaml >/dev/null; }
           bash .github/actions/iac/run_iac_stack.sh preview-train
+
+      # A step of its own: nothing that an App image prints can set this output.
+      - name: Hand the verified manifest to the train job
+        id: manifest
+        run: echo "manifest=$(jq -c . "$RUNNER_TEMP/train-candidate.json")" >> "$GITHUB_OUTPUT"
 
       - name: Tear down ephemeral blank-store preview containers
         if: always()
@@ -269,13 +285,42 @@ jobs:
           PREVIEW_WORK_DIR: ${{ runner.temp }}/infra3-preview-${{ github.run_id }}
         run: bash .github/actions/iac/run_iac_stack.sh preview-teardown
 
+  # The only job that mints a train (R-018, R-020). It runs no App image, and a preview that is
+  # red or skipped never reaches it.
+  train:
+    name: train
+    needs: [preview]
+    if: needs.preview.outputs.manifest != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.issue.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Issue the release train of the verified commit
+        id: issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          MANIFEST: ${{ needs.preview.outputs.manifest }}
+        run: python3 .github/actions/iac/train.py issue
+
+  # A push deploys only the train that this run's preview issued or confirmed. A manual run has no
+  # preview of its own and deploys the train that was issued earlier for its commit, or fails.
   staging:
     name: staging
-    needs: [validate]
+    needs: [validate, train]
     if: >-
-      github.ref == 'refs/heads/main' && (
+      github.ref == 'refs/heads/main' && !cancelled() && needs.validate.result == 'success' && (
         (github.event_name == 'workflow_dispatch' && inputs.environment == 'staging') ||
-        (github.event_name == 'push' && needs.validate.outputs.nonprod_changed == 'true')
+        (github.event_name == 'push' && needs.train.result == 'success' && needs.train.outputs.tag != '')
       )
     concurrency:
       group: iac-staging-${{ github.event_name == 'workflow_dispatch' && inputs.action != 'apply' && format('plan-{0}', github.run_id) || 'apply' }}
@@ -290,7 +335,15 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Check out the release train of this commit
+        run: |
+          set -euo pipefail
+          train="$(python3 .github/actions/iac/train.py at "$GITHUB_SHA")"
+          git checkout --quiet --detach "refs/tags/${train}"
+          echo "PASS: staging deploys ${train} ($(git rev-parse HEAD))"
 
       - name: Set up OpenTofu
         uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
@@ -400,11 +453,8 @@ jobs:
           if [ -z "${STAGING_RUSTFS_ROLE_ID:-}" ] && [ -z "${STAGING_CANARY_ROLE_ID:-}" ]; then
             missing="${missing} STAGING_RUSTFS_ROLE_ID"
           fi
-          if [ -n "$missing" ]; then
-            [ "$EVENT_NAME" != "workflow_dispatch" ] || { echo "FAIL: missing required staging secrets:${missing}" >&2; exit 1; }
-            echo "SKIP: staging app secrets not yet populated:${missing}"
-            exit 0
-          fi
+          # A release trusts a green staging job, so a job that deploys nothing is never green.
+          [ -z "$missing" ] || { echo "FAIL: missing required staging secrets:${missing}" >&2; exit 1; }
           TF_VAR_approle_credentials="$(python3 .github/actions/iac/approle_creds.py staging)"
           export TF_VAR_approle_credentials
           domain="$(jq -r '.shared.bao.internal_host | split(".in.")[1]' names.json)"
@@ -528,6 +578,13 @@ jobs:
           fi
           echo "approval_sha=${approval_sha}" >> "$GITHUB_OUTPUT"
 
+      - name: Verify the release is a verified or applied train (R-018)
+        if: github.event_name == 'push' || inputs.action == 'apply'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: python3 .github/actions/iac/train.py verify-release production.json
+
       - name: Verify CI green on dispatch and pinned commits before production apply
         if: github.event_name == 'push' || inputs.action == 'apply'
         env:
@@ -588,6 +645,7 @@ jobs:
           cp .github/actions/iac/run_iac_stack.sh "$RUNNER_TEMP/run_iac_stack.sh"
           cp .github/actions/iac/tfcmt.yaml "$RUNNER_TEMP/tfcmt.yaml"
           cp .github/actions/iac/approle_creds.py "$RUNNER_TEMP/approle_creds.py"
+          cp .github/actions/iac/train.py "$RUNNER_TEMP/train.py"
           chmod 755 "$RUNNER_TEMP/run_iac_stack.sh"
           git checkout --detach "$IAC_SHA"
           cp "$RUNNER_TEMP/production.json" production.json
@@ -858,40 +916,12 @@ jobs:
             bash "$RUNNER_TEMP/run_iac_stack.sh" plan-summary stacks/30-apps/production ${plan_arg:+"$plan_arg"}
           fi
 
-      - name: Mint release train tag on production.json push
+      - name: Record the applied release train
         if: github.event_name == 'push'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-          IAC_SHA: ${{ steps.pin.outputs.iac_sha }}
-        run: |
-          set -euo pipefail
-          train_tag="$(jq -r '.train // empty' "$RUNNER_TEMP/production.json")"
-          [[ "$train_tag" =~ ^train-[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-            echo "FAIL: invalid production.json .train tag: ${train_tag}" >&2
-            exit 1
-          }
-          if ref_json="$(GH_TOKEN="$GITHUB_TOKEN" gh api "repos/${REPO}/git/ref/tags/${train_tag}" 2>"$RUNNER_TEMP/tag_err")"; then
-            obj_type="$(printf '%s' "$ref_json" | jq -r '.object.type // empty')"
-            obj_sha="$(printf '%s' "$ref_json" | jq -r '.object.sha // empty')"
-            if [ "$obj_type" = "tag" ]; then
-              obj_sha="$(GH_TOKEN="$GITHUB_TOKEN" gh api "repos/${REPO}/git/tags/${obj_sha}" --jq '.object.sha // empty')"
-            fi
-            if [ "$obj_sha" = "$SHA" ] || [ "$obj_sha" = "$IAC_SHA" ]; then
-              echo "PASS: tag ${train_tag} points to approved commit ${obj_sha}"
-              exit 0
-            fi
-            echo "FAIL: tag ${train_tag} already exists and points to ${obj_sha} (expected ${SHA} or ${IAC_SHA})" >&2
-            exit 1
-          fi
-          grep -q 'HTTP 404' "$RUNNER_TEMP/tag_err" || {
-            cat "$RUNNER_TEMP/tag_err" >&2
-            exit 1
-          }
-          GH_TOKEN="$GITHUB_TOKEN" gh api -X POST "repos/${REPO}/git/refs" \
-            -f "ref=refs/tags/${train_tag}" -f "sha=${SHA}" >/dev/null
-          echo "PASS: created tag ${train_tag} at ${SHA}"
+        run: python3 "$RUNNER_TEMP/train.py" record-applied "$RUNNER_TEMP/production.json"
 
       - name: Trigger post-production watchdog archival (watchdog-trigger)
         if: always() && (github.event_name != 'workflow_dispatch' || inputs.action != 'plan-summary')
@@ -929,8 +959,9 @@ jobs:
   staging-accept:
     name: staging-accept
     needs: [staging]
+    # `!cancelled()`: a manual run skips `train`, and a skipped ancestor would skip this job too.
     if: >-
-      github.ref == 'refs/heads/main' && needs.staging.result == 'success' &&
+      github.ref == 'refs/heads/main' && !cancelled() && needs.staging.result == 'success' &&
       (github.event_name == 'push' || inputs.action == 'apply')
     runs-on: ubuntu-latest
     timeout-minutes: 15

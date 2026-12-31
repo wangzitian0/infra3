@@ -609,10 +609,20 @@ def extract_release_train_facts(
         and "docker rm -fv" in run_sh_txt
         and '"down", "-v", "--remove-orphans"' in run_sh_txt
     )
+    # The `train` job mints. It must follow a green preview (no status function lets it run after a
+    # red one), and its script must refuse a manifest that the last issued train already carries.
+    train_job = jobs_map.get("train") if isinstance(jobs_map, dict) else None
+    train_job = train_job if isinstance(train_job, dict) else {}
+    train_needs = train_job.get("needs") or []
+    train_needs = [train_needs] if isinstance(train_needs, str) else train_needs
+    train_if = str(train_job.get("if") or "")
+    train_py_path = root / ".github" / "actions" / "iac" / "train.py"
+    train_py_txt = train_py_path.read_text(encoding="utf-8") if train_py_path.is_file() else ""
     no_red_empty_mint = (
-        "PREVIEW_NO_DIFF" in run_sh_txt
-        and "PREVIEW_ALL_APPS_RED_NO_TAG" in run_sh_txt
-        and "if not diff_apps and not iac_diff:" in run_sh_txt
+        "PREVIEW_ALL_APPS_RED_NO_TAG" in run_sh_txt
+        and "preview" in train_needs
+        and not any(fn in train_if for fn in ("always(", "failure(", "cancelled("))
+        and "TRAIN_NO_DIFF" in train_py_txt
     )
     prev_job_cfg = jobs_map.get("preview") if isinstance(jobs_map, dict) else None
     prev_perms = prev_job_cfg.get("permissions") if isinstance(prev_job_cfg, dict) else {}

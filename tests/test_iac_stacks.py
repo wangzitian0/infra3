@@ -1093,8 +1093,7 @@ def test_tfcmt_merge_to_apply_contracts() -> None:
         in iac_wf
     )
     assert "missing required secret ${name} for stacks/10-base" in iac_wf
-    assert "Mint release train tag on production.json push" in iac_wf
-    assert "git/ref/tags/" in iac_wf
+    assert "Record the applied release train" in iac_wf
     assert "workflow_run" not in triggers
     assert "pull_request_target" not in triggers
 
