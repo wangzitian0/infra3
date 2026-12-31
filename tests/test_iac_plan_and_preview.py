@@ -233,6 +233,7 @@ def test_preview_train_generates_zero_secret_compose_overrides_and_pinback(
     repo = tmp_path / "repo"
     shutil.copytree(ROOT / "services", repo / "services")
     shutil.copy2(ROOT / "production.json", repo / "production.json")
+    shutil.copy2(ROOT / "facts.yaml", repo / "facts.yaml")
     pin_canary_to_production(repo)
     compose = repo / "services" / "canary" / "compose.yaml"
     base_env = {
@@ -414,6 +415,7 @@ def test_preview_train_runs_every_compose_project_as_preview_with_required_input
     repo = tmp_path / "repo"
     shutil.copytree(ROOT / "services", repo / "services")
     shutil.copy2(ROOT / "production.json", repo / "production.json")
+    shutil.copy2(ROOT / "facts.yaml", repo / "facts.yaml")
     pin_canary_to_production(repo)
     res, all_calls = _run_preview(tmp_path, repo=repo)
     assert res.returncode == 0 and "PREVIEW_OK" in res.stdout, res.stdout + res.stderr
@@ -451,6 +453,43 @@ def _image(out: str = _PASSED, rc: int = 0, **more: object) -> dict:
     """An App image with `check.py`, as the recording `docker` answers for it."""
     services = {"otlp": {}, "llm": {"healthcheck": {}}}
     return {"services": services, "env": _STANDIN_ENV, "out": out, "rc": rc, **more}
+
+
+def _repo_with_apps(tmp_path: Path, apps: list[str]) -> Path:
+    """A tree whose repository states these apps, whatever production.json pins."""
+    repo = tmp_path / "repo"
+    shutil.copytree(ROOT / "services", repo / "services")
+    shutil.copy2(ROOT / "production.json", repo / "production.json")
+    pin_canary_to_production(repo)
+    facts = {"apps": {a: {"repo": "x", "envs": ["staging"]} for a in apps}}
+    (repo / "facts.yaml").write_text(json.dumps(facts), encoding="utf-8")
+    return repo
+
+
+def test_preview_takes_the_apps_of_a_train_from_the_repository(tmp_path: Path) -> None:
+    """A new app is booted and has no rollback; an app that left the repository is left out."""
+    repo = _repo_with_apps(tmp_path, ["canary", "todo"])
+    shutil.copytree(repo / "services" / "canary", repo / "services" / "todo")
+    pin = json.loads((repo / "production.json").read_text(encoding="utf-8"))
+    pin["apps"]["gone"] = pin["apps"]["canary"]
+    (repo / "production.json").write_text(json.dumps(pin), encoding="utf-8")
+    env = {
+        **os.environ,
+        "REPO_ROOT": str(repo),
+        "GITHUB_RUN_ID": "44",
+        "PREVIEW_DRY_RUN": "1",
+        "PREVIEW_HEAD_SHA": "a" * 40,
+        "PREVIEW_WORK_DIR": str(tmp_path / "infra3-preview-44"),
+    }
+    command = ["bash", str(WRAPPER), "preview-train"]
+
+    done = subprocess.run(command, env=env, capture_output=True, text=True, check=True)
+    line = next(x for x in done.stdout.splitlines() if x.startswith("PREVIEW_DRY_RUN "))
+    assert sorted(json.loads(line.split(" ", 1)[1])["apps"]) == ["canary", "todo"]
+
+    env["PREVIEW_SIMULATED_FAIL_APPS"] = "todo"
+    red = subprocess.run(command, env=env, capture_output=True, text=True, check=False)
+    assert red.returncode != 0 and "no production pin" in red.stderr, red.stderr
 
 
 @pytest.mark.parametrize(
@@ -529,6 +568,7 @@ def test_preview_is_red_when_a_candidate_fails_though_production_boots_in_its_pl
     repo = tmp_path / "repo"
     shutil.copytree(ROOT / "services", repo / "services")
     shutil.copy2(ROOT / "production.json", repo / "production.json")
+    shutil.copy2(ROOT / "facts.yaml", repo / "facts.yaml")
     prod_version, _ = pin_canary_to_production(repo)
     compose = repo / "services" / "canary" / "compose.yaml"
     ahead = "infra2-canary-todo:v9.9.9@sha256:" + "b" * 64

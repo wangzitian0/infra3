@@ -135,7 +135,7 @@ A downloaded Drive or bucket package restores with `--package <file>` in place o
 
 ## 6. Release acceptance
 
-After a staging apply and after a production release, `iac.yml` drives the To Do app through its public link and reads its telemetry (`.github/actions/accept/`). Production runs the code of the commit that `production.json` pins with the journey inside the image that it names, and only reads.
+After a staging apply and after a production release, `iac.yml` drives the To Do app through its public link and reads its telemetry (`.github/actions/accept/`). The journey is app code: it runs in a container of the released image, with no mount and no credential but the Access headers. Production runs the code of the commit that `production.json` pins with the journey inside the image that it names, and only reads.
 
 It needs, per environment:
 

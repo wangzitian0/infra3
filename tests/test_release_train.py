@@ -33,6 +33,21 @@ _spec.loader.exec_module(train)
 APPS = {"canary": {"version": "v1.0.0", "images": {"app": "sha256:" + "a" * 64}}}
 NEW_APPS = {"canary": {"version": "v1.0.1", "images": {"app": "sha256:" + "b" * 64}}}
 
+FACTS = {
+    "apps": {
+        "canary": {"repo": "sdk", "envs": ["staging", "production"]},
+        "todo": {"repo": "todo", "envs": ["staging"]},  # no compose file until a commit adds one
+        "rustfs": {"envs": ["staging", "production"]},  # not released from a repository
+        "vps": {"repo": "sdk", "envs": ["production"]},  # no preview instance
+    }
+}
+
+
+def _compose(app: dict) -> str:
+    image = f"ghcr.io/x/app:{app['version']}@{app['images']['app']}"
+    return f"services:\n  app:\n    image: &i {image}\n  worker:\n    image: *i\n"
+
+
 _GH_STUB = """#!/usr/bin/env python3
 import json, os, subprocess, sys
 assert sys.argv[1] == "api"
@@ -89,11 +104,19 @@ class Remote:
         _git(tmp, "clone", "-q", str(self.origin), str(self.work))
         (self.work / ".github" / "actions" / "iac").mkdir(parents=True)
         shutil.copy2(TRAIN_PY, self.work / ".github" / "actions" / "iac" / "train.py")
+        self.write("facts.yaml", yaml.safe_dump(FACTS))
+        for name in ("canary", "vps"):
+            self.write(f"services/{name}/compose.yaml", _compose(APPS["canary"]))
+        self.write("services/rustfs/compose.yaml", "services:\n  s3:\n    image: s3:1.0.0\n")
         self.commit("code")
         (tmp / "bin").mkdir()
         (tmp / "bin" / "gh").write_text(_GH_STUB, encoding="utf-8")
         (tmp / "bin" / "gh").chmod(0o755)
         self.actions()
+
+    def write(self, path: str, text: str) -> None:
+        (self.work / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.work / path).write_text(text, encoding="utf-8")
 
     def commit(self, name: str, release: dict | None = None) -> str:
         if release:
@@ -288,11 +311,24 @@ def _run_record(sha: str, *, branch: str = "main", event: str = "push", run_id: 
     }
 
 
-def _jobs(**conclusions: str) -> list[dict]:
-    return [{"name": n.replace("_", "-"), "conclusion": c} for n, c in conclusions.items()]
+def _staging(
+    conclusion: str = "success", accept: str | None = "success", at: int = 1, attempt: int = 1
+) -> dict:
+    """One execution of the `staging` job, as the jobs API gives it."""
+    steps = [{"name": "Run staging app stacks", "conclusion": conclusion}]
+    if accept:
+        steps.append({"name": train.ACCEPT_STEP, "conclusion": accept})
+    return {
+        "name": "staging",
+        "id": at,
+        "run_attempt": attempt,
+        "started_at": f"2026-01-01T00:{at:02d}:00Z",
+        "conclusion": conclusion,
+        "steps": steps,
+    }
 
 
-ACCEPTED = _jobs(staging="success", staging_accept="success")
+ACCEPTED = [_staging()]
 
 
 def _issued(tmp_path: Path) -> tuple[Remote, dict]:
@@ -319,20 +355,27 @@ def test_a_release_of_a_train_that_staging_verified_passes(tmp_path: Path, event
     ("record", "jobs"),
     [
         (None, None),
-        ({}, _jobs(staging="success", staging_accept="failure")),
-        ({}, _jobs(staging="skipped", staging_accept="success")),
-        ({}, _jobs(staging="success")),
+        ({}, [_staging("failure", "failure")]),
+        ({}, [_staging("skipped", None) | {"steps": []}]),
+        ({}, [_staging(accept=None)]),
+        ({}, [_staging(accept="skipped")]),
+        ({}, [_staging(), _staging("failure", "skipped", at=2, attempt=2)]),
+        ({}, [_staging(), _staging(None, None, at=2, attempt=2)]),
         ({"branch": "feature"}, ACCEPTED),
         ({"event": "pull_request"}, ACCEPTED),
         ({"sha": "f" * 40}, ACCEPTED),
     ],
-    ids=["no-run", "accept-failed", "staging-skipped", "no-accept", "branch", "pr", "other-sha"],
-)
+    ids=[
+        "no-run", "accept-failed", "never-ran", "no-accept-step", "plan-only",
+        "later-attempt-failed", "later-attempt-running", "branch", "pr", "other-sha",
+    ],
+)  # fmt: skip
 def test_a_release_that_staging_did_not_verify_is_refused(
     tmp_path: Path, record: dict | None, jobs: list | None
 ) -> None:
     remote, release = _issued(tmp_path)
     if record is not None:
+        record = dict(record)
         run = _run_record(record.pop("sha", release["iac"]), **record)
         remote.actions([run], {"1": jobs})
 
@@ -340,6 +383,85 @@ def test_a_release_that_staging_did_not_verify_is_refused(
 
     assert done.returncode != 0, done.stdout
     assert "staging has not verified" in done.stderr
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "verified"),
+    [
+        (_staging(), _staging("failure", "skipped", at=2), False),
+        (_staging("failure", "skipped"), _staging(at=2), True),
+        (_staging(), _staging(accept="skipped", at=2), True),  # a later plan run changes nothing
+        (_staging(), _staging("cancelled", None, at=2) | {"steps": []}, True),
+    ],
+    ids=["failed-later", "passed-later", "planned-later", "cancelled-while-queued"],
+)
+def test_the_latest_deployment_of_the_commit_decides_across_runs(
+    tmp_path: Path, first: dict, second: dict, verified: bool
+) -> None:
+    remote, release = _issued(tmp_path)
+    sha = release["iac"]
+    runs = [_run_record(sha, run_id=2, event="workflow_dispatch"), _run_record(sha)]
+    remote.actions(runs, {"1": [first], "2": [second]})
+
+    done = remote.verify(release)
+
+    assert (done.returncode == 0) is verified, done.stdout + done.stderr
+
+
+def test_a_train_tag_that_was_made_again_with_other_digests_is_refused(tmp_path: Path) -> None:
+    remote, release = _issued(tmp_path)
+    remote.actions([_run_record(release["iac"])], {"1": ACCEPTED})
+    forged = {**release, "apps": NEW_APPS}
+    _git(remote.work, "fetch", "-q", "--tags", "origin")
+    _git(remote.work, "tag", "-f", "-a", "-m", json.dumps(forged), "train-0.0.1", release["iac"])
+    _git(remote.work, "push", "-q", "-f", "origin", "train-0.0.1")
+
+    done = remote.verify(forged)
+
+    assert done.returncode != 0, done.stdout
+    assert "does not hold what the files at" in done.stderr and "for: canary" in done.stderr
+
+
+def test_staging_refuses_a_train_that_holds_an_app_acceptance_does_not_test(tmp_path: Path) -> None:
+    remote = Remote(tmp_path)
+    remote.write("services/todo/compose.yaml", _compose(NEW_APPS["canary"]))
+    added = remote.commit("add an app")
+    remote.issue(added, {**APPS, "todo": NEW_APPS["canary"]})
+
+    done, _, _ = remote.run(_step("staging", "Check out the release train"), added)
+
+    assert done.returncode != 0 and "does not test todo:" in done.stderr, done.stdout
+    assert "PASS: staging deploys" not in done.stdout
+    action = (ROOT / ".github" / "actions" / "accept" / "action.yml").read_text("utf-8")
+    assert re.findall(r'-m "\$module" (\S+) ', action) == sorted(train.ACCEPTED_APPS)
+
+
+def test_a_release_can_add_and_remove_an_app(tmp_path: Path) -> None:
+    remote = Remote(tmp_path)
+    remote.write("services/todo/compose.yaml", _compose(NEW_APPS["canary"]))
+    added = remote.commit("add an app")
+    apps = {**APPS, "todo": NEW_APPS["canary"]}
+    remote.issue(added, apps)
+    remote.actions([_run_record(added)], {"1": ACCEPTED})
+
+    done = remote.verify(remote.message("train-0.0.1"))
+    assert done.returncode == 0, done.stderr
+
+    (remote.work / "services" / "todo" / "compose.yaml").unlink()
+    removed = remote.commit("remove it again")
+    remote.issue(removed)
+    remote.actions([_run_record(removed)], {"1": ACCEPTED})
+    done = remote.verify(remote.message("train-0.0.2"))
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_tag_without_a_manifest_after_0_2_15_is_refused(tmp_path: Path) -> None:
+    remote = Remote(tmp_path)
+    late = remote.old_train("train-0.2.16")
+
+    done = remote.verify(late)
+
+    assert done.returncode != 0 and "only trains up to train-0.2.15" in done.stderr, done.stdout
 
 
 @pytest.mark.parametrize(
@@ -395,13 +517,13 @@ def test_rollback_to_a_train_from_before_manifests(tmp_path: Path, message: str 
 
 def test_a_tag_that_is_not_on_main_records_no_applied_release(tmp_path: Path) -> None:
     remote = Remote(tmp_path)
-    forged = {"train": "train-7.0.0", "iac": remote.commit("base"), "apps": NEW_APPS}
+    forged = {"train": "train-0.2.3", "iac": remote.commit("base"), "apps": NEW_APPS}
     _git(remote.work, "checkout", "-q", "-b", "side")
     (remote.work / "production.json").write_text(json.dumps(forged), encoding="utf-8")
     _git(remote.work, "add", "-A")
     _git(remote.work, "commit", "-q", "-m", "never merged")
-    _git(remote.work, "tag", "train-7.0.0")
-    _git(remote.work, "push", "-q", "origin", "train-7.0.0")
+    _git(remote.work, "tag", "train-0.2.3")
+    _git(remote.work, "push", "-q", "origin", "train-0.2.3")
 
     done = remote.verify(forged)
 
@@ -465,7 +587,7 @@ def _simulate(
         "needs.preview.outputs.manifest": "",
         "needs.train.outputs.tag": "",
     }
-    for job in ("preview", "train", "staging", "staging-accept"):
+    for job in ("preview", "train", "staging"):
         condition = str(JOBS[job].get("if") or "")
         guarded = "cancelled()" in condition or "always()" in condition
         runs = guarded or all(results[a] == "success" for a in _ancestors(job))
@@ -486,7 +608,7 @@ def _simulate(
     return {job for job, result in results.items() if result == "success"} - {"validate"}
 
 
-ALL = {"preview", "train", "staging", "staging-accept"}
+ALL = {"preview", "train", "staging"}
 
 
 @pytest.mark.parametrize(
@@ -498,11 +620,7 @@ ALL = {"preview", "train", "staging", "staging-accept"}
         ("push", {"tag": ""}, {"preview", "train"}),
         ("workflow_dispatch", {"environment": "preview"}, {"preview", "train"}),
         ("workflow_dispatch", {"environment": "preview", "red": True}, set()),
-        (
-            "workflow_dispatch",
-            {"environment": "staging", "action": "apply"},
-            {"staging", "staging-accept"},
-        ),
+        ("workflow_dispatch", {"environment": "staging", "action": "apply"}, {"staging"}),
         ("workflow_dispatch", {"environment": "staging", "action": "plan-summary"}, {"staging"}),
         ("workflow_dispatch", {"environment": "staging", "ref": "refs/heads/x"}, set()),
         ("pull_request", {"ref": "refs/pull/1/merge"}, set()),
@@ -524,6 +642,40 @@ def test_staging_runs_only_behind_a_train(event: str, options: dict, ran: set) -
     assert _simulate(event, **options) == ran
 
 
+@pytest.mark.parametrize(
+    ("event", "action", "accepts"),
+    [("push", "", True), ("workflow_dispatch", "apply", True),
+     ("workflow_dispatch", "plan-summary", False)],
+)  # fmt: skip
+def test_the_job_that_deploys_staging_accepts_it(event: str, action: str, accepts: bool) -> None:
+    step = _step("staging", train.ACCEPT_STEP)
+    names = [str(s.get("name", "")) for s in JOBS["staging"]["steps"]]
+
+    assert step["name"] == train.ACCEPT_STEP and step["uses"] == "./.github/actions/accept"
+    assert names.index(step["name"]) > names.index(_step("staging", "Run staging app")["name"])
+    assert JOBS["staging"]["concurrency"]["cancel-in-progress"] is False
+    assert _holds(step["if"], {"github.event_name": event, "inputs.action": action}) is accepts
+    assert "staging-accept" not in JOBS
+
+
+@pytest.mark.parametrize(
+    ("event", "action", "stack", "records"),
+    [
+        ("push", "", "", True),
+        ("workflow_dispatch", "apply", "stacks/30-apps/production", True),
+        ("workflow_dispatch", "apply", "stacks/10-base", False),
+        ("workflow_dispatch", "plan-summary", "stacks/30-apps/production", False),
+    ],
+)
+def test_a_release_is_recorded_as_applied_by_push_and_by_dispatch(
+    event: str, action: str, stack: str, records: bool
+) -> None:
+    condition = _step("production", "Record the applied release train")["if"]
+    values = {"github.event_name": event, "inputs.action": action, "inputs.stack": stack}
+
+    assert _holds(condition, values) is records
+
+
 def test_only_the_job_that_runs_no_image_can_write_a_train() -> None:
     assert JOBS["preview"]["permissions"] == {"contents": "read"}
     assert JOBS["train"]["permissions"] == {"contents": "write"}
@@ -541,6 +693,8 @@ def test_only_the_job_that_runs_no_image_can_write_a_train() -> None:
         ("hosts/dokploy00/playbook.yml", True),
         ("scripts/runtime_guards.sh", True),
         ("facts.yaml", True),
+        ("lib/ssot.py", True),
+        (".github/actions/iac/train.py", True),
         ("production.json", False),
         (".github/workflows/iac.yml", False),
         ("docs/wiki/Requirements.md", False),

@@ -314,12 +314,14 @@ preview_teardown() {
 }
 
 preview_run_train() {
-  python3 - "$REPO_ROOT" "$1" "$2" <<'PY'
+  python3 - "$REPO_ROOT" "$1" "$2" "$SCRIPT_DIR" <<'PY'
 import json, os, re, secrets, subprocess, sys
 from pathlib import Path
 import yaml
 
 repo_root, pdir, run_id = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+sys.path.insert(0, sys.argv[4])
+import train
 sys.path.insert(0, str(repo_root))
 from lib.names import encode as names_encode
 prod_pin = json.loads((repo_root / "production.json").read_text(encoding="utf-8"))
@@ -344,11 +346,10 @@ def parse_compose_img(app: str) -> tuple[str, str, str, dict]:
     svcs = data.get("services") if isinstance(data, dict) else None
     if not isinstance(svcs, dict) or not isinstance(svcs.get("app"), dict):
         sys.exit(f"ERROR: services/{app}/compose.yaml missing services.app")
-    img = str(svcs["app"].get("image") or "").strip()
-    m = re.fullmatch(r"(.+):(v\d+\.\d+\.\d+)@(sha256:[0-9a-f]{64})", img)
-    if not m:
-        sys.exit(f"ERROR: services/{app}/compose.yaml image must pin :vX.Y.Z@sha256 (got {img!r})")
-    return m.group(1), m.group(2), m.group(3), svcs
+    try:
+        return (*train.app_image(data, app), svcs)
+    except ValueError as error:
+        sys.exit(f"ERROR: {error}")
 
 def semver_tuple(ver: str) -> tuple[int, int, int]:
     m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", ver.strip())
@@ -384,23 +385,45 @@ head_sha = (os.environ.get("PREVIEW_HEAD_SHA") or "").strip() or subprocess.chec
     ["git", "-C", str(repo_root), "rev-parse", "HEAD"], text=True
 ).strip()
 iac_diff = head_sha != str(prod_pin.get("iac") or "")
+
+def repo_file(path: str) -> str | None:
+    file = repo_root / path
+    return file.read_text(encoding="utf-8") if file.is_file() else None
+
+# The repository says which apps a train holds; production.json only gives an app that production
+# already runs its rollback version.
+try:
+    train_names = sorted(train.train_apps(repo_file))
+except ValueError as error:
+    sys.exit(f"ERROR: {error}")
 meta_by_app: dict[str, tuple[str, dict]] = {}
 resolved_apps: dict[str, dict] = {}
 pinned_back: list[str] = []
 
-for app, p_spec in sorted(prev_apps.items()):
+def rollback_of(app: str) -> dict | None:
+    """The last green version at or above the production pin; None when the app has no pin."""
+    pin, fb = prev_apps.get(app), last_green.get(app)
+    if not pin or not fb or semver_tuple(fb["version"]) < semver_tuple(pin["version"]):
+        return None
+    return fb
+
+def floor_of(app: str) -> str:
+    pin = prev_apps.get(app)
+    return pin["version"] if pin else "no production pin"
+
+for app in train_names:
     repo_prefix, ver, digest, svcs = parse_compose_img(app)
     meta_by_app[app] = (repo_prefix, svcs)
     if dry_run and app in failed_apps:
-        fb = last_green.get(app)
-        if not fb or semver_tuple(fb["version"]) < semver_tuple(p_spec["version"]):
-            sys.exit(f"ERROR: red app {app} has no last_green >= prod_pin ({p_spec['version']})")
+        fb = rollback_of(app)
+        if not fb:
+            sys.exit(f"ERROR: red app {app} has no last_green >= prod_pin ({floor_of(app)})")
         resolved_apps[app] = fb
         pinned_back.append(app)
     else:
         resolved_apps[app] = {"version": ver, "images": {"app": digest}}
 
-if dry_run and failed_apps and len(pinned_back) == len(prev_apps) and not iac_diff:
+if dry_run and failed_apps and len(pinned_back) == len(train_names) and not iac_diff:
     print("PREVIEW_ALL_APPS_RED_NO_TAG", file=sys.stderr)
     sys.exit(1)
 
@@ -655,9 +678,9 @@ def run_app_smoke(app: str, ver: str, digest: str, data_subdir: str) -> bool:
     has_journey = has_check(image)
     if has_journey is None:
         return False
-    prod = prev_apps[app]
+    prod = prev_apps.get(app)
     # Only the production pin, which already runs, may boot without a journey.
-    if not has_journey and image != f"{repo_prefix}:{prod['version']}@{prod['images']['app']}":
+    if not has_journey and (not prod or image != f"{repo_prefix}:{prod['version']}@{prod['images']['app']}"):
         print(f"FAIL: journey: {app}/preview {ver} has no check.py: only the production pin may run without it", flush=True)
         return False
     standins, standin_env, standin_files, network = None, "", [], ""
@@ -717,10 +740,9 @@ try:
         ver, digest = spec["version"], spec["images"]["app"]
         if run_app_smoke(app, ver, digest, app):
             continue
-        fb = last_green.get(app)
-        p_spec = prev_apps[app]
-        if not fb or semver_tuple(fb["version"]) < semver_tuple(p_spec["version"]):
-            sys.exit(f"ERROR: preview failed for {app} and no last_green >= prod_pin ({p_spec['version']})")
+        fb = rollback_of(app)
+        if not fb:
+            sys.exit(f"ERROR: preview failed for {app} and no last_green >= prod_pin ({floor_of(app)})")
         fb_ver, fb_digest = fb["version"], fb["images"]["app"]
         if (fb_ver, fb_digest) == (ver, digest):
             sys.exit(f"ERROR: preview failed for {app} ({ver}) with no distinct rollback candidate")
@@ -730,7 +752,7 @@ try:
         pinned_back.append(app)
 finally:
     compose_run(rustfs_proj, rustfs_files, rustfs_env, ["down", "-v", "--remove-orphans"])
-if pinned_back and len(pinned_back) == len(prev_apps) and not iac_diff:
+if pinned_back and len(pinned_back) == len(train_names) and not iac_diff:
     print("PREVIEW_ALL_APPS_RED_NO_TAG", file=sys.stderr)
     sys.exit(1)
 # The rollback was booted and reported above. A candidate failed, so the run is red and hands on

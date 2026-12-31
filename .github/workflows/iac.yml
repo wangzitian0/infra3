@@ -16,6 +16,7 @@ on:
       - "services/**"
       - "hosts/**"
       - "scripts/**"
+      - "lib/**"
       - ".github/actions/**"
       - ".github/workflows/iac.yml"
   workflow_dispatch:
@@ -119,7 +120,7 @@ jobs:
             if git rev-parse --verify "$base" >/dev/null 2>&1; then
               changed_files="$(git diff --name-only "$base" HEAD)"
             fi
-            if printf '%s\n' "$changed_files" | grep -qE '^(stacks/|modules/|services/|hosts/|scripts/|facts\.yaml$|names\.json$)'; then
+            if printf '%s\n' "$changed_files" | grep -qE '^(stacks/|modules/|services/|hosts/|scripts/|lib/|\.github/actions/|facts\.yaml$|names\.json$)'; then
               nonprod_changed="true"
             fi
             if printf '%s\n' "$changed_files" | grep -qE '^production\.json$'; then
@@ -155,7 +156,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-        run: python3 .github/actions/iac/train.py verify-release production.json
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends python3-yaml >/dev/null; }
+          python3 .github/actions/iac/train.py verify-release production.json
 
       - name: Set up OpenTofu
         if: steps.changes.outputs.iac_syntax_changed == 'true'
@@ -328,7 +332,7 @@ jobs:
       group: iac-staging-${{ github.event_name == 'workflow_dispatch' && inputs.action != 'apply' && format('plan-{0}', github.run_id) || 'apply' }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     permissions:
       contents: read
       actions: read
@@ -455,7 +459,7 @@ jobs:
           if [ -z "${STAGING_RUSTFS_ROLE_ID:-}" ] && [ -z "${STAGING_CANARY_ROLE_ID:-}" ]; then
             missing="${missing} STAGING_RUSTFS_ROLE_ID"
           fi
-          # A release trusts a green staging job, so a job that deploys nothing is never green.
+          # A release trusts this job, so a missing secret fails it instead of skipping the deploy.
           [ -z "$missing" ] || { echo "FAIL: missing required staging secrets:${missing}" >&2; exit 1; }
           TF_VAR_approle_credentials="$(python3 .github/actions/iac/approle_creds.py staging)"
           export TF_VAR_approle_credentials
@@ -478,6 +482,18 @@ jobs:
           path: ${{ runner.temp }}/tfplan/plan.tfplan
           retention-days: 1
           if-no-files-found: error
+
+      # In this job and under its concurrency group, so it tests what this job deployed. A release
+      # reads the result of this step (train.py `ACCEPT_STEP`).
+      - name: Accept the staging release through its public link
+        if: github.event_name == 'push' || inputs.action == 'apply'
+        uses: ./.github/actions/accept
+        with:
+          environment: staging
+          cf-access-client-id: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          cf-access-client-secret: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          openbao-role-id: ${{ secrets.VAULT_ROLE_ID }}
+          openbao-secret-id: ${{ secrets.VAULT_SECRET_ID }}
 
   production:
     name: production
@@ -585,7 +601,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-        run: python3 .github/actions/iac/train.py verify-release production.json
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends python3-yaml >/dev/null; }
+          python3 .github/actions/iac/train.py verify-release production.json
 
       - name: Verify CI green on dispatch and pinned commits before production apply
         if: github.event_name == 'push' || inputs.action == 'apply'
@@ -918,8 +937,9 @@ jobs:
             bash "$RUNNER_TEMP/run_iac_stack.sh" plan-summary stacks/30-apps/production ${plan_arg:+"$plan_arg"}
           fi
 
+      # A dispatch applies one stack at a time; 30-apps/production is the last of a release.
       - name: Record the applied release train
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || (inputs.action == 'apply' && inputs.stack == 'stacks/30-apps/production')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -957,32 +977,6 @@ jobs:
           else
             echo "::warning::watchdog-trigger dispatch returned HTTP ${http_code}"
           fi
-
-  staging-accept:
-    name: staging-accept
-    needs: [staging]
-    # `!cancelled()`: a manual run skips `train`, and a skipped ancestor would skip this job too.
-    if: >-
-      github.ref == 'refs/heads/main' && !cancelled() && needs.staging.result == 'success' &&
-      (github.event_name == 'push' || inputs.action == 'apply')
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    environment: staging
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/accept
-        with:
-          environment: staging
-          cf-access-client-id: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-          cf-access-client-secret: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-          openbao-role-id: ${{ secrets.VAULT_ROLE_ID }}
-          openbao-secret-id: ${{ secrets.VAULT_SECRET_ID }}
 
   production-accept:
     name: production-accept

@@ -58,15 +58,15 @@ echo "$@" >> "$HOME/uv.args"
 """
 DOCKER = """#!/usr/bin/env bash
 case "$1" in
-  create) echo "$2" > "$HOME/image"; echo container-1 ;;
-  cp) echo "from $(cat "$HOME/image")" > "$3" ;;
+  pull) echo "$3" > "$HOME/image" ;;
+  run) printf '%s\\n' "$@" > "$HOME/journey.args" ;;
 esac
 """
 # The probe run is recorded; every other call goes to the real interpreter.
 PYTHON = """#!/usr/bin/env bash
 if [ "$1" = -m ]; then
   env > "$HOME/probe.env"; printf '%s\\n' "$@" > "$HOME/probe.args"
-  cat marker > "$HOME/probe.code"; cat "${{@: -1}}" > "$HOME/probe.journey"
+  cat marker > "$HOME/probe.code"; {python} "${{@: -1}}" https://app.example.test --read-only
   exit 0
 fi
 exec {python} "$@"
@@ -156,6 +156,11 @@ def run_step(tmp_path: Path, repo: Path, environment: str, **extra: str):
     return done
 
 
+def journey_run(tmp_path: Path) -> list[str]:
+    """What the journey file handed to the probe asked of Docker."""
+    return read(tmp_path, "journey.args").splitlines()
+
+
 def installed_from(tmp_path: Path) -> str:
     """The project whose declared libraries the action installed."""
     return read(tmp_path, "uv.args").splitlines()[-1].split()[-1]
@@ -176,7 +181,13 @@ def test_staging_logs_in_with_the_approle_and_hands_the_probe_the_read_key_only(
     assert done.returncode == 0, done.stderr
     assert read(tmp_path, "probe.code") == "main\n"
     assert installed_from(tmp_path) == f"{repo}[formal]"
-    assert read(tmp_path, "probe.journey") == "from registry.example.test/app@sha256:main\n"
+    # The app's journey runs in its pinned image: no mount, and only the gate headers go in.
+    assert journey_run(tmp_path) == [
+        "run", "--rm", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--env", "JOURNEY_HEADERS", "--entrypoint", "python",
+        "registry.example.test/app@sha256:main", "/app/journey.py",
+        "https://app.example.test", "--read-only",
+    ]  # fmt: skip
     args = read(tmp_path, "probe.args").split()
     assert args[:4] == ["-m", "lib.formal.probes.app_acceptance", "canary", "staging"]
     seen = probe_env(tmp_path)
@@ -197,7 +208,7 @@ def test_production_takes_code_host_and_image_from_what_was_approved(tmp_path) -
     # Nothing of main is built or read while the job holds production access.
     assert installed_from(tmp_path) == f"{tmp_path / 'runner' / 'pinned'}[formal]"
     # main names another OpenBao host and another image; neither is used.
-    assert read(tmp_path, "probe.journey") == "from registry.example.test/app@sha256:approved\n"
+    assert "registry.example.test/app@sha256:approved" in journey_run(tmp_path)
     urls = read(tmp_path, "urls")
     assert "https://bao.approved.test/v1/kv/data/ci/production/monitoring" in urls
     assert "unapproved" not in urls
