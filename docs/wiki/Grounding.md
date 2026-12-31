@@ -2,7 +2,7 @@
 
 Written by `python3 formal/model/grounding.py --write`. Do not edit. This page reads code: it shows that a test or a reading names a source, not that the check is a good one. The verdicts are on the [proof board](Proof.md).
 
-Sources in use that something outside the graph checks: 72 of 86.
+Sources in use that something outside the graph checks: 74 of 88.
 
 | Source | Kind | Says | Checked by |
 |---|---|---|---|
@@ -33,8 +33,9 @@ Sources in use that something outside the graph checks: 72 of 86.
 | `monitor_reads_with_an_account_that_can_write` | value | monitor_reads_with_an_account_that_can_write is True | tests/test_design_values.py |
 | `monitor_posts_records_it_reads` | value | monitor_posts_records_it_reads is False | tests/test_design_values.py |
 | `monitor_can_add_records_it_reads` | value | monitor_can_add_records_it_reads is True | tests/test_design_values.py |
-| `monitor_is_given_a_deploy_credential` | value | monitor_is_given_a_deploy_credential is False | tests/test_design_values.py |
+| `monitor_is_given_a_deploy_credential` | value | monitor_is_given_a_deploy_credential is True | tests/test_design_values.py |
 | `monitor_is_given_a_key_that_writes` | value | monitor_is_given_a_key_that_writes is True | tests/test_design_values.py |
+| `evaluator_is_handed_its_whole_secret_path` | value | evaluator_is_handed_its_whole_secret_path is True | tests/test_design_values.py |
 | `alerts_go_out_while_the_data_store_is_down` | value | alerts_go_out_while_the_data_store_is_down is True | tests/test_design_values.py |
 | `evaluator_starts_while_the_data_store_is_down` | value | evaluator_starts_while_the_data_store_is_down is False | tests/test_design_values.py |
 | `deployed_apps_without_a_default_alert` | value | deployed_apps_without_a_default_alert is 2 | tests/test_design_values.py |
@@ -43,6 +44,7 @@ Sources in use that something outside the graph checks: 72 of 86.
 | `storage_halt_pct` | value | storage_halt_pct is 85 | tests/test_design_values.py |
 | `max_daily_ingest_growth_pct` | value | max_daily_ingest_growth_pct is 5 | tests/test_design_values.py |
 | `pool_vms_without_health_reporter` | value | pool_vms_without_health_reporter is 0 | tests/test_design_values.py |
+| `host_guard_changes_the_host_it_reports_on` | value | host_guard_changes_the_host_it_reports_on is True | tests/test_design_values.py |
 | `host_report_period_sec` | value | host_report_period_sec is 30 | tests/test_design_values.py |
 | `host_report_timer_slack_sec` | value | host_report_timer_slack_sec is 5 | tests/test_design_values.py |
 | `host_report_run_max_sec` | value | host_report_run_max_sec is 25 | tests/test_design_values.py |

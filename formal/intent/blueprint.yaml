@@ -254,7 +254,19 @@ nodes:
     module: MOD-08
     says: "No part of the monitoring is given a credential that deploys, or a key that writes."
     formula: "not monitor_is_given_a_deploy_credential and not monitor_is_given_a_key_that_writes"
-    not_yet: "The scheduled report job is given the write key of the backup bucket that it audits, and the evaluator mounts the secret file that holds the store's admin password (wangzitian0/infra3#463)."
+    not_yet: "The daily drift job is given the production plan's secrets, the deploy console's key and the vault token among them, the scheduled report job is given the write key of the backup bucket that it audits, and the evaluator mounts the secret file that holds the store's admin password (wangzitian0/infra3#463)."
+  MOD-05.evaluator-named-secrets:
+    kind: promise
+    module: MOD-05
+    says: "The evaluator is handed only the secrets that it names, not every key of a secret path."
+    formula: "not evaluator_is_handed_its_whole_secret_path"
+    not_yet: "The vault agent renders every key of the platform secret path into the file that the evaluator mounts, so nothing here says what it is given (wangzitian0/infra3#463)."
+  MOD-08.guard-leaves-the-host:
+    kind: promise
+    module: MOD-08
+    says: "The host guard changes nothing on the host that it reports on."
+    formula: "not host_guard_changes_the_host_it_reports_on"
+    not_yet: "The guard removes unused images when the disk is over the cleanup line, which R-023 plans on, and starts the Traefik proxy when it failed to start (wangzitian0/infra3#472)."
   MOD-05.alerts-own-path:
     kind: promise
     module: MOD-05
@@ -415,6 +427,8 @@ nodes:
     says: "The monitoring is read-only: it can change neither what it watches nor the data it reads."
     formula: >-
       not monitor_is_given_a_deploy_credential and not monitor_is_given_a_key_that_writes
+      and not evaluator_is_handed_its_whole_secret_path
+      and not host_guard_changes_the_host_it_reports_on
       and not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads
       and not monitor_can_add_records_it_reads
   R-022.alerts-own-path:

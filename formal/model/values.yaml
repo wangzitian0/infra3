@@ -29,8 +29,9 @@ units:
     monitor_reads_with_an_account_that_can_write: true
     monitor_posts_records_it_reads: false
     monitor_can_add_records_it_reads: true
-    monitor_is_given_a_deploy_credential: false
+    monitor_is_given_a_deploy_credential: true
     monitor_is_given_a_key_that_writes: true
+    evaluator_is_handed_its_whole_secret_path: true
     alerts_go_out_while_the_data_store_is_down: true
     evaluator_starts_while_the_data_store_is_down: false
     deployed_apps_without_a_default_alert: 2
@@ -40,6 +41,7 @@ units:
     storage_halt_pct: 85
     max_daily_ingest_growth_pct: 5
     pool_vms_without_health_reporter: 0
+    host_guard_changes_the_host_it_reports_on: true
     host_report_period_sec: 30
     host_report_timer_slack_sec: 5
     host_report_run_max_sec: 25
