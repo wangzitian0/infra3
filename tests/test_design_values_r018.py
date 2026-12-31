@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import yaml
+
 from tests.design_fakes import ROOT
 from tests.test_design_values import design_value
 from tests.test_release_train import (
@@ -61,6 +63,16 @@ def _production_job_runs(tmp_path: Path, path: str) -> bool:
     )
 
 
+def _jobs_with_production_access() -> set[str]:
+    """Every job of every workflow that takes the `production` environment and its secrets."""
+    return {
+        name
+        for path in (ROOT / ".github/workflows").glob("*.yml")
+        for name, job in yaml.safe_load(path.read_text("utf-8"))["jobs"].items()
+        if job.get("environment") == "production"
+    }
+
+
 def test_a_merge_without_a_release_runs_no_production_deployment(tmp_path: Path) -> None:
     paths = ("facts.yaml", "services/x/compose.yaml", "stacks/20-platform/main.tf", "lib/ssot.py")
     deployed = [
@@ -69,7 +81,10 @@ def test_a_merge_without_a_release_runs_no_production_deployment(tmp_path: Path)
         if (tmp_path / str(index)).mkdir() is None
     ]
 
-    assert any(deployed) is design_value("merge_without_a_release_deploys_production")
+    another_job = _jobs_with_production_access() - {"production", "production-accept"}
+    assert (any(deployed) or bool(another_job)) is design_value(
+        "merge_without_a_release_deploys_production"
+    ), another_job
     (tmp_path / "release").mkdir()
     assert _production_job_runs(tmp_path / "release", "production.json")
 

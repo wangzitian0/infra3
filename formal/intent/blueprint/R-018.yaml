@@ -7,6 +7,13 @@ nodes:
       not merge_without_a_release_deploys_production
       and not production_hosts_follow_an_unreleased_commit
 
+  MOD-01.scheduled-jobs-run-approved-code:
+    kind: promise
+    module: MOD-01
+    says: "Every scheduled job that writes or alerts against production runs code that the owner approved."
+    formula: "scheduled_jobs_against_production_run_only_approved_code"
+    not_yet: "The daily watchdog job runs the head of main, writes the archive and sends alerts, and no code owner reviews its script (wangzitian0/infra3#515)."
+
   MOD-01.release-review:
     kind: promise
     module: MOD-01
@@ -48,6 +55,7 @@ nodes:
     formula: >-
       not merge_without_a_release_deploys_production
       and not production_hosts_follow_an_unreleased_commit
+      and scheduled_jobs_against_production_run_only_approved_code
 
   R-018.only-approved-release:
     kind: claim
@@ -56,12 +64,15 @@ nodes:
     formula: >-
       release_file_needs_owner_review and main_takes_a_release_only_with_the_owners_review
       and release_must_equal_its_train and not production_hosts_follow_an_unreleased_commit
+      and scheduled_jobs_against_production_run_only_approved_code
 
   R-018.one-approval:
     kind: claim
     of: R-018
     says: "Going live, and going back, each take one approval by the owner."
-    formula: "release_file_needs_owner_review and production_asks_no_second_approval"
+    formula: >-
+      release_file_needs_owner_review and main_takes_a_release_only_with_the_owners_review
+      and production_asks_no_second_approval
 
   R-018.verified-train:
     kind: claim
