@@ -5,3 +5,5 @@ units:
   MOD-04.ctrl:
     stack_declarations_that_put_a_new_secret_into_state: 6
     secrets_given_to_a_container_through_its_environment: 4
+  MOD-08:
+    vault_copy_stale_alert_hours: 192

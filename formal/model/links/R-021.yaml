@@ -1,29 +1,45 @@
 schema_version: 1
 links:
   R-021:
-    # 1. Rejecting cross-site WAN write coupling on diurnal-reproducible workloads ...
-    - sentence: "c8f86212652916c7"
+    # The three recovery classes.
+    - sentence: "f63bc662e08ff905"
+      clauses:
+        - prod_rpo_within_diurnal
+      missing: "the three classes and their figures: the formula only keeps the production period within a day (the R-021 lines on the proof board state them)"
+    # Off-site copies in scheduled batches.
+    - sentence: "fc448ea8523896b2"
       clauses:
         - reject_wan_write_coupling
         - prod_rpo_within_diurnal
+      missing: "that the period and the retention are design"
+    # The staging floor; ephemeral environments are not backed up.
+    - sentence: "1cdd550160f10b38"
+      clauses:
         - nonprod_rpo_within_weekly
+      missing: "the 48h loss and 72h restore floor, no hot-copy requirement and no backup of ephemeral environments: the formula compares the non-production period with a weekly cycle"
+    # A stopped backup is found within 24h.
+    - sentence: "4c8ba1bc980d7517"
+      clauses:
         - daily_alert_gt_period_plus_run
         - daily_alert_le_2x_period
         - weekly_alert_gt_period_plus_run
         - weekly_alert_le_2x_period
-      missing: "the 48h loss bound that counts the alert and the run, the 72h return from the cold copy, and the 1h bound while the management plane survives (formal/intent/blueprint/R-021.yaml states them)"
+      missing: "the 24h bound: the formulas compare each alert time with the backup period"
+    # No database or bucket is silently left out.
+    - sentence: "bf7ca849862518e9"
+      note: "no formula reads what is backed up: see the R-021 lines on the proof board"
     # 2. Persistent VMs (keep: true) enforce dual deletion protection in both OpenTofu ...
     - sentence: "b816f557234c6527"
       clauses:
         - keep_vms_dual_delete_protected
       missing: "a disposable VM can be rebuilt from code"
-    # 3. Encrypted backups are written to an R2 account that only the owner controls, ...
-    - sentence: "3f59edfe31037dc7"
+    # Encrypted backups under the owner's lock.
+    - sentence: "3445231cba8a5350"
       clauses:
         - worm_lock_enabled
         - worm_token_no_delete
         - worm_retention_gt_verify_plus_restore
-      missing: "the backups are encrypted, reside in an owner-only R2 account under a lock neither machine tokens nor $AI_EMAIL can remove or shorten, and retain >= 30 days; that hot copies are kept >= 3 days"
+      missing: "the backups are encrypted and reside in an owner-only R2 account under a lock neither machine tokens nor $AI_EMAIL can remove or shorten"
     # 4. Backup volumes verify the mount point before writing keeping 200 GiB of empty ...
     - sentence: "92dab8f51f99f00f"
       clauses:

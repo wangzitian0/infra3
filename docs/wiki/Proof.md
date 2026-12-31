@@ -34,7 +34,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M2-03` dokploy00 OpenBao auto-unseal retries and Swarm address
 
-- [R-013](proof/R-013.md) Four-Vault Secret SSOT and tmpfs Injection · **open** 1 of 11 parts derived; not approved as stated in full
+- [R-013](proof/R-013.md) Four-Vault Secret SSOT and tmpfs Injection · **open** 1 of 14 parts derived; not approved as stated in full
 
 ### `V-M2-07` Three-environment serial release train and module contract closure
 
@@ -56,13 +56,13 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M2-10` Cold-boot drills, three-plane rebuild, and agent-run To Do routine: barrier for M3
 
-- [R-016](proof/R-016.md) Three-Source Zero-State Rebuild and Downward Fault Immunity · **open** 2 of 8 parts derived; not approved as stated in full
+- [R-016](proof/R-016.md) Three-Source Zero-State Rebuild and Downward Fault Immunity · **open** 2 of 12 parts derived; not approved as stated in full
 
 - [R-019](proof/R-019.md) Unattended Cold-Boot Self-Healing · **open** 0 of 1 parts derived; not approved as stated in full
 
 ### `V-M3-03` Dedicated production RustFS storage and T-1 offsite backups
 
-- [R-021](proof/R-021.md) Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups · **open** 3 of 4 parts derived; not approved as stated in full · if the proposals pass: **open** 4 of 8 parts derived; not approved as stated in full · lines waiting for the owner: 9
+- [R-021](proof/R-021.md) Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups · **open** 1 of 12 parts derived; not approved as stated in full
 
 ### `V-M3-06` Old VPS stopped and 7-day home autonomy soak
 

@@ -134,7 +134,7 @@ def requirement_sentence_added(tree: Path) -> None:
 
 
 def recovery_point_tightened_in_text(tree: Path) -> None:
-    _law(tree, "R-021", "R-022", "at most `48h` of production", "at most `1h` of production")
+    _law(tree, "R-021", "R-022", "at most `48h` of data lost", "at most `1h` of data lost")
 
 
 def formula_loosened_together_with_its_pin(tree: Path) -> None:

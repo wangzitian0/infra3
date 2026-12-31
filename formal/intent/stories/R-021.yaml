@@ -2,13 +2,13 @@ schema_version: 1
 stories:
   - id: S-021-1
     law: R-021
-    sentence: "c8f86212652916c7"
+    sentence: "4c8ba1bc980d7517"
     story: The daily backup runs every 24 hours, and a missing one raises an alert only after 72 hours.
     given: {code_prod_backup_period_hours: 24, alert_daily_backup_stale_hours: 72}
     verdict: reject
   - id: S-021-2
     law: R-021
-    sentence: "3f59edfe31037dc7"
+    sentence: "3445231cba8a5350"
     story: A backup stays locked for 2 days, finding it corrupt takes a day and restoring takes another.
     given: {worm_retention_days: 2, code_auto_integrity_verify_hours: 24}
     verdict: reject

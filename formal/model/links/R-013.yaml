@@ -18,3 +18,6 @@ links:
       clauses:
         - ci_secrets_ratchet_held
         - ci_secrets_o1_bounded
+    # The offline copy of the password vaults.
+    - sentence: "8659f942aa246b19"
+      note: "no formula reads this: see the R-013 lines on the proof board"
