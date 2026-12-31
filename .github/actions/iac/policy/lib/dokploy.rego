@@ -113,12 +113,13 @@ yaml_errors contains msg if {
 
 _parses(text) if _ = yaml.unmarshal(text)
 
-# OPA reads the first document only, so a second one would go unread. A `---` or `...` at the
-# start of a line is always a marker: one may open the file, no other line may hold one.
+# OPA reads the first document only, so a second one would go unread. A `---` at the start of a
+# line is always a marker: one may open the file, no other line may hold one. A second document
+# that follows `...` without `---` is already refused as invalid YAML.
 yaml_errors contains msg if {
 	some res in composes
 	body := regex.replace(compose_file(res), `^\x{FEFF}?(([ \t]*(#[^\r\n]*)?|%[^\r\n]*)\r?\n)*---`, "")
-	regex.match(`(^|[\n\r\x{85}\x{2028}\x{2029}])(---|\.\.\.)([ \t\n\r\x{85}\x{2028}\x{2029}]|$)`, body)
+	regex.match(`(^|[\n\r\x{85}\x{2028}\x{2029}])---([ \t\n\r\x{85}\x{2028}\x{2029}]|$)`, body)
 	msg := sprintf("[yaml-documents] %s: compose file holds more than one document", [res.address])
 }
 
