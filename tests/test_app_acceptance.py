@@ -9,7 +9,7 @@ import threading
 
 import pytest
 
-from formal.model.probes import app_acceptance as acceptance
+from lib.probes import app_acceptance as acceptance
 
 REPORT = {"trace_id": "0" * 31 + "a", "ok": True, "steps": [{"name": "health", "ok": True}]}
 

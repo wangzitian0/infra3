@@ -185,7 +185,10 @@ units:
       - hosts/common/dokploy_worker.yml
       - formal/model/
       - lib/names.py
+      - lib/probes/
+      - lib/release_tasks.py
       - lib/ssot.py
+      - lib/strict_yaml.py
       - names.json
       - scripts/ansible_pull_run.sh
       - scripts/openbao_unseal.sh

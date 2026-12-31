@@ -7,9 +7,9 @@ action is instrumented is proven where the app is built (infra2-sdk canary/todo/
 A run that writes also asks for the weekly report, so it fails when the slot's model does not
 answer. A read-only run calls no model.
 
-What may write comes from the release train model; the checks are `/app/journey.py` of the
+What may write comes from `lib/release_tasks.py`; the checks are `/app/journey.py` of the
 image. Needs a route to the pool and INFRA3_SSH_USER:
-`python -m formal.model.probes.app_acceptance canary staging`
+`python -m lib.probes.app_acceptance canary staging`
 
 With `--public <journey.py>` it uses only the links that users and the monitoring UI use, from
 anywhere. It first proves that both links are declared and answer through Cloudflare Access, so
@@ -33,10 +33,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from formal.model.extractors.release_train import RELEASE_TASKS, RELEASE_TRAIN_HOOKS
-from formal.model.parsers import strict_yaml_load
+from lib.release_tasks import RELEASE_TASKS, RELEASE_TRAIN_HOOKS
+from lib.strict_yaml import strict_yaml_load
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 STORE = "sudo -n docker exec otlp-clickhouse clickhouse-client --user telemetry_reader"
 # The analytics store has one user. Its password stays inside the container and the read is held
 # to reading.

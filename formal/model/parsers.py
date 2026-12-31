@@ -9,11 +9,10 @@ from pathlib import Path
 from typing import Any
 
 import hcl2
-from ruamel.yaml import YAML
-from ruamel.yaml.constructor import DuplicateKeyError
 from ruamel.yaml.error import YAMLError
 
 from lib.hygiene import _PKG_MODULES, _SVC_MODULES, iter_ansible_tasks
+from lib.strict_yaml import strict_yaml_load
 
 _RUSTFS_IMG_LINE_RE = re.compile(
     r"(?:image\s*[:=]\s*[\"']?(?:[\w.:-]+/)*rustfs(?:/rustfs)?:([^\s\"',\]}]+)"
@@ -188,39 +187,6 @@ def _has_ts(val: Any) -> bool:
     if isinstance(val, str):
         return "tailscale" in val.lower()
     return isinstance(val, list) and any("tailscale" in str(x).lower() for x in val)
-
-
-def _assert_scalar_yaml_keys(obj: Any) -> None:
-    if isinstance(obj, dict):
-        for k, v in obj.items():
-            if not isinstance(k, (str, int, float, bool)) and k is not None:
-                raise YAMLError(f"unsupported non-scalar YAML mapping key: {k!r}")
-            _assert_scalar_yaml_keys(v)
-    elif isinstance(obj, list):
-        for item in obj:
-            _assert_scalar_yaml_keys(item)
-
-
-@lru_cache(maxsize=512)
-def _parse_strict_yaml(text: str) -> tuple[str | None, bytes]:
-    """Cache YAML 1.2 parse by content as bytes so each caller gets an independent copy."""
-    yml = YAML(typ="safe")
-    yml.allow_duplicate_keys = False
-    try:
-        data = yml.load(text)
-    except DuplicateKeyError as exc:
-        return (str(exc), b"")
-    _assert_scalar_yaml_keys(data)
-    return (None, pickle.dumps(data))
-
-
-def strict_yaml_load(text: str, rel: str, errs: list[str]) -> Any:
-    """Load YAML with ruamel.yaml duplicate-key and non-scalar-key rejection."""
-    dup_err, payload = _parse_strict_yaml(text)
-    if dup_err is not None:
-        errs.append(f"{rel}: conflicting duplicate key in YAML: {dup_err}")
-        return {}
-    return pickle.loads(payload)
 
 
 def _iter_shell_tasks(obj: Any) -> list[dict[str, Any]]:
