@@ -329,6 +329,10 @@ dry_run = os.environ.get("PREVIEW_DRY_RUN") == "1"
 app_url = "http://127.0.0.1:8000"
 # Names only: the App image defines each stand-in and its variables (`infra2_sdk.testkit`).
 standin_names = ("otlp", "openpanel", "llm", "mail", "oauth")
+# What a stand-in of the SDK may ask of compose. No port, mount of the host or privilege.
+standin_keys = {
+    "command", "depends_on", "environment", "healthcheck", "image", "init", "networks", "restart", "user", "volumes",
+}
 
 def parse_compose_img(app: str) -> tuple[str, str, str, dict]:
     cpath = repo_root / "services" / app / "compose.yaml"
@@ -583,6 +587,48 @@ def image_output(image: str, *command: str) -> str | None:
     print(f"FAIL: cannot run {command} in {image}: {res.stderr.strip()}", file=sys.stderr, flush=True)
     return None
 
+def has_check(image: str) -> bool | None:
+    """Whether the image has /app/check.py; None when it cannot be told."""
+    probe = "import os; print(os.path.isfile('/app/check.py'))"
+    answer = (image_output(image, "python", "-c", probe) or "").strip()
+    if answer in ("True", "False"):
+        return answer == "True"
+    print(f"FAIL: cannot tell whether {image} has /app/check.py", file=sys.stderr, flush=True)
+    return None
+
+def refusal(doc: object, network: str, base: dict) -> str:
+    """What the image's stand-in compose file asks beyond a stand-in's needs; "" when nothing."""
+    if not isinstance(doc, dict):
+        return "it is not a mapping"
+    for key in doc:
+        if key not in ("services", "volumes", "networks"):
+            return f"top-level key {key!r}"
+    if doc.get("networks") != {"standins": {"name": network, "external": True}}:
+        return "top-level key 'networks': only the network that was passed"
+    services, volumes = doc.get("services"), doc.get("volumes", {})
+    if not isinstance(services, dict) or not isinstance(volumes, dict):
+        return "services and volumes must be mappings"
+    for name, value in volumes.items():
+        # A named volume of its own: no driver option, and not one that the App's stack declares.
+        if value or name in (base.get("volumes") or {}) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", str(name)):
+            return f"volume {name!r}"
+    for name, body in services.items():
+        if name in base["services"] or not isinstance(body, dict):
+            return f"service {name!r}"
+        for key in body:
+            if key not in standin_keys:
+                return f"service {name!r} key {key!r}"
+        if body.get("networks") != ["standins"]:
+            return f"service {name!r} key 'networks'"
+        mounts = body.get("volumes", [])
+        if not isinstance(mounts, list):
+            return f"service {name!r} key 'volumes'"
+        for mount in mounts:
+            source, _, target = str(mount).partition(":")
+            if source not in volumes or not re.fullmatch(r"/[A-Za-z0-9_./-]*(:ro)?", target):
+                return f"service {name!r} volume {mount!r}"
+    return ""
+
 def app_passes(app: str, ver: str, container: str, has_journey: bool) -> bool:
     gate_cmd = (
         f"if [ -f /app/gate.py ]; then "
@@ -618,13 +664,19 @@ def run_app_smoke(app: str, ver: str, digest: str, data_subdir: str) -> bool:
     mk_writable_dir(data_root / "redis")
     proj = f"infra3-preview-{run_id}-{app}"
     app_container = proj
-    image = f"{meta_by_app[app][0]}:{ver}@{digest}"
-    probe = "import os; print(os.path.isfile('/app/check.py'))"
-    answer = (image_output(image, "python", "-c", probe) or "").strip()
-    if answer not in ("True", "False"):
-        print(f"FAIL: cannot tell whether {image} has /app/check.py", file=sys.stderr, flush=True)
+    repo_prefix = meta_by_app[app][0]
+    image = f"{repo_prefix}:{ver}@{digest}"
+    has_journey = has_check(image)
+    if has_journey is None:
         return False
-    has_journey = answer == "True"
+    prod = prev_apps[app]
+    prod_image = f"{repo_prefix}:{prod['version']}@{prod['images']['app']}"
+    if not has_journey and image != prod_image:
+        lost = has_check(prod_image)
+        if lost is not False:
+            if lost:
+                print(f"FAIL: journey: {app}/preview {ver} has no check.py, and production's {prod['version']} has one", flush=True)
+            return False
     standins, standin_env, standin_files, network = None, "", [], ""
     if has_journey:
         network = f"{proj}-standins"
@@ -633,9 +685,14 @@ def run_app_smoke(app: str, ver: str, digest: str, data_subdir: str) -> bool:
         standin_env = image_output(image, *testkit, "fragment-env", *standin_names)
         if fragment is None or standin_env is None:
             return False
-        standins = yaml.safe_load(fragment)["services"]
+        doc = yaml.safe_load(fragment)
+        base = yaml.safe_load((repo_root / "services" / app / "compose.yaml").read_text(encoding="utf-8"))
+        if why := refusal(doc, network, base):
+            print(f"FAIL: refused the stand-ins of {image}: {why}", file=sys.stderr, flush=True)
+            return False
+        standins = doc["services"]
         standin_files = [pdir / f"{app}.standins.yaml"]
-        standin_files[0].write_text(fragment, encoding="utf-8")
+        write_private_yaml(standin_files[0], doc)  # compose reads what was checked, not the text
         subprocess.run(["docker", "network", "create", "--internal", network], stdout=subprocess.DEVNULL, check=True)
     ov_path = build_app_override(app, ver, digest, standins, standin_env)
     files = [repo_root / "services" / app / "compose.yaml", ov_path, *standin_files]
@@ -696,11 +753,15 @@ if pinned_back and len(pinned_back) == len(prev_apps) and not iac_diff:
     sys.exit(1)
 if not diff_apps and not iac_diff:
     print("PREVIEW_NO_DIFF: candidate train matches production.json; no tag minted")
-    sys.exit(0)
-summary["diff_apps"] = diff_apps
-summary["pinned_back"] = pinned_back
-summary["apps"] = resolved_apps
-print(f"PREVIEW_OK {json.dumps(summary, sort_keys=True)}")
+else:
+    summary["diff_apps"] = diff_apps
+    summary["pinned_back"] = pinned_back
+    summary["apps"] = resolved_apps
+    print(f"PREVIEW_OK {json.dumps(summary, sort_keys=True)}")
+# The rollback was booted and reported above. A candidate failed, so the run is still red.
+if pinned_back:
+    sys.stdout.flush()
+    sys.exit(f"ERROR: preview candidate failed for {', '.join(pinned_back)}; the last green version booted")
 PY
 }
 
