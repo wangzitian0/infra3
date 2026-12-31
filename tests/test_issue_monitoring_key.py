@@ -12,6 +12,7 @@ issuer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(issuer)
 
 PATH = "kv/data/ci/production/monitoring"
+INPUTS = "kv/data/ci/production/*"
 SETTINGS = {
     "SIGNOZ_URL": "http://signoz",
     "SIGNOZ_ADMIN_KEY": "admin-secret",
@@ -48,7 +49,7 @@ class Stores:
             self.entry = body["data"]
             return 200, {}
         if url.endswith("/sys/capabilities-self"):
-            can = "read" if f'path "{PATH}"' in self.rules else "deny"
+            can = "read" if f'path "{INPUTS}"' in self.rules else "deny"
             return 200, {"data": {PATH: [can]}}
         if url.endswith("/auth/token/lookup-self"):
             return 200, {"data": {"policies": list(self.policies)}}
@@ -77,7 +78,7 @@ def test_first_run_creates_the_key_and_the_read_access_and_a_second_run_changes_
     assert stores.entry == {"signoz_api_key": "viewer-secret"}
     assert stores.writes[1][1]["options"] == {"cas": 0}
     assert stores.rules.startswith('path "sys/mounts"')
-    assert stores.rules.count(f'path "{PATH}"') == 1
+    assert stores.rules.count(f'path "{INPUTS}"') == 1
     stores.writes.clear()
     assert run(monkeypatch, capsys, stores, "--apply")[0] == 0
     assert stores.writes == []

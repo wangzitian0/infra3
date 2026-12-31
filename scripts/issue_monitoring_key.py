@@ -3,7 +3,8 @@
 
 Run by an operator with a higher-privilege token, never by CI. A stored key that the
 monitoring server accepts is kept; otherwise a VIEWER key is created and stored. The
-pipeline token is then allowed to read that one entry. No secret value is printed.
+pipeline token is then allowed to read its own inputs under kv/ci/<env>/. No secret value
+is printed.
 
 Environment: SIGNOZ_URL, SIGNOZ_ADMIN_KEY, BAO_ADDR, BAO_TOKEN (writes the entry and the
 policy), CI_BAO_TOKEN (the pipeline token whose read access is checked).
@@ -93,7 +94,7 @@ def store_key(env: str, apply: bool, settings, path: str, say) -> None:
     say(f"created: {path}")
 
 
-def allow_pipeline_read(apply: bool, settings, path: str, say) -> None:
+def allow_pipeline_read(env: str, apply: bool, settings, path: str, say) -> None:
     bao = settings["BAO_ADDR"].rstrip("/")
     writer = {"X-Vault-Token": settings["BAO_TOKEN"]}
     pipeline = {"X-Vault-Token": settings["CI_BAO_TOKEN"]}
@@ -111,18 +112,20 @@ def allow_pipeline_read(apply: bool, settings, path: str, say) -> None:
     if status != 200:
         raise CannotTell(f"reading policy {names[0]} returned {status}")
     rules = body["data"]["policy"]
-    if f'path "{path}"' in rules or rules.lstrip().startswith("{"):
+    inputs = f"kv/data/ci/{env}/*"
+    named = any(f'path "{name}"' in rules for name in (path, inputs))
+    if named or rules.lstrip().startswith("{"):
         raise CannotTell(f"policy {names[0]} cannot be extended safely; edit it by review")
     if not apply:
-        say(f"would add: read on {path} to policy {names[0]}")
+        say(f"would add: read on {inputs} to policy {names[0]}")
         return
-    added = f'\n\npath "{path}" {{\n  capabilities = ["read"]\n}}\n'
+    added = f'\n\npath "{inputs}" {{\n  capabilities = ["read"]\n}}\n'
     status, _ = call("PUT", url, writer, {"policy": rules.rstrip("\n") + added})
     if status not in (200, 204):
         raise CannotTell(f"writing policy {names[0]} returned {status}")
     if "read" not in capabilities(bao, pipeline, path):
         raise CannotTell("the pipeline token still cannot read the entry")
-    say(f"added: read on {path} to policy {names[0]}")
+    say(f"added: read on {inputs} to policy {names[0]}")
 
 
 def main(argv: list[str] | None = None, settings=None) -> int:
@@ -138,7 +141,7 @@ def main(argv: list[str] | None = None, settings=None) -> int:
     path = f"kv/data/ci/{args.env}/monitoring"
     try:
         store_key(args.env, args.apply, settings, path, print)
-        allow_pipeline_read(args.apply, settings, path, print)
+        allow_pipeline_read(args.env, args.apply, settings, path, print)
     except (CannotTell, KeyError, TypeError) as error:
         print(f"cannot tell: {type(error).__name__}: {error}", file=sys.stderr)
         return 3
