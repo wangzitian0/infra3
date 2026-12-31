@@ -35,7 +35,9 @@ class FakeGitHub:
 
     def __call__(self, *args: str, stdin: str | None = None) -> str:
         if args[0] == "api":
-            _, _, _, _, environment, kind = args[1].split("?")[0].split("/")
+            path, query = args[1].split("?")
+            _, _, _, _, environment, kind = path.split("/")
+            page = int(query.split("&page=")[1])
             if kind == "secrets":
                 items = [
                     {"name": n, "updated_at": at}
@@ -47,7 +49,8 @@ class FakeGitHub:
                     for env, value in self.variables.items()
                     if env == environment
                 ]
-            return json.dumps({"total_count": len(items), kind: items})
+            # GitHub gives 30 to a page.
+            return json.dumps({"total_count": len(items), kind: items[30 * (page - 1) : 30 * page]})
         environment = args[args.index("--env") + 1]
         if args[:2] == ("secret", "set"):
             assert stdin is not None and stdin not in args
@@ -75,8 +78,8 @@ def _run(argv: list[str], settings: dict[str, str] | None = None) -> tuple[int, 
     return code, "\n".join(lines)
 
 
-def _sources(**values: str) -> dict[str, str]:
-    return {f"SRC_{name}": value for name, value in values.items()}
+def _sources(environment: str = "staging", /, **values: str) -> dict[str, str]:
+    return {"SYNC_ENV": environment} | {f"SRC_{name}": value for name, value in values.items()}
 
 
 def test_the_workflows_say_what_each_environment_needs() -> None:
@@ -93,7 +96,7 @@ def test_a_check_names_what_is_missing_unused_and_never_written(github: FakeGitH
     assert code == 1
     assert "missing: STAGING_CANARY_ROLE_ID, STAGING_CANARY_SECRET_ID" in out
     assert "held, but no job uses it: LEFT_OVER" in out
-    assert "never written by this script: DEPLOY_KEY" in out
+    assert "no record yet, so a change by hand would not show: DEPLOY_KEY" in out
     assert github.writes == 0 and not github.variables and VALUE not in out
 
 
@@ -114,7 +117,7 @@ def test_a_hand_change_after_a_sync_is_named(github: FakeGitHub) -> None:
     github.set("staging", "DEPLOY_KEY", "changed-in-the-web-page")
     code, out = _run(["--env", "staging"])
     assert code == 1
-    assert "changed by hand since the last sync: DEPLOY_KEY" in out
+    assert "changed by hand since the last record: DEPLOY_KEY" in out
 
 
 def test_only_a_supplied_value_is_written_and_the_rest_is_reported(github: FakeGitHub) -> None:
@@ -134,9 +137,15 @@ def test_a_run_that_stops_half_way_records_what_it_wrote(github: FakeGitHub) -> 
 @pytest.mark.parametrize(
     ("argv", "settings"),
     [
-        (["--env", "staging", "--apply"], {}),
-        (["--env", "staging", "--apply"], {"SRC_DEPLOY_KEY": ""}),
-        (["--env", "staging", "--apply"], {"SRC_DEPLOY_KYE": VALUE}),
+        (["--env", "staging", "--apply"], {"SYNC_ENV": "staging"}),
+        (["--env", "staging", "--apply"], {"SYNC_ENV": "staging", "SRC_DEPLOY_KEY": ""}),
+        # gh drops trailing line ends, which would leave an empty secret.
+        (["--env", "staging", "--apply"], {"SYNC_ENV": "staging", "SRC_DEPLOY_KEY": "\r\n"}),
+        (["--env", "staging", "--apply"], {"SYNC_ENV": "staging", "SRC_DEPLOY_KYE": VALUE}),
+        # A source file must say which environment it is for, and it must be this one.
+        (["--env", "staging", "--apply"], {"SRC_DEPLOY_KEY": VALUE}),
+        (["--env", "staging", "--apply"], {"SYNC_ENV": "production", "SRC_DEPLOY_KEY": VALUE}),
+        (["--env", "staging", "--overwrite", "DEPLOY_KEY"], {}),
         (["--env", "nowhere"], {}),
         (["--issue", "NOT_A_PAIR", "--apply"], {}),
         (["--issue", "STAGING_CANARY", "--apply"], {}),
@@ -147,6 +156,106 @@ def test_what_it_cannot_tell_writes_nothing(
 ) -> None:
     code, out = _run(argv, settings)
     assert code == 3 and github.writes == 0 and VALUE not in out
+
+
+def test_a_value_the_script_did_not_write_is_replaced_only_by_name(github: FakeGitHub) -> None:
+    github.set("staging", "DEPLOY_KEY", "placed-by-hand")
+    sources = _sources(DEPLOY_KEY=VALUE, STAGING_CANARY_ROLE_ID="role")
+    code, out = _run(["--env", "staging", "--apply"], sources)
+    assert code == 1 and "refused" in out and "DEPLOY_KEY" in out
+    assert github.writes == 0, "a refused run writes nothing at all"
+
+    _run(["--env", "staging", "--apply", "--overwrite", "DEPLOY_KEY"], sources)
+    assert github.secrets["staging"]["DEPLOY_KEY"][0] == VALUE
+
+    # What the script wrote and nobody touched follows its source without being named.
+    rotated = _sources(DEPLOY_KEY="rotated")
+    _run(["--env", "staging", "--apply"], rotated)
+    assert github.secrets["staging"]["DEPLOY_KEY"][0] == "rotated"
+    assert set(json.loads(github.variables["staging"])) == {"DEPLOY_KEY", "STAGING_CANARY_ROLE_ID"}
+
+    github.set("staging", "DEPLOY_KEY", "changed-in-the-web-page")
+    code, out = _run(["--env", "staging", "--apply"], rotated)
+    assert code == 1 and "refused" in out
+    assert github.secrets["staging"]["DEPLOY_KEY"][0] == "changed-in-the-web-page"
+
+
+def test_adopting_writes_no_secret_and_shows_later_hand_changes(github: FakeGitHub) -> None:
+    for name in WANTED["staging"]:
+        github.set("staging", name, "placed-by-hand")
+    code, out = _run(["--env", "staging", "--adopt"])
+    assert code == 0, out
+    assert github.writes == 0 and "placed-by-hand" not in out + github.variables["staging"]
+    assert _run(["--env", "staging"])[0] == 0
+
+    github.set("staging", "DEPLOY_KEY", "changed-in-the-web-page")
+    code, out = _run(["--env", "staging"])
+    assert code == 1 and "changed by hand since the last record: DEPLOY_KEY" in out
+    # A time that was only seen gives no right to replace the value.
+    code, out = _run(["--env", "staging", "--apply"], _sources(STAGING_CANARY_ROLE_ID=VALUE))
+    assert code == 1 and "refused" in out and github.writes == 0
+
+
+def test_every_page_of_an_environment_is_read(github: FakeGitHub) -> None:
+    for number in range(31):
+        github.set("staging", f"NAME_{number}", VALUE)
+    assert len(pipeline_secrets.present("staging")) == 31
+
+
+def test_a_record_that_cannot_be_read_stops_an_issue_before_any_write(
+    github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github.variables["staging"] = f"not json {VALUE}"
+    monkeypatch.setattr(pipeline_secrets, "call", lambda *a, **k: pytest.fail("store called"))
+    settings = {"BAO_ADDR": "http://bao", "BAO_TOKEN": "t"}
+    assert _run(["--issue", "STAGING_CANARY", "--apply"], settings)[0] == 3
+    assert github.writes == 0
+
+
+def test_an_unexpected_error_prints_its_type_only(
+    github: FakeGitHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    github.variables["staging"] = f'{{"broken": "{VALUE}"'
+    code, out = _run(["--env", "staging"])
+    captured = capsys.readouterr()
+    assert code == 3 and "JSONDecodeError" in captured.err
+    assert VALUE not in out + captured.out + captured.err
+
+
+def test_a_pair_name_says_which_role() -> None:
+    assert pipeline_secrets.role_of("PROD_CANARY") == "infra3-production-canary"
+    assert pipeline_secrets.role_of("STAGING_RUSTFS") == "infra3-staging-rustfs"
+    assert pipeline_secrets.role_of("VAULT") == "infra3-ci-nonprod"
+
+
+def test_every_way_of_naming_a_secret_is_read(tmp_path: Path) -> None:
+    (tmp_path / "a.yaml").write_text(
+        "env:\n  SHARED: ${{ secrets.SHARED }}\n"
+        "jobs:\n  one:\n    environment: {name: staging}\n"
+        "    env:\n      A: ${{ secrets['Mixed_Case'] }}\n      B: ${{ secrets.GITHUB_TOKEN }}\n",
+        encoding="utf-8",
+    )
+    assert pipeline_secrets.needed(tmp_path) == {"staging": {"SHARED", "MIXED_CASE"}}
+    for job in (
+        "environment: staging\n    env:\n      A: ${{ secrets[format('{0}_X', 'A')] }}\n",
+        "environment: ${{ inputs.environment }}\n",
+    ):
+        (tmp_path / "a.yaml").write_text(f"jobs:\n  one:\n    {job}", encoding="utf-8")
+        with pytest.raises(pipeline_secrets.CannotTell):
+            pipeline_secrets.needed(tmp_path)
+
+
+def test_gh_gets_no_source_value_and_no_other_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = tmp_path / "gh"
+    fake.write_text(f'#!/bin/sh\nenv > "{tmp_path}/env"\n', encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    for name in ("SRC_DEPLOY_KEY", "BAO_TOKEN", "GH_REPO"):
+        monkeypatch.setenv(name, VALUE)
+    pipeline_secrets.gh("api", "x")
+    assert VALUE not in (tmp_path / "env").read_text(encoding="utf-8")
 
 
 def test_an_issued_pair_reaches_every_environment_that_uses_it(

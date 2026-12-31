@@ -24,12 +24,12 @@ A stored value is replaced without `--overwrite NAME` only when the script has s
 
 ## Filling the pipeline's secrets
 
-`pipeline_secrets.py --env <environment>` compares a GitHub environment with what the workflows ask of it and prints names only. It lists what is missing, what no job uses, what was never written by the script and what was changed by hand since. `--apply` writes every value supplied as `SRC_<NAME>`:
+`pipeline_secrets.py --env <environment>` compares a GitHub environment with what the workflows ask of it and prints names only. It lists what is missing, what no job uses, what has no record and what was changed by hand. `--apply` writes every value supplied as `SRC_<NAME>`:
 
 ```sh
-op run --env-file <file outside this repository> -- python3 stacks/15-secrets/pipeline_secrets.py --env staging --apply
+op run --env-file <file outside this repository> -- uv run python stacks/15-secrets/pipeline_secrets.py --env staging --apply
 ```
 
-The file maps each `SRC_<NAME>` to its 1Password reference. It stays outside the repository, which holds no 1Password ID. `--issue STAGING_<APP>` (also `PROD_<APP>`, `VAULT`) issues an AppRole pair from OpenBao and writes it to every environment that uses it.
+The file sets `SYNC_ENV=<environment>` and maps each `SRC_<NAME>` to its 1Password reference. It stays outside the repository, which holds no 1Password ID. `--issue STAGING_<APP>` (also `PROD_<APP>`, `VAULT`) issues an AppRole pair from OpenBao and writes it to every environment that uses it.
 
-GitHub returns no secret value. The script records the time GitHub gives each secret it writes in the environment variable `SECRETS_SYNC_RECORD`, and a later time is named as a change by hand. A write to `production` or `production-plan` is a production secret write. An operator runs this; no workflow does.
+GitHub returns no secret value. The script records the time GitHub gives each secret it writes in the environment variable `SECRETS_SYNC_RECORD`, and a later time is named as a change by hand. A held value is replaced only when the script wrote it and nobody touched it since, or when `--overwrite NAME` names it. `--adopt` writes no secret: it records the present times, so changes by hand show from then on. A write to `production` or `production-plan` is a production secret write. An operator runs this; no workflow does.
