@@ -825,7 +825,7 @@ def test_the_monitor_reads_without_writing_and_alerts_without_the_store(
             runner.run_cycle(state_file=tmp_path / "state", ledger_file=tmp_path / "ledger")
 
     three_checks()
-    assert accounts and read and written
+    assert accounts and read and not written
     users = ElementTree.parse(ROOT / "services/otlp/clickhouse-users.xml").getroot()
 
     def can_write(user: str) -> bool:

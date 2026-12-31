@@ -123,7 +123,6 @@ nodes:
     formula: >-
       not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads
       and not monitor_can_add_records_it_reads
-    not_yet: "The evaluator reads with the default account of the store, which can write (wangzitian0/infra3#456). The collector takes a record from anything that reaches it, so the evaluator can add one under a name that it reads (wangzitian0/infra3#463)."
 
   MOD-08.monitor-holds-no-write-key:
     kind: promise
@@ -137,7 +136,6 @@ nodes:
     module: MOD-05
     says: "The evaluator is handed only the secrets that it names, not every key of a secret path."
     formula: "not evaluator_is_handed_its_whole_secret_path"
-    not_yet: "The vault agent renders every key of the platform secret path into the file that the evaluator mounts, so nothing here says what it is given (wangzitian0/infra3#463)."
 
   MOD-08.guard-leaves-the-host:
     kind: promise
@@ -153,7 +151,6 @@ nodes:
     formula: >-
       alerts_go_out_while_the_data_store_is_down
       and evaluator_starts_while_the_data_store_is_down
-    not_yet: "The evaluator starts only once the store is healthy, so after a deploy during a store outage only the watchdog's silent-monitor alert remains (wangzitian0/infra3#462)."
 
   MOD-05.default-app-alerts:
     kind: promise
