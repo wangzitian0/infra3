@@ -17,8 +17,9 @@ steps:
   - step: V-M3-03
     approved_on: null
     shows:
-      - R-021/fc448ea8523896b2  # off-site copies in scheduled batches; prod period at most a day
-      - R-021/aec8eb6364b0ab52  # the staging recovery floor
+      - R-021/fc448ea8523896b2  # off-site copies in scheduled batches
+      - R-021/f63bc662e08ff905  # the recovery classes and their figures
+      - R-021/1cdd550160f10b38  # the staging recovery floor
       - R-021/4c8ba1bc980d7517  # a stopped backup is found
 
       - R-021/3445231cba8a5350  # backups are locked longer than verification plus restore
@@ -34,7 +35,8 @@ steps:
       - R-020/d6d991d07d95e5ae  # before the cutover: staging is ready
 
       - R-021/fc448ea8523896b2  # before the cutover: backups meet the recovery point
-      - R-021/aec8eb6364b0ab52  # the staging recovery floor
+      - R-021/f63bc662e08ff905  # before the cutover: the recovery classes and their figures
+      - R-021/1cdd550160f10b38  # the staging recovery floor
       - R-021/4c8ba1bc980d7517  # before the cutover: backup alerts fit
 
       - R-021/3445231cba8a5350  # before the cutover: backups are locked

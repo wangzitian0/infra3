@@ -28,13 +28,13 @@ nodes:
 
   vault_copy_alert:
     kind: rule
-    says: "Failed vault copies raise an alert at most the vault-copy alert age after the last good copy."
-    formula: "vault_hours_to_alert_after_two_failures <= vault_copy_stale_alert_hours"
+    says: "Failed vault copies raise an alert at most the vault-copy alert age plus the wait until something reads the age, after the last good copy, when there is a copy to read."
+    formula: "vault_hours_to_alert_after_two_failures <= vault_copy_stale_alert_hours + vault_copy_check_wait_hours"
 
   MOD-08.vault-copy-alert:
     kind: promise
     module: MOD-08
-    says: "A vault copy that is older than 192 hours at the most raises an alert."
+    says: "The storage backup job marks a vault copy that it reads as stale at an age of at most 192 hours."
     formula: "0 < vault_copy_stale_alert_hours <= 192"
 
   R-013.vault-copy-daily:
@@ -49,7 +49,7 @@ nodes:
     of: R-013
     says: "Two failed vault copies in a row raise an alert within 48 hours."
     formula: "vault_hours_to_alert_after_two_failures <= 48"
-    not_yet: "The vault copy raises an alert only when it is 192 hours old (wangzitian0/infra3#295)."
+    not_yet: "The daily run marks the vault copy stale at 192 hours and only when a copy exists; with none, it reports only if the job requires the source (wangzitian0/infra3#295)."
 
   R-013.vault-copy-kept:
     kind: claim

@@ -1,20 +1,22 @@
 schema_version: 1
 links:
   R-021:
+    # The three recovery classes.
+    - sentence: "f63bc662e08ff905"
+      clauses:
+        - prod_rpo_within_diurnal
+      missing: "the three classes and their figures: the formula only keeps the production period within a day (the R-021 lines on the proof board state them)"
     # Off-site copies in scheduled batches.
     - sentence: "fc448ea8523896b2"
       clauses:
         - reject_wan_write_coupling
         - prod_rpo_within_diurnal
       missing: "that the period and the retention are design"
-    # The three recovery classes.
-    - sentence: "f63bc662e08ff905"
-      note: "no formula states the classes: see the R-021 lines on the proof board"
-    # The staging floor; preview is not backed up.
-    - sentence: "aec8eb6364b0ab52"
+    # The staging floor; ephemeral environments are not backed up.
+    - sentence: "1cdd550160f10b38"
       clauses:
         - nonprod_rpo_within_weekly
-      missing: "the 48h loss and 72h restore floor, no hot copy and no preview backup: the formula compares the non-production period with a weekly cycle"
+      missing: "the 48h loss and 72h restore floor, no hot-copy requirement and no backup of ephemeral environments: the formula compares the non-production period with a weekly cycle"
     # A stopped backup is found within 24h.
     - sentence: "4c8ba1bc980d7517"
       clauses:

@@ -373,7 +373,7 @@ laws:
     clauses:
       - "Rejecting cross-site WAN write coupling on diurnal-reproducible workloads selects `scheduled_worm_batch`, off-site copies in scheduled batches; how often a copy is taken and how long it is kept are design."
       - "Owner intent: recovery is designed in three classes, kept apart: (1) with the rescue and management planes alive and the application plane down, at most `1h` of production data is lost and production is back within `6h`, while the hot copy is running; (2) with only the rescue plane alive, at most `48h` are lost and production is back within `24h`; (3) with the machine destroyed, or the rescue plane down too, at most `48h` are lost and every service is back within `72h`, the operating steps and the data transfer together within one day."
-      - "Owner intent: staging has no hot copy and one floor, at most `48h` of data lost and restorable within `72h`; preview is not backed up."
+      - "Owner intent: staging has no hot-copy requirement and one floor, at most `48h` of data lost and restorable within `72h`; preview and other ephemeral environments are not backed up."
       - "Owner intent: a stopped backup is found within `24h`."
       - "Owner intent: no new database or storage bucket is silently left out of backup."
       - "Persistent VMs (`keep: true`) enforce dual deletion protection in both OpenTofu (`prevent_destroy = true`) and Proxmox (`protection = true`), while disposable VMs (`keep: false`) remain rebuildable from code."
