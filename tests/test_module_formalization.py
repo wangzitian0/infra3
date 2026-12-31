@@ -624,6 +624,18 @@ def test_live_probe_helpers_require_owner_review_and_both_checks() -> None:
     assert main_requires_checks(rs) is True
     assert main_grants_admin_bypass(rs) is False
     rs[0]["bypass_actors"] = [
+        {"actor_type": "User", "actor_id": 9999999, "bypass_mode": "always"}
+    ]
+    assert main_grants_admin_bypass(rs) is False
+    rs[0]["bypass_actors"] = [
+        {"actor_type": "User", "actor_id": 8103666, "bypass_mode": "exempt"}
+    ]
+    assert main_grants_admin_bypass(rs) is False
+    rs[0]["bypass_actors"] = [
+        {"actor_type": "User", "actor_id": 8103666, "bypass_mode": "always"}
+    ]
+    assert main_grants_admin_bypass(rs) is True
+    rs[0]["bypass_actors"] = [
         {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"}
     ]
     assert main_grants_admin_bypass(rs) is True
