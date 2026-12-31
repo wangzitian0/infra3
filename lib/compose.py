@@ -8,6 +8,7 @@ store, bucket, hardening, or network boilerplate (#453).
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,23 @@ __all__ = [
     "generate_all",
     "main",
     "render_app_compose",
+    "resolve_app_settings",
 ]
+
+_IDENTITY_KEYS = frozenset(
+    {
+        "PORT",
+        "ENVIRONMENT",
+        "SERVICE_VERSION",
+        "GIT_COMMIT_SHA",
+        "IMAGE_DIGEST",
+        "CONFIGURATION_SHA256",
+        "RELEASE_ID",
+        "INFRA_SERVICE_ID",
+    }
+)
+_DEFAULT_EXPR_RE = re.compile(r"^\$\{[A-Z0-9_]+:-(.*)\}$")
+_REQUIRED_DOMAIN_RE = re.compile(r"^\$\{PUBLIC_DOMAIN(?::\?[^}]*)?\}$")
 
 OPENBAO_IMAGE = (
     "openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908"
@@ -492,6 +509,67 @@ def render_app_compose(
     header = sections[0]
     body = sections[1:]
     return "\n".join(header) + "\n" + "\n\n".join("\n".join(sec) for sec in body) + "\n"
+
+
+def resolve_app_settings(
+    app: str,
+    env: str,
+    facts: dict[str, Any],
+    names_doc: dict[str, Any],
+    app_spec: dict[str, Any] | None = None,
+    *,
+    domain: str | None = None,
+    s3_endpoint: str | None = None,
+    s3_bucket: str | None = None,
+    otlp_endpoint: str | None = None,
+) -> dict[str, str]:
+    """Resolve platform- and app-declared non-secret settings for one (app, env)."""
+    inst = (names_doc.get("instances") or {}).get(f"{app}:{env}") or {}
+    resolved_domain = domain if domain is not None else str(inst.get("domain") or "")
+    out: dict[str, str] = {}
+    if resolved_domain:
+        out["APP_PUBLIC_URL"] = f"https://{resolved_domain}"
+    if s3_endpoint and s3_bucket:
+        out["S3_ENDPOINT"] = s3_endpoint
+        out["S3_BUCKET"] = s3_bucket
+        out["S3_REGION"] = "us-east-1"
+    elif inst.get("s3_target"):
+        host, bucket = str(inst["s3_target"]).split("/", 1)
+        out["S3_ENDPOINT"] = f"http://{host}:9000"
+        out["S3_BUCKET"] = bucket
+        out["S3_REGION"] = "us-east-1"
+    shared = names_doc.get("shared") or {}
+    otlp = shared.get("otlp") or {}
+    if otlp_endpoint:
+        out["OTEL_EXPORTER_OTLP_ENDPOINT"] = otlp_endpoint
+    elif otlp.get("internal_host"):
+        out["OTEL_EXPORTER_OTLP_ENDPOINT"] = f"http://{otlp['internal_host']}:{otlp['port']}"
+    out["OTEL_SERVICE_NAME"] = f"infra3-{app}-{env}"
+    an = shared.get("analytics") or {}
+    if an.get("internal_host"):
+        out["OPENPANEL_API_URL"] = f"http://{an['internal_host']}:{an['port']}"
+    if an.get("ingest_host"):
+        out["OPENPANEL_SCRIPT_URL"] = f"https://{an['ingest_host']}/op1.js"
+    out["FORWARDED_ALLOW_IPS"] = "127.0.0.1,::1"
+    out["GITHUB_ACTIONS"] = "false"
+    if app_spec and app_spec.get("prefect"):
+        out["PREFECT_API_URL"] = "http://prefect:4200/api"
+    declared = (app_spec or {}).get("settings") or (app_spec or {}).get("environment") or {}
+    for key, raw_value in declared.items():
+        if key == "OTEL_SERVICE_NAME" or key in _IDENTITY_KEYS:
+            continue
+        text = str(raw_value)
+        if m := _DEFAULT_EXPR_RE.fullmatch(text):
+            text = m.group(1)
+        elif _REQUIRED_DOMAIN_RE.fullmatch(text):
+            text = resolved_domain
+        text = (
+            text.replace("{domain}", resolved_domain)
+            .replace("{env}", env)
+            .replace("${ENVIRONMENT}", env)
+        )
+        out[key] = text
+    return {k: v for k, v in out.items() if k not in _IDENTITY_KEYS}
 
 
 def _app_declarations(root: Path) -> list[tuple[str, Path]]:
