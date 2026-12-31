@@ -54,7 +54,7 @@ def design_value(name: str) -> int | bool:
 
 def test_the_backup_script_runs_on_the_designed_schedule() -> None:
     shown = subprocess.run(
-        ["bash", "scripts/backup_and_verify.sh", "show-policy"],
+        ["bash", "scripts/storage_backup.sh", "show-policy"],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -489,10 +489,12 @@ def test_every_module_but_the_physical_host_sends_the_monitoring_a_signal(
     for _ in range(3):
         runner.run_cycle(state_file=tmp_path / "state", ledger_file=tmp_path / "ledger")
     told = {title.rsplit("host/", 1)[1] for _, title in sent if "host/" in title}
-    _, requests = daily_report(monkeypatch, watchdog_answers=True)
-    cards = " ".join(body["content"] for _, url, body in requests if "/im/v1/messages" in url)
+    gov_faults = runner.check_governance_drift(
+        {"GH_ADMIN_RO_TOKEN": "t"}, http_fn=lambda *_a, **_k: (200, "[]")
+    )
+    gov_text = " ".join(f.get("symptom", "") for f in gov_faults)
     signals = {
-        "MOD-01": "gh_main_ruleset" in cards,
+        "MOD-01": "gh_main_ruleset" in gov_text,
         # Nothing installs a reporter on the physical host or ops00, so no report of theirs can be
         # received: whoever adds one adds its reading. A listed name or an answering tunnel is none.
         "MOD-02": False,

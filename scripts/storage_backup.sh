@@ -4,6 +4,7 @@ set -euo pipefail
 umask 077
 
 STALE_HOURS=27 OP_STALE_HOURS=192 MIN_FREE_DEF=5368709120 QUOTA_DEF=4294967296 CHANGED=false CFG="" TD="" CLEAN_TGT=""
+PROD_BACKUP_INTERVAL_HOURS=24 PROD_BACKUP_MAX_RUN_HOURS=2 NONPROD_BACKUP_INTERVAL_HOURS=168 NONPROD_BACKUP_MAX_RUN_HOURS=6 AUTO_INTEGRITY_VERIFY_HOURS=24
 PG_SQL="SELECT table_name || ':' || (xpath('/row/cnt/text()', query_to_xml(format('SELECT count(*) AS cnt FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text FROM information_schema.tables WHERE table_schema='public' ORDER BY table_name;"
 
 cleanup() {
@@ -383,7 +384,7 @@ with sqlite3.connect(sys.argv[1]) as c:
 cmd="${1:-}"
 shift || true
 case "$cmd" in
-  show-policy) printf 'STALE_HOURS=%s\nOP_STALE_HOURS=%s\nMIN_FREE_DEF=%s\nQUOTA_DEF=%s\n' "$STALE_HOURS" "$OP_STALE_HOURS" "$MIN_FREE_DEF" "$QUOTA_DEF" ;;
+  show-policy) printf 'STALE_HOURS=%s\nOP_STALE_HOURS=%s\nMIN_FREE_DEF=%s\nQUOTA_DEF=%s\nPROD_BACKUP_INTERVAL_HOURS=%s\nPROD_BACKUP_MAX_RUN_HOURS=%s\nNONPROD_BACKUP_INTERVAL_HOURS=%s\nNONPROD_BACKUP_MAX_RUN_HOURS=%s\nAUTO_INTEGRITY_VERIFY_HOURS=%s\n' "$STALE_HOURS" "$OP_STALE_HOURS" "$MIN_FREE_DEF" "$QUOTA_DEF" "$PROD_BACKUP_INTERVAL_HOURS" "$PROD_BACKUP_MAX_RUN_HOURS" "$NONPROD_BACKUP_INTERVAL_HOURS" "$NONPROD_BACKUP_MAX_RUN_HOURS" "$AUTO_INTEGRITY_VERIFY_HOURS" ;;
   setup) cmd_setup "$@" ;;
   daily-run | export) cmd_store "$cmd" "$@" ;;
   restore) cmd_restore "$@" ;;

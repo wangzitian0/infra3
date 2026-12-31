@@ -361,7 +361,6 @@ units:
     stratum: L0_Cloud
     title: "Immutable backup verification and live governance fact probing"
     owned_paths:
-      - scripts/backup_and_verify.sh
       - scripts/probe_live_facts.py
       - scripts/storage_backup.sh
     provides:
@@ -370,11 +369,11 @@ units:
     consumes:
       - codeowners_trust_root
     facets:
-      network: "Outbound encrypted restic backup upload and read-only GitHub API probe"
-      storage: "Streaming offsite 3-bucket 65-day R2 Bucket Lock (expire-97d/ monthly Restic epochs + keep/, #298), remote pullback verification, and dokploy00 cold-rebuild raft bootstrap (#295)"
+      network: "Pull-based encrypted SSH exports to the storage machine plus outbound locked R2/Drive upload and read-only GitHub API probe"
+      storage: "Pull-based age-encrypted daily package into local locked RustFS, locked R2 bucket, and Google Drive, plus dokploy00 cold-rebuild raft snapshot (#295, #296, #361)"
       compute: "Scheduled batch jobs bounded outside production steady-state latency"
-      secrets: "One-shot bao agent -exit-after-auth tmpfs backup token lacking lock-override/delete (#299); live probe is read-only"
-      telemetry: "Backup staleness alerts and dated formal/pinned/live_facts.json snapshots"
+      secrets: "Source hosts hold age public keys only; dokploy00 uses one-shot bao agent -exit-after-auth tmpfs snapshot token; live probe is read-only"
+      telemetry: "storage-backup heartbeat to Watchdog, backup staleness alerts, and dated formal/pinned/live_facts.json snapshots"
       ci: "Periodic systemd timers and manual audit invocation"
 
   - id: MOD-08.watchdog
@@ -391,10 +390,10 @@ units:
       - cloudflare_edge_routing
     facets:
       network: "Executes on Cloudflare edge independently of home WAN and power"
-      storage: "Cloudflare D1 three-table state (heartbeats, sla_hourly, schedules) with prevent_destroy plus encrypted .tfstate and gzipped /sla-export (< 50 KB) -meta archival (#297)"
-      compute: "Cloudflare Worker scheduled Cron bounded by derived MTTD and platform write quota plus scheduled watchdog_report.py"
-      secrets: "Access probe token and alert webhook bound outside git"
-      telemetry: "Dispatches IM webhook strictly on active fault transitions plus dual-account >= 65d Bucket Lock metadata probes (#297)"
+      storage: "Cloudflare D1 three-table state (heartbeats, sla_hourly, schedules) with prevent_destroy; cold archival runs in scripts/storage_backup.sh (#361, #488)"
+      compute: "Cloudflare Worker scheduled Cron bounded by derived MTTD and platform write quota plus read-only watchdog_report.py"
+      secrets: "Access probe token, alert webhook, and read-only report/trigger tokens bound outside git (zero backup write keys)"
+      telemetry: "Dispatches IM webhook strictly on active fault transitions and sends scheduled status reports without governance or archival writes (#488)"
       ci: "Deployed via stacks/10-base/watchdog.tf (plan-gated by R-022) and .github/workflows/watchdog.yml"
 
   - id: MOD-08.homer

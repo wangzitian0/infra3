@@ -130,7 +130,7 @@ nodes:
     module: MOD-08
     says: "No part of the monitoring is given a credential that deploys, or a key that writes."
     formula: "not monitor_is_given_a_deploy_credential and not monitor_is_given_a_key_that_writes"
-    not_yet: "The daily drift job is given the production plan's secrets, the deploy console's key and the vault token among them, and the scheduled report job is given the write key of the backup bucket that it audits (wangzitian0/infra3#463)."
+    not_yet: "The daily drift job is given the production plan's secrets, the deploy console's key and the vault token among them (wangzitian0/infra3#463)."
 
   MOD-05.evaluator-named-secrets:
     kind: promise
