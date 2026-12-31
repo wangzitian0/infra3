@@ -23,10 +23,11 @@ from lib.ssot import (
     load_yaml_text,
     machines_by_tier,
 )
-from tests.test_guard_isolation_repo import _copy, _findings
+from tests.test_guard_isolation_repo import SECRET_REF, _copy, _findings, _stale
 
 IAC = ".github/workflows/iac.yml"
 WRAPPER = ".github/actions/iac/run_iac_stack.sh"
+PLAN_WORKFLOW = ".github/workflows/iac-plan.yml"
 LIVE_FACTS = "formal/pinned/live_facts.json"
 FOLLOW_SCRIPT = "scripts/ansible_pull_run.sh"
 
@@ -51,8 +52,8 @@ def _repository_secrets(root: Path) -> list[str]:
     """
     reading = json.loads((root / LIVE_FACTS).read_text(encoding="utf-8"))["facts"]
     reading = reading["repo_secrets_hold_prod_creds"]
-    found = []
-    if reading["value"] is not False or not reading["observed_on"]:
+    found = _stale(reading["observed_on"])
+    if reading["value"] is not False:
         found.append(f"the last reading of the repository secrets: {reading}")
     judged = 0
     for file, workflow in _workflows(root).items():
@@ -60,7 +61,7 @@ def _repository_secrets(root: Path) -> list[str]:
             if job.get("environment") or "uses" in job:
                 continue
             judged += 1
-            read = set(re.findall(r"\bsecrets(?:\.|\[\s*')([A-Za-z_]\w*)", json.dumps(job)))
+            read = set(SECRET_REF.findall(json.dumps(job)))
             found += [f"{file}:{name} reads {key}" for key in sorted(read - {"GITHUB_TOKEN"})]
     return found if judged else ["no job without an environment was read"]
 
@@ -76,6 +77,14 @@ def test_no_repo_prod_secrets(tmp_path: Path) -> None:
         (".github/workflows", LIVE_FACTS),
         (LIVE_FACTS, reading.format("false"), reading.format("true")),
         (IAC, "needs.preview.outputs.manifest }}", "secrets.OPENBAO_TOKEN }}"),
+        *(
+            (
+                LIVE_FACTS,
+                reading.format("false"),
+                reading.format("false").replace("2026-12-26", day),
+            )
+            for day in ("2000-01-01", "2999-01-01")
+        ),
     )
 
 
@@ -232,6 +241,12 @@ def _marker_refused(root: Path, work: Path) -> list[str]:
         "a comment of another author passes": accepts(marker, "someone", before, "production.json"),
         "a comment edited after the merge passes": accepts(marker, bot, after, "production.json"),
         "a PR that releases nothing passes": accepts(marker, bot, before, "README.md"),
+        "a plan of an older head passes": accepts(
+            marker.replace(PR_HEAD, "c" * 40), bot, before, "production.json"
+        ),
+        "a plan of another commit passes": accepts(
+            marker.replace(f"iac=`{APPROVED}", "iac=`" + "c" * 40), bot, before, "production.json"
+        ),
     }
     return [name for name, wrong in cases.items() if wrong]
 
@@ -248,6 +263,11 @@ def _apply_without_approval(root: Path, work: Path) -> list[str]:
         applies = _applies_of_a_step(step, work / str(index))
         if applies != [{"REQUIRE_PR_CHANGESET_MATCH": "1", "GITHUB_COMMIT_SHA": APPROVED}]:
             found.append(f"{step['name']} applies without the release check: {applies}")
+    # The plan of a release PR records the head of that PR, which the apply then compares.
+    plan = (root / PLAN_WORKFLOW).read_text(encoding="utf-8")
+    bound = "PR_BRANCH_HEAD_SHA: ${{ github.event.pull_request.head.sha }}"
+    if bound not in plan or re.findall(r"PR_HEAD_SHA=(\S+)", plan) != ['${PR_BRANCH_HEAD_SHA}"']:
+        found.append("the plan is not bound to the head of its pull request")
     if len(stacks) < 5:
         found.append(f"only {len(stacks)} production stack steps were read")
     branch = (root / WRAPPER).read_text(encoding="utf-8").split("\n  apply)\n")[-1]
@@ -277,6 +297,8 @@ def test_prod_train_tag_dual_approval(tmp_path: Path) -> None:
         (WRAPPER, '      verify_pr_changeset "$ARG2" "$tmp_dir/plan.json"\n', "      :\n"),
         (WRAPPER, 'if [ "$expected_cs" != "$actual_cs" ]; then', "if false; then"),
         (WRAPPER, ".updated_at <= $merged", "true"),
+        (PLAN_WORKFLOW, "github.event.pull_request.head.sha }}", "github.sha }}"),
+        (PLAN_WORKFLOW, "PR_HEAD_SHA=${PR_BRANCH_HEAD_SHA}", "PR_HEAD_SHA=${GITHUB_SHA}"),
     )
     for index, (rel, old, new) in enumerate(breaks):
         tree = _copy(tmp_path, *parts)
@@ -354,7 +376,17 @@ def _run(event: str, action: str, run_id: str) -> dict[str, str]:
 APPLIES = (_run("push", "", "1"), _run("workflow_dispatch", "apply", "2"))
 
 
+PLANS = (
+    _run("workflow_dispatch", "plan-summary", "3"),
+    _run("workflow_dispatch", "plan-summary", "4"),
+)
+
+
 def _releases_side_by_side(root: Path) -> list[str]:
+    found = []
+    for name, job in _iac(root)["jobs"].items():
+        if "concurrency" in job and not str((job["concurrency"] or {}).get("group") or "").strip():
+            found.append(f"{name} has no concurrency group")
     jobs = {
         f"{file}:{name}": job
         for file, workflow in _workflows(root).items()
@@ -362,12 +394,18 @@ def _releases_side_by_side(root: Path) -> list[str]:
         if job.get("environment") == "production" and "run_iac_stack" in json.dumps(job)
     }
     groups = set()
-    found = [] if jobs else ["no job that applies production was read"]
+    if "iac.yml:production" not in jobs:
+        found.append("no job that applies production was read")
     for name, job in jobs.items():
         template = str((job.get("concurrency") or {}).get("group") or "")
         if not template:
             found.append(f"{name} may run beside itself")
-        groups |= {_expression(template, **run) for run in APPLIES}
+        releases = {_expression(template, **run) for run in APPLIES}
+        groups |= releases
+        # A plan that joins the lane of the releases can push a queued release out of it.
+        plans = {_expression(template, **run) for run in PLANS}
+        if plans & releases or len(plans) != len(PLANS):
+            found.append(f"{name} puts a plan in the lane of another run: {sorted(plans)}")
     if len(groups) > 1:
         found.append(f"two releases may run at once, in {sorted(groups)}")
     return found
@@ -385,6 +423,11 @@ def test_serial_single_lane_runs(tmp_path: Path) -> None:
         tmp_path,
         (".github/workflows",),
         (IAC, tail.format("'apply'"), tail.format("github.run_id")),
+        (
+            IAC,
+            tail.format("'apply'"),
+            tail.format("'apply'").replace("format('plan-{0}', github.run_id)", "'apply'"),
+        ),
         (IAC, group, "group: ${{ github.run_id }}-${{ "),
         (IAC, group, "gruop: iac-production-${{ "),
     )

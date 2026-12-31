@@ -73,7 +73,8 @@ def _edges(facts: Facts) -> tuple[list[tuple[str, str, set[int]]], list[str]]:
     errors: list[str] = []
     for index, flow in enumerate(facts["flows"]):
         src, dst, ports = flow.get("from"), flow.get("to"), flow.get("ports")
-        ok = isinstance(ports, list) and ports and all(type(p) is int for p in ports)
+        ok = isinstance(ports, list) and ports
+        ok = ok and all(type(p) is int and 1 <= p <= 65535 for p in ports)
         if not ok or (src not in machines and src != "all_vms"):
             errors.append(f"flow[{index}]: unreadable source or ports")
         elif dst not in machines and dst != "internet":
@@ -129,6 +130,7 @@ def _firewall_options() -> dict[str, dict]:
 def _home_depends_on_vps(facts: Facts) -> list[str]:
     machines = facts["machines"]
     vps = _tier(facts, "external_vps")
+    vps |= {name for name, spec in machines.items() if spec.get("external")}
     edges, found = _edges(facts)
     deployers = _tier(facts, "deploy_ctrl")
     found += [f"{a} needs {b}" for a, b, _ in edges if b in vps and a not in deployers]
@@ -155,6 +157,15 @@ def test_home_independent_of_vps() -> None:
         lambda f: f["shared"]["bao"].update(at="vps00"),
         lambda f: f["apps"]["portal"]["at"].update(production="vps00"),
         _machine("vps00", wg_ip="198.51.100.7"),
+        lambda f: (
+            _machine("vps00", external=False)(f),
+            f["shared"]["bao"].update(at="vps00"),
+        ),
+        lambda f: (
+            _machine("data00", external=True)(f),
+            f["shared"]["bao"].update(at="data00"),
+        ),
+        _flow("prod00", "dokploy00", 70000),
     )
 
 
