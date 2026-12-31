@@ -123,13 +123,14 @@ nodes:
     formula: >-
       not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads
       and not monitor_can_add_records_it_reads
+    not_yet: "The evaluator no longer shares a Docker network with the collector or posts synthetic logs, but the collector still binds host ports 4317/4318 without auth and the evaluator has egress, so it can still reach them via host or bridge IP (wangzitian0/infra3#463)."
 
   MOD-08.monitor-holds-no-write-key:
     kind: promise
     module: MOD-08
     says: "No part of the monitoring is given a credential that deploys, or a key that writes."
     formula: "not monitor_is_given_a_deploy_credential and not monitor_is_given_a_key_that_writes"
-    not_yet: "The daily drift job is given the production plan's secrets, the deploy console's key and the vault token among them, the scheduled report job is given the write key of the backup bucket that it audits, and the evaluator mounts the secret file that holds the store's admin password (wangzitian0/infra3#463)."
+    not_yet: "The daily drift job is given the production plan's secrets, the deploy console's key and the vault token among them, and the scheduled report job is given the write key of the backup bucket that it audits (wangzitian0/infra3#463)."
 
   MOD-05.evaluator-named-secrets:
     kind: promise

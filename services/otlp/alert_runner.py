@@ -264,7 +264,6 @@ def build_probe_specs(cfg: dict[str, str]) -> list[dict[str, Any]]:
             "kind": "clickhouse_otlp",
             "ch_url": "http://otlp-clickhouse:8123/",
             "ch_pw": ch_pw,
-            "otlp_url": "http://otlp-collector:4318/v1/logs",
             "depends_on": None,
             "is_public": False,
         },

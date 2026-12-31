@@ -14,7 +14,7 @@ units:
     nonproduction_alerts_stay_off_the_production_chat: false
     monitor_reads_with_an_account_that_can_write: false
     monitor_posts_records_it_reads: false
-    monitor_can_add_records_it_reads: false
+    monitor_can_add_records_it_reads: true
     monitor_is_given_a_deploy_credential: true
     monitor_is_given_a_key_that_writes: true
     evaluator_is_handed_its_whole_secret_path: false
