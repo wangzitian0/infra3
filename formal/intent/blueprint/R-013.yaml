@@ -91,7 +91,7 @@ nodes:
     kind: claim
     of: R-013
     says: "No secret that the platform generates is copied back to the password manager, by hand or from outside this repository."
-    formula: "nobody_copies_a_generated_secret_back"
+    formula: "generated_secrets_copied_back_into_a_vault == 0"
     not_yet: "No check reads what is written to the vaults from outside this repository (wangzitian0/infra3#470)."
 
   R-013.no-reusable-join-key:

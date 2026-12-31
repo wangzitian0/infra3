@@ -1,0 +1,6 @@
+nodes:
+  a_once_a_minute_watchdog_cannot_alert_in_80_seconds:
+    kind: rule
+    says: "The watchdog is a cron job that runs at most once a minute, and three missed beats of at least 15 seconds take 45 seconds, so in the worst case a dead monitor is alerted no sooner than 105 seconds after its last beat."
+    formula: "implies(silent_monitor_is_alerted, monitor_silence_to_alert_sec >= 45 + 60)"
+    source: "Cloudflare cron triggers; design v2.4, MOD-08; issue 435, final round, Alerts"

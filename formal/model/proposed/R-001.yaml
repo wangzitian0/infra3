@@ -1,3 +1,20 @@
+nodes:
+  production_answers_the_public_internet:
+    kind: assumption
+    says: "The live applications of production answer anyone on the internet."
+    source: "design v2.4, firewall matrix, public row"
+
+  the_digital_worker_has_open_internet:
+    kind: assumption
+    says: "The digital worker's machine reaches the whole internet, outbound mail excepted."
+    source: "design v2.4, firewall matrix, digital worker row"
+
+  a_public_address_is_reached_from_open_internet:
+    kind: rule
+    says: "A machine with open internet gets a connection into whatever answers the public."
+    formula: "implies(production_answers_the_public_internet and the_digital_worker_has_open_internet, connections_from_the_digital_worker_into_production > 0)"
+    source: "logic of the two lines above"
+
 unstated:
   R-001:
     - "means: which accounts hold the infrastructure (the AI account) and how (a bypass of the branch rules)."

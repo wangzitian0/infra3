@@ -2,11 +2,13 @@
 
 Written by `python -I formal/engine/graph.py --write`. Do not edit. Each requirement has its own page, with its lines and their verdicts. What the states mean: `formal/intent/GOAL.md`. The totals, and what checks the sources, are in the summary of the [latest run on main](../../../../actions/workflows/ci.yml?query=branch%3Amain).
 
+Approving every proposal would make these fight: R-012.application-added-in-three-places, a_new_application_edits_the_release_file, production_lists_every_application_in_the_release_file.
+
 ## Requirements, by the step they are due at
 
 ### `V-M1-01` Bare-metal host, dual rescue doors, and out-of-pool ops00 baseline
 
-- [R-001](proof/R-001.md) Separation of Powers and Anti-Self-Lockout Sovereignty · **open** 0 of 9 parts derived; not approved as stated in full
+- [R-001](proof/R-001.md) Separation of Powers and Anti-Self-Lockout Sovereignty · **open** 0 of 9 parts derived; not approved as stated in full · lines waiting for the owner: 3
 
 - [R-004](proof/R-004.md) Dual Outbound Rescue Channels and Local Fail-Closed Auth · **open** 0 of 5 parts derived; not approved as stated in full
 
@@ -14,7 +16,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 - [R-010](proof/R-010.md) Zero Inbound WAN Exposure and No Public IPv6 RA · **open** 0 of 1 parts derived; not approved as stated in full
 
-- [R-012](proof/R-012.md) Single Source of Truth, Private Internal DNS, and Naming · **open** 1 of 3 parts derived; not approved as stated in full
+- [R-012](proof/R-012.md) Single Source of Truth, Private Internal DNS, and Naming · **open** 1 of 3 parts derived; not approved as stated in full · lines waiting for the owner: 2
 
 - [R-017](proof/R-017.md) Public-Repository Anti-Poisoning, Hygiene, and Engine Trust Root · **open** 6 of 13 parts derived; not approved as stated in full
 
@@ -34,7 +36,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M2-03` dokploy00 OpenBao auto-unseal retries and Swarm address
 
-- [R-013](proof/R-013.md) Four-Vault Secret SSOT and tmpfs Injection · **open** 1 of 14 parts derived; not approved as stated in full
+- [R-013](proof/R-013.md) Four-Vault Secret SSOT and tmpfs Injection · **open** 1 of 14 parts derived; not approved as stated in full · lines waiting for the owner: 3
 
 ### `V-M2-07` Three-environment serial release train and module contract closure
 
@@ -48,21 +50,21 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M2-09` Single-page status summary, out-of-band watchdog, and runtime breakers
 
-- [R-003](proof/R-003.md) Downtime Budget, Empirical Priors, and Anti-Overengineering Floor · **open** 4 of 5 parts derived; not approved as stated in full
+- [R-003](proof/R-003.md) Downtime Budget, Empirical Priors, and Anti-Overengineering Floor · **open** 4 of 5 parts derived; not approved as stated in full · if the proposals pass: **open** 0 of 5 parts derived; not approved as stated in full
 
-- [R-022](proof/R-022.md) Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain · **open** 7 of 17 parts derived; not approved as stated in full
+- [R-022](proof/R-022.md) Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain · **open** 7 of 17 parts derived; not approved as stated in full · if the proposals pass: **open** 0 of 17 parts derived; not approved as stated in full
 
-- [R-023](proof/R-023.md) Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps · **open** 1 of 5 parts derived; not approved as stated in full
+- [R-023](proof/R-023.md) Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps · **open** 1 of 5 parts derived; not approved as stated in full · if the proposals pass: **open** 0 of 5 parts derived; not approved as stated in full · lines waiting for the owner: 1
 
 ### `V-M2-10` Cold-boot drills, three-plane rebuild, and agent-run To Do routine: barrier for M3
 
-- [R-016](proof/R-016.md) Zero-State Rebuild and Downward Fault Immunity · **open** 2 of 13 parts derived; not approved as stated in full
+- [R-016](proof/R-016.md) Zero-State Rebuild and Downward Fault Immunity · **open** 2 of 13 parts derived; not approved as stated in full · if the proposals pass: **open** 0 of 13 parts derived; not approved as stated in full
 
 - [R-019](proof/R-019.md) Unattended Cold-Boot Self-Healing · **open** 0 of 1 parts derived; not approved as stated in full
 
 ### `V-M3-03` Dedicated production RustFS storage and offsite backups
 
-- [R-021](proof/R-021.md) Deletion Protection, Dedicated Storage, and Immutable WORM Backups · **open** 0 of 19 parts derived; not approved as stated in full
+- [R-021](proof/R-021.md) Deletion Protection, Dedicated Storage, and Immutable WORM Backups · **open** 0 of 19 parts derived; not approved as stated in full · lines waiting for the owner: 4
 
 ### `V-M3-06` Old VPS stopped and 7-day home autonomy soak
 
@@ -70,7 +72,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M3-07` Dual restore drills and glue-to-compose ceiling before VPS wipe
 
-- [R-025](proof/R-025.md) Control-Plane Custom Glue Ceiling and Open-Source Reuse · **open** 1 of 2 parts derived; not approved as stated in full
+- [R-025](proof/R-025.md) Control-Plane Custom Glue Ceiling and Open-Source Reuse · **open** 1 of 2 parts derived; not approved as stated in full · if the proposals pass: **open** 0 of 2 parts derived; not approved as stated in full
 
 ## Kinds of node
 

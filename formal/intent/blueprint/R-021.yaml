@@ -84,7 +84,7 @@ nodes:
     of: R-021
     says: "Neither a machine nor the AI account can remove or shorten the lock of a cold copy."
     formula: >-
-      days_a_cold_copy_survives > 0 and neither_a_machine_nor_the_ai_account_can_shorten_the_lock
+      days_a_cold_copy_survives > 0 and locks_a_key_on_a_server_can_change == 0 and locks_the_ai_account_can_change == 0
     not_yet: "No check reads what the AI account can do to the lock (wangzitian0/infra3#295)."
 
   R-021.machine-lost-restore:

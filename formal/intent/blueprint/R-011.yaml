@@ -3,7 +3,7 @@ nodes:
     kind: claim
     of: R-011
     says: "No non-production machine and no digital worker's machine gets a connection into production or live data, except to report telemetry."
-    formula: "connections_from_non_production_into_production_or_live_data == 0"
+    formula: "connections_from_non_production_into_production_or_live_data == 0 and connections_from_the_digital_worker_into_production == 0"
     not_yet: "The rules are in the code, but no check tries the connections on the running machines (wangzitian0/infra3#512)."
 
   R-011.pool-stays-out-of-the-home-network:

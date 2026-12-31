@@ -17,3 +17,21 @@ nodes:
     of: R-xxx         # a claim: the requirement it is a sentence of
     not_yet: why      # it is known not to hold yet; without this, a gap fails the check
 ```
+
+## Shared names
+
+Two lines constrain each other only when they use the same name. Before you write a new name,
+look for one of these.
+
+| Quantity or relation | Names |
+|---|---|
+| Data lost, hours, by what survived | `plane_alive_`, `rescue_only_`, `machine_lost_`, `staging_`, `broken_hot_`, `broken_cold_` + `hours_of_data_lost` |
+| Hours to restore | the same beginnings + `hours_to_restore` |
+| Copy schedule | `hot_copy_period_hours`, `hot_copy_max_run_hours`, `code_prod_backup_period_hours`, `code_prod_backup_max_run_hours` |
+| Alert delay, seconds | `server_silence_to_alert_sec`, `monitor_silence_to_alert_sec` |
+| Who reaches what | `connections_from_<who>_into_<what>`, a count |
+| Who can change a locked copy | `locks_<who>_can_change`, `locked_copies_<who>_can_delete_or_change`, counts |
+| Secrets | `generated_secrets_copied_back_into_a_vault`, a count |
+
+A line that a proof needs and that no sentence of the owner's states is proposed in
+`formal/model/proposed/`, with a `source`.
