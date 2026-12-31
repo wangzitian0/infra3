@@ -1,0 +1,4 @@
+unstated:
+  R-005:
+    - "means: which files and tokens keep IaC out, and the pool of the OpenTofu token."
+    - "undecided: every other network setting and new machine is managed by IaC, and a manual edit is logged."

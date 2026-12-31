@@ -1,0 +1,49 @@
+nodes:
+  R-001.ai-kept-from-owner-access:
+    kind: claim
+    of: R-001
+    says: "A poisoned or broken AI account gets nothing of the owner's beyond what the key to the locked backup bucket reaches."
+    formula: "no_ai_account_reaches_the_owners_accounts"
+    not_yet: "No check reads what each AI account and each server holds that could open an account of the owner (wangzitian0/infra3#267)."
+
+  R-001.bucket-key-cannot-undo-the-lock:
+    kind: claim
+    of: R-001
+    says: "A key of the owner's on a server reaches one locked backup bucket and nothing else: it cannot change the lock or remove a locked copy."
+    formula: "the_owner_key_on_a_server_reaches_one_bucket_and_cannot_undo_its_lock"
+    not_yet: "The locked bucket and its key are not made yet, and no check reads them (wangzitian0/infra3#295)."
+
+  R-001.no-owner-credential-on-a-server:
+    kind: claim
+    of: R-001
+    says: "No server holds a credential, browser cookie or private key of the owner's, the key to the locked backup bucket excepted."
+    formula: "owner_secrets_on_servers_beyond_the_bucket_key == 0"
+    not_yet: "No check reads what the servers hold (wangzitian0/infra3#267)."
+
+  R-001.digital-worker-walled-off:
+    kind: claim
+    of: R-001
+    says: "The digital worker reaches neither production, the physical host, the shared browser of ops00, nor the AI, production or staging vault."
+    formula: "the_digital_worker_reaches_none_of_what_it_is_walled_off_from"
+    not_yet: "The network rules and a search of the sandbox's setup code cover a part; no check reads what the worker's own keys open (wangzitian0/infra3#267)."
+
+  R-001.owner-never-blocked:
+    kind: claim
+    of: R-001
+    says: "The owner is never blocked from a change of their own."
+    formula: "owner_changes_blocked == 0"
+    not_yet: "Who may pass the branch rules is not read by any check of this graph (wangzitian0/infra3#267)."
+
+  R-001.recovery-card-brings-owner-back:
+    kind: claim
+    of: R-001
+    says: "With the AI account and every server lost, the owner can still sign in and decrypt the backups with the recovery card and their own vault."
+    formula: "the_card_and_the_owners_vault_sign_in_and_decrypt_the_backups"
+    not_yet: "No recovery drill has used the card (wangzitian0/infra3#295)."
+
+  R-001.recovery-card-three-copies:
+    kind: claim
+    of: R-001
+    says: "The owner keeps one copy of the recovery card in their own Google Drive, one in their own 1Password and one printed away from the machine."
+    formula: "the_card_is_in_drive_and_in_1password_and_printed_away_from_the_machine"
+    not_yet: "No check or dated record shows the three copies (wangzitian0/infra3#295)."

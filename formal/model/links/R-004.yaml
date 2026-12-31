@@ -19,3 +19,6 @@ links:
         - ts_max_nodes_le_3
         - ts_node_count_bounded
       missing: "PermitOpen, the Tailscale host flags, and root SSH itself: its sensor reads LAN reservations"
+    - sentence: "6a945cd91d0aa26c"
+      clauses: []
+      note: "No formula of the older model states it; see R-004.owner-gets-in and R-004.outsiders-kept-out on the proof board."
