@@ -18,7 +18,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 - [R-017](proof/R-017.md) Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root · **open** 6 of 13 parts derived; not approved as stated in full
 
-- [R-018](proof/R-018.md) Single Production Pointer, Tagging, and Zero Production Touch on Merge to main · **open** no part yet; not approved as stated in full
+- [R-018](proof/R-018.md) Single Production Pointer, Tagging, and Zero Production Touch on Merge to main · **open** 1 of 5 parts derived; not approved as stated in full
 
 ### `V-M2-01` Pool bridge, template, state buckets, and inventory governance
 
@@ -40,7 +40,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 - [R-015](proof/R-015.md) App SDK Environment Contract Compatibility and Legacy Auth Retirement · **open** 3 of 14 parts derived; not approved as stated in full
 
-- [R-020](proof/R-020.md) Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks · **open** no part yet; not approved as stated in full
+- [R-020](proof/R-020.md) Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks · **open** 1 of 6 parts derived; not approved as stated in full
 
 ### `V-M2-08` Immutable backup lock target and bot externalized reversion drill
 
@@ -48,7 +48,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M2-09` Single-page status summary, out-of-band watchdog, and runtime breakers
 
-- [R-003](proof/R-003.md) Downtime Budget, Empirical Priors, and Anti-Overengineering Floor · **open** no part yet; not approved as stated in full
+- [R-003](proof/R-003.md) Downtime Budget, Empirical Priors, and Anti-Overengineering Floor · **open** 4 of 4 parts derived; not approved as stated in full
 
 - [R-022](proof/R-022.md) Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain · **open** 6 of 17 parts derived; not approved as stated in full
 
@@ -58,7 +58,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 - [R-016](proof/R-016.md) Three-Source Zero-State Rebuild and Downward Fault Immunity · **open** 2 of 8 parts derived; not approved as stated in full
 
-- [R-019](proof/R-019.md) Unattended Cold-Boot Self-Healing · **open** no part yet; not approved as stated in full
+- [R-019](proof/R-019.md) Unattended Cold-Boot Self-Healing · **open** 0 of 1 parts derived; not approved as stated in full
 
 ### `V-M3-03` Dedicated production RustFS storage and T-1 offsite backups
 
@@ -70,7 +70,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M3-07` Dual restore drills and glue-to-compose ceiling before VPS wipe
 
-- [R-025](proof/R-025.md) Control-Plane Custom Glue Ceiling and Open-Source Reuse · **open** no part yet; not approved as stated in full
+- [R-025](proof/R-025.md) Control-Plane Custom Glue Ceiling and Open-Source Reuse · **open** 0 of 2 parts derived; not approved as stated in full
 
 ## Kinds of node
 

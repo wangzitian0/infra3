@@ -1,0 +1,4 @@
+units:
+  MOD-08.downtime:
+    planned_yearly_downtime_hours: 16.55
+    planned_long_fiber_cut_hours: 20

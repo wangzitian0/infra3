@@ -1,0 +1,6 @@
+unstated:
+  R-018:
+    - "means: the production.json pin, ansible-pull and its flags, the plan digest check, the single lane and the environment locked to main."
+    - "no claim yet: continuous integration and repository secrets hold no rescue, hypervisor or production credential; a formula of the older model states it."
+    - "no claim yet: the public routes of production come from the pinned release; a formula of the older model states it."
+    - "not decided as a need: a release switches all of production or none of it."

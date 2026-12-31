@@ -1,0 +1,37 @@
+nodes:
+  MOD-08.outage-estimate:
+    kind: promise
+    module: MOD-08
+    says: "The planned yearly downtime estimate is at most 21.9 hours, and with the one long fibre cut planned on top of it at most 43.8 hours."
+    formula: >-
+      0 <= planned_yearly_downtime_hours and planned_yearly_downtime_hours <= 21.9
+      and 0 <= planned_long_fiber_cut_hours
+      and planned_yearly_downtime_hours + planned_long_fiber_cut_hours <= 43.8
+
+  no_costly_downtime_measure_below_the_floor:
+    kind: assumption
+    says: "No measure in place only against downtime, with a recurring cost or upkeep, saves less than 4.4 hours of downtime a year."
+
+  R-003.yearly-downtime-capped:
+    kind: claim
+    of: R-003
+    says: "The planned downtime of a year stays within 43.8 hours."
+    formula: "planned_yearly_downtime_hours <= 43.8"
+
+  R-003.estimate-doubled:
+    kind: claim
+    of: R-003
+    says: "The planned downtime of a year stays within 43.8 hours when the estimate is twice too low."
+    formula: "2 * planned_yearly_downtime_hours <= 43.8"
+
+  R-003.long-fiber-cut:
+    kind: claim
+    of: R-003
+    says: "The planned downtime of a year stays within 43.8 hours with one long fibre cut on top of the estimate."
+    formula: "planned_yearly_downtime_hours + planned_long_fiber_cut_hours <= 43.8"
+
+  R-003.no-poor-measure:
+    kind: claim
+    of: R-003
+    says: "A measure against downtime that costs money or upkeep is not taken up when it saves less than 4.4 hours a year."
+    formula: "no_costly_downtime_measure_below_the_floor"

@@ -1,0 +1,15 @@
+units:
+  MOD-01.release:
+    merge_without_a_release_deploys_production: false
+    production_hosts_follow_an_unreleased_commit: false
+    release_file_needs_owner_review: true
+    only_a_green_preview_issues_a_train: true
+    release_must_equal_its_train: true
+    release_not_verified_by_staging_is_refused: true
+    # No test reads this: a test of one scheduled job would stay green on another one.
+    # wangzitian0/infra3#515 brings the check.
+    scheduled_jobs_against_production_run_only_approved_code: false
+    a_train_made_by_hand_is_refused: false
+    # No test reads this: the absence of every way to roll back cannot be shown by a test.
+    # wangzitian0/infra3#508 brings the check.
+    production_is_rolled_back_only_with_the_owners_approval: false

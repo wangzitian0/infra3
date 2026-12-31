@@ -1,0 +1,5 @@
+unstated:
+  R-003:
+    - "means: the monthly availability ledger that records overrides; no claim states how the real downtime of a year is measured."
+    - "not counted: the owner holds that the 72-hour restore after a lost machine, once in years, does not conflict with this budget; no line states it."
+    - "means: the eight named outage estimates and the named rejected measures."

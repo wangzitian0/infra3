@@ -1,0 +1,5 @@
+unstated:
+  R-019:
+    - "means: the start on boot and the boot order of the guests."
+    - "means: the unseal retry, its horizon past the modem's sync, and the lag after the network returns."
+    - "undecided bound: how long after power returns every service is back."
