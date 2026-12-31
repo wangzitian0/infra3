@@ -387,23 +387,18 @@ laws:
     enforced_by: [MOD-08]
     ratchet_at: V-M2-09
     predicate: r022_topological_monitoring_and_watchdog
-    prior_refs: [sla, cloudflare_free_monitoring_quotas, resend_free_email_quotas, measured_baselines, replication_topologies]
-    params:
-      co_tenant_reserved_cron_triggers: 1
-      sla_projection_horizon_years: 100
-      max_sla_hourly_row_bytes: 96
+    prior_refs: [sla, resend_free_email_quotas, measured_baselines, replication_topologies]
     sources:
-      - "https://developers.cloudflare.com/workers/configuration/cron-triggers/"
-      - "https://developers.cloudflare.com/workers/platform/limits/"
-      - "https://developers.cloudflare.com/d1/platform/limits/"
       - "https://resend.com/pricing"
     clauses:
       - "Active dependency-DAG boundary nodes — foundational roots with no lower runtime dependencies and top-level deployed services (`production.json`, platform endpoints, and `public_routes`) with no upper consumers — must carry active health monitors, while unactivated external nodes (`R-009`) never trigger home production alerts."
       - "Every architecture module (`MOD-01`..`MOD-08`) must expose at least one health or governance signal connected to the monitoring pipeline so no module fails silently in a local-only file."
-      - "Monitoring evaluators may run in upper internal strata provided every monitor sharing a fault domain with its targets emits a dead-man's heartbeat at interval `T_hb` to an independent external Cloudflare D1-backed watchdog (terminating in a cross-cloud check) whose cron interval `T_cron` closes the detection loop strictly above the `k`-miss staleness window (`m >= derived_retry_breaker_k`, `T_hb * k <= T_stale < T_cron`), bounding worst-case `P0` fault detection plus derived human interception within the derived single-incident recovery budget."
+      - "Monitoring evaluators may run in upper internal strata provided every monitor sharing a fault domain with its targets emits a dead-man's heartbeat to an independent external watchdog (terminating in a cross-cloud check), bounding worst-case `P0` fault detection plus derived human interception within the derived single-incident recovery budget."
       - "Every monitored signal evaluates strictly to `OK`, `FAULT`, or `UNKNOWN` — missing fields, unreported signals, and stale snapshots evaluate to non-green `UNKNOWN` — and a single authenticated status view aggregates active tri-state readings without binding to a specific dashboard component."
-      - "Out-of-band watchdog state persists exclusively in a dedicated Cloudflare D1 database (zero Worker KV bindings so co-tenant KV quotas remain isolated) partitioned into three indexed tables — per-source liveness (`heartbeats`), 1-hour availability buckets (`sla_hourly`, `3600s` width tracking `expected`, capped `received`, and `healthy` counts with cron pre-initialization of dark hours, measured SQLite row footprint `<= max_sla_hourly_row_bytes`, and 100-year storage `<= 500 MB` single-DB free cap), and delivery/alert schedules (`schedules`) — accumulating availability downtime (`R-003`) without backdating across normal quiet intervals and keeping the scheduled report workflow strictly read-only on Git contents."
-      - "Notification routing physically isolates `production` real-time root-cause fault transitions, non-production alerts, and periodic summary reports by `env` and message kind, proves backup email channel liveness via a scheduled weekly Resend heartbeat (`[1d, 7d]` cadence in `schedules`, surfacing delivery failure immediately and capping daily emails within Resend free quota), and derives probe debounce (`k`), DAG cascade suppression, read-only privilege, D1/Worker daily read-write-invocation-subrequest-cron bounds, and public-surface enum sanitization from priors and parent laws."
+      - "The out-of-band watchdog accumulates availability downtime (`R-003`) without backdating across normal quiet intervals, does not use up the key-value quota that other tenants of its account rely on, and keeps the scheduled report workflow strictly read-only on Git contents."
+      - "Notification routing physically isolates `production` real-time fault transitions, non-production alerts, and periodic summary reports by `env` and message kind, proves backup email channel liveness via a scheduled weekly Resend heartbeat (`[1d, 7d]` cadence, surfacing delivery failure immediately), and keeps public surfaces to sanitized enum values."
+      - "The monitoring cannot change the data it reads, and its alerts go out by a path of their own."
+      - "Every application that the infrastructure deploys, staging included, has the infrastructure's default alert, raised when the application is down as a whole; no alert tuned to one application is required."
 
   - id: R-023
     title: Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps

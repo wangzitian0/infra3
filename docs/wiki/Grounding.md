@@ -2,7 +2,7 @@
 
 Written by `python3 formal/model/grounding.py --write`. Do not edit. This page reads code: it shows that a test or a reading names a source, not that the check is a good one. The verdicts are on the [proof board](Proof.md).
 
-Sources in use that something outside the graph checks: 62 of 76.
+Sources in use that something outside the graph checks: 68 of 82.
 
 | Source | Kind | Says | Checked by |
 |---|---|---|---|
@@ -30,6 +30,10 @@ Sources in use that something outside the graph checks: 62 of 76.
 | `unread_host_reading_reads_unknown` | value | unread_host_reading_reads_unknown is False | tests/test_design_values.py |
 | `report_marks_unread_containers_as_missing` | value | report_marks_unread_containers_as_missing is False | tests/test_issue321_silent_ubuntu102_unknown.py |
 | `nonproduction_alerts_stay_off_the_production_chat` | value | nonproduction_alerts_stay_off_the_production_chat is False | tests/test_design_values.py |
+| `monitor_reads_with_an_account_that_can_write` | value | monitor_reads_with_an_account_that_can_write is True | tests/test_design_values.py |
+| `monitor_posts_records_it_reads` | value | monitor_posts_records_it_reads is False | tests/test_design_values.py |
+| `alerts_go_out_while_the_data_store_is_down` | value | alerts_go_out_while_the_data_store_is_down is True | tests/test_design_values.py |
+| `deployed_apps_without_a_default_alert` | value | deployed_apps_without_a_default_alert is 2 | tests/test_design_values.py |
 | `alert_warn_pct` | value | alert_warn_pct is 75 | tests/test_design_values.py |
 | `operator_reaction_days` | value | operator_reaction_days is 2 | tests/test_design_values.py |
 | `storage_halt_pct` | value | storage_halt_pct is 85 | tests/test_design_values.py |
@@ -62,6 +66,8 @@ Sources in use that something outside the graph checks: 62 of 76.
 | `failed_test_mail_is_alerted` | value | failed_test_mail_is_alerted is True | tests/test_design_values.py |
 | `failed_fallback_mail_is_alerted` | value | failed_fallback_mail_is_alerted is False | tests/test_design_values.py |
 | `missing_backup_mail_setup_is_alerted` | value | missing_backup_mail_setup_is_alerted is False | tests/test_design_values.py |
+| `watchdog_binds_a_key_value_namespace` | value | watchdog_binds_a_key_value_namespace is False | tests/test_design_values.py |
+| `report_job_can_write_repository_contents` | value | report_job_can_write_repository_contents is False | tests/test_design_values.py |
 | `stale_alert_repaired_by_next_run` | assumption | When the stale-backup alert fires, the backup is repaired before the next scheduled run. | **nothing yet** |
 | `worm_lock_enabled` | assumption | The lock on the off-site bucket is on. | **nothing yet** |
 | `replacement_machine_within_48h` | assumption | A machine to rebuild on is ready, and the rebuild has started, within 48 hours of losing the physical machine. | **nothing yet** |
@@ -87,7 +93,7 @@ Sources that nothing stands on yet: 13.
 
 ## Claims that follow from a source that nothing checks
 
-Claims that are derived, or would be when approved: 10. Those that follow only if a source that nothing checks is true: 4. The board calls them derived all the same.
+Claims that are derived, or would be when approved: 13. Those that follow only if a source that nothing checks is true: 4. The board calls them derived all the same.
 
 | Claim | Sources under it that nothing checks |
 |---|---|

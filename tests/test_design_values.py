@@ -7,24 +7,37 @@ here reads it with `design_value("name")`.
 
 from __future__ import annotations
 
-import functools
-import importlib.util
 import io
 import itertools
 import json
+import re
 import shutil
 import subprocess
 import time
+import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from xml.etree import ElementTree
 
 import hcl2
 import pytest
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
+from tests.design_fakes import (
+    ROOT,
+    alert_evaluator,
+    cards_sent,
+    daily_report,
+    faked_probes,
+    healthy_report,
+    home_machines,
+    outside_watchdog,
+    private_module,
+    probe_specs,
+)
+
 BASH = shutil.which("bash") or "bash"
 GUARD = ROOT / "scripts" / "runtime_guards.sh"
 
@@ -206,30 +219,6 @@ def test_the_health_report_leaves_when_a_read_hangs(tmp_path: Path) -> None:
         assert left is design_value("report_leaves_when_a_read_hangs"), (case, took, report)
 
 
-def no_network(*args: object, **kwargs: object) -> None:
-    raise AssertionError("the design tests reach no network")
-
-
-def alert_evaluator(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
-    """A private copy of the alert evaluator, on its code defaults and with no network."""
-    for name in (
-        "HEARTBEAT_URL",
-        "HEARTBEAT_TOKEN",
-        "EXPECTED_GUARD_HOSTS",
-        "OPTIONAL_GUARD_HOSTS",
-        "INFRA_PROBE_INTERVAL_SECONDS",
-        "INFRA_PROBE_FAILURE_THRESHOLD",
-    ):
-        monkeypatch.delenv(name, raising=False)
-    runner = private_module("services/otlp/alert_runner.py", "alert_runner_under_design")
-
-    monkeypatch.setattr(runner, "_http_req", no_network)
-    monkeypatch.setattr(runner, "build_probe_specs", lambda cfg: [])
-    monkeypatch.setattr(runner, "DEFAULT_ENV_FILE", tmp_path / "no.env")
-    monkeypatch.setattr(runner, "DEFAULT_ALERTS_FILE", ROOT / "services/homer/alerts.yaml")
-    return runner
-
-
 def hosts_told(
     runner: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, checks: int
 ) -> Callable[[dict[str, Any]], set[str]]:
@@ -351,163 +340,6 @@ console.log(JSON.stringify(told));
     minute, *rest = schedule["cron"].strip('"').split()
     assert minute.startswith("*/") and rest == ["*", "*", "*", "*"], schedule
     assert int(minute[2:]) * 60 == design_value("watchdog_check_period_sec")
-
-
-def private_module(path: str, name: str) -> ModuleType:
-    """A fresh copy of a script, so that what a test patches stays in that test."""
-    spec = importlib.util.spec_from_file_location(name, ROOT / path)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def probe_specs() -> list[dict[str, Any]]:
-    """The probes the alert evaluator runs on its code defaults."""
-    runner = private_module("services/otlp/alert_runner.py", "alert_runner_probes")
-    return runner.build_probe_specs({})
-
-
-def faked_probes(
-    runner: ModuleType, monkeypatch: pytest.MonkeyPatch
-) -> tuple[list[dict[str, Any]], set[str]]:
-    """The real probes with faked answers: each one fails while its name is in the set."""
-    specs, down = probe_specs(), set()
-    monkeypatch.setattr(runner, "build_probe_specs", lambda cfg: specs)
-    faked = functools.partial(
-        runner.evaluate_probes_with_deps, runner=lambda spec: (spec["name"] not in down, "fake")
-    )
-    monkeypatch.setattr(runner, "evaluate_probes_with_deps", faked)
-    return specs, down
-
-
-def cards_sent(runner: ModuleType, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
-    """Every alert the evaluator sends from now on, as (chat, title)."""
-    sent: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        runner,
-        "deliver_card",
-        lambda cfg, card, env_name: sent.append((env_name, card["header"]["title"]["content"])),
-    )
-    return sent
-
-
-def home_machines() -> dict[str, dict[str, Any]]:
-    machines = yaml.safe_load((ROOT / "facts.yaml").read_text(encoding="utf-8"))["machines"]
-    return {name: machine for name, machine in machines.items() if not machine.get("external")}
-
-
-def healthy_report(host: str) -> dict[str, Any]:
-    return {
-        "generated_at_unix": int(time.time()),
-        "host": host,
-        "disk_pct": 20,
-        "oom_count": 0,
-        "daily_backup_age_hours": 1,
-        "weekly_backup_age_hours": None,
-        "unhealthy_containers": [],
-        "failed_backup_units": [],
-        "running_containers": [],
-    }
-
-
-def outside_watchdog(script: str) -> Any:
-    """Run the watchdog Worker on a fake clock, network and database. `script` prints one line."""
-    node = shutil.which("node")
-    assert node, "node runtime required to run the watchdog worker"
-    sources = json.loads((ROOT / "services/watchdog/sources.json").read_text(encoding="utf-8"))
-    [monitor] = [h for h in sources if h["name"] == "platform-alerting-probes"]
-    harness = f"""
-import worker from {json.dumps((ROOT / "services/watchdog/worker.js").as_uri())};
-import {{ createD1Shim }} from {json.dumps((ROOT / "tests/helpers/d1_shim.mjs").as_uri())};
-
-const monitor = {json.dumps(monitor)}, ALERTS = "production-chat";
-let clock = Date.UTC(2030, 0, 1, 0, 0, 1), shim, env, down, pushed, mailed, mailStatus, chatDown;
-Date.now = () => clock;
-globalThis.fetch = async (url, init) => {{
-  if (String(url).endsWith("/tenant_access_token/internal")) {{
-    return new Response('{{"code":0,"tenant_access_token":"t"}}');
-  }}
-  if (String(url).includes("/open-apis/im/v1/messages")) {{
-    if (chatDown) return new Response('{{"code":1}}');
-    const sent = JSON.parse(init.body);
-    if (sent.receive_id === ALERTS) pushed.push(sent.content);
-  }}
-  if (String(url) === "https://api.resend.com/emails") {{
-    mailed.push(clock);
-    return new Response("{{}}", {{ status: mailStatus }});
-  }}
-  return new Response('{{"code":0}}', {{ status: down.has(String(url)) ? 502 : 200 }});
-}};
-const fresh = (extra = {{}}) => {{
-  shim = createD1Shim(), down = new Set(), pushed = [], mailed = [];
-  mailStatus = 200, chatDown = false;
-  env = {{ WATCHDOG_DB: shim.d1, HEARTBEAT_TOKEN: "hb", WATCHDOG_STATUS_TOKEN: "st",
-    WATCHDOG_HEARTBEATS_JSON: JSON.stringify([monitor]), ALERT_DELIVERY_MODE: "feishu_app",
-    FEISHU_APP_ID: "a", FEISHU_APP_SECRET: "b", FEISHU_CHAT_ID: ALERTS,
-    WATCHDOG_RETRY_MS: "0", ...extra }};
-}};
-const call = (path, init) => worker.fetch(new Request("https://w.invalid" + path, init), env);
-const beat = (body) => call("/heartbeat", {{ method: "POST",
-  headers: {{ Authorization: "Bearer hb", "Content-Type": "application/json" }},
-  body: JSON.stringify(body || {{ schema: 2, environment: "production", name: monitor.name,
-    ok: true, service_ok: true, failing_public_routes: [],
-    last_delivery_ok_at: Math.floor(clock / 1000) }}) }});
-const cron = async () => {{
-  const waits = [];
-  await worker.scheduled({{}}, env, {{ waitUntil: (p) => waits.push(p) }});
-  await Promise.all(waits);
-}};
-const view = async () =>
-  (await call("/status", {{ headers: {{ Authorization: "Bearer st" }} }})).json();
-fresh();
-{script}
-"""
-    done = subprocess.run(
-        [node, "--input-type=module", "-e", harness],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=60,
-    )
-    return json.loads(done.stdout.strip().splitlines()[-1])
-
-
-def daily_report(
-    monkeypatch: pytest.MonkeyPatch, watchdog_answers: bool, last_check_age_sec: int = 10
-) -> tuple[int, list[tuple[str, str, Any]]]:
-    """One daily report run on a fake network: its exit code and every request it made."""
-    report = private_module("scripts/watchdog_report.py", "watchdog_report_under_design")
-    requests: list[tuple[str, str, Any]] = []
-    beat = {"age_sec": 10, "ok": True, "tri_state": "OK"}
-    status = {"ok": True, "tri_state": "OK", "age_sec": last_check_age_sec, "outages": []}
-    status["heartbeats"] = {"production:platform-alerting-probes": beat}
-
-    def reply(url: str, *, method: str = "GET", body: Any = None, **_: object) -> tuple[int, Any]:
-        requests.append((method, url, body))
-        if url.startswith("https://api.github.com/"):
-            return (200, []) if method == "GET" else (201, {})
-        if url.startswith("https://open.feishu.cn/"):
-            return 200, {"code": 0, "tenant_access_token": "t"}
-        return (200, status) if watchdog_answers else (503, {})
-
-    monkeypatch.setattr(report, "_http_json", reply)
-    monkeypatch.setattr(report, "_http_bytes", no_network)
-    config = {
-        "worker_base_url": "https://w.invalid",
-        "status_token": "s",
-        "heartbeat_token": "h",
-        "feishu_app_id": "a",
-        "feishu_app_secret": "b",
-        "feishu_reports_chat_id": "reports",
-        "feishu_chat_id": "alerts",
-        "governance": {},
-    }
-    monkeypatch.delenv("WATCHDOG_TRIGGER_JSON", raising=False)
-    monkeypatch.setenv("WATCHDOG_REPORT_CONFIG_JSON", json.dumps(config))
-    monkeypatch.setenv("GITHUB_REPOSITORY", report.GOV_PROD_REPO)
-    monkeypatch.setenv("GITHUB_TOKEN", "g")
-    return report.main(["--request-type", "report", "--mode", "daily"]), requests
 
 
 def test_a_stopped_shared_service_or_pinned_app_is_alerted(
@@ -936,3 +768,111 @@ console.log(JSON.stringify({ days, failed, unset, stood, fallback }));
     assert seen["stood"] > 0
     assert seen["fallback"] is design_value("failed_fallback_mail_is_alerted")
     assert seen["unset"] is design_value("missing_backup_mail_setup_is_alerted")
+
+
+def test_the_monitor_reads_without_writing_and_alerts_without_the_store(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    runner = alert_evaluator(monkeypatch, tmp_path)
+    accounts, read, written, chats, store_down = set(), set(), set(), [], []
+
+    def wire(url: str, *, headers: Any = None, body: Any = None, **_: object) -> tuple[int, str]:
+        if "//otlp-" not in url:
+            chats.extend([url] * ("/im/v1/messages" in url))
+            return 200, json.dumps({"code": 0, "tenant_access_token": "t"})
+        if store_down:
+            raise OSError("the store is down")
+        if ":8123/" in url:
+            accounts.add(headers.get("X-ClickHouse-User", "default"))
+            read.update(re.findall(r"service\.name'\] = '([^']+)'", urllib.parse.unquote_plus(url)))
+        else:
+            written.update(re.findall(r'"service\.name".*?"stringValue": "([^"]+)"', body.decode()))
+        return 200, ""
+
+    monkeypatch.setattr(runner, "_http_req", wire)
+    specs = [spec for spec in probe_specs() if spec["name"] == "clickhouse-otlp"]
+    monkeypatch.setattr(runner, "build_probe_specs", lambda cfg: specs)
+    for name in ("APP_ID", "APP_SECRET", "PUSH_CHAT_ID", "STAGING_CHAT_ID"):
+        monkeypatch.setenv(f"FEISHU_{name}", "x")
+    monkeypatch.setenv("OTLP_CLICKHOUSE_PASSWORD", "x")
+
+    def three_checks() -> None:
+        for _ in range(3):
+            runner.run_cycle(state_file=tmp_path / "state", ledger_file=tmp_path / "ledger")
+
+    three_checks()
+    assert accounts and read and written
+    users = ElementTree.parse(ROOT / "services/otlp/clickhouse-users.xml").getroot()
+
+    def can_write(user: str) -> bool:
+        profile = users.findtext(f"users/{user}/profile")
+        grants = [grant.text or "" for grant in users.findall(f"users/{user}/grants/query")]
+        selects_only = bool(grants) and all(g.startswith("GRANT SELECT ") for g in grants)
+        return users.findtext(f"profiles/{profile}/readonly") not in ("1", "2") and not selects_only
+
+    writing = design_value("monitor_reads_with_an_account_that_can_write")
+    assert any(map(can_write, accounts)) is writing
+    assert bool(read & written) is design_value("monitor_posts_records_it_reads")
+    store_down.append(True)
+    chats.clear()
+    three_checks()
+    assert bool(chats) is design_value("alerts_go_out_while_the_data_store_is_down")
+
+
+def test_every_app_the_infrastructure_deploys_has_the_default_alert(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    instances = json.loads((ROOT / "names.json").read_text(encoding="utf-8"))["instances"]
+    pins = json.loads((ROOT / "production.json").read_text(encoding="utf-8"))["apps"]
+    # stacks/30-apps takes each instance with a compose file (production: pinned, or rustfs), and
+    # stacks/20-platform the portal. A preview is destroyed after its check and is not counted.
+    deployed = {"portal:production"} | {
+        key
+        for key, app in instances.items()
+        if (ROOT / f"services/{app['app']}/compose.yaml").is_file()
+        and (app["env"] == "staging" or app["app"] in (*pins, "rustfs"))
+    }
+    expected = ",".join(instances[f"{app}:production"]["container"] for app in pins)
+    monkeypatch.setenv("EXPECTED_PROD_APP_CONTAINERS", expected)
+    runner = alert_evaluator(monkeypatch, tmp_path)
+    sent = cards_sent(runner, monkeypatch)
+    _, down = faked_probes(runner, monkeypatch)
+    reports = {name: healthy_report(name) for name in home_machines()}
+    monkeypatch.setattr(runner, "fetch_host_snapshots", lambda *a, **k: reports)
+    for key in deployed:
+        reports[instances[key]["machine"]]["running_containers"].append(instances[key]["container"])
+    aimed = {"rustfs:production": "rustfs", "portal:production": "portal"}  # the probe of each
+
+    def told(key: str | None) -> bool:
+        """Whether three checks alert while this app is down as a whole: gone, its probe failing."""
+        sent.clear()
+        (tmp_path / "state").unlink(missing_ok=True)
+        app = instances.get(key)
+        if app:
+            down.update({aimed[key]} if key in aimed else set())
+            reports[app["machine"]]["running_containers"].remove(app["container"])
+        for _ in range(3):
+            runner.run_cycle(state_file=tmp_path / "state", ledger_file=tmp_path / "ledger")
+        if app:
+            down.clear()
+            reports[app["machine"]]["running_containers"].append(app["container"])
+        return bool(sent)
+
+    assert not told(None)
+    silent = [key for key in sorted(deployed) if not told(key)]
+    assert len(silent) == design_value("deployed_apps_without_a_default_alert"), silent
+
+
+def test_the_watchdog_takes_no_shared_quota_and_the_report_job_cannot_write_the_repo() -> None:
+    with (ROOT / "stacks/10-base/watchdog.tf").open(encoding="utf-8") as file:
+        resources = hcl2.load(file)["resource"]
+    kind = '"cloudflare_workers_script"'
+    [script] = [resource[kind] for resource in resources if kind in resource]
+    bound = "kv_namespace" in json.dumps(script['"watchdog"']["bindings"])
+    assert bound is design_value("watchdog_binds_a_key_value_namespace")
+    text = (ROOT / ".github/workflows/watchdog.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    every_job = workflow.get("permissions")
+    grants = [job.get("permissions", every_job) for job in workflow["jobs"].values()]
+    writes = any(not isinstance(g, dict) or g.get("contents") == "write" for g in grants)
+    assert writes is design_value("report_job_can_write_repository_contents")

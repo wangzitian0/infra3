@@ -16,22 +16,15 @@ from lib.ssot import is_strict_int
 SOURCES_REL = Path("services") / "watchdog" / "sources.json"
 PROD_SOURCE = "platform-alerting-probes"
 SCHED_SOURCE = "ops-checks-scheduler"
-_NUMERIC_FIELDS = (
-    "intervalSeconds", "missMultiplier", "maxAgeSeconds",
-    "minWriteIntervalSeconds", "statusChangeWritesPerDay",
-)
+_NUMERIC_FIELDS = ("intervalSeconds", "missMultiplier", "maxAgeSeconds")
 
 # Missing repo file or field is a hard zero (fail closed); a plan without the binding keeps the
-# legacy budget defaults so the transitional estimate stays unchanged.
+# legacy defaults.
 REPO_DEFAULTS: dict[str, int] = {
-    "hb_source_count": 0, "prod_hb_max_age_sec": 0, "prod_hb_min_write_sec": 0,
-    "prod_hb_changes": 0, "sched_hb_max_age_sec": 0, "sched_hb_min_write_sec": 0,
-    "sched_hb_changes": 0,
+    "hb_source_count": 0, "prod_hb_max_age_sec": 0, "sched_hb_max_age_sec": 0,
 }
 PLAN_DEFAULTS: dict[str, int] = {
-    "hb_source_count": 2, "prod_hb_max_age_sec": 900, "prod_hb_min_write_sec": 300,
-    "prod_hb_changes": 24, "sched_hb_max_age_sec": 93600, "sched_hb_min_write_sec": 43200,
-    "sched_hb_changes": 2,
+    "hb_source_count": 2, "prod_hb_max_age_sec": 900, "sched_hb_max_age_sec": 93600,
 }
 
 
@@ -83,20 +76,8 @@ def summarize_watchdog_sources(
                 out["prod_hb_interval_sec"] * out["prod_hb_miss_mult"]
                 or defaults["prod_hb_max_age_sec"],
             ))
-            out["prod_hb_min_write_sec"] = int(
-                src.get("minWriteIntervalSeconds", defaults["prod_hb_min_write_sec"])
-            )
-            out["prod_hb_changes"] = int(
-                src.get("statusChangeWritesPerDay", defaults["prod_hb_changes"])
-            )
         elif src["name"] == SCHED_SOURCE:
             out["sched_hb_max_age_sec"] = int(
                 src.get("maxAgeSeconds", defaults["sched_hb_max_age_sec"])
-            )
-            out["sched_hb_min_write_sec"] = int(
-                src.get("minWriteIntervalSeconds", defaults["sched_hb_min_write_sec"])
-            )
-            out["sched_hb_changes"] = int(
-                src.get("statusChangeWritesPerDay", defaults["sched_hb_changes"])
             )
     return out

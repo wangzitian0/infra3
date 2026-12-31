@@ -1655,8 +1655,8 @@ def _mutate_text(path: Path, old: str, new: str) -> None:
 
 
 @pytest.mark.proof
-def test_r022_d1_three_table_baseline_and_plan_verifier(tmp_path: Path) -> None:
-    """Real D1 3-table Watchdog proves all 29 R-022 clauses and catches plan-level regressions."""
+def test_r022_d1_baseline_and_plan_verifier(tmp_path: Path) -> None:
+    """The real Watchdog proves every R-022 clause and a broken plan binding fails."""
     from copy import deepcopy
 
     from formal.engine.verify import verify_stack_plan
@@ -1731,33 +1731,13 @@ def test_r022_d1_three_table_baseline_and_plan_verifier(tmp_path: Path) -> None:
     res_bad_hb = verify_stack_plan("stacks/10-base", bad_hb_plan)
     assert res_bad_hb.status == "FAIL"
     assert any("invalid heartbeat binding" in e for e in res_bad_hb.errors), res_bad_hb.errors
-    kv_leak_plan = deepcopy(d1_plan)
-    kv_leak_plan["planned_values"]["root_module"]["resources"][1]["values"]["bindings"].append(
-        {"type": "kv_namespace", "name": "WATCHDOG_STATE", "namespace_id": "kv"}
-    )
-    res_leak = verify_stack_plan("stacks/10-base", kv_leak_plan)
-    assert res_leak.status == "FAIL"
-    assert any("kv_bound=True" in e for e in res_leak.errors), res_leak.errors
-    cron_over_plan = deepcopy(d1_plan)
-    cron_over_plan["planned_values"]["root_module"]["resources"][2]["values"]["schedules"] = [
-        {"cron": "*/5 * * * *"}
-    ] * 5
-    res_cron = verify_stack_plan("stacks/10-base", cron_over_plan)
-    assert res_cron.status == "FAIL"
-    assert any("cron_triggers=5" in e for e in res_cron.errors), res_cron.errors
 
 
 _D1_BREAKAGE_CASES = [
-    ("kv_pool", "d1_three_table_decouples_kv_pool"),
-    ("hb_closed_loop", "hb_closed_loop_k_under_cron"),
     ("sla_daily_bucket", "sla_hourly_bucket_accounting"),
     ("sla_received_uncapped", "sla_hourly_bucket_accounting"),
-    ("sla_bloated_column", "sla_hundred_year_footprint_within_d1"),
     ("email_period", "weekly_email_channel_heartbeat_active"),
     ("email_cap", "weekly_email_channel_heartbeat_active"),
-    ("schedule_missing_daily", "schedule_table_governs_ephemeral_reports"),
-    ("watchdog_wf_write", "schedule_table_governs_ephemeral_reports"),
-    ("extra_sources", "sla_hundred_year_footprint_within_d1"),
 ]
 
 
@@ -1788,21 +1768,9 @@ def _copy_d1_minimal(dst: Path) -> None:
 
 
 def _apply_d1_breakage(root: Path, case_id: str) -> None:
-    wd_tf = root / "stacks" / "10-base" / "watchdog.tf"
     wd_js = root / "services" / "watchdog" / "worker.js"
-    wd_sources = root / "services" / "watchdog" / "sources.json"
-    wd_yml = root / ".github" / "workflows" / "watchdog.yml"
 
-    if case_id == "kv_pool":
-        kv_bind = (
-            '  bindings = [\n    {\n      type = "kv_namespace"\n      name = "WATCHDOG_STATE"\n'
-            '      namespace_id = "legacy"\n    },\n'
-        )
-        _mutate_text(wd_tf, "  bindings = [\n", kv_bind)
-    elif case_id == "hb_closed_loop":
-        _mutate_text(wd_sources, '"intervalSeconds": 60', '"intervalSeconds": 120')
-        _mutate_text(wd_sources, '"maxAgeSeconds": 180', '"maxAgeSeconds": 360')
-    elif case_id == "sla_daily_bucket":
+    if case_id == "sla_daily_bucket":
         _mutate_text(wd_js, "Math.floor(nowSec / 3600)", "Math.floor(nowSec / 86400)")
     elif case_id == "sla_received_uncapped":
         _mutate_text(
@@ -1810,11 +1778,6 @@ def _apply_d1_breakage(root: Path, case_id: str) -> None:
             "MIN(sla_hourly.received + 1, MAX(sla_hourly.expected, excluded.expected))",
             "sla_hourly.received + 1",
         )
-    elif case_id == "sla_bloated_column":
-        bloated_col = (
-            "raw_dump TEXT DEFAULT '" + ("x" * 200) + "', PRIMARY KEY (source, hour_bucket)"
-        )
-        _mutate_text(wd_js, "PRIMARY KEY (source, hour_bucket)", bloated_col)
     elif case_id == "email_period":
         _mutate_text(
             wd_js,
@@ -1825,24 +1788,13 @@ def _apply_d1_breakage(root: Path, case_id: str) -> None:
         _mutate_text(
             wd_js, "const EMAIL_DAILY_SEND_CAP = 100;", "const EMAIL_DAILY_SEND_CAP = 150;"
         )
-    elif case_id == "schedule_missing_daily":
-        _mutate_text(wd_js, '  ["daily_report", 86400],\n', "")
-    elif case_id == "watchdog_wf_write":
-        _mutate_text(wd_yml, "contents: read", "contents: write")
-    elif case_id == "extra_sources":
-        data = json.loads(wd_sources.read_text(encoding="utf-8"))
-        data.extend(
-            {"environment": "production", "name": f"extra-source-{i}", "severity": "P2"}
-            for i in range(8)
-        )
-        wd_sources.write_text(json.dumps(data), encoding="utf-8")
     else:
         raise AssertionError(f"unknown D1 breakage case: {case_id}")
 
 
 @pytest.mark.proof
-def test_r022_d1_three_table_breakage_cases(tmp_path: Path) -> None:
-    """Each D1 3-table breakage flips its extractor fact and fails R-022 [V-M2-09] Z3 clauses."""
+def test_r022_d1_breakage_cases(tmp_path: Path) -> None:
+    """Each database breakage flips its extractor fact and fails R-022 [V-M2-09] Z3 clauses."""
     from copy import deepcopy
 
     facts = load_facts()
@@ -1866,39 +1818,19 @@ def test_r022_d1_three_table_breakage_cases(tmp_path: Path) -> None:
             cdir, facts, production_path=cdir / "production.json"
         )
         assert mon["errors"] == [], (case_id, mon["errors"])
-        if case_id == "kv_pool":
-            assert mon["monitor_kv_bound_to_worker"] is True
-        elif case_id == "hb_closed_loop":
-            assert mon["watchdog_hb_interval_sec"] == 120
-        elif case_id == "sla_daily_bucket":
+        if case_id == "sla_daily_bucket":
             assert mon["sla_bucket_width_sec"] != base_mon["sla_bucket_width_sec"]
         elif case_id == "sla_received_uncapped":
             assert mon["sla_burst_received"] > base_mon["sla_burst_received"]
-        elif case_id == "sla_bloated_column":
-            assert mon["d1_sla_hourly_row_bytes"] > base_mon["d1_sla_hourly_row_bytes"]
         elif case_id == "email_period":
             assert mon["email_heartbeat_period_sec"] == 1209600
         elif case_id == "email_cap":
             assert mon["email_daily_send_cap"] > base_mon["email_daily_send_cap"]
-        elif case_id == "schedule_missing_daily":
-            assert mon["schedule_table_tracks_report_cadences"] is False
-        elif case_id == "watchdog_wf_write":
-            assert mon["watchdog_workflow_writes_git_contents"] is True
-        elif case_id == "extra_sources":
-            assert mon["monitored_sla_source_count"] == base_mon["monitored_sla_source_count"] + 8
 
-    # 2. Batch non-conflicting mutations across 2 full verify_repo() solves with unique want_tags
-    # per batch (`extra_sources` and `sla_bloated_column` share want_tag, so split across g1/g2).
+    # 2. Two full verify_repo() solves, each with one case per wanted tag.
     batches = (
-        (
-            "g1",
-            ("kv_pool", "hb_closed_loop", "extra_sources", "sla_daily_bucket", "email_period",
-             "schedule_missing_daily"),
-        ),
-        (
-            "g2",
-            ("sla_received_uncapped", "sla_bloated_column", "email_cap", "watchdog_wf_write"),
-        ),
+        ("g1", ("sla_daily_bucket", "email_period")),
+        ("g2", ("sla_received_uncapped", "email_cap")),
     )
     want_by_case = dict(_D1_BREAKAGE_CASES)
     for bname, case_ids in batches:

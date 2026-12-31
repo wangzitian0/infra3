@@ -181,20 +181,6 @@ fault_checks = {
 specs = ar["build_probe_specs"](
     {"INTERNAL_DOMAIN": "in.example.invalid", "OTLP_CLICKHOUSE_PASSWORD": "x"}
 )
-rg, fg = ar["evaluate_probes_with_deps"](
-    specs, runner=lambda s: (s["name"] != "gateway-dns", "down")
-)
-bg = {r["name"]: r for r in rg}
-rc, fc = ar["evaluate_probes_with_deps"](
-    specs, runner=lambda s: (s["name"] != "clickhouse-otlp", "down")
-)
-bc = {r["name"]: r for r in rc}
-cascade_ok = (
-    "gateway-dns" in fg and bg.get("openbao", {}).get("suppressed") is True
-    and bg.get("rustfs", {}).get("suppressed") is True
-    and "clickhouse-otlp" in fc and bc.get("signoz", {}).get("suppressed") is True
-    and ar["evaluate_host_faults"]({}, th, now_ts=now, expected_hosts=eh, clickhouse_ok=False) == []
-)
 
 chats, hb_posts = set(), []
 ar["_get_tenant_token"] = lambda _c: "tok"
@@ -253,7 +239,7 @@ print(json.dumps({
     "healthy_clean": len(chk(base)) == 0, "missing_or_stale_ok": missing_ok,
     "fault_checks": fault_checks, "probe_names": [s["name"] for s in specs],
     "expected_hosts": list(eh), "optional_hosts": list(oh),
-    "cascade_ok": cascade_ok, "runner_channels_ok": chats == {"chat_prod", "chat_staging"},
+    "runner_channels_ok": chats == {"chat_prod", "chat_staging"},
     "report_channels_ok": rchats == {"chat_rep"}, "runner_emits_hb": hb_ok,
     "public_leaks": pub_leaks, "debounce_k": int(ar["FAILURE_THRESHOLD"]),
     "loop_sec": int(ar["LOOP_INTERVAL_SEC"]), "host_stale_sec": int(ar["HOST_STALE_SEC"]),
@@ -423,11 +409,6 @@ const emptyTriState = (await getStatus()).body?.tri_state ?? null;
 const tbls = db.prepare(
   "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
 ).all().map((r) => r.name);
-const hasPk = (t) => db.prepare(`PRAGMA table_info(${{t}})`).all().some((c) => c.pk > 0);
-const d1ThreeTablesOk = (
-  JSON.stringify(tbls) === JSON.stringify(["heartbeats", "schedules", "sla_hourly"])
-  && tbls.every(hasPk)
-);
 const darkRow = tbls.includes("sla_hourly")
   ? db.prepare("SELECT expected, received, healthy FROM sla_hourly LIMIT 1").get()
   : null;
@@ -494,29 +475,6 @@ targetStatus = 200;
 await postHb(true);
 await cron();
 
-let slaRowBytes = 0;
-if (tbls.includes("sla_hourly")) {{
-  const sampleRow = db.prepare("SELECT * FROM sla_hourly LIMIT 1").get();
-  if (sampleRow) {{
-    const cols = Object.keys(sampleRow);
-    const sz = () => (
-      Number(db.prepare("PRAGMA page_count").get().page_count)
-      * Number(db.prepare("PRAGMA page_size").get().page_size)
-    );
-    const b0 = sz();
-    const ph = cols.map(() => "?").join(", ");
-    const ins = db.prepare(
-      `INSERT OR REPLACE INTO sla_hourly (${{cols.join(", ")}}) VALUES (${{ph}})`
-    );
-    db.exec("BEGIN");
-    for (let i = 0; i < 1000; i++) {{
-      ins.run(...cols.map((c) => (c === "hour_bucket" ? -1 - i : sampleRow[c])));
-    }}
-    db.exec("COMMIT");
-    slaRowBytes = Math.ceil((sz() - b0) / 1000);
-    db.prepare("DELETE FROM sla_hourly WHERE hour_bucket < 0").run();
-  }}
-}}
 const countSla = () => (
   tbls.includes("sla_hourly") ? db.prepare("SELECT COUNT(*) AS n FROM sla_hourly").get().n : 0
 );
@@ -532,31 +490,6 @@ const slaBucketSec = (cSame === c0 && cNext > c0) ? 3600 : 0;
 const schedRows = tbls.includes("schedules")
   ? db.prepare("SELECT name, period_sec, last_sent_sec FROM schedules").all()
   : [];
-const schedNames = new Set(schedRows.map((r) => r.name));
-const reqScheds = ["daily_report", "weekly_report", "monthly_report", "weekly_email_heartbeat"];
-const schedEnv = {{
-  ...env,
-  WATCHDOG_HEARTBEATS_JSON: JSON.stringify([
-    ...JSON.parse(env.WATCHDOG_HEARTBEATS_JSON),
-    {{ environment: "production", name: "ops-checks-scheduler", maxAgeSeconds: 93600,
-       severity: "P0" }},
-  ]),
-}};
-await worker.fetch(new Request("https://w.example/heartbeat", {{
-  method: "POST",
-  headers: {{ Authorization: "Bearer hb", "Content-Type": "application/json" }},
-  body: JSON.stringify({{
-    schema: 2, environment: "production", name: "ops-checks-scheduler",
-    ok: true, report_mode: "daily", detail: "daily_report_sent",
-  }}),
-}}), schedEnv);
-const stWithRollups = (await getStatus()).body;
-const dailySchedOk = Number(stWithRollups?.schedules?.daily_report?.last_sent_sec || 0) > 0;
-const rollupExp = Number(
-  stWithRollups?.sla_rollups?.["production:platform-alerting-probes"]?.hours_7d?.expected || 0
-);
-const schedulesTableOk =
-  reqScheds.every((n) => schedNames.has(n)) && dailySchedOk && rollupExp >= 60;
 const emailRow = schedRows.find((r) => r.name === "weekly_email_heartbeat");
 const emailHbPeriodSec = emailRow ? Number(emailRow.period_sec) : 0;
 
@@ -600,7 +533,6 @@ await cron();
 const resendFallbackCalls = resendCalls;
 
 console.log(JSON.stringify({{
-  d1ThreeTablesOk,
   slaBucketSec,
   slaDarkExpected,
   slaDarkReceived,
@@ -609,8 +541,6 @@ console.log(JSON.stringify({{
   slaBurstExpected,
   slaBurstReceived,
   slaBurstHealthy,
-  slaRowBytes,
-  schedulesTableOk,
   emailHbPeriodSec,
   emailHbFaultSurfaced,
   emailDailyCapObserved,

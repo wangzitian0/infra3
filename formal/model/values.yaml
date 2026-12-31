@@ -26,6 +26,10 @@ units:
     unread_host_reading_reads_unknown: false
     report_marks_unread_containers_as_missing: false
     nonproduction_alerts_stay_off_the_production_chat: false
+    monitor_reads_with_an_account_that_can_write: true
+    monitor_posts_records_it_reads: false
+    alerts_go_out_while_the_data_store_is_down: true
+    deployed_apps_without_a_default_alert: 2
   MOD-08.homer:
     alert_warn_pct: 75
     operator_reaction_days: 2
@@ -60,3 +64,5 @@ units:
     failed_test_mail_is_alerted: true
     failed_fallback_mail_is_alerted: false
     missing_backup_mail_setup_is_alerted: false
+    watchdog_binds_a_key_value_namespace: false
+    report_job_can_write_repository_contents: false

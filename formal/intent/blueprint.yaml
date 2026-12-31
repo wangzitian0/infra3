@@ -242,6 +242,33 @@ nodes:
     says: "A backup mail that the mail service does not take, the test or one that stands in for the chat, raises an alert in the same check."
     formula: "failed_test_mail_is_alerted and failed_fallback_mail_is_alerted"
     not_yet: "A refused or capped mail that stands in for the chat is only written to the watchdog's console, and a failing weekly test is retried every 5 minutes until it has used the day's cap of 100 mails (wangzitian0/infra3#449)."
+  MOD-05.reader-read-only:
+    kind: promise
+    module: MOD-05
+    says: "The evaluator reads the telemetry store with an account that cannot write, and posts no record under a name that it reads."
+    formula: "not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads"
+    not_yet: "The evaluator reads with the default account of the store, which can write (wangzitian0/infra3#456)."
+  MOD-05.alerts-own-path:
+    kind: promise
+    module: MOD-05
+    says: "The evaluator sends its alerts while the telemetry store is down."
+    formula: "alerts_go_out_while_the_data_store_is_down"
+  MOD-05.default-app-alerts:
+    kind: promise
+    module: MOD-05
+    says: "An application that the infrastructure deploys, staging included, raises an alert when its containers are gone and its probe fails."
+    formula: "deployed_apps_without_a_default_alert == 0"
+    not_yet: "A stopped canary or object store of staging raises no alert (wangzitian0/infra3#457)."
+  MOD-08.watchdog-own-quota:
+    kind: promise
+    module: MOD-08
+    says: "The watchdog binds no key-value namespace."
+    formula: "not watchdog_binds_a_key_value_namespace"
+  MOD-08.report-job-read-only:
+    kind: promise
+    module: MOD-08
+    says: "The scheduled report job gets no write access to the contents of the repository."
+    formula: "not report_job_can_write_repository_contents"
 
   R-021.machine-lost-loss:
     kind: claim
@@ -362,6 +389,31 @@ nodes:
     of: R-022
     says: "A backup mail that the mail service does not take raises an alert at once."
     formula: "failed_test_mail_is_alerted and failed_fallback_mail_is_alerted"
+  R-022.tenant-quota-left-alone:
+    kind: claim
+    of: R-022
+    says: "The watchdog does not use up the key-value quota that other tenants of its account rely on."
+    formula: "not watchdog_binds_a_key_value_namespace"
+  R-022.report-job-read-only:
+    kind: claim
+    of: R-022
+    says: "The scheduled report workflow cannot write the contents of the repository."
+    formula: "not report_job_can_write_repository_contents"
+  R-022.monitoring-read-only:
+    kind: claim
+    of: R-022
+    says: "The monitoring cannot change the data it reads."
+    formula: "not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads"
+  R-022.alerts-own-path:
+    kind: claim
+    of: R-022
+    says: "Alerts go out by a path of their own: they still leave while the store that the monitoring reads is down."
+    formula: "alerts_go_out_while_the_data_store_is_down"
+  R-022.deployed-apps-alerted:
+    kind: claim
+    of: R-022
+    says: "Every application that the infrastructure deploys, staging included, raises the default alert when it is down as a whole."
+    formula: "deployed_apps_without_a_default_alert == 0"
 
 # The requirements whose every sentence a claim states. Until the owner lists one here it stays
 # open, however many of its claims are derived.

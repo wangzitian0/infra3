@@ -59,13 +59,10 @@ nodes:
 unstated:
   R-022:
     - "means: how the watched ends are picked (a dependency graph's roots and top services)."
-    - "means: the watchdog's place (Cloudflare D1), its three tables, their bucket width and row size, and 100 years of rows within 500 MB; no key-value store."
-    - "means: heartbeat interval x misses <= stale window < watchdog interval, with as many misses as the retry count."
     - "undecided bound: detection of a P0 fault plus a person's reaction within the single-incident recovery budget."
-    - "means: the report job may not write the repository."
-    - "means: probe debounce, cascade suppression, read-only access, the free plan's daily quotas, a cap on mails, and fixed words on public pages."
     - "means: which page shows the view; it is tied to no dashboard component."
     - "means: the three names OK, FAULT and UNKNOWN for how a signal reads."
+    - "no claim yet: public surfaces carry sanitized enum values only; a formula of the older model states it."
   R-021:
     - "Kept VMs cannot be deleted by accident; disposable ones are rebuildable from code."
     - "Only the owner controls the backup account, and a cold copy stays locked longer than verifying it plus restoring from it."

@@ -6,11 +6,11 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. What the sta
 |---|---|---|
 | milestone | 0 | 23 |
 | requirement | 0 | 23 |
-| claim | 9 | 21 |
-| promise | 12 | 24 |
+| claim | 12 | 26 |
+| promise | 15 | 29 |
 | rule | 7 | 7 |
 | assumption | 10 | 10 |
-| value | 69 | 69 |
+| value | 75 | 75 |
 
 ## Waiting for the owner: 9 proposed lines
 
@@ -71,6 +71,11 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. What the sta
 | `MOD-08.channel-routing` | promise | The watchdog pushes production faults only, and the periodic reports go to the report chat. | `watchdog_pushes_only_production_faults and reports_stay_off_the_production_chat` | **derived** |
 | `MOD-08.backup-mail` | promise | The watchdog tests the backup mail channel every 1 to 7 days and raises an alert when the channel is not set up. | `1 <= backup_mail_test_period_days <= 7 and missing_backup_mail_setup_is_alerted` | **gap** what it stands on allows backup_mail_test_period_days = 7, missing_backup_mail_setup_is_alerted = no Known: With no mail key set, the weekly test is skipped without a word and the status view reads OK (wangzitian0/infra3#445). |
 | `MOD-08.backup-mail-failure` | promise | A backup mail that the mail service does not take, the test or one that stands in for the chat, raises an alert in the same check. | `failed_test_mail_is_alerted and failed_fallback_mail_is_alerted` | **gap** what it stands on allows failed_test_mail_is_alerted = yes, failed_fallback_mail_is_alerted = no Known: A refused or capped mail that stands in for the chat is only written to the watchdog's console, and a failing weekly test is retried every 5 minutes until it has used the day's cap of 100 mails (wangzitian0/infra3#449). |
+| `MOD-05.reader-read-only` | promise | The evaluator reads the telemetry store with an account that cannot write, and posts no record under a name that it reads. | `not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads` | **gap** what it stands on allows monitor_reads_with_an_account_that_can_write = yes, monitor_posts_records_it_reads = no Known: The evaluator reads with the default account of the store, which can write (wangzitian0/infra3#456). |
+| `MOD-05.alerts-own-path` | promise | The evaluator sends its alerts while the telemetry store is down. | `alerts_go_out_while_the_data_store_is_down` | **derived** |
+| `MOD-05.default-app-alerts` | promise | An application that the infrastructure deploys, staging included, raises an alert when its containers are gone and its probe fails. | `deployed_apps_without_a_default_alert == 0` | **gap** what it stands on allows deployed_apps_without_a_default_alert = 2 Known: A stopped canary or object store of staging raises no alert (wangzitian0/infra3#457). |
+| `MOD-08.watchdog-own-quota` | promise | The watchdog binds no key-value namespace. | `not watchdog_binds_a_key_value_namespace` | **derived** |
+| `MOD-08.report-job-read-only` | promise | The scheduled report job gets no write access to the contents of the repository. | `not report_job_can_write_repository_contents` | **derived** |
 | `R-021.machine-lost-loss` | claim | If the physical machine is destroyed, at most 48 hours of production data are lost. | `machine_lost_hours_of_data_lost <= 48` | **derived** |
 | `R-021.cold-kept` | claim | No machine credential can remove a cold copy for 30 days. | `days_a_cold_copy_survives >= 30` | **derived** |
 | `R-021.machine-lost-restore` | claim | If the physical machine is destroyed, production is back from the cold copy within 72 hours. | `machine_lost_hours_to_restore <= 72` | **derived** |
@@ -92,6 +97,11 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. What the sta
 | `R-022.production-chat-clean` | claim | Production fault alerts reach the production chat, and non-production alerts and periodic reports each go to their own chat. | `production_faults_reach_the_production_chat and nonproduction_alerts_stay_off_the_production_chat and watchdog_pushes_only_production_faults and reports_stay_off_the_production_chat and alert_chats_are_separate` | **blocked** follows, but stands on MOD-05.alert-routing (gap) |
 | `R-022.backup-mail-proven` | claim | The backup mail channel is proven alive every 1 to 7 days, and an alert says when it cannot be. | `1 <= backup_mail_test_period_days <= 7 and missing_backup_mail_setup_is_alerted` | **blocked** follows, but stands on MOD-08.backup-mail (gap) |
 | `R-022.backup-mail-failure-told` | claim | A backup mail that the mail service does not take raises an alert at once. | `failed_test_mail_is_alerted and failed_fallback_mail_is_alerted` | **blocked** follows, but stands on MOD-08.backup-mail-failure (gap) |
+| `R-022.tenant-quota-left-alone` | claim | The watchdog does not use up the key-value quota that other tenants of its account rely on. | `not watchdog_binds_a_key_value_namespace` | **derived** |
+| `R-022.report-job-read-only` | claim | The scheduled report workflow cannot write the contents of the repository. | `not report_job_can_write_repository_contents` | **derived** |
+| `R-022.monitoring-read-only` | claim | The monitoring cannot change the data it reads. | `not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads` | **blocked** follows, but stands on MOD-05.reader-read-only (gap) |
+| `R-022.alerts-own-path` | claim | Alerts go out by a path of their own: they still leave while the store that the monitoring reads is down. | `alerts_go_out_while_the_data_store_is_down` | **derived** |
+| `R-022.deployed-apps-alerted` | claim | Every application that the infrastructure deploys, staging included, raises the default alert when it is down as a whole. | `deployed_apps_without_a_default_alert == 0` | **blocked** follows, but stands on MOD-05.default-app-alerts (gap) |
 
 ## Each requirement
 
@@ -115,7 +125,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. What the sta
 | `R-019` | Unattended Cold-Boot Self-Healing | `V-M2-10` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-020` | Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks | `V-M2-07` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-021` | Deletion Protection, Dedicated Storage, and T-1 Immutable WORM Backups | `V-M3-03` | **open** 3 of 4 parts derived; not approved as stated in full | **open** 4 of 8 parts derived; not approved as stated in full | Kept VMs cannot be deleted by accident; disposable ones are rebuildable from code.; Only the owner controls the backup account, and a cold copy stays locked longer than verifying it plus restoring from it.; Mount check and 200 GiB headroom before writing; object store and driver capability limits. |
-| `R-022` | Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain | `V-M2-09` | **open** 3 of 12 parts derived; not approved as stated in full | **open** 3 of 12 parts derived; not approved as stated in full | means: how the watched ends are picked (a dependency graph's roots and top services).; means: the watchdog's place (Cloudflare D1), its three tables, their bucket width and row size, and 100 years of rows within 500 MB; no key-value store.; means: heartbeat interval x misses <= stale window < watchdog interval, with as many misses as the retry count.; undecided bound: detection of a P0 fault plus a person's reaction within the single-incident recovery budget.; means: the report job may not write the repository.; means: probe debounce, cascade suppression, read-only access, the free plan's daily quotas, a cap on mails, and fixed words on public pages.; means: which page shows the view; it is tied to no dashboard component.; means: the three names OK, FAULT and UNKNOWN for how a signal reads. |
+| `R-022` | Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain | `V-M2-09` | **open** 6 of 17 parts derived; not approved as stated in full | **open** 6 of 17 parts derived; not approved as stated in full | means: how the watched ends are picked (a dependency graph's roots and top services).; undecided bound: detection of a P0 fault plus a person's reaction within the single-incident recovery budget.; means: which page shows the view; it is tied to no dashboard component.; means: the three names OK, FAULT and UNKNOWN for how a signal reads.; no claim yet: public surfaces carry sanitized enum values only; a formula of the older model states it. |
 | `R-023` | Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps | `V-M2-09` | **open** 3 of 5 parts derived; not approved as stated in full | **open** 3 of 5 parts derived; not approved as stated in full |  |
 | `R-024` | Zero-Intrusion Internal VM Expansion and Single-Layer Control | `V-M2-02` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
 | `R-025` | Control-Plane Custom Glue Ceiling and Open-Source Reuse | `V-M3-07` | **open** no part yet; not approved as stated in full | **open** no part yet; not approved as stated in full |  |
