@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from formal.engine.derivation import derive_l1_thresholds
-from formal.engine.hygiene import validate_harness_links
 from formal.engine.modules import load_modules
 from formal.engine.paths import CODEOWNERS_PATH, EXPECTED_OWNER_HANDLE, PRODUCTION_PATH, REPO_ROOT
 from formal.engine.priors import validate_priors
@@ -35,6 +34,7 @@ from formal.model.ir_inventory import (
     record_ir_error,
     validate_production_json,
 )
+from lib.hygiene import validate_harness_links
 from lib.names import VALID_ENVS, validate_names_parity
 from lib.ssot import (
     FOLLOW_MAIN_TIERS,

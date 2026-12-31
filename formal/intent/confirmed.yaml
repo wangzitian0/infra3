@@ -302,6 +302,7 @@ laws:
       - /formal/intent/
       - /formal/pinned/
       - /lib/__init__.py
+      - /lib/hygiene.py
       - /production.json
       - /pyproject.toml
       - /scripts/ansible_pull_run.sh
@@ -311,7 +312,7 @@ laws:
       - "The GitHub `production` environment locks deployments to `main` under Single-Approval Merge-to-Apply (`main` ruleset requiring `@wangzitian0` `CODEOWNERS` review and required status checks `ci` and `iac_gate`, where `iac_gate` fails closed whenever stack or formal plan dependencies change without a green `plan_production_pr` run), and repository-level Secrets hold zero `production` credentials."
       - "Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts."
       - "Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs."
-      - "`.github/CODEOWNERS` locks the exact 12-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/formal/__init__.py`, `/formal/engine/`, `/formal/intent/`, `/formal/pinned/`, `/lib/__init__.py`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`."
+      - "`.github/CODEOWNERS` locks the exact 13-path transitive human trust root exclusively to `@wangzitian0`: `/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/formal/__init__.py`, `/formal/engine/`, `/formal/intent/`, `/formal/pinned/`, `/lib/__init__.py`, `/lib/hygiene.py`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, and `/stacks/00-foundation/`."
       - "The formal plan verifier executes under `env -i` with zero inherited CI/cloud secret environment variables, and pre-merge workflow jobs hold zero write-capable credentials (ratcheted down from baseline debt during #135)."
 
   - id: R-018

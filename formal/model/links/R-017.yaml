@@ -12,13 +12,13 @@ links:
         - pr_plan_gate_blocks_broken_plan
     # 3. Tracked files, Wiki pages, and PR tofu plan comments (resource counts and names ...
     - sentence: "836d04c23666b61a"
-      note: "the public scan runs as its own step of the required check (`python3 -m formal.engine.hygiene`), not as a formula"
+      note: "the public scan runs as its own step of the required check (`python3 -m lib.hygiene`), not as a formula"
     # 4. Third-party GitHub Actions referenced in workflows must be pinned to full ...
     - sentence: "e196420c820dc881"
       clauses:
         - actions_sha_pinned
-    # 5. .github/CODEOWNERS locks the exact 12-path transitive human trust root ...
-    - sentence: "57d9b305392e7fc2"
+    # 5. .github/CODEOWNERS locks the exact 13-path transitive human trust root ...
+    - sentence: "a5e82df3167ee99a"
       clauses:
         - ai_cannot_weaken_own_gate
     # 6. The formal plan verifier executes under env -i with zero inherited CI/cloud ...

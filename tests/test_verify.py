@@ -23,7 +23,6 @@ from formal.engine import (
     verify_stack_plan,
 )
 from formal.engine import main as formal_cli_main
-from formal.engine.hygiene import validate_public_hygiene, validate_workflows
 from formal.engine.ledger import compare
 from formal.engine.paths import FACTS_PATH, load_facts
 from formal.model.ci_gate_ir import _check_workflows_hygiene
@@ -59,6 +58,7 @@ from formal.model.ir_inventory import (
 from formal.model.parsers import extract_hcl_disks, extract_hcl_vm_resources
 from formal.model.probes import runtime_probes
 from formal.model.probes.runtime_probes import probe_openbao_unseal_behavior
+from lib.hygiene import validate_public_hygiene, validate_workflows
 from lib.names import build_names_table
 from lib.remote_dev import build_probe_script
 from lib.ssot import get_internal_domain
@@ -304,14 +304,15 @@ def test_r012_single_point_perturbation(tmp_path: Path) -> None:
 
 
 @pytest.mark.proof
-def test_codeowners_12_paths_owners_and_duplicates_enforced(tmp_path: Path) -> None:
+def test_codeowners_13_paths_owners_and_duplicates_enforced(tmp_path: Path) -> None:
     laws, facts, ratchet = load_laws(), load_facts(FACTS_PATH), load_ratchet()
     co_lines = _CO_PATH.read_text(encoding="utf-8").splitlines()
-    assert len(co_lines) == 12
+    assert len(co_lines) == 13
     assert "/formal/__init__.py @wangzitian0" in co_lines
     assert "/formal/intent/ @wangzitian0" in co_lines
     assert "/formal/pinned/ @wangzitian0" in co_lines
     assert "/lib/__init__.py @wangzitian0" in co_lines
+    assert "/lib/hygiene.py @wangzitian0" in co_lines
     assert "/formal/engine/ @wangzitian0" in co_lines
     assert "/pyproject.toml @wangzitian0" in co_lines
 

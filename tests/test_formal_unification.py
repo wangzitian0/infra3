@@ -123,15 +123,15 @@ def test_tofu_show_json_plan_hook_catches_violations_via_z3() -> None:
 
 
 def test_stage0_hygiene_has_zero_formal_imports() -> None:
-    rel = Path("formal") / "engine" / "hygiene.py"
+    rel = Path("lib") / "hygiene.py"
     tree = ast.parse((Path(REPO_ROOT) / rel).read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module:
-            assert not node.module.startswith("formal.model"), (rel, node.module)
+            assert node.module.split(".")[0] not in {"formal", "lib"}, (rel, node.module)
         elif isinstance(node, ast.Import):
             for alias in node.names:
-                assert not alias.name.startswith("formal.model"), (rel, alias.name)
-    assert not (Path(REPO_ROOT) / "lib" / "hygiene.py").exists()
+                assert alias.name.split(".")[0] not in {"formal", "lib"}, (rel, alias.name)
+    assert not (Path(REPO_ROOT) / "formal" / "engine" / "hygiene.py").exists()
 
 
 @pytest.mark.proof
