@@ -12,18 +12,12 @@ nodes:
     says: "No code file outside the inventory holds the address of a machine."
     formula: "code_files_that_hold_a_machine_address == 0"
 
-  R-012.application-leaves-the-pipeline-alone:
-    kind: claim
-    of: R-012
-    says: "Adding a new application needs no new secret on the code host and no edit of a pipeline file."
-    formula: "github_secrets_added_for_a_new_application == 0 and pipeline_files_edited_for_a_new_application == 0"
-
   R-012.application-added-in-three-places:
     kind: claim
     of: R-012
-    says: "Nothing else outside the inventory, the application's directory and the password manager is edited to add an application."
-    formula: "a_new_application_needs_no_other_edit"
-    not_yet: "No check adds an application and lists what it had to edit (wangzitian0/infra3#495)."
+    says: "Adding a new application edits only the inventory, the application's directory and the password manager."
+    formula: "github_secrets_added_for_a_new_application == 0 and pipeline_files_edited_for_a_new_application == 0 and a_new_application_needs_no_other_edit"
+    not_yet: "It also adds four secrets and edits three workflow files, and no check lists what else it has to edit (wangzitian0/infra3#495)."
 
   R-012.address-change-edits-no-code:
     kind: claim
@@ -36,7 +30,7 @@ nodes:
     of: R-012
     says: "A machine that changes its address needs no edit of anything that was set by hand."
     formula: "places_set_by_hand_that_hold_a_machine_address == 0"
-    not_yet: "No check reads what was set by hand on the router, the overlay network or a host, and no address has been changed (wangzitian0/infra3#267)."
+    not_yet: "No check reads what was set by hand on the router, the overlay network or a host, and no address has been changed (wangzitian0/infra3#512)."
 
 unstated:
   R-012:

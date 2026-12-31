@@ -29,15 +29,9 @@ nodes:
     says: "An internal virtual machine added to the inventory is reached by its internal name."
     formula: "gateway_names_every_internal_machine"
 
-  R-024.code-joins-no-workload-machine:
-    kind: claim
-    of: R-024
-    says: "The code joins no workload machine and no digital worker's machine to the overlay network."
-    formula: "machines_besides_the_gateway_that_the_code_joins_to_the_overlay == 0"
-
   R-024.no-workload-machine-on-the-overlay:
     kind: claim
     of: R-024
     says: "No workload machine and no digital worker's machine is on the overlay network."
-    formula: "workload_machines_on_the_overlay_network == 0"
-    not_yet: "No check reads which devices have joined the overlay network (wangzitian0/infra3#267)."
+    formula: "machines_besides_the_gateway_that_the_code_joins_to_the_overlay == 0 and workload_machines_on_the_overlay_network == 0"
+    not_yet: "No check reads which devices have joined the overlay network (wangzitian0/infra3#512)."

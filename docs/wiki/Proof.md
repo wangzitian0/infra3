@@ -14,7 +14,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 - [R-010](proof/R-010.md) Zero Inbound WAN Exposure and No Public IPv6 RA · **open** 0 of 1 parts derived; not approved as stated in full
 
-- [R-012](proof/R-012.md) Single Source of Truth, Private Internal DNS, and Bijective Naming · **open** 1 of 4 parts derived; not approved as stated in full
+- [R-012](proof/R-012.md) Single Source of Truth, Private Internal DNS, and Bijective Naming · **open** 1 of 3 parts derived; not approved as stated in full
 
 - [R-017](proof/R-017.md) Public-Repository Anti-Poisoning, Hygiene, and 12-Path Engine Trust Root · **open** 6 of 13 parts derived; not approved as stated in full
 
@@ -30,7 +30,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M2-02` Foundation pool VMs, gateway00 firewall, and bot_os golden snapshot
 
-- [R-024](proof/R-024.md) Zero-Intrusion Internal VM Expansion and Single-Layer Control · **open** 3 of 4 parts derived; not approved as stated in full
+- [R-024](proof/R-024.md) Zero-Intrusion Internal VM Expansion and Single-Layer Control · **open** 2 of 3 parts derived; not approved as stated in full
 
 ### `V-M2-03` dokploy00 OpenBao auto-unseal retries and Swarm address
 

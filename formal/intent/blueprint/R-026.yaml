@@ -16,4 +16,4 @@ nodes:
 unstated:
   R-026:
     - "means: the host and virtual machine sizes, CPU weights, ballooning, swap and disk limits."
-    - "the upload copies and crawl backups are backup needs of R-021."
+    - "undecided: the upload copies within 24 hours and the crawl backups; no line states them yet, here or under R-021."
