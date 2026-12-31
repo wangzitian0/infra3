@@ -326,8 +326,16 @@ def test_non_sdk_app_without_metric_skips_sdk_version_and_metric(
 def test_production_rollback_pin_without_accept_still_accepts_canary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _fake_public(monkeypatch, apps={"canary": {"repo": "infra2-sdk"}})
+    seen = _fake_public(monkeypatch, apps={"canary": {"repo": "infra2-sdk"}})
     assert _public("production") == 0
+    assert [spec["signal"] for _, _, spec in seen["queries"]] == [
+        "traces",
+        "logs",
+        "traces",
+        "logs",
+        "traces",
+        "logs",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -338,6 +346,8 @@ def test_production_rollback_pin_without_accept_still_accepts_canary(
         ("staging", "--summary", 1, "FAIL component model call: err\n", 1),
         ("staging", "--summary", 3, "CANNOT TELL component trace: unreadable\n", 3),
         ("staging", "--summary", 0, "", 3),
+        ("staging", "--summary", 0, "PASS component ok\nFAIL component bad\n", 1),
+        ("staging", "--summary", 0, "PASS component ok\nCANNOT TELL component x\n", 3),
     ],
 )
 def test_public_probe_runs_check_py_when_image_provides_it(
