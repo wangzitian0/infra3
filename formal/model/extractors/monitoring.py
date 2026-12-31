@@ -295,7 +295,11 @@ def _check_monitor_write_creds(root: Path) -> bool:
 def _routes_with_a_host(facts: dict[str, Any]) -> set[str]:
     """Route keys that get a hostname, as stacks/10-base/locals.tf picks them."""
     names, machines = build_names_table(facts), facts.get("machines") or {}
-    shared = {k for k, s in (names.get("shared") or {}).items() if s.get("public_label")}
+    shared = {k for k, s in (names.get("shared") or {}).items() if s.get("public_label")} | {
+        f"{k}:ingest"
+        for k, s in (names.get("shared") or {}).items()
+        if s.get("ingest_host")
+    }
     return shared | {
         k
         for k, inst in (names.get("instances") or {}).items()

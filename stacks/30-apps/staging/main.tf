@@ -81,6 +81,7 @@ locals {
         OTEL_EXPORTER_OTLP_ENDPOINT = "http://${local.otlp_shared.internal_host}:${local.otlp_shared.port}"
         OTEL_SERVICE_NAME           = "infra3-${app}-staging"
         OPENPANEL_API_URL           = "http://${local.an_shared.internal_host}:${local.an_shared.port}"
+        OPENPANEL_SCRIPT_URL        = "https://${local.an_shared.ingest_host}/op1.js"
       }
       extra_env = merge(
         {

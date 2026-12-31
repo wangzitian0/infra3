@@ -51,6 +51,7 @@ variable "compose_stacks" {
       OTEL_SERVICE_NAME           = optional(string)
       OPENPANEL_API_URL           = optional(string)
       OPENPANEL_CLIENT_ID         = optional(string)
+      OPENPANEL_SCRIPT_URL        = optional(string)
       LLM_API_KEY                 = optional(string)
       LLM_BASE_URL                = optional(string)
       PORT                        = optional(string)

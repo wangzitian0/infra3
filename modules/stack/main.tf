@@ -63,6 +63,7 @@ locals {
           OTEL_SERVICE_NAME           = s.sdk_env.OTEL_SERVICE_NAME
           OPENPANEL_API_URL           = s.sdk_env.OPENPANEL_API_URL
           OPENPANEL_CLIENT_ID         = s.sdk_env.OPENPANEL_CLIENT_ID
+          OPENPANEL_SCRIPT_URL        = s.sdk_env.OPENPANEL_SCRIPT_URL
           LLM_API_KEY                 = s.sdk_env.LLM_API_KEY
           LLM_BASE_URL                = s.sdk_env.LLM_BASE_URL
           PORT                        = s.sdk_env.PORT

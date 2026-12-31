@@ -402,7 +402,7 @@ def _validate_fact_slugs(facts: dict[str, Any]) -> list[str]:
                 errs.append(str(exc))
             if not isinstance(spec, dict):
                 continue
-            for field in ("label", "internal_label", "public_label"):
+            for field in ("label", "internal_label", "public_label", "ingest_label"):
                 raw = spec.get(field)
                 if raw is not None:
                     try:
@@ -477,13 +477,32 @@ def build_names_table(facts: dict[str, Any]) -> dict[str, Any]:
                     f"{seen_shared_public[phost]} vs {name}"
                 )
             seen_shared_public[phost] = name
-        shared[name] = {
+        ingest_label = spec.get("ingest_label")
+        ihost_pub = None
+        if ingest_label:
+            ihost_pub = f"{ingest_label}.{spec.get('domain') or base_domain}"
+            if ihost_pub in reverse:
+                raise ValueError(
+                    f"shared service {name!r} ingest host {ihost_pub!r} "
+                    f"collides with {reverse[ihost_pub]}"
+                )
+            if ihost_pub in seen_shared_public:
+                raise ValueError(
+                    f"duplicate shared public host {ihost_pub!r}: "
+                    f"{seen_shared_public[ihost_pub]} vs {name}"
+                )
+            seen_shared_public[ihost_pub] = name
+        entry = {
             "at": spec["at"],
             "port": spec["port"],
             "internal_host": ihost,
             "public_label": public_label,
             "public_host": phost,
         }
+        if ingest_label:
+            entry["ingest_label"] = ingest_label
+            entry["ingest_host"] = ihost_pub
+        shared[name] = entry
     return {
         "meta": {
             "generated_by": "python3 -m lib.names --generate",
@@ -541,6 +560,14 @@ def validate_codec_bijectivity(facts: dict[str, Any]) -> list[str]:
                 errs.append(f"codec collision for {phost!r}: {seen[phost]} vs {pcoord}")
             else:
                 seen[phost] = pcoord
+        ilabel = sspec.get("ingest_label")
+        if ilabel:
+            ihost_pub = f"{ilabel}.{sspec.get('domain') or base_domain}"
+            icoord = (f"shared:{sname}", "shared:ingest", None, "domain")
+            if ihost_pub in seen:
+                errs.append(f"codec collision for {ihost_pub!r}: {seen[ihost_pub]} vs {icoord}")
+            else:
+                seen[ihost_pub] = icoord
     for app, spec in (facts.get("apps") or {}).items():
         if not isinstance(spec, dict):
             continue

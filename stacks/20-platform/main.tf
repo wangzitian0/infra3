@@ -10,11 +10,12 @@ locals {
     && local.names.instances["${app}:production"].machine == "prod00"
   ]))
 
-  otlp_domain          = local.names.shared.otlp.public_host
-  analytics_domain     = local.names.shared.analytics.public_host
-  portal_domain        = local.names.instances["portal:production"].domain
-  openbao_addr         = trimspace(var.openbao_addr) != "" ? trimspace(var.openbao_addr) : "http://${local.names.shared.bao.internal_host}:${local.names.shared.bao.port}"
-  platform_secret_path = local.names.instances["portal:production"].secret_paths.app
+  otlp_domain             = local.names.shared.otlp.public_host
+  analytics_domain        = local.names.shared.analytics.public_host
+  analytics_ingest_domain = local.names.shared.analytics.ingest_host
+  portal_domain           = local.names.instances["portal:production"].domain
+  openbao_addr            = trimspace(var.openbao_addr) != "" ? trimspace(var.openbao_addr) : "http://${local.names.shared.bao.internal_host}:${local.names.shared.bao.port}"
+  platform_secret_path    = local.names.instances["portal:production"].secret_paths.app
 }
 
 module "platform" {
@@ -69,6 +70,7 @@ module "platform" {
       }
       extra_env = {
         PUBLIC_DOMAIN   = local.analytics_domain
+        INGEST_DOMAIN   = local.analytics_ingest_domain
         VAULT_ADDR      = local.openbao_addr
         VAULT_ROLE_ID   = var.portal_role_id
         VAULT_SECRET_ID = var.portal_secret_id

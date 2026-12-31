@@ -68,6 +68,8 @@ def route_gaps(
 
     def access(key: str) -> str:
         name, _, env = key.partition(":")
+        if env == "ingest":
+            return "public"
         if env == "staging":
             return "human"
         spec = (facts.get("apps" if env else "shared") or {}).get(name) or {}

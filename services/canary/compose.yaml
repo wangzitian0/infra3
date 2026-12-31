@@ -142,7 +142,7 @@ services:
       start_period: 30s
 
   s3-init:
-    image: &canary_image ghcr.io/wangzitian0/infra2-canary-todo:v4.19.9@sha256:0376ffca6d60d0d57dd713bacdfc0a38991082d566180bdac59ebf357ec4a6ba
+    image: &canary_image ghcr.io/wangzitian0/infra2-canary-todo:v4.19.12@sha256:31d268cbab24f02d1a115987fa45eb43c5a6b6c1dee009fccc8fa9d8518b9a15
     restart: "no"
     depends_on:
       vault-agent:
@@ -212,6 +212,7 @@ services:
       OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-infra3-canary-todo}"
       OPENPANEL_API_URL: "${OPENPANEL_API_URL:-}"
       OPENPANEL_CLIENT_ID: "${OPENPANEL_CLIENT_ID:-}"
+      OPENPANEL_SCRIPT_URL: "${OPENPANEL_SCRIPT_URL:-}"
       CANARY_DOMAIN: "${PUBLIC_DOMAIN:?PUBLIC_DOMAIN is required}"
       CANARY_SERVICE_NAME: "canary-${ENVIRONMENT}"
       REDIS_KEY_PREFIX: "canary:${ENVIRONMENT}:"
