@@ -8,3 +8,14 @@ Declares OpenBao KV v2 paths, AppRoles, and policies derived from `facts.yaml` a
 ## Issuing the monitoring read key
 
 `issue_monitoring_key.py` creates the read key that release acceptance reads and lets the pipeline token read it. An operator runs it with a higher-privilege token; without `--apply` it only reports. CI never runs it.
+
+## Filling an app's entry
+
+`provision.py --app <app> --env <env>` compares the app's OpenBao entry with its sources and prints names only. `--apply` writes. It keeps what exists and creates what is missing:
+
+- store passwords and connection URLs follow the stores that `facts.yaml` declares for the app;
+- a value issued outside arrives as `EXTERNAL_<NAME>`, for example through `op run --env-file`;
+- a manifest field may declare `source` (`platform`, `generated`, `service`, `external`; infra2-sdk#680);
+- a stored name with no source is kept and listed.
+
+A change made by hand since the last run is named, and `--apply` refuses until a person passes `--accept-hand-edits` or `--revert-hand-edits`. No workflow runs this script yet.
