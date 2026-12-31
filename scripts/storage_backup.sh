@@ -287,12 +287,12 @@ verify_openbao_snap() {
   docker run -d --network none --name "$cid" "$img" sh -c 'mkdir -p /tmp/raft && printf "storage \"raft\" { path = \"/tmp/raft\"\n node_id = \"v1\" }\nlistener \"tcp\" { address = \"127.0.0.1:8200\"\n cluster_address = \"127.0.0.1:8201\"\n tls_disable = 1 }\napi_addr = \"http://127.0.0.1:8200\"\ncluster_addr = \"http://127.0.0.1:8201\"\n" > /tmp/bao.hcl && exec bao server -config=/tmp/bao.hcl' >/dev/null || die "openbao verify container failed"
   for _ in $(seq 1 30); do docker exec "$cid" wget -qO- http://127.0.0.1:8200/v1/sys/seal-status >/dev/null 2>&1 && break; sleep 1; done
   read -r uk tok < <(docker exec "$cid" env VAULT_ADDR=http://127.0.0.1:8200 bao operator init -key-shares=1 -key-threshold=1 -format=json | jq -er '[.unseal_keys_b64[0], .root_token] | @tsv') || die "openbao scratch init failed"
-  docker exec -i "$cid" env VAULT_ADDR=http://127.0.0.1:8200 bao operator unseal "$(cat)" >/dev/null <<<"$uk" || die "openbao scratch unseal failed"
-  docker cp "$snap" "$cid:/tmp/bao.snap" >/dev/null
+  jq -nc --arg k "$uk" '{key:$k}' | docker exec -i "$cid" wget -qO- --header='Content-Type: application/json' --post-file=/dev/stdin http://127.0.0.1:8200/v1/sys/unseal | jq -e '.sealed == false' >/dev/null || die "openbao scratch unseal failed"
+  docker exec -u 0 -i "$cid" sh -c 'cat > /tmp/bao.snap && chmod 0644 /tmp/bao.snap' < "$snap" || die "openbao snap copy failed"
   docker exec "$cid" env VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN="$tok" bao operator raft snapshot restore -force /tmp/bao.snap >/dev/null || die "openbao raft snapshot restore failed"
   docker restart "$cid" >/dev/null
   for _ in $(seq 1 30); do docker exec "$cid" wget -qO- http://127.0.0.1:8200/v1/sys/seal-status >/dev/null 2>&1 && break; sleep 1; done
-  docker exec -i "$cid" sh -c 'jq -Rn --arg k "$(tr -d "\r\n")" "{key:\$k}" | wget -qO- --header="Content-Type: application/json" --post-file=/dev/stdin http://127.0.0.1:8200/v1/sys/unseal' < "$key_file" | jq -e '.sealed == false' >/dev/null || die "openbao restored snapshot failed to unseal"
+  jq -Rrs 'sub("[\r\n]+$"; "") | {key:.}' "$key_file" | docker exec -i "$cid" wget -qO- --header='Content-Type: application/json' --post-file=/dev/stdin http://127.0.0.1:8200/v1/sys/unseal | jq -e '.sealed == false' >/dev/null || die "openbao restored snapshot failed to unseal"
   docker exec "$cid" wget -qO- http://127.0.0.1:8200/v1/sys/seal-status | jq -ec 'select(.sealed == false) | {loaded_into_store:true,sealed:.sealed,storage_type:.storage_type}'
   docker rm -fv "$cid" >/dev/null 2>&1 || true
 }
@@ -304,8 +304,8 @@ verify_tfstate_decrypt() {
   rm -rf "$d"; mkdir -p "$d"; cp "$fp" "$d/s.tfstate"
   printf 'terraform {\n  backend "local" { path = "s.tfstate" }\n}\n' > "$d/main.tf"
   kjson="$(jq -Rs --arg s "$srel" 'sub("[\r\n]+$"; "") + ":state:" + $s' "$key_file")"
-  TF_ENCRYPTION="$(printf 'key_provider "pbkdf2" "k" { passphrase = %s }\nmethod "aes_gcm" "m" { keys = key_provider.pbkdf2.k }\nstate { method = method.aes_gcm.m }\n' "$kjson")"
-  TF_ENCRYPTION="$TF_ENCRYPTION" tofu -chdir="$d" init -input=false >/dev/null 2>&1 || die "tfstate decrypt init failed: $rel"
+  TF_ENCRYPTION="$(printf 'key_provider "pbkdf2" "dedicated_state_key" { passphrase = %s }\nmethod "aes_gcm" "dedicated_state_method" { keys = key_provider.pbkdf2.dedicated_state_key }\nstate { method = method.aes_gcm.dedicated_state_method }\n' "$kjson")"
+  TF_ENCRYPTION="$TF_ENCRYPTION" tofu -chdir="$d" init -input=false >/dev/null 2>&1 || true
   TF_ENCRYPTION="$TF_ENCRYPTION" tofu -chdir="$d" state pull 2>/dev/null | jq -ec '{tfstate_encrypted:true,tfstate_decrypted:true,state_version:.version,resource_count:((.resources//[])|length)}' || die "tfstate decrypt failed: $rel"
 }
 

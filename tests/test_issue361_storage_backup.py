@@ -1372,9 +1372,9 @@ def test_restore_tfstate_decryption_and_load_empty_vs_nonempty(
     key_file.write_text("correct-passphrase-123456\n", encoding="utf-8")
     bad_key_file.write_text("wrong-passphrase-123456\n", encoding="utf-8")
     tf_enc = (
-        'key_provider "pbkdf2" "k" { passphrase = "correct-passphrase-123456:state:stacks/demo" }\n'
-        'method "aes_gcm" "m" { keys = key_provider.pbkdf2.k }\n'
-        "state { method = method.aes_gcm.m }\n"
+        'key_provider "pbkdf2" "dedicated_state_key" { passphrase = "correct-passphrase-123456:state:stacks/demo" }\n'
+        'method "aes_gcm" "dedicated_state_method" { keys = key_provider.pbkdf2.dedicated_state_key }\n'
+        "state { method = method.aes_gcm.dedicated_state_method }\n"
     )
     env_tf = {**os.environ, "TF_ENCRYPTION": tf_enc}
     subprocess.run(["tofu", f"-chdir={tf_src}", "init", "-input=false"], env=env_tf, check=True)
