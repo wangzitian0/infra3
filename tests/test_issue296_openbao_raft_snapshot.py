@@ -293,8 +293,8 @@ def test_guard_migration_fail_closed_and_pass_cases(tmp_path: Path) -> None:
     empty_raft.mkdir()
     missing_raft = tmp_path / "missing_raft"
     populated_raft = tmp_path / "populated_raft"
-    (populated_raft / "raft").mkdir(parents=True)
-    (populated_raft / "raft" / "openbao.db").write_bytes(b"db")
+    populated_raft.mkdir()
+    (populated_raft / "vault.db").write_bytes(b"db")
 
     # Populated old + missing/empty raft must fail closed.
     for raft_dir in (missing_raft, empty_raft):
@@ -469,5 +469,9 @@ def test_snapshot_agent_has_no_kv_data_and_backup_env_agent_is_scoped() -> None:
     snap_block = pb[snap_idx:env_idx]
     env_block = pb[env_idx:trig_idx]
     assert "kv/data/" not in snap_block
+    assert 'source      = "/etc/openbao/backup-env.ctmpl"' in env_block
     assert 'secret "kv/data/backup/production/dokploy00"' in env_block
+    assert "{{- end" not in env_block
+    assert "<<-EOT" not in env_block
+    assert "/var/lib/openbao/raft/vault.db" in pb
     assert "ExecStartPre=/usr/bin/bao agent -config=/etc/openbao/backup-env-agent.hcl" in pb
