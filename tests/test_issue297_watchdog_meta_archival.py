@@ -209,7 +209,12 @@ def test_sla_export_strict_auth_gzip_and_sqlite_restore() -> None:
     assert got_sched == doc["schedules"]
 
 
-def test_archive_refuses_plaintext_tfstate_and_writes_immutable_keys() -> None:
+def test_archive_refuses_plaintext_tfstate_and_writes_immutable_keys(tmp_path: Path) -> None:
+    stk_dir = tmp_path / "stacks" / "10-base"
+    stk_dir.mkdir(parents=True)
+    (stk_dir / "backend.tf").write_text(
+        'terraform { backend "s3" { bucket = "b" key = "k" } }\n', encoding="utf-8"
+    )
     plaintext_state = json.dumps(
         {
             "version": 4,
@@ -319,6 +324,7 @@ def test_archive_refuses_plaintext_tfstate_and_writes_immutable_keys() -> None:
         http_bytes_fn=fake_http,
         state_get_fn=fake_state_get,
         r2_put_fn=fake_put,
+        stacks_root=tmp_path,
     )
     assert res_plain["ok"] is False
     assert "archive_failed(plaintext_tfstate_refused:stacks/10-base)" in res_plain["problems"]
@@ -334,6 +340,7 @@ def test_archive_refuses_plaintext_tfstate_and_writes_immutable_keys() -> None:
         http_bytes_fn=fake_http,
         state_get_fn=lambda _it: (200, encrypted_state, "etagA"),
         r2_put_fn=fake_put,
+        stacks_root=tmp_path,
     )
     t2 = t1 + timedelta(minutes=5)
     res2 = wr.archive_tfstate_and_d1(
@@ -342,10 +349,17 @@ def test_archive_refuses_plaintext_tfstate_and_writes_immutable_keys() -> None:
         http_bytes_fn=fake_http,
         state_get_fn=lambda _it: (200, encrypted_state, "etagB"),
         r2_put_fn=fake_put,
+        stacks_root=tmp_path,
     )
+    assert res1["ok"] is True
+    assert res2["ok"] is True
     assert res1["destination"] == "owner_r2"
-    assert "tfstate/stacks/10-base/20261230T100000Z-etagA.tfstate" in res1["tfstate_archived"]
-    assert "tfstate/stacks/10-base/20261230T100500Z-etagB.tfstate" in res2["tfstate_archived"]
+    assert res1["tfstate_archived"] == [
+        "tfstate/stacks/10-base/20261230T100000Z-etagA.tfstate"
+    ]
+    assert res2["tfstate_archived"] == [
+        "tfstate/stacks/10-base/20261230T100500Z-etagB.tfstate"
+    ]
     assert res1["d1_key"] == "d1-ledger/20261230T100000Z-sla.sql.gz"
     assert res2["d1_key"] == "d1-ledger/20261230T100500Z-sla.sql.gz"
     assert res1["d1_key"] != res2["d1_key"]

@@ -230,9 +230,9 @@ def test_openbao_unseal_20_failed_probes_then_unseals_next_probe_no_secret_leak(
     ("var_name", "bad_value"),
     [
         ("UNSEAL_WAN_PROBE_INTERVAL_SEC", "0"),
-        ("UNSEAL_BACKOFF_INITIAL_SEC", "0"),
-        ("UNSEAL_BACKOFF_MULTIPLIER", "0"),
-        ("UNSEAL_BACKOFF_CAP_SEC", "abc"),
+        ("UNSEAL_BACKOFF_INITIAL_SEC", "4"),
+        ("UNSEAL_BACKOFF_MULTIPLIER", "1"),
+        ("UNSEAL_BACKOFF_CAP_SEC", "600"),
     ],
 )
 def test_openbao_unseal_rejects_weak_backoff_parameters(
