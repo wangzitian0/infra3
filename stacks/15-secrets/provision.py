@@ -364,13 +364,20 @@ def _read_approle_file(path: Path, ssh_host: str | None) -> tuple[int, str] | No
 
 
 def _write_approle_file(path: Path, content: str, ssh_host: str | None) -> None:
+    import subprocess
+
     if not ssh_host:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-        path.chmod(0o600)
+        done = subprocess.run(
+            ["install", "-D", "-m", "0600", "/dev/stdin", str(path)],
+            input=content,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if done.returncode != 0:
+            raise CannotTell(f"cannot write {path} (rc={done.returncode})")
         return
     import shlex
-    import subprocess
 
     q = shlex.quote(str(path))
     cmd = f"sudo -n sh -c 'umask 077; cat > {q} && chown root:root {q} && chmod 0600 {q}'"
