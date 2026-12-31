@@ -1420,20 +1420,15 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
 
         return fake_http
 
-    # 1. All healthy -> green card with 6/6 OK chapter.
+    # 1. All healthy -> green card with 5/5 OK chapter.
     monkeypatch.setattr(wr, "_http_json", make_fake())
-    monkeypatch.setattr(
-        wr,
-        "_check_gdrive_cold_freshness",
-        lambda *_a, **_kw: ("gdrive_cold_backup_freshness", True, "3/3 fresh"),
-    )
     glines, gprobs = wr.assess_governance(gov_cfg, repo="wangzitian0/infra3", gh_token="t")
     assert gprobs == []
     card_ok = wr.build_report_card("daily", base_status, base_ledger, gprobs, "ok", glines)
     assert card_ok["header"]["template"] == "green"
     body_ok = card_ok["elements"][0]["text"]["content"]
     assert "**Governance & Permissions:**" in body_ok
-    assert "6/6 OK" in body_ok
+    assert "5/5 OK" in body_ok
 
     # 2. Cloudflare HTTP 403 -> cannot tell -> red card + sanitized closed enum code.
     monkeypatch.setattr(wr, "_http_json", make_fake(cf_status=403))
@@ -1444,22 +1439,14 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
     assert safe_403 == ["governance_probe_unreachable_or_denied"]
     assert all("b-backups" not in c and "tok_test_ro" not in c for c in safe_403)
 
-    # 3. Missing iac_gate, missing owner bypass & stale Drive subfolder -> drift -> red card.
+    # 3. Missing iac_gate & missing owner bypass -> drift -> red card.
     monkeypatch.setattr(
         wr, "_http_json", make_fake(checks=("ci",), bypass_on=False, lock_on=False)
-    )
-    monkeypatch.setattr(
-        wr,
-        "_check_gdrive_cold_freshness",
-        lambda *_a, **_kw: ("gdrive_cold_backup_freshness", False, "stale:cloud/:72.0h"),
     )
     _, gprobs_drift = wr.assess_governance(gov_cfg, repo="wangzitian0/infra3", gh_token="t")
     assert any(p.startswith("governance_drift(gh_main_ruleset:") for p in gprobs_drift)
     assert any(
         p.startswith("governance_drift(gh_owner_bypass:missing_bypass") for p in gprobs_drift
-    )
-    assert any(
-        p.startswith("governance_drift(gdrive_cold_backup_freshness:") for p in gprobs_drift
     )
     assert wr.sanitize_public_problems(gprobs_drift) == ["governance_policy_drift"]
 
@@ -1479,11 +1466,6 @@ def test_watchdog_governance_chapter_green_and_red_on_drift_or_403(monkeypatch) 
         return base_adm_fake(url, method=method, headers=headers, body=body, timeout=timeout)
 
     monkeypatch.setattr(wr, "_http_json", tracking_adm_http)
-    monkeypatch.setattr(
-        wr,
-        "_check_gdrive_cold_freshness",
-        lambda *_a, **_kw: ("gdrive_cold_backup_freshness", True, "3/3 fresh"),
-    )
     _, gprobs_adm_ok = wr.assess_governance(adm_cfg, repo="wangzitian0/infra3", gh_token="t")
     assert gprobs_adm_ok == []
     assert seen_rs_auth and all(h == "Bearer tok_adm" for h in seen_rs_auth)
@@ -1691,23 +1673,19 @@ def test_issue308_governance_missing_bypass_actors_and_report_check_names(
         if "/issues" in url and method == "POST":
             posted_bodies.append(str((body or {}).get("body", "")))
             return 201, {"number": 99}
+        if "/access/apps" in url:
+            return 200, {"success": True, "result": [{}] * 4}
         if "/b-backups-secret/lock" in url:
             return 200, {"success": True, "result": {"rules": []}}
         return fake_no_bypass_field(url, method=method, headers=headers, body=body)
 
     monkeypatch.setattr(wr, "_http_json", fake_report_http)
-    monkeypatch.setattr(
-        wr,
-        "_check_gdrive_cold_freshness",
-        lambda *_a, **_kw: ("gdrive_cold_backup_freshness", False, "stale:cloud/:72.0h"),
-    )
     monkeypatch.setattr(wr, "send_feishu_report", lambda _c, _card: None)
     monkeypatch.setenv("WATCHDOG_REPORT_CONFIG_JSON", json.dumps(gov_cfg))
     monkeypatch.setenv("GITHUB_REPOSITORY", "wangzitian0/infra3")
     monkeypatch.setenv("GITHUB_TOKEN", "tok_gh_secret")
     assert wr.main(["--request-type", "report", "--mode", "daily"]) == 0
     out = json.loads(capsys.readouterr().out)
-    assert "gdrive_cold_backup_freshness" in out["failed_checks"]
     assert "gh_owner_bypass" in out["failed_checks"]
     assert set(out["codes"]) == {
         "governance_probe_unreachable_or_denied",
@@ -1718,7 +1696,7 @@ def test_issue308_governance_missing_bypass_actors_and_report_check_names(
     assert "`governance_probe_unreachable_or_denied`" in issue_body
     assert "`governance_policy_drift`" in issue_body
     assert "`gh_owner_bypass`" in issue_body
-    assert "`gdrive_cold_backup_freshness`" in issue_body
+    assert "`cf_access_apps`" in issue_body
     for forbidden in ("b-backups-secret", "tok_secret_ro", "tok_gh_secret", "acct_private"):
         assert forbidden not in issue_body
 
