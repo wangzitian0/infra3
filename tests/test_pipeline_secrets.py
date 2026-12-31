@@ -202,10 +202,11 @@ def test_every_page_of_an_environment_is_read(github: FakeGitHub) -> None:
     assert len(pipeline_secrets.present("staging")) == 31
 
 
+@pytest.mark.parametrize("record", [f"not json {VALUE}", "[]", "null", '{"DEPLOY_KEY": 1}'])
 def test_a_record_that_cannot_be_read_stops_an_issue_before_any_write(
-    github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+    github: FakeGitHub, monkeypatch: pytest.MonkeyPatch, record: str
 ) -> None:
-    github.variables["staging"] = f"not json {VALUE}"
+    github.variables["staging"] = record
     monkeypatch.setattr(pipeline_secrets, "call", lambda *a, **k: pytest.fail("store called"))
     settings = {"BAO_ADDR": "http://bao", "BAO_TOKEN": "t"}
     assert _run(["--issue", "STAGING_CANARY", "--apply"], settings)[0] == 3
@@ -213,12 +214,16 @@ def test_a_record_that_cannot_be_read_stops_an_issue_before_any_write(
 
 
 def test_an_unexpected_error_prints_its_type_only(
-    github: FakeGitHub, capsys: pytest.CaptureFixture[str]
+    github: FakeGitHub, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    github.variables["staging"] = f'{{"broken": "{VALUE}"'
+
+    def broken(environment: str) -> dict:
+        raise RuntimeError(VALUE)
+
+    monkeypatch.setattr(pipeline_secrets, "present", broken)
     code, out = _run(["--env", "staging"])
     captured = capsys.readouterr()
-    assert code == 3 and "JSONDecodeError" in captured.err
+    assert code == 3 and "RuntimeError" in captured.err
     assert VALUE not in out + captured.out + captured.err
 
 
@@ -236,9 +241,18 @@ def test_every_way_of_naming_a_secret_is_read(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert pipeline_secrets.needed(tmp_path) == {"staging": {"SHARED", "MIXED_CASE"}}
+    # Plain text that only looks like a secret, and the word inside a string, name none.
+    (tmp_path / "a.yaml").write_text(
+        "jobs:\n  one:\n    environment: staging\n    steps:\n"
+        "      - run: ls stacks/15-secrets.tf docs/secrets.md\n"
+        "      - run: echo ${{ hashFiles('stacks/15-secrets/**') }}\n",
+        encoding="utf-8",
+    )
+    assert pipeline_secrets.needed(tmp_path) == {"staging": set()}
     for job in (
         "environment: staging\n    env:\n      A: ${{ secrets[format('{0}_X', 'A')] }}\n",
         "environment: ${{ inputs.environment }}\n",
+        "environment: staging\n    env:\n      A: ${{ toJSON(secrets) }}\n",
     ):
         (tmp_path / "a.yaml").write_text(f"jobs:\n  one:\n    {job}", encoding="utf-8")
         with pytest.raises(pipeline_secrets.CannotTell):
@@ -256,6 +270,37 @@ def test_gh_gets_no_source_value_and_no_other_repository(
         monkeypatch.setenv(name, VALUE)
     pipeline_secrets.gh("api", "x")
     assert VALUE not in (tmp_path / "env").read_text(encoding="utf-8")
+
+
+def test_a_pair_the_script_did_not_write_is_reissued_only_by_name(
+    github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github.set("production-plan", "STAGING_CANARY_SECRET_ID", "placed-by-hand")
+
+    def store(method: str, url: str, headers: dict, body: dict | None = None):
+        return 200, {"data": {"role_id": "role-1", "secret_id": VALUE}}
+
+    monkeypatch.setattr(pipeline_secrets, "call", store)
+    settings = {"BAO_ADDR": "http://bao", "BAO_TOKEN": "t"}
+    argv = ["--issue", "STAGING_CANARY", "--apply"]
+    code, out = _run(argv, settings)
+    assert code == 1 and "production-plan holds: STAGING_CANARY_SECRET_ID" in out
+    assert github.writes == 0, "neither environment gets half a pair"
+
+    code, out = _run([*argv, "--overwrite", "STAGING_CANARY_SECRET_ID"], settings)
+    assert code == 0, out
+    assert github.secrets["production-plan"]["STAGING_CANARY_SECRET_ID"][0] == VALUE
+
+
+def test_a_write_is_named_even_when_its_record_fails(
+    github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(environment: str, entries: dict) -> None:
+        raise pipeline_secrets.CannotTell("gh variable set returned 1")
+
+    monkeypatch.setattr(pipeline_secrets, "keep", refuse)
+    code, out = _run(["--env", "staging", "--apply"], _sources(DEPLOY_KEY=VALUE))
+    assert code == 3 and "staging: written: DEPLOY_KEY" in out
 
 
 def test_an_issued_pair_reaches_every_environment_that_uses_it(
