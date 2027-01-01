@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Iterable
@@ -25,12 +26,15 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))  # run as a file, this is how the engine is found
 
 from formal.engine import graph  # noqa: E402
 
 NOTHING = "**nothing yet**"
+NOT_BUILT = "**the code does not follow it yet**"
 
 
 def _followed(tests: Iterable[tuple[str, str]]) -> dict[str, str]:
@@ -68,6 +72,18 @@ def lost_values(root: Path, base: str) -> list[str]:
     return sorted((set(then) - set(followed_values(root))) & kept)
 
 
+def not_built(root: Path) -> list[tuple[str, Any, Any]]:
+    """Each value of the design that the code does not follow yet, what the code has today, and
+    what the design asks for. The values file says it beside the value: `# today: ...`."""
+    files = [root / "formal/model/design.yaml", *(root / "formal/model/values").glob("*.yaml")]
+    found = [
+        re.findall(r"(?m)^    (\w+): (\S+)  # today: (\S+)$", f.read_text("utf-8"))
+        for f in sorted(files)
+        if f.exists()
+    ]
+    return [(n, yaml.safe_load(now), yaml.safe_load(to)) for rows in found for n, to, now in rows]
+
+
 def read_assumptions(root: Path) -> dict[str, str]:
     """Each fact of the world with a reading that is true and at most 30 days old."""
     facts = json.loads((root / "formal/pinned/live_facts.json").read_text("utf-8"))["facts"]
@@ -85,6 +101,7 @@ def judged(proof: dict[str, Any], root: Path) -> tuple[Any, ...]:
     checks."""
     kinds, rows = proof["kinds"], proof["nodes"]
     checked = {**followed_values(root), **read_assumptions(root)}
+    checked |= {name: NOT_BUILT for name, _, _ in not_built(root)}
     by_id = {row["id"]: row for row in rows}
 
     def source(row: dict[str, Any]) -> bool:
@@ -107,7 +124,7 @@ def judged(proof: dict[str, Any], root: Path) -> tuple[Any, ...]:
         found: set[str] = set()
         for j in verdict(row).get("uses") or []:
             if source(by_id[j]):
-                if by_id[j]["kind"] != "rule" and grounding(by_id[j]) == NOTHING:
+                if by_id[j]["kind"] != "rule" and grounding(by_id[j]) in (NOTHING, NOT_BUILT):
                     found.add(j)
             else:
                 found |= set(unread(by_id[j]))
@@ -175,7 +192,7 @@ def summary(proof: dict[str, Any], root: Path) -> str:
         "## What checks the sources",
         "",
         f"Sources in use that something outside the graph checks: "
-        f"{sum(grounding(row) != NOTHING for row in in_use)} of {len(in_use)}.",
+        f"{sum(grounding(row) not in (NOTHING, NOT_BUILT) for row in in_use)} of {len(in_use)}.",
         "",
         f"Sources that nothing stands on yet: {len(sources) - len(in_use)}.",
         "",
