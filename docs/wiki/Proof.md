@@ -50,7 +50,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 - [R-003](proof/R-003.md) Downtime Budget, Empirical Priors, and Anti-Overengineering Floor · **open** 4 of 5 parts derived; not approved as stated in full · lines waiting for the owner: 2
 
-- [R-022](proof/R-022.md) Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain · **open** 7 of 18 parts derived; not approved as stated in full · if the proposals pass: **open** 7 of 19 parts derived; not approved as stated in full · lines waiting for the owner: 7
+- [R-022](proof/R-022.md) Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain · **open** 7 of 18 parts derived; not approved as stated in full · if the proposals pass: **open** 8 of 19 parts derived; not approved as stated in full · lines waiting for the owner: 7
 
 - [R-023](proof/R-023.md) Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps · **open** 1 of 5 parts derived; not approved as stated in full · lines waiting for the owner: 5
 

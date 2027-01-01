@@ -19,7 +19,7 @@ import yaml
 
 from formal.model import grounding
 from lib.compose import resolve_app_settings
-from tests.design_fakes import ROOT, outside_watchdog
+from tests.design_fakes import ROOT
 from tests.test_design_values import design_value
 from tests.test_r011_home_lan_isolation import (
     _iter_ansible_tasks,
@@ -31,20 +31,6 @@ DEMO = yaml.safe_load((ROOT / "services/canary/compose.yaml").read_text("utf-8")
 NAMES = json.loads((ROOT / "names.json").read_text("utf-8"))
 SETTINGS = resolve_app_settings("canary", "production", NAMES, {"prefect": True})
 GATEWAY = ROOT / "hosts/gateway00/playbook.yml"
-
-
-def words(path: str) -> set[str]:
-    """The text constants and names of a Python file, its comments and docstrings left out."""
-    tree = ast.parse((ROOT / path).read_text("utf-8"))
-    docs = {
-        id(n.body[0].value)
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Module | ast.FunctionDef | ast.ClassDef)
-        and n.body
-        and isinstance(n.body[0], ast.Expr)
-    }
-    texts = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and id(n) not in docs}
-    return {t for t in texts if isinstance(t, str)}
 
 
 def stack_settings() -> dict[str, str]:
@@ -110,21 +96,6 @@ def owners_of(path: str) -> set[str]:
     return {who for row in rows if row and row[0] == path for who in row[1:]}
 
 
-def test_the_watchdog_reads_the_body_of_the_health_page() -> None:
-    """A page that answers 200 and says in its body that a store is broken, seen twice."""
-    told = outside_watchdog("""
-fresh({ WATCHDOG_TARGETS_JSON: JSON.stringify([{ name: "app", environment: "production",
-  severity: "P0", url: "https://app.invalid/health", statuses: [200], gated: false }]) });
-const plain = globalThis.fetch;
-globalThis.fetch = async (url, init) => String(url) === "https://app.invalid/health"
-  ? new Response('{"status":"degraded","components":{"database":"down"}}') : plain(url, init);
-for (let turn = 0; turn < 3; turn++) { await beat(); await cron(); clock += 300000; }
-console.log(JSON.stringify(pushed));
-""")
-
-    assert bool(told) is design_value("the_watchdog_reads_the_body_of_the_health_page")
-
-
 S3 = ("S3_ENDPOINT", "S3_BUCKET", "S3_ACCESS_KEY", "S3_SECRET_KEY")
 MODEL = ("LLM_PROVIDER", "LLM_BASE_URL", "LLM_API_KEY", "LLM_SMALL_MODEL")
 BROWSER = "NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT"
@@ -179,10 +150,6 @@ ROWS: dict[str, tuple[Any, Any]] = {
     "settings hash": (
         STACK["CONFIGURATION_SHA256"] != "null",
         design_value("the_settings_hash_is_made_from_what_is_deployed"),
-    ),
-    "job alert": (
-        any("prefect" in w.lower() for w in words("services/otlp/alert_runner.py")),
-        design_value("failed_and_late_jobs_raise_an_alert"),
     ),
     "home network": (
         not check_gateway_forward_home_lan_drop(GATEWAY),

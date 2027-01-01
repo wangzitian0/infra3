@@ -130,6 +130,7 @@
       vars:
         guard_path: /
         guard_no_backup: true
+        guard_job_states: true
 
     - name: Ensure backup config, staging, and status directories exist
       ansible.builtin.file:

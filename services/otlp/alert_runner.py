@@ -357,6 +357,7 @@ def fetch_host_snapshots(
     cfg: dict[str, str],
     expected_hosts: tuple[str, ...] = DEFAULT_EXPECTED_HOSTS,
     optional_hosts: tuple[str, ...] = (),
+    service: str = "infra3-host-guard",
 ) -> dict[str, dict[str, Any]]:
     ch_pw = cfg.get("OTLP_CLICKHOUSE_READER_PASSWORD") or ""
     if not ch_pw:
@@ -368,7 +369,7 @@ def fetch_host_snapshots(
         safe_host = host.replace("'", "")
         query = (
             "SELECT body FROM signoz_logs.logs_v2 "
-            "WHERE resources_string['service.name'] = 'infra3-host-guard' "
+            f"WHERE resources_string['service.name'] = '{service}' "
             f"AND resources_string['host.name'] = '{safe_host}' "
             "AND timestamp >= toUnixTimestamp64Nano(now64() - INTERVAL 15 MINUTE) "
             "ORDER BY timestamp DESC LIMIT 1 FORMAT JSONEachRow"
@@ -624,6 +625,33 @@ def evaluate_host_faults(
                 }
             )
     return faults
+
+
+def read_job_servers(
+    cfg: dict[str, str],
+) -> list[tuple[str, str, list[dict[str, str]] | None]]:
+    """(environment, server, its failed and missed runs) of every Prefect server that has to report.
+
+    None: no report of the last 15 minutes holds a reading of it, which never counts as healthy.
+    The host of each server sends the reports (scripts/job_states.py).
+    """
+    raw = cfg.get("EXPECTED_JOB_SERVERS") or ""
+    servers = [tuple(entry.split("|")) for entry in raw.split(",") if entry]
+    if not servers:
+        return []
+    hosts = tuple(sorted({host for _, host, _ in servers}))
+    reports = fetch_host_snapshots(cfg, expected_hosts=hosts, service="infra3-job-states")
+    found = []
+    for env, host, name in servers:
+        try:
+            runs = [
+                {key: str(run[key]) for key in ("id", "what", "job")}
+                for run in reports[host]["servers"][name]["runs"]
+            ]
+        except (KeyError, TypeError):
+            runs = None
+        found.append((env, name, runs))
+    return found
 
 
 def evaluate_probes_with_deps(
@@ -1230,6 +1258,20 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
             "is_public": False,
             "public_name": "",
         }
+    # Without the store no report can be read, and the store has an alert of its own.
+    job_servers = read_job_servers(cfg) if clickhouse_ok else []
+    for env, server, runs in job_servers:
+        signals[f"jobs:{server}:unread"] = {
+            "ok": runs is not None,
+            "status": "OK" if runs is not None else "UNKNOWN",
+            "page": True,
+            "env": env,
+            "severity": "P1" if env == "production" else "P2",
+            "target": f"jobs/{server}",
+            "symptom": "Job states not read in the last 15m: a failed job would not show",
+            "is_public": False,
+            "public_name": "",
+        }
     listed_hosts = (*expected_hosts, *optional_hosts)
     for prev_id in list(items.keys()):
         if prev_id in signals:
@@ -1336,6 +1378,39 @@ def run_cycle(state_file: Path = STATE_FILE, ledger_file: Path = LEDGER_FILE) ->
                     delivery_err = str(exc)
         if rec.get("active") and rec.get("paged") and sig.get("is_public"):
             failing_public.append(sig["public_name"])
+
+    # A run is told once: it stays on this list for as long as the reports name it.
+    told: dict[str, int] = state.setdefault("jobs_told", {})
+    for env, server, runs in job_servers:
+        new: dict[str, str] = {}
+        for run in runs or []:
+            key = f"{run['id']}:{run['what']}"
+            if key in told:
+                told[key] = now_ts
+            else:
+                new[key] = f"{run['job']} {run['what']}"
+        if not new:
+            continue
+        more = f" and {len(new) - 10} more" if len(new) > 10 else ""
+        severity = "P1" if env == "production" else "P2"
+        card = build_feishu_card(
+            f"[infra3] {severity}: jobs/{server}",
+            level=severity,
+            env=env,
+            target=f"jobs/{server}",
+            symptom=f"{len(new)} job run(s): {', '.join([*new.values()][:10])}{more}",
+            next_step="Read the runs in Prefect and the logs of the worker.",
+            template="orange",
+        )
+        try:
+            deliver_card(cfg, card, env_name=env)
+            told.update(dict.fromkeys(new, now_ts))
+            if env == "production":
+                state["last_delivery_ok_at"] = now_ts
+        except Exception as exc:
+            delivery_ok = False
+            delivery_err = str(exc)
+    state["jobs_told"] = {k: seen for k, seen in told.items() if now_ts - seen < 2 * 86400}
 
     day_key = datetime.now(UTC).date().isoformat()
     day_entry = ledger.setdefault("days", {}).setdefault(day_key, {"total": 0, "healthy": 0})

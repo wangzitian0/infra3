@@ -129,6 +129,7 @@ function parseTargets(env) {
       statuses: Array.isArray(t.statuses) ? t.statuses : null,
       severity: t.severity || "P0",
       gated: t.gated !== false,
+      healthBody: t.health_body === true,
     }));
   return [...plain, ...listed];
 }
@@ -887,12 +888,12 @@ async function runWatchdog(env, options) {
 
   for (const t of targets) {
     const headers = accessHeaders(env, t);
-    let failure = await probe(t.url, headers, t.statuses);
+    let failure = await probe(t, headers);
     if (failure) {
       const retryMs = Number(env.WATCHDOG_RETRY_MS ?? (hbDefs.length > 0 ? 0 : 5000));
       if (retryMs > 0) {
         await new Promise((done) => setTimeout(done, retryMs));
-        failure = await probe(t.url, headers, t.statuses);
+        failure = await probe(t, headers);
       }
     }
     if (failure) {
@@ -906,7 +907,7 @@ async function runWatchdog(env, options) {
       currentFailures.push({
         ...failure,
         id: `${t.environment}:${t.name}:entrypoint`,
-        severity: t.severity,
+        severity: failure.severity || t.severity,
       });
     } else {
       lastHealthy[t.url] = nowMs;
@@ -1370,7 +1371,7 @@ async function sendResendFallback(env, failures, feishuErr, meta, dayKey) {
   }
 }
 
-async function probe(url, headers, expectedStatuses) {
+async function probe({ url, statuses: expectedStatuses, healthBody }, headers) {
   try {
     const resp = await fetch(url, {
       method: "GET",
@@ -1382,10 +1383,27 @@ async function probe(url, headers, expectedStatuses) {
       Array.isArray(expectedStatuses) && expectedStatuses.length > 0
         ? expectedStatuses.includes(resp.status)
         : resp.status >= 200 && resp.status < 300;
-    return ok ? null : { url, status: resp.status };
+    if (!ok) return { url, status: resp.status };
+    return healthBody ? bodyFault(url, await resp.text()) : null;
   } catch (err) {
     return { url, error: String(err) };
   }
+}
+
+// The health contract of infra2-sdk (docs/contract.md): only `status: "healthy"` is healthy.
+function bodyFault(url, text) {
+  const body = parseJson(text, null);
+  if (body?.status === "healthy") return null;
+  if (body?.status !== "degraded") return { url, error: "health_body_unreadable" };
+  const listed = Array.isArray(body.verdicts) ? body.verdicts : [];
+  const failed = [
+    ...Object.entries(body.checks || {}).map(([name, check]) => ({ ...check, name })),
+    ...listed.filter((v) => v?.critical),
+  ].filter((c) => c.ok !== true);
+  const fault = { url, error: `degraded(${failed.map((c) => c.name).join(",").slice(0, 100)})` };
+  // Only checks that the app itself calls not critical: told, but no outage.
+  const minor = failed.length > 0 && failed.every((c) => c.critical === false);
+  return minor ? { ...fault, severity: "P2" } : fault;
 }
 
 const REPORT_MODE_TO_SCHEDULE = {

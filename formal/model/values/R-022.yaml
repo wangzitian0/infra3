@@ -47,7 +47,7 @@ units:
     watchdog_binds_a_key_value_namespace: false
     report_job_can_write_repository_contents: false
   MOD-05:
-    minutes_between_reads_of_the_job_states: 0  # design: 5
-    failed_and_late_jobs_raise_an_alert: false  # design: true
+    minutes_between_reads_of_the_job_states: 5
+    failed_and_late_jobs_raise_an_alert: true
   MOD-08:
-    the_watchdog_reads_the_body_of_the_health_page: false  # design: true
+    the_watchdog_reads_the_body_of_the_health_page: true
