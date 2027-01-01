@@ -64,7 +64,7 @@ nodes:
     module: MOD-08
     says: "The watchdog outside the house raises an alert when the evaluator's heartbeat stops: not before three are missed, and its stale line plus its interval add up to at most 100 seconds, which with a report gap of 20 is 120."
     formula: "3 * (alert_check_period_sec + alert_check_run_max_sec) <= monitor_heartbeat_stale_after_sec and monitor_heartbeat_stale_after_sec + watchdog_check_period_sec <= 100 and silent_monitor_is_alerted"
-    not_yet: "The line is 180 seconds and the watchdog looks every 300. A cron trigger runs at most once a minute, so no setting of the present mechanism meets this: it has to change (wangzitian0/infra3#431)."
+    not_yet: "The line is 180 seconds and the watchdog looks every 300. A watchdog that looks once a minute leaves 40 seconds for the stale line, less than three beats of 15, so it has to look more than once a minute (wangzitian0/infra3#431)."
 
   R-023.full-disk-alerted:
     kind: claim

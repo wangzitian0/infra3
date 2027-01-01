@@ -61,6 +61,13 @@ nodes:
     formula: "business_secrets_read_from_1password_at_run_time == 0"
     not_yet: "No check reads where an application gets each secret while it runs (wangzitian0/infra3#470)."
 
+  R-013.one-source:
+    kind: claim
+    of: R-013
+    says: "Every secret has one source of truth."
+    formula: "every_secret_has_one_source_of_truth"
+    not_yet: "No check reads which store holds which secret (wangzitian0/infra3#470)."
+
   R-013.vaults-apart:
     kind: claim
     of: R-013

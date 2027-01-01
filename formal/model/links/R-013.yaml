@@ -3,7 +3,7 @@ links:
   R-013:
     - sentence: 302cbc00d4ab9da5
       note: 'no formula of the older model states it; see R-013.business-reads-openbao-only'
-    - sentence: ba675873da5c57db
+    - sentence: 5281dcc6e630d1ff
       note: 'no formula reads the vaults, their service accounts, the state files or the items of the
         agent vault: see the R-013 lines on the proof board'
     - sentence: 0fef692dbc5a3a31

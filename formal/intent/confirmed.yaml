@@ -220,7 +220,7 @@ laws:
       # Restated by the owner on 2027-01-01 (chat, wangzitian0/infra3#435): the rule that a generated
       # secret is never written back to 1Password is removed.
       - "Owner intent: the applications of the business plane read their secrets at run time only from OpenBao, never from 1Password."
-      - "Secrets of the rescue plane, the management plane and third-party services may be stored in 1Password, in four vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) with strict `1:1` Service Accounts; no secret is in `.tfstate`, and zero reusable Tailscale auth keys are stored in 1Password."
+      - "Every secret has one source of truth. Secrets of the rescue plane, the management plane and third-party services may be stored in 1Password, in four vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) with strict `1:1` Service Accounts; no secret is in `.tfstate`, and zero reusable Tailscale auth keys are stored in 1Password."
       - "OpenBao uses an encrypted persistent volume on `dokploy00`."
       - "No plaintext application secret is kept on a persistent server disk or in Git, and the only credentials on a server disk are root-only bootstrap files."
       - "GitHub Actions workflows use only a fixed list of bootstrap secrets: no password of one application, no identifier of one stack and no notification webhook."
