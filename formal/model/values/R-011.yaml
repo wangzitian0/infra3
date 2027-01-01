@@ -1,0 +1,10 @@
+units:
+  # Design round 1: targets of proposed promises. No code follows them and no test reads them yet.
+  MOD-03.r1:
+    pool_connections_to_the_home_network_are_dropped: true
+    flows_from_non_production_into_production_beyond_telemetry: 0
+  MOD-02.r1:
+    ops00_admits_only_the_host: true
+  MOD-04.r1:
+    production_grants_held_by_non_production_keys: 0
+    console_keys_that_are_not_a_limited_member: 0

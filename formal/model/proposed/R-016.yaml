@@ -1,0 +1,23 @@
+nodes:
+  MOD-08.every-volume-accounted:
+    kind: promise
+    module: MOD-08
+    says: A daily check lists every database, bucket and volume and fails on one that is neither backed up nor marked disposable.
+    formula: stores_neither_backed_up_nor_marked_disposable == 0 and 0 < store_coverage_check_period_hours <= 24
+    source: 'round 1; partly: databases and buckets are auto-discovered on prod00 and data00; dokploy00 and prod00 buckets missing; coverage check to build'
+  every_volume_accounted_rule:
+    kind: rule
+    says: A store that is backed up or declared disposable is not state that only one machine holds, and a new one cannot stay unlisted past a day.
+    formula: implies((stores_neither_backed_up_nor_marked_disposable == 0 and 0 < store_coverage_check_period_hours <= 24) and every_scheduled_backup_succeeds, (no_state_lives_only_on_one_machine) and (no_new_database_or_bucket_is_left_out_silently))
+    source: 'round 1: why the promise gives the claim'
+  MOD-08.one-backup-code:
+    kind: promise
+    module: MOD-08
+    says: One backup and restore program serves staging and production, with the environment as its configuration.
+    formula: backup_programs_per_environment_difference == 0
+    source: 'round 1; verified: scripts/storage_backup.sh and hosts/*/files/stream_export.sh; the two export scripts still differ per host'
+  one_backup_code_rule:
+    kind: rule
+    says: Code that differs only by configuration is the same code.
+    formula: implies((backup_programs_per_environment_difference == 0), staging_and_production_share_one_backup_and_restore_code)
+    source: 'round 1: why the promise gives the claim'

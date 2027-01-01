@@ -1,0 +1,14 @@
+# Proposed as stated in full: each sentence of the requirement has a claim.
+complete: [R-010]
+nodes:
+  MOD-03.no-forward:
+    kind: promise
+    module: MOD-03
+    says: Nothing of the code forwards a port, and a scan from outside over IPv4 and IPv6 runs at least monthly.
+    formula: port_forwards_declared_by_the_code == 0 and 0 < external_scan_period_days <= 31
+    source: 'round 1; partly: no forward in code; monthly external scan to build'
+  no_forward_rule:
+    kind: rule
+    says: A port is open from outside only when something forwards it or the router passes inbound traffic.
+    formula: implies((port_forwards_declared_by_the_code == 0 and 0 < external_scan_period_days <= 31) and router_forwards_no_port_and_drops_inbound_ipv6, open_ports_a_scan_from_the_internet_finds == 0)
+    source: 'round 1: why the promise gives the claim'

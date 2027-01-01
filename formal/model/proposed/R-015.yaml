@@ -1,0 +1,38 @@
+nodes:
+  apps_list_every_required_setting:
+    kind: assumption
+    says: Each application's environment manifest lists every setting that it needs to run.
+    source: 'to build: a check of each app''s env manifest'
+  MOD-04.missing-setting-stops-go-live:
+    kind: promise
+    module: MOD-04
+    says: The secret agent exits on a missing key (error_on_missing_key and exit_on_retry_failure), and a deployment goes live only after the new containers are healthy.
+    formula: agent_templates_exit_on_a_missing_key and deployment_goes_live_only_when_healthy
+    source: 'round 1; partly: canary''s agent template has no error_on_missing_key; OpenBao agent supports it'
+  missing_setting_stops_go_live_rule:
+    kind: rule
+    says: A deployment with a missing listed setting never becomes healthy, so it never goes live.
+    formula: implies((agent_templates_exit_on_a_missing_key and deployment_goes_live_only_when_healthy) and apps_list_every_required_setting, every_required_value_is_present_before_go_live)
+    source: 'round 1: why the promise gives the claim'
+  MOD-06.release-writes-nothing-here:
+    kind: promise
+    module: MOD-06
+    says: An application releases by tagging in its own repository, and the train reads the images from the registry.
+    formula: files_here_that_an_application_release_writes == 0
+    source: 'round 1; to check: the train reads images; no app writes here'
+  release_writes_nothing_here_rule:
+    kind: rule
+    says: A release that writes nothing here needs no registration here.
+    formula: implies((files_here_that_an_application_release_writes == 0), applications_release_without_this_repository)
+    source: 'round 1: why the promise gives the claim'
+  MOD-04.portal-behind-the-tunnel:
+    kind: promise
+    module: MOD-04
+    says: The portal's port admits the gateway tunnel only, and the tunnel's route to it asks for sign-in.
+    formula: portal_port_admits_sources_besides_the_gateway == 0 and portal_public_address_asks_for_sign_in
+    source: 'round 1; partly: Access app on main; portal port limited to the gateway to confirm'
+  portal_behind_the_tunnel_rule:
+    kind: rule
+    says: With one way in and sign-in on it, nobody reaches the portal signed out.
+    formula: implies((portal_port_admits_sources_besides_the_gateway == 0 and portal_public_address_asks_for_sign_in) and onepassword_and_pve_enforce_their_grants, connections_from_signed_out_people_into_the_portal == 0)
+    source: 'round 1: why the promise gives the claim'

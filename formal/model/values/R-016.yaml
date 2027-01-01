@@ -3,3 +3,8 @@ units:
     machines_without_converge_code: 0
   MOD-04.ctrl:
     dependencies_on_a_layer_above: 0
+  # Design round 1: targets of proposed promises. No code follows them and no test reads them yet.
+  MOD-08.r1:
+    stores_neither_backed_up_nor_marked_disposable: 0
+    store_coverage_check_period_hours: 24
+    backup_programs_per_environment_difference: 0

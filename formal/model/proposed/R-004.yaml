@@ -1,3 +1,34 @@
+nodes:
+  one_rescue_provider_fails_alone:
+    kind: assumption
+    says: Cloudflare and Tailscale do not depend on each other, so one of them failing leaves the other working.
+    source: 'outside: the owner accepts'
+  MOD-02.rescue-on-its-own:
+    kind: promise
+    module: MOD-02
+    says: Both rescue channels run on the host itself, over two providers, and neither needs the gateway, dokploy00 or a secret from the management plane to let the owner in.
+    formula: rescue_channels_on_the_host == 2 and rescue_channels_that_need_the_gateway == 0 and not rescue_sign_in_needs_the_management_plane
+    source: 'round 1; partly: built by hand outside this repository; needs a drill'
+  rescue_on_its_own_rule:
+    kind: rule
+    says: A channel that needs nothing of the broken part keeps working, and the host reaches the router and access points on the home network.
+    formula: implies((rescue_channels_on_the_host == 2 and rescue_channels_that_need_the_gateway == 0 and not rescue_sign_in_needs_the_management_plane) and one_rescue_provider_fails_alone, (the_owner_gets_in_while_the_management_plane_is_broken) and (the_rescue_plane_reaches_the_host_and_the_router) and (rescue_survives_a_down_gateway_and_one_failed_channel))
+    source: 'round 1: why the promise gives the claim'
+  router_forwards_no_port_and_drops_inbound_ipv6:
+    kind: assumption
+    says: The home router forwards no port, offers no UPnP and drops unsolicited inbound IPv6.
+    source: 'outside: a router setting; an external scan checks it'
+  MOD-02.doors-check-identity:
+    kind: promise
+    module: MOD-02
+    says: The host tunnel verifies the Access token itself and Tailscale admits listed identities only, so no rescue channel trusts the edge policy alone.
+    formula: rescue_channels_that_trust_the_edge_policy_alone == 0
+    source: 'round 1; to build: the Access JWT check of the tunnel (cloudflared originRequest)'
+  doors_check_identity_rule:
+    kind: rule
+    says: A broken management plane opens nothing when each way in checks identity itself and the router forwards nothing.
+    formula: implies((rescue_channels_that_trust_the_edge_policy_alone == 0) and router_forwards_no_port_and_drops_inbound_ipv6, connections_from_outsiders_into_anything_except_public_addresses_while_the_management_plane_is_broken == 0)
+    source: 'round 1: why the promise gives the claim'
 unstated:
   R-004:
     - "not stated yet: with gateway00 down and one rescue path failed, access survives by the other."

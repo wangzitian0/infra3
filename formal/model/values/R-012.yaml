@@ -4,3 +4,10 @@ units:
     pipeline_files_edited_for_a_new_application: 3
   MOD-03:
     code_files_that_hold_a_machine_address: 0
+  # Design round 1: targets of proposed promises. No code follows them and no test reads them yet.
+  MOD-04.r1:
+    application_directories_written_by_hand_for_a_new_app: 0
+    environments_the_generator_fills_by_default: true
+    versions_read_from_the_registry: true
+  MOD-02.r1:
+    hand_written_host_files_that_name_an_address: 0

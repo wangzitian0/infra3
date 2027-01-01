@@ -3,6 +3,23 @@ units:
     # No code follows this value yet; issue #300 brings the alert and its test.
     alert_missing_cold_copy_hours: 27
     # No code follows these two yet; issue #301 brings the hot copy and its tests. Period and run
-    # together fit the 1 hour that the requirement allows to be lost.
+    # together fit the 1 hour that the requirement allows to be lost. A run of 0.2 leaves room for an
+    # age alert between one period plus one run and two periods less one run.
     hot_copy_period_hours: 0.5
-    hot_copy_max_run_hours: 0.5
+    hot_copy_max_run_hours: 0.2
+  # Design round 1: targets of proposed promises. No code follows them and no test reads them yet.
+  MOD-08.r1:
+    backup_timer_to_the_owner_bucket_is_installed_by_code: true
+    production_databases_without_wal_archiving: 0
+    wal_archive_timeout_minutes: 30
+    programs_that_read_or_write_drive: 1
+    warehouse_copy_is_encrypted_before_upload: true
+    warehouse_copy_target_has_object_lock: true
+    hot_copy_alert_age_hours: 0.75
+    missing_copy_check_wait_hours: 1
+  MOD-01.r1:
+    members_of_the_locked_backup_account: 1
+    machine_or_ai_tokens_that_edit_the_locked_bucket: 0
+  MOD-05.r1:
+    upload_buckets_without_versioning: 0
+    upload_version_retention_days: 30

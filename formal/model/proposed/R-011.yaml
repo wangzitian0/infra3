@@ -1,0 +1,55 @@
+# Proposed as stated in full: each sentence of the requirement has a claim.
+complete: [R-011]
+nodes:
+  MOD-03.pool-cannot-dial-home:
+    kind: promise
+    module: MOD-03
+    says: The firewall drops every connection from a pool machine to the home network and filters spoofed addresses.
+    formula: pool_connections_to_the_home_network_are_dropped
+    source: 'round 1; verified: stacks/00-foundation/locals.tf pool-to-LAN drop, firewall.tf default drop and ipfilter'
+  pool_cannot_dial_home_rule:
+    kind: rule
+    says: A connection the host firewall drops is not made.
+    formula: implies((pool_connections_to_the_home_network_are_dropped) and onepassword_and_pve_enforce_their_grants, connections_from_internal_machines_to_household_devices == 0)
+    source: 'round 1: why the promise gives the claim'
+  MOD-02.console-admits-the-host-only:
+    kind: promise
+    module: MOD-02
+    says: The guest firewall of ops00 admits the host only.
+    formula: ops00_admits_only_the_host
+    source: 'round 1; to build or drill: the ops00 guest firewall is set by hand, not in this repository'
+  console_admits_the_host_only_rule:
+    kind: rule
+    says: A household device whose packet is dropped does not reach the console.
+    formula: implies((ops00_admits_only_the_host) and onepassword_and_pve_enforce_their_grants, connections_from_household_devices_to_the_operator_console == 0)
+    source: 'round 1: why the promise gives the claim'
+  shared_management_plane_is_not_production:
+    kind: assumption
+    says: The shared deploy and secret consoles do not count as production, so a non-production machine may connect to them.
+    source: 'outside: the owner decides; staging reads its secrets from the OpenBao that also holds production''s'
+  MOD-03.non-production-flows:
+    kind: promise
+    module: MOD-03
+    says: No declared flow runs from a non-production machine to a production machine or store, except telemetry.
+    formula: flows_from_non_production_into_production_beyond_telemetry == 0 and internal_flows_from_the_sandbox_to_production_machines == 0 and sandbox_telemetry_goes_through_a_public_address
+    source: 'round 1; verified: facts.yaml flows (telemetry excepted; ubuntu100 reaches dokploy00:8200)'
+  non_production_flows_rule:
+    kind: rule
+    says: With default drop, a connection that no flow declares is not made.
+    formula: implies((flows_from_non_production_into_production_beyond_telemetry == 0 and internal_flows_from_the_sandbox_to_production_machines == 0 and sandbox_telemetry_goes_through_a_public_address) and shared_management_plane_is_not_production and onepassword_and_pve_enforce_their_grants, connections_from_non_production_into_production_or_live_data_except_telemetry_and_public_addresses == 0 and connections_from_the_digital_worker_into_production_except_public_addresses == 0)
+    source: 'round 1: why the promise gives the claim'
+  dokploy_member_permissions_express_the_roles:
+    kind: assumption
+    says: The built-in Dokploy member permissions, per environment, are enough to say what each role may do.
+    source: 'outside: the owner accepts; built-in members are limited per project and environment, finer roles are Enterprise'
+  MOD-04.keys-per-environment:
+    kind: promise
+    module: MOD-04
+    says: Each environment and the worker has its own OpenBao role, vault account, bucket token and Dokploy member, none of them granted anything of production.
+    formula: production_grants_held_by_non_production_keys == 0 and console_keys_that_are_not_a_limited_member == 0
+    source: 'round 1; partly: OpenBao policies per environment on main; one Dokploy member per role to build'
+  keys_per_environment_rule:
+    kind: rule
+    says: A key opens only what was granted to it.
+    formula: implies((production_grants_held_by_non_production_keys == 0 and console_keys_that_are_not_a_limited_member == 0) and dokploy_member_permissions_express_the_roles, (things_in_production_a_non_production_key_opens == 0) and (every_console_key_does_only_what_its_role_may_do))
+    source: 'round 1: why the promise gives the claim'

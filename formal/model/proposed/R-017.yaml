@@ -1,0 +1,38 @@
+nodes:
+  github_enforces_its_repository_settings:
+    kind: assumption
+    says: GitHub enforces interaction limits, fork approval and environment branch rules as set.
+    source: 'outside: GitHub behaviour'
+  MOD-01.strangers-out:
+    kind: promise
+    module: MOD-01
+    says: Interaction is limited to collaborators, the limit is renewed before it lapses, and a fork's workflow waits for approval.
+    formula: interaction_limit_is_collaborators_only and 0 < interaction_limit_renewal_days < 180 and fork_workflows_wait_for_approval
+    source: 'round 1; partly: live check in alert_runner.py only when an admin read token is set'
+  strangers_out_rule:
+    kind: rule
+    says: A stranger who cannot post and whose workflow does not start can do neither.
+    formula: implies((interaction_limit_is_collaborators_only and 0 < interaction_limit_renewal_days < 180 and fork_workflows_wait_for_approval) and github_enforces_its_repository_settings, no_stranger_can_run_automation_or_post)
+    source: 'round 1: why the promise gives the claim'
+  MOD-01.no-repository-level-production-key:
+    kind: promise
+    module: MOD-01
+    says: Every production credential is a secret of the production environment, none of the repository.
+    formula: production_secrets_at_repository_level == 0
+    source: 'round 1; to check: no reading of where each secret is stored'
+  no_repository_level_production_key_rule:
+    kind: rule
+    says: A secret that is not stored at repository level is not among its secrets.
+    formula: implies((production_secrets_at_repository_level == 0), no_production_credential_is_a_repository_secret)
+    source: 'round 1: why the promise gives the claim'
+  MOD-01.write-keys-need-main:
+    kind: promise
+    module: MOD-01
+    says: Every key that can write lives only in an environment that admits main only.
+    formula: write_keys_a_branch_run_can_read == 0
+    source: round 1; to build (with MOD-01.no-write-key-before-merge)
+  write_keys_need_main_rule:
+    kind: rule
+    says: A branch's edited workflow gets only what a branch run can read.
+    formula: implies((write_keys_a_branch_run_can_read == 0) and github_enforces_its_repository_settings, an_unmerged_workflow_edit_gets_no_write_key)
+    source: 'round 1: why the promise gives the claim'

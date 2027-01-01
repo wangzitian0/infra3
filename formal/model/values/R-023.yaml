@@ -20,3 +20,8 @@ units:
     monitor_heartbeat_stale_after_sec: 180
     watchdog_check_period_sec: 300
     silent_monitor_is_alerted: true
+  # Design round 1: targets of proposed promises. No code follows them and no test reads them yet.
+  MOD-08.r1:
+    machines_without_a_disk_report: 0
+  MOD-05.r1:
+    sandbox_stop_is_recorded_before_the_stop: true

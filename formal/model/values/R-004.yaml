@@ -1,0 +1,7 @@
+units:
+  # Design round 1: targets of proposed promises. No code follows them and no test reads them yet.
+  MOD-02.r1:
+    rescue_channels_on_the_host: 2
+    rescue_channels_that_need_the_gateway: 0
+    rescue_sign_in_needs_the_management_plane: false
+    rescue_channels_that_trust_the_edge_policy_alone: 0

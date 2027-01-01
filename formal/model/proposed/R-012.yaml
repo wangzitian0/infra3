@@ -1,0 +1,27 @@
+nodes:
+  MOD-04.new-app-from-the-list:
+    kind: promise
+    module: MOD-04
+    says: A generator builds a new application's environments, versions and settings from the application list and the application's own repository, so no directory is written here.
+    formula: application_directories_written_by_hand_for_a_new_app == 0 and environments_the_generator_fills_by_default and versions_read_from_the_registry and github_secrets_added_for_a_new_application == 0 and pipeline_files_edited_for_a_new_application == 0
+    source: 'round 1; partly: compose is generated from services/<app>/app.yaml; reading the app''s own declaration to build'
+  new_app_from_the_list_rule:
+    kind: rule
+    says: What the generator and the deploy job derive from the list needs no hand edit.
+    formula: implies((application_directories_written_by_hand_for_a_new_app == 0 and environments_the_generator_fills_by_default and versions_read_from_the_registry and github_secrets_added_for_a_new_application == 0 and pipeline_files_edited_for_a_new_application == 0), (github_secrets_added_for_a_new_application == 0 and pipeline_files_edited_for_a_new_application == 0 and application_directories_edited_for_a_new_application == 0 and a_new_application_needs_no_other_edit) and (a_new_application_gets_its_environments_by_default and versions_are_pulled_automatically))
+    source: 'round 1: why the promise gives the claim'
+  router_holds_no_address_of_a_machine:
+    kind: assumption
+    says: The router and access points hold no address of a machine that a change of address would touch.
+    source: 'outside: the owner accepts'
+  MOD-02.render-hand-places:
+    kind: promise
+    module: MOD-02
+    says: A script renders the host, ops00 firewall and tunnel files from the inventory, and a person only runs it.
+    formula: hand_written_host_files_that_name_an_address == 0
+    source: 'round 1; to build: host, ops00 and tunnel files are written by hand today'
+  render_hand_places_rule:
+    kind: rule
+    says: A place that a script renders from the inventory is not a place edited by hand.
+    formula: implies((hand_written_host_files_that_name_an_address == 0) and router_holds_no_address_of_a_machine, places_set_by_hand_that_hold_a_machine_address == 0)
+    source: 'round 1: why the promise gives the claim'

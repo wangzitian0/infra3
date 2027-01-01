@@ -7,3 +7,10 @@ units:
   MOD-04.edge:
     portal_public_address_asks_for_sign_in: true
     places_that_name_the_retired_login_system: 0
+  # Design round 1: targets of proposed promises. No code follows them and no test reads them yet.
+  MOD-04.r1:
+    agent_templates_exit_on_a_missing_key: true
+    deployment_goes_live_only_when_healthy: true
+    portal_port_admits_sources_besides_the_gateway: 0
+  MOD-06.r1:
+    files_here_that_an_application_release_writes: 0

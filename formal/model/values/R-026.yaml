@@ -1,0 +1,12 @@
+units:
+  # Design round 1: targets of proposed promises. No code follows them and no test reads them yet.
+  MOD-06.r1:
+    applications_one_migration_run_moves: 1
+    migration_refuses_a_second_open_move: true
+  MOD-08.r1:
+    restores_the_delete_step_asks_for: 2
+    drills_the_erase_step_asks_for: 1
+    warehouse_cold_destinations: 1
+    warehouse_destinations_on_r2: 0
+  MOD-05.r1:
+    r2_upload_buckets_shared_with_other_data: 0

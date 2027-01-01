@@ -1,0 +1,49 @@
+nodes:
+  MOD-06.one-open-move:
+    kind: promise
+    module: MOD-06
+    says: The migration step moves one named application and refuses while another move is open.
+    formula: applications_one_migration_run_moves == 1 and migration_refuses_a_second_open_move
+    source: 'round 1; to build: no migration tool'
+  one_open_move_rule:
+    kind: rule
+    says: A step that takes one and refuses a second keeps at most one in flight.
+    formula: implies((applications_one_migration_run_moves == 1 and migration_refuses_a_second_open_move), most_applications_moved_off_the_vps_at_once <= 1)
+    source: 'round 1: why the promise gives the claim'
+  old_copies_go_only_through_the_delete_step:
+    kind: assumption
+    says: Old copies on the VPS are deleted only through the delete step.
+    source: 'outside: the owner accepts; nothing stops a manual delete on the VPS'
+  MOD-08.delete-needs-proof:
+    kind: promise
+    module: MOD-08
+    says: The delete step refuses without two dated full restores of the application, and the erase step without a dated drill.
+    formula: restores_the_delete_step_asks_for >= 2 and drills_the_erase_step_asks_for >= 1
+    source: round 1; to build
+  delete_needs_proof_rule:
+    kind: rule
+    says: A step that refuses without the proof deletes nothing before it.
+    formula: implies((restores_the_delete_step_asks_for >= 2 and drills_the_erase_step_asks_for >= 1) and old_copies_go_only_through_the_delete_step, full_restores_passed_before_an_old_copy_is_deleted >= 2 and drills_passed_before_the_old_vps_is_erased >= 1)
+    source: 'round 1: why the promise gives the claim'
+  MOD-05.bucket-per-kind:
+    kind: promise
+    module: MOD-05
+    says: OpenTofu declares an R2 bucket that holds user uploads and nothing else.
+    formula: r2_upload_buckets_shared_with_other_data == 0
+    source: 'round 1; to build: no upload bucket on R2 in code'
+  bucket_per_kind_rule:
+    kind: rule
+    says: A bucket declared for uploads only is their own bucket.
+    formula: implies((r2_upload_buckets_shared_with_other_data == 0), user_uploads_sit_in_their_own_r2_bucket)
+    source: 'round 1: why the promise gives the claim'
+  MOD-08.warehouse-destinations:
+    kind: promise
+    module: MOD-08
+    says: The warehouse's backup configuration names one cold destination and no R2 destination.
+    formula: warehouse_cold_destinations == 1 and warehouse_destinations_on_r2 == 0
+    source: round 1; to build
+  warehouse_destinations_rule:
+    kind: rule
+    says: What is configured to go nowhere on R2 and to one cold place has one cold copy and none on R2.
+    formula: implies((warehouse_cold_destinations == 1 and warehouse_destinations_on_r2 == 0), the_warehouse_has_one_cold_copy_of_its_own_and_none_on_r2)
+    source: 'round 1: why the promise gives the claim'

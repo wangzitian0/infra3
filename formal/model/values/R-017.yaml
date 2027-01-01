@@ -6,3 +6,10 @@ units:
     the_iac_gate_needs_a_green_production_plan: true
     the_public_scan_is_part_of_the_required_check: true
     plan_comments_carry_counts_and_names_only: true
+  # Design round 1: targets of proposed promises. No code follows them and no test reads them yet.
+  MOD-01.r1:
+    interaction_limit_is_collaborators_only: true
+    interaction_limit_renewal_days: 150
+    fork_workflows_wait_for_approval: true
+    production_secrets_at_repository_level: 0
+    write_keys_a_branch_run_can_read: 0

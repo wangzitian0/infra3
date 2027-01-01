@@ -1,0 +1,5 @@
+units:
+  # Design round 1: targets of proposed promises. No code follows them and no test reads them yet.
+  MOD-07.r1:
+    memory_write_is_done_only_after_push: true
+    memory_repository_refuses_force_push: true

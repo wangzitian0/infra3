@@ -6,3 +6,18 @@ units:
     secrets_given_to_a_container_through_its_environment: 4
   MOD-08:
     vault_copy_stale_alert_hours: 192
+  # Design round 1: targets of proposed promises. No code follows them and no test reads them yet.
+  MOD-08.r1:
+    vault_export_period_hours: 24
+    vaults_in_the_export: 4
+    vault_copy_retention_days: 92
+  MOD-04.r1:
+    secrets_with_two_originals: 0
+    copies_written_by_anything_but_the_sync: 0
+    onepassword_tokens_on_business_machines: 0
+    secrets_passed_to_opentofu_as_variables: 0
+    openbao_data_volume_is_dmcrypt: true
+  MOD-01.r1:
+    service_accounts_granted_two_vaults: 0
+  MOD-02.r1:
+    reusable_join_keys_stored: 0

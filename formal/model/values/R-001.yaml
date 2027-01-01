@@ -1,0 +1,15 @@
+units:
+  # Design round 1: targets of proposed promises. No code follows them and no test reads them yet.
+  MOD-01.r1:
+    server_bucket_token_bucket_count: 1
+    server_bucket_token_can_edit_bucket_configuration: false
+    locked_bucket_rule_is_indefinite: true
+    server_bucket_token_grants_object_read_and_write: true
+    owner_secrets_the_code_places_beyond_the_bucket_key: 0
+    rules_without_the_owner_as_bypass_actor: 0
+    release_job_accepts_a_force_from_the_owner: true
+  MOD-03.r1:
+    internal_flows_from_the_sandbox_to_production_machines: 0
+    the_sandbox_is_dropped_towards_the_home_network: true
+    sandbox_telemetry_goes_through_a_public_address: true
+    other_vaults_granted_to_the_sandbox_account: 0

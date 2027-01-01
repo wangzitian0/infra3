@@ -1,0 +1,106 @@
+nodes:
+  vaults_fit_the_daily_read_quota:
+    kind: assumption
+    says: The four vaults hold at most 200 items, so a daily export stays inside the account's daily read limit beside the other reads.
+    source: 'verified limit: 1,000 reads a day per individual account (1Password docs); item count not counted'
+  MOD-08.vault-export-daily:
+    kind: promise
+    module: MOD-08
+    says: A daily timer reads the four vaults with their read accounts, encrypts the items and stores the copy.
+    formula: 0 < vault_export_period_hours <= 24 and vaults_in_the_export == 4
+    source: 'round 1; to build: storage_backup.sh only reads an export that nothing makes'
+  vault_export_daily_rule:
+    kind: rule
+    says: A job that runs daily and reads all four vaults makes a daily offline copy.
+    formula: implies((0 < vault_export_period_hours <= 24 and vaults_in_the_export == 4) and vaults_fit_the_daily_read_quota, an_offline_vault_copy_is_made_every_day)
+    source: 'round 1: why the promise gives the claim'
+  MOD-08.vault-export-kept:
+    kind: promise
+    module: MOD-08
+    says: Vault copies are locked for at least 92 days.
+    formula: vault_copy_retention_days >= 92
+    source: 'round 1; to build: nothing prunes or keeps by age today'
+  vault_export_kept_rule:
+    kind: rule
+    says: A locked copy cannot be removed before its retention ends.
+    formula: implies((vault_copy_retention_days >= 92), vault_copies_are_kept_for_3_months)
+    source: 'round 1: why the promise gives the claim'
+  vault_alert_delay_rule:
+    kind: rule
+    says: The second failed copy comes after the last good one, so it is alerted no later than the age line.
+    formula: vault_hours_to_alert_after_two_failures <= vault_copy_stale_alert_hours
+    source: 'round 1: why the promise gives the claim'
+  a_person_edits_only_the_original:
+    kind: assumption
+    says: A person changes a secret only at its original, never at a synced copy.
+    source: 'outside: the owner accepts'
+  MOD-04.original-and-replica:
+    kind: promise
+    module: MOD-04
+    says: Each secret has one original store, and a copy elsewhere is overwritten only by the sync from that original.
+    formula: secrets_with_two_originals == 0 and copies_written_by_anything_but_the_sync == 0
+    source: 'round 1; partly: stacks/15-secrets/provision.py copies into OpenBao; overwrite on every run to confirm'
+  original_and_replica_rule:
+    kind: rule
+    says: A copy that only the sync writes is not a second source.
+    formula: implies((secrets_with_two_originals == 0 and copies_written_by_anything_but_the_sync == 0) and a_person_edits_only_the_original, secrets_without_exactly_one_source == 0)
+    source: 'round 1: why the promise gives the claim'
+  MOD-01.one-account-per-vault:
+    kind: promise
+    module: MOD-01
+    says: Each of the four vaults has one service account, and no service account is granted two vaults.
+    formula: service_accounts_granted_two_vaults == 0
+    source: 'round 1; partly: accounts made by hand; check to build'
+  one_account_per_vault_rule:
+    kind: rule
+    says: A service account reads only the vaults granted to it.
+    formula: implies((service_accounts_granted_two_vaults == 0) and onepassword_and_pve_enforce_their_grants, each_vault_is_read_by_its_own_account_only)
+    source: 'round 1: why the promise gives the claim'
+  MOD-04.no-password-manager-on-business:
+    kind: promise
+    module: MOD-04
+    says: No business machine holds a 1Password token; each application reads through its OpenBao agent.
+    formula: onepassword_tokens_on_business_machines == 0 and secrets_given_to_a_container_through_its_environment == 0
+    source: 'round 1; to check: no business compose reads 1Password'
+  no_password_manager_on_business_rule:
+    kind: rule
+    says: With no 1Password token there and no secret in a container's environment, a run-time secret can only come from OpenBao.
+    formula: implies((onepassword_tokens_on_business_machines == 0 and secrets_given_to_a_container_through_its_environment == 0), business_plane_run_time_reads_outside_openbao == 0)
+    source: 'round 1: why the promise gives the claim'
+  MOD-04.secrets-bypass-state:
+    kind: promise
+    module: MOD-04
+    says: No secret is passed to OpenTofu; a container gets its first credential from a root-only file on its machine.
+    formula: secrets_passed_to_opentofu_as_variables == 0
+    source: 'round 1; to build: AppRole ids pass through TF_VAR today (iac.yml)'
+  secrets_bypass_state_rule:
+    kind: rule
+    says: A value OpenTofu never receives is in no state file.
+    formula: implies((secrets_passed_to_opentofu_as_variables == 0), no_platform_secret_reaches_state_through_an_input)
+    source: 'round 1: why the promise gives the claim'
+  an_oauth_client_is_not_a_join_key:
+    kind: assumption
+    says: The Tailscale OAuth client that mints one-off keys does not count as a reusable join key.
+    source: 'outside: the owner accepts'
+  MOD-02.one-off-join-keys:
+    kind: promise
+    module: MOD-02
+    says: A machine joins the tailnet with a one-off key that is minted at that moment and never stored.
+    formula: reusable_join_keys_stored == 0
+    source: round 1; to build
+  one_off_join_keys_rule:
+    kind: rule
+    says: A key that is spent at once and stored nowhere cannot be reused.
+    formula: implies((reusable_join_keys_stored == 0) and an_oauth_client_is_not_a_join_key, the_password_manager_holds_no_reusable_join_key)
+    source: 'round 1: why the promise gives the claim'
+  MOD-04.encrypted-secret-volume:
+    kind: promise
+    module: MOD-04
+    says: OpenBao's data sits on a dm-crypt volume whose key is fetched at boot from the bootstrap vault.
+    formula: openbao_data_volume_is_dmcrypt
+    source: 'round 1; to build: no dm-crypt volume today'
+  encrypted_secret_volume_rule:
+    kind: rule
+    says: A dm-crypt volume keeps what is written to it encrypted on disk.
+    formula: implies((openbao_data_volume_is_dmcrypt), the_secret_store_volume_is_encrypted)
+    source: 'round 1: why the promise gives the claim'

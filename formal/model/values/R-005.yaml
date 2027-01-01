@@ -1,3 +1,8 @@
 units:
   MOD-03:
     iac_resources_that_reach_the_rescue_layer: 0
+  # Design round 1: targets of proposed promises. No code follows them and no test reads them yet.
+  MOD-02.r1:
+    deploy_credentials_on_the_rescue_account: 0
+    deploy_credentials_that_administer_the_tailnet: 0
+    pve_deploy_roles_that_write_outside_the_pool: 0

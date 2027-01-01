@@ -1,3 +1,19 @@
+nodes:
+  rescue_door_lives_in_its_own_cloudflare_account:
+    kind: assumption
+    says: The Cloudflare objects of the rescue door live in an account that no deploy token belongs to, because a token cannot be limited to some tunnels of an account.
+    source: 'outside: the owner accepts a second account (to build)'
+  MOD-02.no-rescue-credential:
+    kind: promise
+    module: MOD-02
+    says: No deploy credential holds a role on the rescue Cloudflare account, on the tailnet administration, or on a host path outside the resource pool.
+    formula: deploy_credentials_on_the_rescue_account == 0 and deploy_credentials_that_administer_the_tailnet == 0 and pve_deploy_roles_that_write_outside_the_pool == 0
+    source: 'round 1; to build: today the CI Cloudflare token covers the whole account (formal/pinned/modules.yaml)'
+  no_rescue_credential_rule:
+    kind: rule
+    says: Deploy tooling can change only what a credential of its own reaches, and its declarations name no rescue resource.
+    formula: implies((deploy_credentials_on_the_rescue_account == 0 and deploy_credentials_that_administer_the_tailnet == 0 and pve_deploy_roles_that_write_outside_the_pool == 0) and rescue_door_lives_in_its_own_cloudflare_account, iac_resources_that_reach_the_rescue_layer == 0 and no_deploy_credential_can_change_the_rescue_plane)
+    source: 'round 1: why the promise gives the claim'
 unstated:
   R-005:
     - "means: which files and tokens keep IaC out, and the pool of the OpenTofu token."

@@ -1,0 +1,28 @@
+nodes:
+  MOD-08.every-disk-reports:
+    kind: promise
+    module: MOD-08
+    says: Every machine, the host and ops00 included, reports its disks, and the warning line is under full.
+    formula: machines_without_a_disk_report == 0 and alert_warn_pct == 75
+    source: 'round 1; partly: pool machines report; the host and ops00 send nothing (wangzitian0/infra3#320)'
+  every_disk_reports_rule:
+    kind: rule
+    says: A disk that is read against a line under full is alerted before it is full, unless it fills between two reads.
+    formula: implies((machines_without_a_disk_report == 0 and alert_warn_pct == 75), alert_warn_pct < 100 and a_filling_disk_of_every_machine_is_alerted)
+    source: 'round 1: why the promise gives the claim'
+  incomplete_report_delay_rule:
+    kind: rule
+    says: An incomplete report is alerted at most the checker's interval times the checks it makes before sending, after it arrives.
+    formula: implies(evaluator_alerts_on_time and incomplete_report_is_alerted, incomplete_report_to_alert_sec <= alert_check_period_sec * alert_checks_before_send)
+    source: 'round 1: why the promise gives the claim'
+  MOD-05.stop-intent:
+    kind: promise
+    module: MOD-05
+    says: Stopping the sandbox on purpose records the intent first, and the evaluator stays quiet only while that record stands.
+    formula: sandbox_stop_is_recorded_before_the_stop and silent_sandbox_is_alerted
+    source: round 1; to build (wangzitian0/infra3#410)
+  stop_intent_rule:
+    kind: rule
+    says: Silence with a recorded stop is meant; silence without one is a disappearance.
+    formula: implies((sandbox_stop_is_recorded_before_the_stop and silent_sandbox_is_alerted), silent_sandbox_is_alerted and a_sandbox_stopped_on_purpose_raises_no_alert)
+    source: 'round 1: why the promise gives the claim'

@@ -1,4 +1,113 @@
 nodes:
+  MOD-08.owner-copy-installed:
+    kind: promise
+    module: MOD-08
+    says: The code installs the backup timer whose package goes to the owner's locked R2 bucket.
+    formula: backup_timer_to_the_owner_bucket_is_installed_by_code
+    source: 'round 1; partly: storage_backup.sh writes the owner R2 copy; no playbook installs it'
+  owner_copy_installed_rule:
+    kind: rule
+    says: An installed timer with the owner's destination is the owner-only copy running.
+    formula: implies((backup_timer_to_the_owner_bucket_is_installed_by_code), the_off_site_copy_that_the_owner_alone_controls_is_running)
+    source: 'round 1: why the promise gives the claim'
+  MOD-01.owner-only-lock:
+    kind: promise
+    module: MOD-01
+    says: The locked backup bucket sits in an account whose only member is the owner, and no machine or AI account holds a token that edits its configuration.
+    formula: members_of_the_locked_backup_account == 1 and machine_or_ai_tokens_that_edit_the_locked_bucket == 0
+    source: round 1; to build (wangzitian0/infra3#295)
+  owner_only_lock_rule:
+    kind: rule
+    says: Only a member or a configuration token can change a lock rule.
+    formula: implies((members_of_the_locked_backup_account == 1 and machine_or_ai_tokens_that_edit_the_locked_bucket == 0), days_a_cold_copy_survives > 0 and neither_a_machine_nor_the_ai_account_can_shorten_the_lock)
+    source: 'round 1: why the promise gives the claim'
+  MOD-08.wal-leaves-the-machine:
+    kind: promise
+    module: MOD-08
+    says: Every production database ships its write-ahead log off the machine with pgBackRest, at least every 30 minutes.
+    formula: production_databases_without_wal_archiving == 0 and 0 < wal_archive_timeout_minutes <= 30
+    source: 'round 1; to build: pg_dump only today (wangzitian0/infra3#301)'
+  wal_leaves_the_machine_rule:
+    kind: rule
+    says: A database that keeps shipping its log off the machine is a hot copy.
+    formula: implies((production_databases_without_wal_archiving == 0 and 0 < wal_archive_timeout_minutes <= 30), production_has_a_hot_copy)
+    source: 'round 1: why the promise gives the claim'
+  MOD-08.daily-cold-copy:
+    kind: promise
+    module: MOD-08
+    says: A production cold copy starts daily and lands within its longest run, together at most 48 hours.
+    formula: code_prod_backup_period_hours + code_prod_backup_max_run_hours <= 48
+    source: 'round 1; partly: daily timer in storage_backup.sh, not installed by any playbook'
+  daily_cold_copy_rule:
+    kind: rule
+    says: While backups succeed, the newest landed copy is at most one period plus one run old.
+    formula: implies((code_prod_backup_period_hours + code_prod_backup_max_run_hours <= 48) and every_scheduled_backup_succeeds, rescue_only_hours_of_data_lost <= 48)
+    source: 'round 1: why the promise gives the claim'
+  MOD-05.uploads-keep-versions:
+    kind: promise
+    module: MOD-05
+    says: The upload buckets have versioning on with a retention of at least 30 days.
+    formula: upload_buckets_without_versioning == 0 and upload_version_retention_days >= 30
+    source: 'round 1; to build: no versioning on application buckets (services/rustfs)'
+  uploads_keep_versions_rule:
+    kind: rule
+    says: A versioned object that is deleted or overwritten keeps its older version.
+    formula: implies((upload_buckets_without_versioning == 0 and upload_version_retention_days >= 30), an_uploaded_file_can_be_recovered_after_a_delete_or_overwrite)
+    source: 'round 1: why the promise gives the claim'
+  MOD-08.one-drive-client:
+    kind: promise
+    module: MOD-08
+    says: One program, tested, holds the only Drive remote.
+    formula: programs_that_read_or_write_drive == 1
+    source: 'round 1; verified: only scripts/storage_backup.sh configures the Drive remote; to keep, a check'
+  one_drive_client_rule:
+    kind: rule
+    says: Where one tested program holds the remote, every read and write goes through it.
+    formula: implies((programs_that_read_or_write_drive == 1), every_read_and_write_of_google_drive_goes_through_one_tested_place)
+    source: 'round 1: why the promise gives the claim'
+  a_second_store_with_object_lock_is_paid_for:
+    kind: assumption
+    says: The owner pays for object storage outside R2 that offers an object lock, such as Backblaze B2.
+    source: 'outside: the owner accepts a purchase; Google Drive has no object lock'
+  MOD-08.warehouse-copy-locked:
+    kind: promise
+    module: MOD-08
+    says: The warehouse's cold copy is encrypted before upload and written to a locked bucket outside R2.
+    formula: warehouse_copy_is_encrypted_before_upload and warehouse_copy_target_has_object_lock
+    source: round 1; to build
+  warehouse_copy_locked_rule:
+    kind: rule
+    says: An encrypted copy under an object lock is both.
+    formula: implies((warehouse_copy_is_encrypted_before_upload and warehouse_copy_target_has_object_lock) and a_second_store_with_object_lock_is_paid_for, the_warehouse_cold_copy_is_encrypted_and_locked)
+    source: 'round 1: why the promise gives the claim'
+  MOD-08.hot-alert-age:
+    kind: promise
+    module: MOD-08
+    says: A hot copy is alerted when the last good one is older than one period plus one run, and soon enough that alert age plus a run stays within two periods.
+    formula: hot_copy_period_hours + hot_copy_max_run_hours < hot_copy_alert_age_hours and hot_copy_alert_age_hours + hot_copy_max_run_hours <= 2 * hot_copy_period_hours
+    source: round 1; to build (wangzitian0/infra3#301)
+  hot_alert_age_rule:
+    kind: rule
+    says: An age alert inside that window leaves by the time the last good copy is two periods old.
+    formula: implies((hot_copy_period_hours + hot_copy_max_run_hours < hot_copy_alert_age_hours and hot_copy_alert_age_hours + hot_copy_max_run_hours <= 2 * hot_copy_period_hours), the_hot_copy_alert_fires_by_two_periods)
+    source: 'round 1: why the promise gives the claim'
+  MOD-08.cold-cadence:
+    kind: promise
+    module: MOD-08
+    says: Production is copied once a day, the missing-copy age is read at least hourly and alerts at 27 hours.
+    formula: code_prod_backup_period_hours >= 24 and 0 <= missing_copy_check_wait_hours <= 1 and alert_missing_cold_copy_hours <= 27
+    source: 'round 1; partly: daily timer in storage_backup.sh; the age alert is to build (wangzitian0/infra3#300)'
+  MOD-08.staging-cadence:
+    kind: promise
+    module: MOD-08
+    says: Staging is copied once a day and alerts when the newest copy is older than 31 hours.
+    formula: code_nonprod_backup_period_hours >= 24 and 0 <= code_nonprod_backup_max_run_hours <= 6 and alert_weekly_backup_stale_hours <= 31
+    source: 'round 1; to build: staging is copied weekly today'
+  staging_loss_is_a_period_and_a_run_rule:
+    kind: rule
+    says: While backups succeed, staging loses at most one backup interval plus the time a backup takes to land.
+    formula: implies(every_scheduled_backup_succeeds, staging_hours_of_data_lost <= code_nonprod_backup_period_hours + code_nonprod_backup_max_run_hours)
+    source: 'round 1: why the promise gives the claim'
   MOD-08.hot-schedule:
     kind: promise
     module: MOD-08

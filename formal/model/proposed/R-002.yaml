@@ -1,3 +1,26 @@
+nodes:
+  MOD-07.memory-leaves-first:
+    kind: promise
+    module: MOD-07
+    says: The worker's memory is a git repository, and a memory write counts as done only after its commit is pushed off the machine.
+    formula: memory_write_is_done_only_after_push
+    source: 'round 1; to build: no memory store exists'
+  memory_leaves_first_rule:
+    kind: rule
+    says: A rollback of one machine cannot lose what was already pushed off it.
+    formula: implies((memory_write_is_done_only_after_push), memory_lost_by_a_rollback_of_the_worker == 0)
+    source: 'round 1: why the promise gives the claim'
+  MOD-07.memory-history:
+    kind: promise
+    module: MOD-07
+    says: The memory repository refuses force pushes and branch deletion.
+    formula: memory_repository_refuses_force_push
+    source: round 1; to build
+  memory_history_rule:
+    kind: rule
+    says: A git history that cannot be rewritten keeps every older version to revert to.
+    formula: implies((memory_repository_refuses_force_push), a_damaged_worker_memory_can_be_reverted)
+    source: 'round 1: why the promise gives the claim'
 unstated:
   R-002:
     - "means: a rollback touches only its own disk; staging-reset is the command that restores staging."
