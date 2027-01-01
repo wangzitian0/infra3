@@ -1,4 +1,5 @@
 nodes:
+  # The owner, 2027-01-01 (chat, wangzitian0/infra3#435): a public address is not a way into production.
   R-001.ai-kept-from-owner-access:
     kind: claim
     of: R-001
@@ -30,7 +31,7 @@ nodes:
   R-001.digital-worker-walled-off:
     kind: claim
     of: R-001
-    says: "The digital worker reaches neither production, the physical host, the shared browser of ops00, nor the AI, production or staging vault."
+    says: "The digital worker reaches neither production, except at the addresses that are public to anyone, the physical host, the shared browser of ops00, nor the AI, production or staging vault."
     formula: "connections_from_the_digital_worker_into_production == 0 and connections_from_the_digital_worker_into_the_host_or_the_ops00_browser == 0 and vaults_of_others_that_the_digital_worker_opens == 0"
     not_yet: "The network rules and a search of the sandbox's setup code cover a part; no check reads what the worker's own keys open (wangzitian0/infra3#267)."
 

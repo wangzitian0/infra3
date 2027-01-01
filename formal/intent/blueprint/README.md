@@ -31,7 +31,7 @@ look for one of these.
 | Alert delay, seconds | `server_silence_to_alert_sec`, `monitor_silence_to_alert_sec` |
 | Who reaches what | `connections_from_<who>_into_<what>`, a count |
 | Who can change a locked copy | `locks_<who>_can_change`, `locked_copies_<who>_can_delete_or_change`, counts |
-| Secrets | `generated_secrets_copied_back_into_a_vault`, a count |
+| Secrets | `business_secrets_read_from_1password_at_run_time`, a count |
 
 A line that a proof needs and that no sentence of the owner's states is proposed in
 `formal/model/proposed/`, with a `source`.

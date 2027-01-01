@@ -54,17 +54,17 @@ nodes:
     formula: "vault_copies_are_kept_for_3_months"
     not_yet: "No check reads how long the copies are kept (wangzitian0/infra3#295)."
 
-  R-013.one-source-by-origin:
+  R-013.business-reads-openbao-only:
     kind: claim
     of: R-013
-    says: "Every secret has one source of truth, set by where it comes from: a password vault for one issued outside, OpenBao for one that the platform generates or rotates."
-    formula: "every_secret_is_kept_in_the_store_of_its_origin"
-    not_yet: "No check reads which store holds which secret (wangzitian0/infra3#470)."
+    says: "The applications of the business plane read their secrets at run time only from OpenBao, never from 1Password."
+    formula: "business_secrets_read_from_1password_at_run_time == 0"
+    not_yet: "No check reads where an application gets each secret while it runs (wangzitian0/infra3#470)."
 
   R-013.vaults-apart:
     kind: claim
     of: R-013
-    says: "Externally issued secrets are in four vaults (agents, production, staging, digital worker), and each is read by its own service account only."
+    says: "The secrets kept in 1Password are in four vaults (agents, production, staging, digital worker), and each is read by its own service account only."
     formula: "each_vault_is_read_by_its_own_account_only"
     not_yet: "No check reads the vaults and their service accounts (wangzitian0/infra3#470)."
 
@@ -80,19 +80,6 @@ nodes:
     says: "No secret made elsewhere on the platform reaches a state file through a variable or an environment block."
     formula: "no_platform_secret_reaches_state_through_an_input"
     not_yet: "No check follows where the value of a variable comes from; AppRole secret IDs reach state this way today (wangzitian0/infra3#468)."
-
-  R-013.code-writes-no-vault:
-    kind: claim
-    of: R-013
-    says: "No code here writes to the password manager."
-    formula: "code_that_writes_to_the_password_manager == 0"
-
-  R-013.nothing-copied-back:
-    kind: claim
-    of: R-013
-    says: "No secret that the platform generates is copied back to the password manager, by hand or from outside this repository."
-    formula: "generated_secrets_copied_back_into_a_vault == 0"
-    not_yet: "No check reads what is written to the vaults from outside this repository (wangzitian0/infra3#470)."
 
   R-013.no-reusable-join-key:
     kind: claim

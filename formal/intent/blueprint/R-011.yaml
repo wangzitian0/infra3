@@ -1,8 +1,9 @@
 nodes:
+  # The owner, 2027-01-01 (chat, wangzitian0/infra3#435): a public address is not a way into production.
   R-011.non-production-stays-out-of-production:
     kind: claim
     of: R-011
-    says: "No non-production machine and no digital worker's machine gets a connection into production or live data, except to report telemetry."
+    says: "No non-production machine and no digital worker's machine gets a connection into production or live data, except to report telemetry and to reach the addresses that are public to anyone."
     formula: "connections_from_non_production_into_production_or_live_data == 0 and connections_from_the_digital_worker_into_production == 0"
     not_yet: "The rules are in the code, but no check tries the connections on the running machines (wangzitian0/infra3#512)."
 

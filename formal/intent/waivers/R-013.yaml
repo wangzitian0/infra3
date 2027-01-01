@@ -24,3 +24,7 @@ waivers:
     to: gone
     reason: "The value was typed in, not read. The need stays as R-013.no-reusable-join-key, which reads not checked (#470)."
     decided_on: 2026-12-31
+  - id: sentence:R-013/3f2b485fe42afb94
+    to: gone
+    reason: "Restated by the owner on 2027-01-01 (chat, wangzitian0/infra3#435): the business plane reads secrets at run time only from OpenBao; 1Password may hold the rest; the rule against writing a generated secret back to 1Password is removed, with its two claims."
+    decided_on: 2027-01-01

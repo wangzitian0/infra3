@@ -1,20 +1,16 @@
 nodes:
-  hot_copies_are_hourly_at_best:
-    kind: rule
-    says: "The planned hot copy of databases and objects runs once an hour, from the home storage machine on."
-    formula: "hot_copy_period_hours >= 1"
-    source: "design v2.4, R-021 row and MOD-08 table"
+  MOD-08.hot-schedule:
+    kind: promise
+    module: MOD-08
+    says: "A hot copy is taken often enough that one period plus one run fits in an hour."
+    formula: "0 < hot_copy_period_hours and 0 < hot_copy_max_run_hours and hot_copy_period_hours + hot_copy_max_run_hours <= 1"
+    not_yet: "No hot copy runs yet (wangzitian0/infra3#301)."
+    source: "issue 435: the hour lost is the need, the period is design (owner, 2027-01-01)"
 
-  a_hot_copy_run_takes_time:
+  hot_loss_is_at_most_a_period_and_a_run:
     kind: rule
-    says: "A copy run takes more than no time to land."
-    formula: "hot_copy_max_run_hours > 0"
-    source: "physics"
-
-  hot_loss_is_a_period_and_a_run:
-    kind: rule
-    says: "In the worst case the plane dies just before a run lands, so the loss is one period and one run."
-    formula: "implies(production_has_a_hot_copy, plane_alive_hours_of_data_lost >= hot_copy_period_hours + hot_copy_max_run_hours)"
+    says: "While backups succeed, losing the application plane costs at most one period of the hot copy plus one run."
+    formula: "implies(every_scheduled_backup_succeeds and production_has_a_hot_copy, plane_alive_hours_of_data_lost <= hot_copy_period_hours + hot_copy_max_run_hours)"
     source: "arithmetic"
 
   devices_lost_leaves_the_card:
