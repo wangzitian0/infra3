@@ -7,12 +7,13 @@ nodes:
     formula: "no_ai_account_reaches_the_owners_accounts"
     not_yet: "No check reads what each AI account and each server holds that could open an account of the owner (wangzitian0/infra3#267)."
 
+  # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
   R-001.bucket-key-cannot-undo-the-lock:
     kind: claim
     of: R-001
-    says: "A key of the owner's on a server reaches one locked backup bucket and nothing else: it cannot change the lock, or delete or change a stored copy."
-    formula: "buckets_the_owner_key_on_a_server_reaches == 1 and locks_a_key_on_a_server_can_change == 0 and stored_copies_a_key_on_a_server_can_delete_or_change == 0"
-    not_yet: "The locked bucket and its key are not made yet, and no check reads them. A bucket lock protects a copy until its retention ends and no longer, so a key that writes can delete an expired copy (wangzitian0/infra3#295)."
+    says: "A key of the owner's on a server reaches one locked backup bucket and nothing else: it cannot change the lock, or delete or change a copy of the last 90 days."
+    formula: "buckets_the_owner_key_on_a_server_reaches == 1 and locks_a_key_on_a_server_can_change == 0 and days_a_copy_is_safe_from_a_key_on_a_server >= 90"
+    not_yet: "Design 3.4, not built. The locked bucket and its key are not made yet (wangzitian0/infra3#295)."
 
   R-001.bucket-key-writes-and-reads:
     kind: claim

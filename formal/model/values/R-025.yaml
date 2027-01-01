@@ -4,4 +4,4 @@ units:
     deployment_shell_with_inline_steps_is_within_the_limit: true
     # No test reads this: a copy has no name or shape that a test can know it by.
     # wangzitian0/infra3#509 brings the check.
-    no_application_test_step_is_duplicated_here: false
+    no_application_test_step_is_duplicated_here: false  # design: true

@@ -1,5 +1,19 @@
 units:
   MOD-02:
+    the_card_is_made: false  # design: true
+    the_card_reads_without_a_lock: false  # design: true
+    the_card_needs_a_rescue_door: true  # design: false
+    hours_the_drill_on_an_empty_machine_took: 0  # design: 120
     machines_without_converge_code: 0
   MOD-04.ctrl:
     dependencies_on_a_layer_above: 0
+  MOD-08:
+    stores_neither_backed_up_nor_marked_disposable: 1  # design: 0
+    store_coverage_check_period_hours: 0  # design: 24
+    staging_and_production_share_one_backup_and_restore_code: false  # design: true
+    seconds_the_reset_drill_took: 0  # design: 300
+    hours_the_whole_staging_drill_took: 0  # design: 12
+    hours_the_dirtied_staging_drill_took: 0  # design: 1
+    days_the_drill_without_the_old_server_lasted: 0  # design: 7
+  MOD-01:
+    things_in_ai_accounts_without_a_copy_or_code: 1  # design: 0

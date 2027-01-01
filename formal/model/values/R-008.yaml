@@ -1,3 +1,8 @@
 units:
   MOD-03:
-    control_surfaces_without_a_sign_in_route: 2
+    published_doors_without_an_access_policy: 1  # design: 0
+    access_bypasses_beyond_the_console_socket: 1  # design: 0
+    control_surfaces_without_a_sign_in_route: 2  # design: 0
+  MOD-02:
+    every_rescue_surface_opens_in_a_browser_with_nothing_installed: false  # design: true
+    a_machine_with_only_tailscale_completes_a_rescue: false  # design: true

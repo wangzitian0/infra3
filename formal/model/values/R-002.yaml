@@ -1,0 +1,4 @@
+units:
+  MOD-07:
+    memory_write_is_done_only_after_push: false  # design: true
+    memory_repository_refuses_force_push: false  # design: true

@@ -1,5 +1,9 @@
 units:
   MOD-01:
+    interaction_limit_is_collaborators_only: false  # design: true
+    interaction_limit_renewal_days: 0  # design: 150
+    fork_workflows_wait_for_approval: false  # design: true
+    no_production_credential_is_a_repository_secret: true
     keys_that_can_change_something_before_a_merge: 11
     actions_without_a_full_commit_pin: 0
     locked_paths_not_owned_by_the_owner_alone: 0

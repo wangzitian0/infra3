@@ -1,0 +1,68 @@
+# Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
+nodes:
+  a_person_edits_only_the_original:
+    kind: assumption
+    says: "A person changes a secret at its original only, never at a copy."
+    source: "the owner accepted it, 2027-01-01"
+  the_client_that_makes_join_keys_is_no_join_key:
+    kind: assumption
+    says: "The client that makes one-time join keys does not count as a reusable join key."
+    source: "not confirmed: the owner judges it with this change"
+  the_password_vendor_allows_1000_reads_a_day:
+    kind: assumption
+    says: "1Password lets the account read and write 1000 times a day."
+    source: "read 2027-01-02 with the vendor's tool"
+  exporting_an_item_costs_three_reads_at_most:
+    kind: assumption
+    says: "Exporting an item costs 3 reads at most, and all four vaults together stay within the planned number of reads."
+    source: "open: measured with the first export; otherwise the export is full once a week and partial on the other days"
+  MOD-04.original-and-replica:
+    kind: promise
+    module: MOD-04
+    says: "Each secret has one original, and only the sync writes its copies."
+    formula: "secrets_with_two_originals == 0 and copies_written_by_anything_but_the_sync == 0"
+  MOD-04.no-password-manager-on-business:
+    kind: promise
+    module: MOD-04
+    says: "No business machine holds a token of 1Password, and no container gets a secret through its environment."
+    formula: "onepassword_tokens_on_business_machines == 0 and secrets_given_to_a_container_through_its_environment == 0"
+  MOD-04.secrets-bypass-state:
+    kind: promise
+    module: MOD-04
+    says: "No secret is passed to OpenTofu."
+    formula: "no_platform_secret_reaches_state_through_an_input"
+  MOD-02.one-time-join-keys:
+    kind: promise
+    module: MOD-02
+    says: "A machine joins the tailnet with a key made at that moment and stored nowhere."
+    formula: "reusable_join_keys_stored == 0"
+  MOD-04.encrypted-secret-volume:
+    kind: promise
+    module: MOD-04
+    says: "The data of OpenBao is on an encrypted volume."
+    formula: "the_secret_store_volume_is_encrypted"
+  MOD-08.vault-export:
+    kind: promise
+    module: MOD-08
+    says: "All four vaults are exported once a day, within the daily number of reads."
+    formula: "vaults_in_the_export == 4 and 0 < vault_export_period_hours <= 24 and 0 < vault_reads_planned_per_day <= 1000"
+  original_and_replica_rule:
+    kind: rule
+    says: "A copy that only the sync writes is no second source."
+    formula: "implies((secrets_with_two_originals == 0 and copies_written_by_anything_but_the_sync == 0) and a_person_edits_only_the_original, secrets_without_exactly_one_source == 0)"
+  no_password_manager_on_business_rule:
+    kind: rule
+    says: "Without such a token, and with nothing in the environment, a secret can come from OpenBao only."
+    formula: "implies((onepassword_tokens_on_business_machines == 0 and secrets_given_to_a_container_through_its_environment == 0), business_plane_run_time_reads_outside_openbao == 0)"
+  one_time_join_keys_rule:
+    kind: rule
+    says: "A key that is spent at once and stored nowhere cannot be used again."
+    formula: "implies((reusable_join_keys_stored == 0) and the_client_that_makes_join_keys_is_no_join_key, the_password_manager_holds_no_reusable_join_key)"
+  vault_export_rule:
+    kind: rule
+    says: "An export within the daily number of reads succeeds, and it goes to the locked bucket like every copy."
+    formula: "implies((vaults_in_the_export == 4 and 0 < vault_export_period_hours <= 24 and 0 < vault_reads_planned_per_day <= 1000) and the_password_vendor_allows_1000_reads_a_day and exporting_an_item_costs_three_reads_at_most and every_scheduled_backup_succeeds and the_owner_key_on_a_server_writes_and_reads, an_offline_vault_copy_is_made_every_day)"
+  vault_alert_delay_rule:
+    kind: rule
+    says: "The restore check reads the age of the newest export, so the alert comes at the age line plus one wait for the check."
+    formula: "implies((0 < restore_check_period_hours <= 6 and 0 < restore_check_run_hours <= 0.25 and 2 * code_prod_backup_period_hours + code_prod_backup_max_run_hours <= alert_missing_cold_copy_hours <= 1 and each_copy_reports_to_the_alarm_service and the_restore_check_runs_in_a_private_repository_of_the_owner and the_alarm_goes_to_the_owners_phone) and a_scheduled_job_starts_half_an_hour_late_at_most and a_missing_report_rings, vault_hours_to_alert_after_two_failures <= vault_copy_stale_alert_hours + restore_check_period_hours + restore_check_run_hours + 0.5)"

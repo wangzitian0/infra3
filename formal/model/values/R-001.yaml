@@ -1,0 +1,25 @@
+units:
+  MOD-01:
+    the_ai_account_is_a_member_of_the_locked_backup_account: true  # design: false
+    buckets_the_backup_key_is_scoped_to: 0  # design: 1
+    the_backup_key_only_reads_and_writes_objects: false  # design: true
+    the_bucket_lock_is_on: false  # design: true
+    the_bucket_lock_goes_by_folder: false  # design: true
+    days_one_backup_folder_is_used: 0  # design: 31
+    only_the_owner_holds_the_password_and_second_factor_of_cloudflare: false  # design: true
+    api_keys_that_can_issue_keys: 1  # design: 0
+    api_keys_older_than_the_split: 1  # design: 0
+    api_keys_that_belong_to_a_person: 1  # design: 0
+    approvals_a_cloudflare_change_waits_for_on_top: 0  # design: 1
+    rules_without_the_owner_as_bypass_actor: 1  # design: 0
+    release_job_accepts_a_force_from_the_owner: false  # design: true
+    every_request_for_approval_states_background_and_impact: false  # design: true
+    repositories_where_the_worker_is_a_collaborator: 1  # design: 0
+  MOD-02:
+    owner_accounts_signed_in_on_a_server: 1  # design: 0
+    owner_secrets_the_code_places_beyond_the_bucket_key: 1  # design: 0
+  MOD-03:
+    internal_flows_from_the_sandbox_to_production_machines: 1  # design: 0
+    the_sandbox_is_dropped_towards_the_home_network: true
+    sandbox_telemetry_goes_through_a_public_address: false  # design: true
+    other_vaults_granted_to_the_sandbox_account: 1  # design: 0

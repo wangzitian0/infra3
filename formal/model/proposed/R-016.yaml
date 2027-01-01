@@ -1,0 +1,51 @@
+# Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
+nodes:
+  MOD-08.every-volume-accounted:
+    kind: promise
+    module: MOD-08
+    says: "A daily check lists every database, bucket and volume, and fails on one that is neither backed up nor marked as disposable."
+    formula: "stores_neither_backed_up_nor_marked_disposable == 0 and 0 < store_coverage_check_period_hours <= 24"
+  MOD-08.one-backup-code:
+    kind: promise
+    module: MOD-08
+    says: "One program backs up and restores staging and production."
+    formula: "staging_and_production_share_one_backup_and_restore_code"
+  MOD-02.card:
+    kind: promise
+    module: MOD-02
+    says: "The recovery card holds all that a restore needs; its commands ignore a lock that somebody left behind, and it needs no rescue door. A drill with the card and the locked bucket alone restored an empty machine within 120 hours."
+    formula: "the_card_is_made and the_card_reads_without_a_lock and not the_card_needs_a_rescue_door and 0 < hours_the_drill_on_an_empty_machine_took <= 120"
+  MOD-01.way-back-list:
+    kind: promise
+    module: MOD-01
+    says: "What is in the accounts of the AI account is rebuilt from code or has a copy with the owner."
+    formula: "things_in_ai_accounts_without_a_copy_or_code == 0"
+  MOD-08.drills:
+    kind: promise
+    module: MOD-08
+    says: "A drill cleaned a dirtied machine, one brought all of staging back, one a dirtied staging, and the home ran a week without the old server, each within its time."
+    formula: "0 < seconds_the_reset_drill_took <= 300 and 0 < hours_the_whole_staging_drill_took <= 12 and 0 < hours_the_dirtied_staging_drill_took <= 1 and days_the_drill_without_the_old_server_lasted >= 7"
+  a_left_over_lock_does_not_damage_a_copy:
+    kind: assumption
+    says: "Who breaks off a backup and leaves its lock behind does not damage the copies."
+    source: "tested 2027-01-02: read past the lock, the restored files were the same byte for byte"
+  every_volume_accounted_rule:
+    kind: rule
+    says: "A store that is backed up, or marked as disposable, is nothing that only one machine holds."
+    formula: "implies((stores_neither_backed_up_nor_marked_disposable == 0 and 0 < store_coverage_check_period_hours <= 24) and every_scheduled_backup_succeeds, no_state_lives_only_on_one_machine and no_new_database_or_bucket_is_left_out_silently)"
+  card_restore_rule:
+    kind: rule
+    says: "The drill on an empty machine starts with nothing but the card and the locked bucket, so one that passed shows all of this at once."
+    formula: "implies((the_card_is_made and the_card_reads_without_a_lock and not the_card_needs_a_rescue_door and 0 < hours_the_drill_on_an_empty_machine_took <= 120) and a_left_over_lock_does_not_damage_a_copy and the_owner_key_on_a_server_writes_and_reads and neither_a_machine_nor_the_ai_account_can_shorten_the_lock, a_restore_from_the_card_works and the_card_and_the_owners_vault_sign_in_and_decrypt_the_backups and rescue_follows_one_complete_document and platform_restores_are_drilled_on_a_throwaway_machine and the_management_plane_can_be_restored_from_the_rescue_plane and a_recovery_from_the_card_needs_no_rescue_door)"
+  rebuild_without_the_ai_account_rule:
+    kind: rule
+    says: "Without the domains no service is back, so a rebuild needs the card, the domains, and a way back for the rest."
+    formula: "implies(a_restore_from_the_card_works and the_owner_alone_holds_cloudflare_and_the_domains and (things_in_ai_accounts_without_a_copy_or_code == 0), the_infrastructure_can_be_rebuilt_with_the_ai_account_lost and the_third_class_holds_with_every_device_of_the_owner_lost)"
+  drills_rule:
+    kind: rule
+    says: "A thing takes as long as it took in the drill; a drill that never ran says nothing."
+    formula: "implies(0 < seconds_the_reset_drill_took, seconds_to_clean_a_dirtied_machine <= seconds_the_reset_drill_took) and implies(0 < hours_the_whole_staging_drill_took, a_whole_staging_restore_drill_has_passed and staging_hours_to_restore <= hours_the_whole_staging_drill_took) and implies(0 < hours_the_dirtied_staging_drill_took, hours_to_bring_back_a_dirtied_staging <= hours_the_dirtied_staging_drill_took) and days_the_home_site_keeps_working_without_the_vps >= days_the_drill_without_the_old_server_lasted"
+  both_recoveries_rule:
+    kind: rule
+    says: "There are two ways back, the card and the second machine, and a drill of each has passed."
+    formula: "implies(a_restore_from_the_card_works and 0 < hours_the_drill_on_an_empty_machine_took and drill_take_over_passed, rescue_and_recovery_are_proven_by_drills)"

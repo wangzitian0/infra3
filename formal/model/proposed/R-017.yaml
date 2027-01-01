@@ -1,0 +1,24 @@
+# Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
+nodes:
+  github_enforces_its_repository_settings:
+    kind: assumption
+    says: "GitHub enforces the limit on who may post, the approval of a fork's workflow, and who an environment belongs to."
+    source: "read in the vendor's documents"
+  every_file_that_decides_what_reaches_production_is_locked:
+    kind: assumption
+    says: "The list of locked paths names every file that decides what reaches production."
+    source: "open: the owner reads the list"
+  MOD-01.strangers-out:
+    kind: promise
+    module: MOD-01
+    says: "Only collaborators can post, the limit is renewed before it ends, and the workflow of a fork waits for approval."
+    formula: "interaction_limit_is_collaborators_only and 0 < interaction_limit_renewal_days < 180 and fork_workflows_wait_for_approval"
+  MOD-01.no-production-key-in-the-repository:
+    kind: promise
+    module: MOD-01
+    says: "No production key is a repository secret."
+    formula: "no_production_credential_is_a_repository_secret"
+  strangers_out_rule:
+    kind: rule
+    says: "Who cannot post, and whose workflow does not start, can do neither."
+    formula: "implies((interaction_limit_is_collaborators_only and 0 < interaction_limit_renewal_days < 180 and fork_workflows_wait_for_approval) and github_enforces_its_repository_settings, no_stranger_can_run_automation_or_post)"

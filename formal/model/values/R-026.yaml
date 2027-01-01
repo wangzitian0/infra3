@@ -1,0 +1,11 @@
+units:
+  MOD-06:
+    applications_one_migration_run_moves: 0  # design: 1
+    migration_refuses_a_second_open_move: false  # design: true
+  MOD-08:
+    restores_the_delete_step_asks_for: 0  # design: 2
+    drills_the_erase_step_asks_for: 0  # design: 1
+    warehouse_cold_destinations: 0  # design: 1
+    warehouse_destinations_on_r2: 0
+  MOD-05:
+    uploads_sit_in_the_platforms_object_service: true

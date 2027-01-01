@@ -1,3 +1,38 @@
+# Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
+nodes:
+  prefect_keeps_the_state_of_every_run:
+    kind: assumption
+    says: "Prefect keeps for every run whether it failed, or is late."
+    source: "docs/jobs.md of infra2-sdk"
+  MOD-05.job-alerts:
+    kind: promise
+    module: MOD-05
+    says: "The evaluator reads the states of the jobs every 5 minutes, and alerts on one that failed or is late."
+    formula: "0 < minutes_between_reads_of_the_job_states <= 5 and failed_and_late_jobs_raise_an_alert"
+  job_alerts_rule:
+    kind: rule
+    says: "A state that is kept and read is seen; a job server that is down is an outage, which has an alert of its own."
+    formula: "implies((0 < minutes_between_reads_of_the_job_states <= 5 and failed_and_late_jobs_raise_an_alert) and prefect_keeps_the_state_of_every_run and every_app_outage_is_alerted, failed_or_missed_jobs_without_an_alert == 0)"
+  MOD-08.health-body:
+    kind: promise
+    module: MOD-08
+    says: "The watchdog reads the body of the health page, not its status code alone."
+    formula: "the_watchdog_reads_the_body_of_the_health_page"
+  the_health_page_names_a_broken_store_in_its_body:
+    kind: assumption
+    says: "The health page of infra2-sdk answers 200 when a store is broken, and says so in its body."
+    source: "docs/contract.md of infra2-sdk"
+  health_body_rule:
+    kind: rule
+    says: "What the body says is seen only by who reads the body."
+    formula: "implies((the_watchdog_reads_the_body_of_the_health_page) and the_health_page_names_a_broken_store_in_its_body, broken_stores_behind_a_green_status_without_an_alert == 0)"
+  R-022.broken-store-behind-a-green-status:
+    kind: claim
+    of: R-022
+    says: "An application that answers although its database is gone raises an alert."
+    formula: "broken_stores_behind_a_green_status_without_an_alert == 0"
+    source: "design 3.4; no sentence of the requirement states it"
+
 unstated:
   R-022:
     - "means: how the watched ends are picked (a dependency graph's roots and top services)."

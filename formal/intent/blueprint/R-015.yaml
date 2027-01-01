@@ -130,6 +130,30 @@ nodes:
     formula: "the_retired_login_system_runs_nowhere"
     not_yet: "No check reads what runs on the machines (wangzitian0/infra3#267)."
 
+  # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
+  R-015.receivers-basic-usable:
+    kind: claim
+    of: R-015
+    says: "Each thing that an infra2-sdk client writes to starts and gives back one thing written to it, as checked after every release in staging and, once the production reservation in AGENTS.md allows that write, in production; social sign-in goes as far as the page where the vendor wants a person."
+    formula: "receivers_not_basic_usable_in_staging == 0 and receivers_not_basic_usable_in_production == 0"
+    not_yet: "Design 3.4, not built. Production has never run the check, and three settings are missing."
+
+  # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
+  R-015.running-job-gets-to-finish:
+    kind: claim
+    of: R-015
+    says: "A release gives a running job 30 seconds to finish, and a job that it cuts off runs again."
+    formula: "seconds_a_running_job_gets_to_finish >= 30 and a_job_that_a_release_cut_off_runs_again"
+    not_yet: "Design 3.4, not built. A container is killed after 10 seconds."
+
+  # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
+  R-015.visitor-address-and-sign-in-limit:
+    kind: claim
+    of: R-015
+    says: "The application sees the true address of a visitor, and sign-in attempts are limited for each address."
+    formula: "the_application_sees_the_true_address_of_a_visitor and sign_in_attempts_are_limited_for_each_visitor"
+    not_yet: "Design 3.4, not built. The application trusts no proxy, and nothing counts sign-in attempts by address."
+
 unstated:
   R-015:
     - "means: a sensitive name is one that the infra2-sdk schema marks; env_sensitive_not_plain of the older model checks those names."

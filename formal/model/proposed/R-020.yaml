@@ -1,3 +1,27 @@
+# Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
+nodes:
+  check_schema_finds_a_schema_that_does_not_fit:
+    kind: assumption
+    says: "The check of infra2-sdk refuses a database whose schema does not fit the new version."
+    source: "docs/contract.md of infra2-sdk; its own tests cover it"
+  schema_before_the_stop_rule:
+    kind: rule
+    says: "A check that comes before the stop leaves the old version running when it refuses."
+    formula: "implies(release_step_that_checks_the_schema < release_step_that_stops_the_old_version and check_schema_finds_a_schema_that_does_not_fit, releases_that_stop_the_old_version_and_then_fail_the_schema_check == 0)"
+  MOD-04.true-identity:
+    kind: promise
+    module: MOD-04
+    says: "The platform leaves the commit that the image carries as it is, and hands over the hash of the settings that it deploys."
+    formula: "the_commit_reported_is_the_one_in_the_image and the_settings_hash_is_made_from_what_is_deployed"
+  an_image_carries_the_commit_it_was_built_from:
+    kind: assumption
+    says: "The build of an application writes its full commit into the image."
+    source: "docs/contract.md of infra2-sdk"
+  true_identity_rule:
+    kind: rule
+    says: "What nothing overwrites stays as it was built, and a hash of other settings is another hash."
+    formula: "implies((the_commit_reported_is_the_one_in_the_image and the_settings_hash_is_made_from_what_is_deployed) and an_image_carries_the_commit_it_was_built_from, the_reported_version_is_the_running_one and the_reported_settings_are_the_running_ones)"
+
 unstated:
   R-020:
     - "means: the one declarative stack module, the single lane, no cancel, and the teardown and orphan sweep of preview."

@@ -1,0 +1,11 @@
+# Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
+nodes:
+  MOD-03.no-forward:
+    kind: promise
+    module: MOD-03
+    says: "The code forwards no port, and a scan from outside over IPv4 and IPv6 runs at least once a month."
+    formula: "port_forwards_declared_by_the_code == 0 and 0 < external_scan_period_days <= 31"
+  no_forward_rule:
+    kind: rule
+    says: "A port is open to the outside only when something forwards it or the router lets it in."
+    formula: "implies((port_forwards_declared_by_the_code == 0 and 0 < external_scan_period_days <= 31) and router_forwards_no_port_and_drops_inbound_ipv6, open_ports_a_scan_from_the_internet_finds == 0)"

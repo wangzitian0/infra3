@@ -1,29 +1,29 @@
 units:
   MOD-05.obs:
-    stopped_shared_service_is_alerted: false
+    stopped_shared_service_is_alerted: false  # design: true
     every_app_outage_is_alerted: true
-    stopped_deploy_console_is_alerted: false
-    silent_physical_host_is_alerted: false
-    silent_ops00_is_alerted: false
+    stopped_deploy_console_is_alerted: false  # design: true
+    silent_physical_host_is_alerted: false  # design: true
+    silent_ops00_is_alerted: false  # design: true
     # No test reads this: no guard measures a rescue path, so nothing can show a closed one
     # alerted. wangzitian0/infra3#320 brings the reading and its test.
-    closed_rescue_path_is_alerted: false
+    closed_rescue_path_is_alerted: false  # design: true
     production_faults_reach_the_production_chat: true
-    unread_host_reading_reads_unknown: false
-    report_marks_unread_containers_as_missing: false
-    nonproduction_alerts_stay_off_the_production_chat: false
+    unread_host_reading_reads_unknown: false  # design: true
+    report_marks_unread_containers_as_missing: false  # design: true
+    nonproduction_alerts_stay_off_the_production_chat: false  # design: true
     monitor_reads_with_an_account_that_can_write: false
     monitor_posts_records_it_reads: false
-    monitor_can_add_records_it_reads: true
-    monitor_is_given_a_deploy_credential: true
+    monitor_can_add_records_it_reads: true  # design: false
+    monitor_is_given_a_deploy_credential: true  # design: false
     monitor_is_given_a_key_that_writes: false
     evaluator_is_handed_its_whole_secret_path: false
     alerts_go_out_while_the_data_store_is_down: true
     evaluator_starts_while_the_data_store_is_down: true
-    deployed_apps_without_a_default_alert: 2
+    deployed_apps_without_a_default_alert: 2  # design: 0
   MOD-08.homer:
-    host_guard_changes_the_host_it_reports_on: true
-    modules_without_a_signal: 1
+    host_guard_changes_the_host_it_reports_on: true  # design: false
+    modules_without_a_signal: 1  # design: 0
     unactivated_external_machines_watched: 0
   MOD-08.watchdog:
     stopped_home_is_alerted: true
@@ -32,17 +32,22 @@ units:
     stopped_watchdog_is_reported: true
     reports_stay_off_the_production_chat: true
     silent_heartbeat_reads_unknown: true
-    silent_monitor_readings_read_unknown: false
+    silent_monitor_readings_read_unknown: false  # design: true
     other_cloud_check_period_hours: 24
     status_view_needs_sign_in: true
-    active_fault_shows_on_the_status_view: false
-    status_view_shows_every_reading: false
+    active_fault_shows_on_the_status_view: false  # design: true
+    status_view_shows_every_reading: false  # design: true
     monitor_that_dies_after_a_failure_is_alerted: true
-    every_silence_counts_as_down: false
-    normal_wait_counts_as_down: true
+    every_silence_counts_as_down: false  # design: true
+    normal_wait_counts_as_down: true  # design: false
     backup_mail_test_period_days: 7
     failed_test_mail_is_alerted: true
-    failed_fallback_mail_is_alerted: false
-    missing_backup_mail_setup_is_alerted: false
+    failed_fallback_mail_is_alerted: false  # design: true
+    missing_backup_mail_setup_is_alerted: false  # design: true
     watchdog_binds_a_key_value_namespace: false
     report_job_can_write_repository_contents: false
+  MOD-05:
+    minutes_between_reads_of_the_job_states: 0  # design: 5
+    failed_and_late_jobs_raise_an_alert: false  # design: true
+  MOD-08:
+    the_watchdog_reads_the_body_of_the_health_page: false  # design: true

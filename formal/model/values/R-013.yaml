@@ -1,8 +1,19 @@
 units:
   MOD-01:
-    workflow_secrets_outside_the_bootstrap_list: 20
+    workflow_secrets_outside_the_bootstrap_list: 20  # design: 0
   MOD-04.ctrl:
-    stack_declarations_that_put_a_new_secret_into_state: 6
-    secrets_given_to_a_container_through_its_environment: 4
+    stack_declarations_that_put_a_new_secret_into_state: 6  # design: 0
+    secrets_given_to_a_container_through_its_environment: 4  # design: 0
   MOD-08:
-    vault_copy_stale_alert_hours: 192
+    vaults_in_the_export: 0  # design: 4
+    vault_export_period_hours: 0  # design: 24
+    vault_reads_planned_per_day: 0  # design: 951
+    vault_copy_stale_alert_hours: 192  # design: 40
+  MOD-04:
+    secrets_with_two_originals: 1  # design: 0
+    copies_written_by_anything_but_the_sync: 1  # design: 0
+    onepassword_tokens_on_business_machines: 1  # design: 0
+    no_platform_secret_reaches_state_through_an_input: false  # design: true
+    the_secret_store_volume_is_encrypted: false  # design: true
+  MOD-02:
+    reusable_join_keys_stored: 1  # design: 0

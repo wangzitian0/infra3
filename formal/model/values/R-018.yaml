@@ -2,14 +2,27 @@ units:
   MOD-01.release:
     merge_without_a_release_deploys_production: false
     production_hosts_follow_an_unreleased_commit: false
-    release_file_needs_owner_review: true
+    release_file_needs_owner_review: true  # design: false
     only_a_green_preview_issues_a_train: true
     release_must_equal_its_train: true
     release_not_verified_by_staging_is_refused: true
     # No test reads this: a test of one scheduled job would stay green on another one.
     # wangzitian0/infra3#515 brings the check.
-    scheduled_jobs_against_production_run_only_approved_code: false
-    a_train_made_by_hand_is_refused: false
-    # No test reads this: the absence of every way to roll back cannot be shown by a test.
-    # wangzitian0/infra3#508 brings the check.
-    production_is_rolled_back_only_with_the_owners_approval: false
+    scheduled_jobs_against_production_run_only_approved_code: false  # design: true
+    a_train_made_by_hand_is_refused: false  # design: true
+  MOD-01:
+    every_train_that_production_ran_before_was_verified_by_staging: false  # design: true
+    the_release_check_is_required: false  # design: true
+    release_check_files_not_locked: 1  # design: 0
+    undecided_counts_as_refused: false  # design: true
+    accounts_besides_the_owner_that_approve_a_held_release: 0
+    production_environment_reviewers: 0
+    an_automatic_release_may_change_a_database: true  # design: false
+    an_automatic_release_may_add_an_outside_action: true  # design: false
+    an_automatic_release_makes_a_copy_first: false  # design: true
+    a_failed_release_check_takes_the_release_back: false  # design: true
+    the_production_reservation_allows_an_automatic_release: false  # design: true
+    days_in_a_row_the_restore_check_ran_well: 0  # design: 7
+  MOD-04:
+    staging_steps_that_wait_for_the_owner: 1  # design: 0
+    one_wildcard_address_serves_staging: false  # design: true

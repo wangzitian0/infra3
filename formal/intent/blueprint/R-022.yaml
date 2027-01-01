@@ -290,3 +290,11 @@ nodes:
     of: R-022
     says: "Every application that the infrastructure deploys, staging included, raises the default alert when it is down as a whole."
     formula: "deployed_apps_without_a_default_alert == 0"
+
+  # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
+  R-022.failed-or-missed-job-alerted:
+    kind: claim
+    of: R-022
+    says: "A job that failed, or did not run when it was due, raises an alert to the AI account."
+    formula: "failed_or_missed_jobs_without_an_alert == 0"
+    not_yet: "Design 3.4, not built. Nothing reads how the jobs ended."

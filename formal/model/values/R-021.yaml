@@ -1,8 +1,29 @@
 units:
   MOD-08:
+    hours_until_the_owner_starts_the_take_over: 0  # design: 12
+    the_small_machine_is_a_new_one_of_the_owners: false  # design: true
+    a_take_over_changes_the_tunnel_key: false  # design: true
+    a_take_over_cuts_the_old_connections: false  # design: true
+    a_take_over_restores_disks_only: false  # design: true
+    drill_take_over_passed: false  # design: true
+    restore_check_period_hours: 0  # design: 6
+    restore_check_run_hours: 0  # design: 0.25
+    each_copy_reports_to_the_alarm_service: false  # design: true
+    the_restore_check_runs_in_a_private_repository_of_the_owner: false  # design: true
+    the_alarm_goes_to_the_owners_phone: false  # design: true
+    live_data_sets_left_out_of_the_copies: 1  # design: 0
+    the_copy_timer_is_installed_by_code: false  # design: true
+    copies_go_to_the_small_machine_too: false  # design: true
+    the_small_machine_only_appends: false  # design: true
+    full_copies_locked_for_good_per_month: 0  # design: 1
+    every_read_and_write_of_google_drive_goes_through_one_tested_place: false  # design: true
+    the_warehouse_cold_copy_is_encrypted_and_locked: false  # design: true
     # No code follows this value yet; issue #300 brings the alert and its test.
-    alert_missing_cold_copy_hours: 27
+    alert_missing_cold_copy_hours: 27  # design: 1
     # No code follows these two yet; issue #301 brings the hot copy and its tests. Period and run
     # together fit the 1 hour that the requirement allows to be lost.
-    hot_copy_period_hours: 0.5
-    hot_copy_max_run_hours: 0.5
+    hot_copy_period_hours: 0.5  # design: 0.3333
+    hot_copy_max_run_hours: 0.5  # design: 0.1
+  MOD-05:
+    upload_buckets_without_versioning: 1  # design: 0
+    upload_version_retention_days: 0  # design: 30
