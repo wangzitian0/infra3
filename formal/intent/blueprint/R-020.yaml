@@ -79,3 +79,19 @@ nodes:
     of: R-020
     says: "The owner starts the walk on demand, or it runs once a day."
     formula: "todo_walk_can_be_started_on_its_own or todo_walk_runs_daily"
+
+  # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
+  R-020.schema-checked-before-the-release:
+    kind: claim
+    of: R-020
+    says: "A release whose database schema does not fit stops before the old version does."
+    formula: "releases_that_stop_the_old_version_and_then_fail_the_schema_check == 0"
+    not_yet: "Design 3.4, not built. The new container checks the schema, after the old one stopped."
+
+  # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
+  R-020.reported-version-and-settings-are-true:
+    kind: claim
+    of: R-020
+    says: "The version and the settings that a running application reports are the ones that it runs."
+    formula: "the_reported_version_is_the_running_one and the_reported_settings_are_the_running_ones"
+    not_yet: "Design 3.4, not built. Production reports the commit of this repository, and the hash of its settings is empty."

@@ -12,12 +12,13 @@ nodes:
     formula: "an_application_mistake_cannot_touch_rescue_or_management"
     not_yet: "No drill or check reads what an application can reach in those two planes (wangzitian0/infra3#318)."
 
+  # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
   R-005.deploy-tooling-cannot-touch-rescue:
     kind: claim
     of: R-005
-    says: "Deploy tooling cannot touch the rescue plane."
-    formula: "iac_resources_that_reach_the_rescue_layer == 0 and no_deploy_credential_can_change_the_rescue_plane"
-    not_yet: "The stacks declare nothing of the rescue plane, but no check reads what the deploy credentials are granted (wangzitian0/infra3#267)."
+    says: "Deploy tooling cannot touch the rescue plane without the owner's yes each time, and a recovery from the card needs no rescue door."
+    formula: "iac_resources_that_reach_the_rescue_layer == 0 and changes_of_the_rescue_plane_by_the_pipeline_without_the_owner == 0 and a_recovery_from_the_card_needs_no_rescue_door"
+    not_yet: "Design 3.4, not built. No check reads what the deploy credentials are granted (wangzitian0/infra3#267)."
 
   R-005.rescue-change-reverts:
     kind: claim

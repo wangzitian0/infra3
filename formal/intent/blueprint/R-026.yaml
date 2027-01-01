@@ -13,12 +13,13 @@ nodes:
     formula: "full_restores_passed_before_an_old_copy_is_deleted >= 2 and drills_passed_before_the_old_vps_is_erased >= 1"
     not_yet: "No full restore or drill of an application has passed, and nothing stops a deletion before they have (wangzitian0/infra3#309)."
 
-  R-026.uploads-on-their-own-r2-bucket:
+  # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
+  R-026.uploads-copied-off-site:
     kind: claim
     of: R-026
-    says: "Files that users upload sit in their own high-priority bucket on R2."
-    formula: "user_uploads_sit_in_their_own_r2_bucket"
-    not_yet: "The live uploads are not on such a bucket, and no check reads where they are (wangzitian0/infra3#309)."
+    says: "Files that users upload sit in the platform's own object service, and a copy of them goes to the locked backup bucket every 20 minutes."
+    formula: "user_uploads_sit_in_the_platforms_object_service and minutes_between_copies_of_the_uploads_off_site <= 20"
+    not_yet: "Design 3.4, not built. No copy of the uploads leaves the home every 20 minutes (wangzitian0/infra3#309)."
 
   R-026.warehouse-off-r2:
     kind: claim

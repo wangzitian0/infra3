@@ -14,12 +14,6 @@ nodes:
     formula: "scheduled_jobs_against_production_run_only_approved_code"
     not_yet: "The daily watchdog job runs the head of main, writes the archive and sends alerts, and no code owner reviews its script (wangzitian0/infra3#515)."
 
-  MOD-01.release-review:
-    kind: promise
-    module: MOD-01
-    says: "The release file names the owner as the one who reviews it."
-    formula: "release_file_needs_owner_review"
-
   MOD-01.release-is-a-train:
     kind: promise
     module: MOD-01
@@ -33,21 +27,6 @@ nodes:
     formula: "only_a_green_preview_issues_a_train and a_train_made_by_hand_is_refused"
     not_yet: "Any train tag whose manifest matches its files passes once staging verified its commit, one made by hand included (wangzitian0/infra3#507)."
 
-  MOD-01.no-self-rollback:
-    kind: promise
-    module: MOD-01
-    says: "Production is rolled back only with the owner's approval."
-    formula: "production_is_rolled_back_only_with_the_owners_approval"
-    not_yet: "No such mechanism is known, and nothing would notice one being added (wangzitian0/infra3#508)."
-
-  main_takes_a_release_only_with_the_owners_review:
-    kind: assumption
-    says: "The main branch takes a change of the release file only after the owner approved its head commit."
-
-  production_asks_no_second_approval:
-    kind: assumption
-    says: "After the owner approved a release, the production environment waits for no further approval."
-
   R-018.merge-leaves-production:
     kind: claim
     of: R-018
@@ -57,22 +36,29 @@ nodes:
       and not production_hosts_follow_an_unreleased_commit
       and scheduled_jobs_against_production_run_only_approved_code
 
+  # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
   R-018.only-approved-release:
     kind: claim
     of: R-018
-    says: "Production runs only the pinned release that the owner approved."
-    formula: >-
-      release_file_needs_owner_review and main_takes_a_release_only_with_the_owners_review
-      and release_must_equal_its_train and not production_hosts_follow_an_unreleased_commit
-      and scheduled_jobs_against_production_run_only_approved_code
+    says: "Production runs only a pinned release that the owner approved or that meets the rule for going live by itself."
+    formula: "releases_neither_approved_nor_within_the_automatic_rule == 0 and release_must_equal_its_train and not production_hosts_follow_an_unreleased_commit and scheduled_jobs_against_production_run_only_approved_code"
+    not_yet: "Design 3.4, not built. Nothing tells the two kinds of release apart."
 
+  # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
+  R-018.automatic-release-undone:
+    kind: claim
+    of: R-018
+    says: "A release that goes live by itself can be undone."
+    formula: "an_automatic_release_can_be_undone"
+    not_yet: "Design 3.4, not built. No release goes live by itself."
+
+  # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
   R-018.one-approval:
     kind: claim
     of: R-018
-    says: "Going live, and going back, each take one approval by the owner."
-    formula: >-
-      release_file_needs_owner_review and main_takes_a_release_only_with_the_owners_review
-      and production_asks_no_second_approval
+    says: "Going live, and going back, take one approval by the owner, none when the release meets the rule for going live by itself, and a second one when Cloudflare changes too."
+    formula: "approvals_an_automatic_release_waits_for == 0 and approvals_any_other_release_waits_for == 1 and approvals_a_cloudflare_change_waits_for_on_top == 1"
+    not_yet: "Design 3.4, not built. Every release waits for one approval, and a change of Cloudflare for no further one."
 
   R-018.verified-train:
     kind: claim
@@ -81,10 +67,10 @@ nodes:
     formula: "only_a_green_preview_issues_a_train and a_train_made_by_hand_is_refused and release_must_equal_its_train and release_not_verified_by_staging_is_refused and every_train_that_production_ran_before_was_verified_by_staging"
     not_yet: "A release that production ran before passes without a staging verification, and any matching train tag passes, one made by hand included (wangzitian0/infra3#507)."
 
+  # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
   R-018.rollback-approved:
     kind: claim
     of: R-018
-    says: "Production is rolled back only with the owner's approval; an automatic fallback happens only before production."
-    formula: >-
-      production_is_rolled_back_only_with_the_owners_approval and release_file_needs_owner_review
-      and main_takes_a_release_only_with_the_owners_review
+    says: "Production goes back only by the rule for going live, or by itself when the release check fails."
+    formula: "rollbacks_neither_approved_nor_within_the_automatic_rule == 0"
+    not_yet: "Design 3.4, not built. Nothing would notice another way to go back being added (wangzitian0/infra3#508)."
