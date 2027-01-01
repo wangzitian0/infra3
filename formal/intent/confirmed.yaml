@@ -267,7 +267,7 @@ laws:
       - "Legacy self-hosted `authentik` identity middleware is retired in favor of Cloudflare Access; `0` tracked configs, Compose stacks, or OpenTofu modules may deploy or reference `authentik`."
       - "Shared platform telemetry outages (`otlp`, `analytics`) degrade application observability without breaking application `/health` readiness responses."
       # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
-      - "Each thing that a client of the `infra2-sdk` writes to starts, and gives back one thing written to it, in `staging` and in `production`; a check that removes what it wrote shows it after every release."
+      - "Each thing that a client of the `infra2-sdk` writes to starts, and gives back one thing written to it, in `staging` and in `production`; social sign-in goes as far as the page where the vendor wants a person. A check that removes what it wrote shows it after every release in `staging`, and in `production` only once the production reservation in `AGENTS.md` allows that write."
       # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
       - "A release gives a running job `30` seconds to finish; a job that needs longer is run again by its application."
       # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
@@ -381,9 +381,9 @@ laws:
       - "`preview`, `staging` and `production` can each be deployed both by an event and on demand."
       - "A version that does not run in `preview` reaches neither `staging` nor `production`; an application that fails before `production` falls back to its last good version and holds no other application back."
       # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
-      - "Owner intent: the real `M2` goal is that the agent uses the To Do app itself and checks monitoring (board `V-M2-10`). The `M2` goal is that the agent itself, as a standard routine, creates, reads, updates and deletes items in the deployed To Do app (`canary`), uploads a file to it, and checks that monitoring recorded the run. In `production` it writes only through its own test account and only what that account made (`AGENTS.md`, Production reservation); release hooks against `production` write nothing but the one thing that the check of `R-015` writes, reads back and removes."
+      - "Owner intent: the real `M2` goal is that the agent uses the To Do app itself and checks monitoring (board `V-M2-10`). The `M2` goal is that the agent itself, as a standard routine, creates, reads, updates and deletes items in the deployed To Do app (`canary`), uploads a file to it, and checks that monitoring recorded the run. In `production` it writes only through its own test account and only what that account made (`AGENTS.md`, Production reservation); release hooks against `production` write nothing; once the production reservation in `AGENTS.md` allows that write, they write the one thing that the check of `R-015` writes, reads back and removes."
       # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
-      - "All three environments take the same train, the same commit and images; `staging` holds small-sample data and never a full production dump, and release hooks against `production` write nothing but the one thing that the check of `R-015` writes, reads back and removes."
+      - "All three environments take the same train, the same commit and images; `staging` holds small-sample data and never a full production dump, and release hooks against `production` write nothing; once the production reservation in `AGENTS.md` allows that write, they write the one thing that the check of `R-015` writes, reads back and removes."
       # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
       - "The database schema is checked before a release: when it does not fit, the release stops and the old version keeps running."
       # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.

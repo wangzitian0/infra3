@@ -8,12 +8,12 @@ nodes:
   MOD-06.receiver-check:
     kind: promise
     module: MOD-06
-    says: "After every release, in staging and in production, a check writes one thing to each of the eleven, reads it back and removes it; for social sign-in it ends where the vendor wants a person."
-    formula: "receivers_that_passed_the_check_in_staging == 11 and receivers_that_passed_the_check_in_production == 11 and the_check_runs_after_every_release"
+    says: "After every release, in staging and in production, a check writes one thing to each of the eleven, reads it back and removes it; for social sign-in it ends where the vendor wants a person. In production it writes only once the production reservation in AGENTS.md allows it."
+    formula: "receivers_that_passed_the_check_in_staging == 11 and receivers_that_passed_the_check_in_production == 11 and the_check_runs_after_every_release and the_production_reservation_allows_the_check_to_write"
   receivers_rule:
     kind: rule
-    says: "A receiver that did not pass the last check is not basic usable, and one without its settings cannot pass."
-    formula: "implies(the_check_runs_after_every_release and (settings_given_for_the_postgres and settings_given_for_the_redis and settings_given_for_the_object_store and settings_given_for_the_public_file_link and settings_given_for_the_browser_trace and settings_given_for_the_telemetry_store and settings_given_for_the_job_server and settings_given_for_the_model_vendor and settings_given_for_the_product_analytics and settings_given_for_the_mail_vendor and settings_given_for_the_social_sign_in and job_slots_survive_a_restart), receivers_not_basic_usable_in_staging == 11 - receivers_that_passed_the_check_in_staging and receivers_not_basic_usable_in_production == 11 - receivers_that_passed_the_check_in_production)"
+    says: "A receiver that did not pass the last check is not basic usable, and one without its settings cannot pass. In production the check may write only once the production reservation allows it."
+    formula: "implies(the_check_runs_after_every_release and (settings_given_for_the_postgres and settings_given_for_the_redis and settings_given_for_the_object_store and settings_given_for_the_public_file_link and settings_given_for_the_browser_trace and settings_given_for_the_telemetry_store and settings_given_for_the_job_server and settings_given_for_the_model_vendor and settings_given_for_the_product_analytics and settings_given_for_the_mail_vendor and settings_given_for_the_social_sign_in and job_slots_survive_a_restart), receivers_not_basic_usable_in_staging == 11 - receivers_that_passed_the_check_in_staging) and implies(the_check_runs_after_every_release and the_production_reservation_allows_the_check_to_write and job_slots_survive_a_restart and settings_given_for_the_postgres and settings_given_for_the_redis and settings_given_for_the_object_store and settings_given_for_the_public_file_link and settings_given_for_the_browser_trace and settings_given_for_the_telemetry_store and settings_given_for_the_job_server and settings_given_for_the_model_vendor and settings_given_for_the_product_analytics and settings_given_for_the_mail_vendor and settings_given_for_the_social_sign_in, receivers_not_basic_usable_in_production == 11 - receivers_that_passed_the_check_in_production)"
   prefect_waits_30_seconds_for_a_running_job:
     kind: assumption
     says: "Prefect waits 30 seconds for a running job before it kills it."
@@ -43,12 +43,12 @@ nodes:
   MOD-04.checks-before-the-stop:
     kind: promise
     module: MOD-04
-    says: "A release checks the settings, then the database schema, and only then stops the old version."
-    formula: "0 < release_step_that_checks_the_settings < release_step_that_checks_the_schema and release_step_that_checks_the_schema < release_step_that_stops_the_old_version"
+    says: "A release checks the settings and stops when one is missing, then checks the database schema, and only then stops the old version."
+    formula: "0 < release_step_that_checks_the_settings < release_step_that_checks_the_schema and release_step_that_checks_the_schema < release_step_that_stops_the_old_version and the_settings_check_stops_on_a_missing_setting"
   settings_before_the_stop_rule:
     kind: rule
-    says: "A release that does not pass a missing setting on as empty, and looks before it stops the old version, goes live with every setting only."
-    formula: "implies(release_step_that_checks_the_settings < release_step_that_stops_the_old_version and keys_passed_on_empty_when_missing == 0, every_required_value_is_present_before_go_live)"
+    says: "A release that looks before it stops the old version, stops at a missing setting, and does not pass one on as empty goes live with every setting only."
+    formula: "implies(release_step_that_checks_the_settings < release_step_that_stops_the_old_version and the_settings_check_stops_on_a_missing_setting and keys_passed_on_empty_when_missing == 0, every_required_value_is_present_before_go_live)"
 
   MOD-06.release-writes-nothing-here:
     kind: promise

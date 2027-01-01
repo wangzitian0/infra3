@@ -11,6 +11,7 @@ units:
     receivers_that_passed_the_check_in_staging: 0  # design: 11
     receivers_that_passed_the_check_in_production: 0  # design: 11
     the_check_runs_after_every_release: false  # design: true
+    the_production_reservation_allows_the_check_to_write: false  # design: true
     files_here_that_an_application_release_writes: 1  # design: 0
     the_retired_login_system_runs_nowhere: false  # design: true
   MOD-04:
@@ -22,7 +23,7 @@ units:
     settings_given_for_the_telemetry_store: true
     settings_given_for_the_job_server: false  # design: true
     settings_given_for_the_model_vendor: false  # design: true
-    settings_given_for_the_product_analytics: true
+    settings_given_for_the_product_analytics: false  # design: true
     settings_given_for_the_mail_vendor: false  # design: true
     settings_given_for_the_social_sign_in: false  # design: true
     job_slots_survive_a_restart: false  # design: true
@@ -31,6 +32,7 @@ units:
     addresses_sent_by_a_visitor_that_the_gateway_keeps: 1  # design: 0
     the_gateway_limits_sign_in_by_address: false  # design: true
     release_step_that_checks_the_settings: 4  # design: 1
+    the_settings_check_stops_on_a_missing_setting: false  # design: true
     release_step_that_checks_the_schema: 4  # design: 2
     release_step_that_stops_the_old_version: 3
     portal_port_admits_sources_besides_the_gateway: 1  # design: 0

@@ -1,0 +1,68 @@
+# What formal/model/grounding.py --at-design has to know besides the targets beside the values.
+
+# Values that a drill gives: 0 or false until it passed.
+drills:
+  - drill_take_over_passed
+  - hours_the_drill_on_an_empty_machine_took
+  - seconds_the_reset_drill_took
+  - hours_the_whole_staging_drill_took
+  - hours_the_dirtied_staging_drill_took
+  - days_the_drill_without_the_old_server_lasted
+
+# Values that no code shows: a look at what runs, or an act of a person.
+observed:
+  - a_fault_above_leaves_every_layer_below_healthy_and_repairable
+  - a_machine_with_only_tailscale_completes_a_rescue
+  - applications_stay_ready_without_telemetry
+  - every_request_for_approval_states_background_and_impact
+  - every_rescue_surface_opens_in_a_browser_with_nothing_installed
+  - every_train_that_production_ran_before_was_verified_by_staging
+  - hours_until_the_owner_starts_the_take_over
+  - only_the_owner_holds_the_password_and_second_factor_of_cloudflare
+  - owner_accounts_signed_in_on_a_server
+  - receivers_that_passed_the_check_in_production
+  - receivers_that_passed_the_check_in_staging
+  - the_bucket_lock_is_on
+  - the_card_is_made
+  - the_card_needs_a_rescue_door
+  - the_card_reads_without_a_lock
+  - the_production_reservation_allows_the_check_to_write
+  - the_retired_login_system_runs_nowhere
+
+# Lines that the design makes false, each with what the design says. Any other one is an error.
+untrue:
+  MOD-01.no-write-key-before-merge: "The design gives no number. It asks only that the change of an outsider gets no key before a merge, and the production plan of our own pull requests keeps its keys (wangzitian0/infra3#135)."
+  R-017.no-write-key-before-merge: "Follows from the promise above."
+
+# Lines for which the design names no way yet. Any other open line is an error, and so is a line
+# here that the design closes.
+open:
+  - MOD-02.cold-boot-drilled
+  - MOD-06.walk-coverage
+  - R-001.no-owner-credential-on-a-server
+  - R-005.manual-edit-guarded-and-logged
+  - R-005.network-and-machines-by-code
+  - R-005.rescue-change-reverts
+  - R-012.application-added-in-two-places
+  - R-012.application-filled-by-default
+  - R-013.no-other-plaintext-on-disk
+  - R-013.vault-copy-alert
+  - R-013.vault-copy-daily
+  - R-013.vault-copy-kept
+  - R-013.vaults-apart
+  - R-015.app-code-unchanged
+  - R-015.no-other-stand-in
+  - R-015.nobody-sets-a-sensitive-plain-setting
+  - R-016.no-other-way-up
+  - R-016.nothing-else-by-hand
+  - R-017.edited-workflow-gets-no-write-key
+  - R-017.nothing-else-reaches-production
+  - R-017.nothing-secret-in-another-form
+  - R-018.staging-waits-for-nobody
+  - R-019.unattended-cold-start
+  - R-020.walk-covers-components
+  - R-021.machine-lost-work
+  - R-026.applications-move-one-by-one
+  - R-026.old-copy-goes-after-two-restores
+  - R-026.uploads-copied-off-site
+  - R-026.warehouse-off-r2

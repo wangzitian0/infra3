@@ -424,7 +424,7 @@ def test_the_committed_verdicts_board_are_current() -> None:
     # Its own process, as in CI: the example z3 gives for a gap depends on what it solved before.
     check = [sys.executable, "-I", str(REPO / "formal/engine/graph.py"), "--check"]
     done = subprocess.run(check, capture_output=True, text=True, check=False)
-    assert done.returncode == 0, done.stdout
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 def test_the_grounding_page_counts_a_value_that_a_test_follows(tmp_path: Path) -> None:

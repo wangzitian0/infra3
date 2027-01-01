@@ -152,7 +152,7 @@ nodes:
     kind: claim
     of: R-021
     says: "Two scheduled staging backup runs in a row without a success, runs that never started included, raise an alert no later than when the last good copy is two periods old."
-    formula: "alert_weekly_backup_stale_hours + missing_copy_check_wait_hours + code_nonprod_backup_max_run_hours <= 2 * code_nonprod_backup_period_hours"
+    formula: "alert_weekly_backup_stale_hours + missing_copy_check_wait_hours + code_nonprod_backup_max_run_hours <= 2 * code_nonprod_backup_period_hours and the_missing_copy_alert_fires_without_a_daily_run"
     not_yet: "With no daily run nothing reads the age of a copy (wangzitian0/infra3#300, #361)."
 
   R-021.nothing-left-out:

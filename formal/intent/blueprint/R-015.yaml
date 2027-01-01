@@ -134,7 +134,7 @@ nodes:
   R-015.receivers-basic-usable:
     kind: claim
     of: R-015
-    says: "Each thing that an infra2-sdk client writes to starts and gives back one thing written to it, in staging and in production, as checked after every release."
+    says: "Each thing that an infra2-sdk client writes to starts and gives back one thing written to it, as checked after every release in staging and, once the production reservation in AGENTS.md allows that write, in production; social sign-in goes as far as the page where the vendor wants a person."
     formula: "receivers_not_basic_usable_in_staging == 0 and receivers_not_basic_usable_in_production == 0"
     not_yet: "Design 3.4, not built. Production has never run the check, and three settings are missing."
 

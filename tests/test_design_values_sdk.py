@@ -57,13 +57,34 @@ def stack_settings() -> dict[str, str]:
 STACK = stack_settings()
 START = " ".join(DEMO["app"]["command"])
 LABELS = " ".join(DEMO["app"]["labels"])
-# A name that the stack passes as null comes from the secret store, where a person may have put it.
-HANDED = {*DEMO["app"]["environment"], *SETTINGS, *(n for n, v in STACK.items() if v != "null")}
-HANDED |= words("stacks/15-secrets/provision.py")
+
+
+def constant(path: str, name: str) -> Any:
+    """What a top-level name of a Python file is set to."""
+    body = ast.parse((ROOT / path).read_text("utf-8")).body
+    found = [n for n in body if isinstance(n, ast.Assign)]
+    [value] = [n.value for n in found if [ast.unparse(x) for x in n.targets] == [name]]
+    return ast.literal_eval(value)
+
+
+MADE = {url for _, url, _ in constant("stacks/15-secrets/provision.py", "STORES").values()}
+BY_HAND = set(constant("stacks/15-secrets/provision.py", "OBJECT_STORE"))
+
+
+def handed(name: str) -> bool:
+    """A setting gets to the application through its one way: the container's own plain settings,
+    with a value of their own or one from the stack, or the secret store. Of the store, the stack
+    names what the code makes, and the provisioning reports a missing key that a person makes."""
+    if name not in (plain := DEMO["app"]["environment"]):
+        return name in BY_HAND or (name in MADE and STACK.get(name) == "null")
+    read = re.fullmatch(r"\$\{(\w+)(?::([-?])(.*))?\}", str(plain[name]))
+    if read is None or (read[2] == "-" and read[3]):
+        return True
+    return STACK.get(read[1], "null") != "null"
 
 
 def given(*names: str) -> bool:
-    return set(names) <= HANDED
+    return all(handed(name) for name in names)
 
 
 def nftables() -> str:
@@ -111,6 +132,7 @@ GOOGLE = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET")
 OTLP = ("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_SERVICE_NAME")
 PANEL = ("OPENPANEL_API_URL", "OPENPANEL_CLIENT_ID")
 LEASES = "PREFECT_SERVER_CONCURRENCY_LEASE_STORAGE"
+RESERVATION = (ROOT / "AGENTS.md").read_text("utf-8")
 FACTS = json.loads((ROOT / "formal/pinned/live_facts.json").read_text("utf-8"))["facts"]
 # The start command of the container checks the schema, so the old version has stopped by then.
 AT_START, BEFORE_THE_STOP = 4, 2
@@ -147,7 +169,7 @@ ROWS: dict[str, tuple[Any, Any]] = {
         design_value("release_step_that_checks_the_schema"),
     ),
     "storage keys": (
-        len({"S3_ACCESS_KEY", "S3_SECRET_KEY"} & words("stacks/15-secrets/provision.py")),
+        len(BY_HAND),
         design_value("storage_keys_made_by_hand_for_a_new_app"),
     ),
     "commit": (
@@ -178,6 +200,10 @@ ROWS: dict[str, tuple[Any, Any]] = {
         secret_inputs() == 0,
         design_value("no_platform_secret_reaches_state_through_an_input"),
     ),
+    "write in production": (
+        "release hooks against production stay read-only" not in RESERVATION,
+        design_value("the_production_reservation_allows_the_check_to_write"),
+    ),
     "repository secrets": (
         not FACTS["repo_secrets_hold_prod_creds"]["value"],
         design_value("no_production_credential_is_a_repository_secret"),
@@ -200,16 +226,29 @@ def test_the_code_has_what_its_value_says(row: str) -> None:
     assert type(measured) is type(stated) and measured == stated
 
 
-def test_no_target_of_the_design_contradicts_a_line() -> None:
-    text, wrong = grounding.at_design(ROOT)
-
-    assert not wrong
-    assert "Approved file: " in text
+def test_the_design_closes_what_it_says_and_contradicts_nothing() -> None:
+    assert not grounding.at_design(ROOT)[1]
 
 
-def test_a_target_that_breaks_an_approved_line_is_named(tmp_path: Path) -> None:
+TAKE_OVER = "drill_take_over_passed: false  # design: true"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "named"),
+    [
+        (r"halt_pct: 85", "halt_pct: 85  # design: 95", "MOD-08.storage-lines is untrue"),
+        (r"  # design: .*", "", "drill_take_over_passed is marked"),
+        (r"(fork_workflows_wait_for_approval: false)  # design: true", r"\1", "R-017."),
+        (TAKE_OVER, TAKE_OVER + " ", "no value"),
+        (TAKE_OVER, TAKE_OVER.replace("true", "12 hours"), "no value"),
+        (TAKE_OVER, TAKE_OVER.replace("# design", "#design"), "no value"),
+        (TAKE_OVER, TAKE_OVER.replace("true", "12"), "false cannot become 12"),
+        (TAKE_OVER, TAKE_OVER + "\n    # no_such_value: 1  # design: 2", "no value"),
+    ],
+)
+def test_a_wrong_or_missing_target_is_named(old: str, new: str, named: str, tmp_path: Path) -> None:
     shutil.copytree(ROOT / "formal", tmp_path / "formal")
-    values = tmp_path / "formal/model/values/R-023.yaml"
-    values.write_text(values.read_text().replace("halt_pct: 85", "halt_pct: 85  # design: 95"))
+    for file in (tmp_path / "formal/model").rglob("*.yaml"):
+        file.write_text(re.sub(old, new, file.read_text("utf-8")), encoding="utf-8")
 
-    assert any("MOD-08.storage-lines" in line for line in grounding.at_design(tmp_path)[1])
+    assert any(named in line for line in grounding.at_design(tmp_path)[1])

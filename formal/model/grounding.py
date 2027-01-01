@@ -73,44 +73,88 @@ def lost_values(root: Path, base: str) -> list[str]:
     return sorted((set(then) - set(followed_values(root))) & kept)
 
 
-def targets(root: Path) -> dict[str, Any]:
-    """Each value that the design wants to change, and what it wants. The values file holds what
-    the code has today, and says the target beside it: `# design: ...`."""
+def targets(root: Path, nodes: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Each value that the design wants to change and what it wants, and each note that cannot be
+    used. The values file holds what the code has today, and says the target beside it:
+    `# design: ...`."""
+    wanted: dict[str, Any] = {}
+    wrong = []
     files = [root / "formal/model/design.yaml", *(root / "formal/model/values").glob("*.yaml")]
-    lines = [re.findall(r"(?m)^    (\w+): .*# design: (\S+)$", f.read_text("utf-8")) for f in files]
-    return {word: yaml.safe_load(to) for found in lines for word, to in found}
+    for file in sorted(files):
+        for number, line in enumerate(file.read_text("utf-8").splitlines(), 1):
+            if not re.search(r"#\s*design\b", line, re.I):
+                continue
+            note = re.fullmatch(r"    (\w+): (\S+)  # design: (true|false|\d+(?:\.\d+)?)", line)
+            word, now, to = note.groups() if note else ("", "", "")
+            today, target = yaml.safe_load(now), yaml.safe_load(to)
+            if word not in nodes or nodes[word].kind != "value":
+                wrong.append(f"{file.name}:{number}: no value with a target that can be read")
+            elif isinstance(today, bool) is not isinstance(target, bool) or today == target:
+                wrong.append(f"{file.name}:{number}: {now} cannot become {to}")
+            else:
+                wanted[word] = target
+    return wanted, wrong
 
 
 def at_design(root: Path) -> tuple[str, list[str]]:
     """What would follow if the code did all that the design asks for, with the proposals approved,
-    and what is wrong with the targets. It changes no file and no verdict: the board proves from
-    today's values."""
+    and what is wrong with that. It changes no file and no verdict: the board proves from today's
+    values. `formal/model/at_design.yaml` says which values a drill or an observation gives, and
+    which lines the design leaves open."""
     kinds, nodes = graph.load(root)
-    today = {p: graph.derive(kinds, nodes, proposals=p) for p in (False, True)}
-    wanted = targets(root)
-    for word, to in wanted.items():
-        text = (word if to else f"not {word}") if isinstance(to, bool) else f"{word} == {to!r}"
-        nodes[word] = replace(nodes[word], formula=text, expr=graph.formula(text, {}))
-    then = graph.derive(kinds, nodes, proposals=True)
-    given = {i: n.expr for i, n in nodes.items() if n.kind in ("value", "assumption", "rule")}
-    fight = graph.fighting(given)
-    wrong = [f"the sources fight: {', '.join(fight)}"] if fight else []
-    for i, node in nodes.items():
-        # A target that makes a line false contradicts it; a line that stays open is a gap.
-        if node.expr is not None and i not in given and then[i][0] != "derived":
-            core = graph.fighting({**given, i: node.expr}) or []
-            if wanted.keys() & core:
-                wrong.append(f"{i} is contradicted by {', '.join(j for j in core if j != i)}")
-        if node.approved and today[False][i][0] == "derived" and then[i][0] != "derived":
-            wrong.append(f"{i} is derived today and not at the design")
-    claims = [i for i, n in nodes.items() if n.kind == "claim"]
-    lines = ["## If the code did what the design asks for", ""]
-    for name, approved in (("Approved file", True), ("Proposed only", False)):
-        mine = [i for i in claims if nodes[i].approved is approved]
-        now = sum(today[approved is False][i][0] == "derived" for i in mine)
-        later = sum(then[i][0] == "derived" for i in mine)
-        lines += [f"{name}: {later} of {len(mine)} claims derived then; {now} today.", ""]
-    lines += [f"- `{i}`: {then[i][0]}, {then[i][1]}" for i in claims if then[i][0] != "derived"]
+    wanted, wrong = targets(root, nodes)
+    known = graph.read(root / "formal/model/at_design.yaml")
+    drills, observed = set(known["drills"]), set(known["observed"])
+    wrong += [f"{w} is marked and has no target" for w in sorted((drills | observed) - {*wanted})]
+    if wrong:
+        return "", wrong
+
+    def reached(without: set[str]) -> dict[str, Any]:
+        now = dict(nodes)
+        for word, to in wanted.items():
+            if word not in without:
+                text = (
+                    (word if to else f"not {word}") if isinstance(to, bool) else f"{word} == {to}"
+                )
+                now[word] = replace(now[word], formula=text, expr=graph.formula(text, {}))
+        return now
+
+    full = reached(set())
+    then = graph.derive(kinds, full, proposals=True)
+    today = graph.derive(kinds, nodes, proposals=False)
+    given = {i: n.expr for i, n in full.items() if n.kind in ("value", "assumption", "rule")}
+    if fight := graph.fighting(given):
+        return "", [f"the sources fight: {', '.join(fight)}"]
+    missed = [i for i, n in full.items() if i not in given and n.expr is not None]
+    missed = [i for i in missed if then[i][0] != "derived"]
+    cores = {i: graph.fighting({**given, i: full[i].expr}) for i in missed}
+    untrue = {i: [j for j in core if j != i] for i, core in cores.items() if core}
+    for name, found in (("untrue", {*untrue}), ("open", {*missed} - {*untrue})):
+        listed = set(known[name])
+        wrong += [
+            f"{i} is {name} at the design: {untrue.get(i, '')}" for i in sorted(found - listed)
+        ]
+        wrong += [f"{i} is listed as {name} and is not" for i in sorted(listed - found)]
+    wrong += [f"{i} is derived today only" for i in missed if today.get(i, " ")[0] == "derived"]
+
+    claims = [i for i, n in nodes.items() if n.kind == "claim" and n.approved]
+    states = {
+        "today": today,
+        "once everything is built, with no drill passed and no outcome observed": graph.derive(
+            kinds, reached(drills | observed), proposals=True
+        ),
+        "once every drill has passed too": graph.derive(kinds, reached(observed), proposals=True),
+        "once every outcome is observed as designed too": then,
+    }
+    lines = ["## What follows at the design", "", f"Of {len(claims)} claims of the approved file:"]
+    lines += [
+        "",
+        *(f"- {sum(s[i][0] == 'derived' for i in claims)} {n}" for n, s in states.items()),
+    ]
+    lines += ["", "### False at the design", ""]
+    lines += [f"- `{i}`: {', '.join(c)}. {known['untrue'].get(i, '')}" for i, c in untrue.items()]
+    lines += ["", "### Left open by the design", ""]
+    lines += [f"- `{i}`: {then[i][1]}" for i in missed if i not in untrue]
     return graph.written(lines), wrong
 
 
