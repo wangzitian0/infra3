@@ -334,8 +334,8 @@ def test_an_accepted_change_by_hand_does_not_make_the_source_forgotten(run):
 
 def test_a_name_that_only_the_compose_file_reads_can_be_supplied(run):
     bao = Bao()
-    run(bao, "--apply", OPENPANEL_CLIENT_ID="client-id-secret")
-    assert bao.data["OPENPANEL_CLIENT_ID"] == "client-id-secret"
+    run(bao, "--apply", CONFIGURATION_SHA256="cfg-sha-secret")
+    assert bao.data["CONFIGURATION_SHA256"] == "cfg-sha-secret"
 
 
 def test_an_empty_stored_value_with_no_source_is_missing_and_not_uncomparable(run):

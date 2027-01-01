@@ -284,7 +284,10 @@ repo_root, pdir, run_id = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 sys.path.insert(0, sys.argv[4])
 import train
 sys.path.insert(0, str(repo_root))
+from lib.compose import resolve_app_settings
 from lib.names import encode as names_encode
+facts_doc = yaml.safe_load((repo_root / "facts.yaml").read_text(encoding="utf-8")) if (repo_root / "facts.yaml").is_file() else {}
+names_doc = json.loads((repo_root / "names.json").read_text(encoding="utf-8")) if (repo_root / "names.json").is_file() else {}
 prod_pin = json.loads((repo_root / "production.json").read_text(encoding="utf-8"))
 prev_apps = prod_pin.get("apps") or {}
 dry_run = os.environ.get("PREVIEW_DRY_RUN") == "1"
@@ -430,6 +433,25 @@ def build_app_override(
     app: str, ver: str, digest: str, standins: dict | None = None, standin_env: str = ""
 ) -> Path:
     repo_prefix, svcs = meta_by_app[app]
+    app_yaml = repo_root / "services" / app / "app.yaml"
+    app_spec = yaml.safe_load(app_yaml.read_text(encoding="utf-8")) if app_yaml.is_file() else None
+    has_bucket = bool((facts_doc.get("apps") or {}).get(app, {}).get("bucket"))
+    s3_bucket = (
+        names_encode(app, "preview", ver, "s3_target").rsplit("/", 1)[1]
+        if has_bucket
+        else None
+    )
+    resolved_settings = resolve_app_settings(
+        app,
+        "preview",
+        facts_doc,
+        names_doc,
+        app_spec,
+        domain=f"preview-{run_id}-{app}.invalid",
+        s3_endpoint=f"http://infra3-preview-{run_id}-rustfs:9000" if has_bucket else None,
+        s3_bucket=s3_bucket,
+        otlp_endpoint="http://127.0.0.1:14318",
+    )
     app_env_lines = [
         "export POSTGRES_USER='todo'",
         f"export POSTGRES_PASSWORD='{pg_pw}'",
@@ -439,6 +461,11 @@ def build_app_override(
         f"export REDIS_URL='redis://:{redis_pw}@redis:6379/0'",
         f"export S3_ACCESS_KEY='{s3_ak}'",
         f"export S3_SECRET_KEY='{s3_sk}'",
+        *[
+            f"export {k}='{v.replace(chr(39), chr(39) + chr(34) + chr(39) + chr(34) + chr(39))}'"
+            for k, v in sorted(resolved_settings.items())
+            if k != "APP_PUBLIC_URL" or standins
+        ],
     ]
     if standins:
         app_env_lines.append(f"export APP_PUBLIC_URL='{app_url}'")
@@ -678,11 +705,6 @@ def run_app_smoke(app: str, ver: str, digest: str, data_subdir: str) -> bool:
         "SECRET_PATH": names_encode(app, "preview", ver, "secret_path:app"),
         "DATA_ROOT": str(data_root),
         "PORT": "8000",
-        "S3_ENDPOINT": f"http://{rustfs_proj}:9000",
-        "S3_BUCKET": names_encode(app, "preview", ver, "s3_target").rsplit("/", 1)[1],
-        "S3_REGION": "us-east-1",
-        "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:14318",
-        "OTEL_SERVICE_NAME": f"infra3-{app}-preview",
     }
     print(f"==> preview booting blank-store {proj} ({ver})", flush=True)
     up = compose_run(proj, files, env, ["up", "-d", "--wait", "--wait-timeout", "180"])

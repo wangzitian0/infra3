@@ -147,9 +147,6 @@ services:
     depends_on:
       vault-agent:
         condition: service_healthy
-    environment:
-      S3_ENDPOINT: "${S3_ENDPOINT:?S3_ENDPOINT is required}"
-      S3_BUCKET: "${S3_BUCKET:?S3_BUCKET is required}"
     command:
       - sh
       - -c
@@ -198,22 +195,6 @@ services:
       CONFIGURATION_SHA256: "${CONFIGURATION_SHA256:-}"
       RELEASE_ID: "${RELEASE_ID:-}"
       INFRA_SERVICE_ID: "${INFRA_SERVICE_ID:?INFRA_SERVICE_ID is required}"
-      S3_ENDPOINT: "${S3_ENDPOINT:?S3_ENDPOINT is required}"
-      S3_BUCKET: "${S3_BUCKET:?S3_BUCKET is required}"
-      S3_REGION: "${S3_REGION:-us-east-1}"
-      LLM_BASE_URL: "${LLM_BASE_URL:-https://api.z.ai/api/coding/paas/v4}"
-      LLM_PROVIDER: "${LLM_PROVIDER:-zai}"
-      LLM_SMALL_MODEL: "${LLM_SMALL_MODEL:-glm-5.3-flash}"
-      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:?OTEL_EXPORTER_OTLP_ENDPOINT is required}"
-      OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-infra3-canary-todo}"
-      OPENPANEL_API_URL: "${OPENPANEL_API_URL:-}"
-      OPENPANEL_CLIENT_ID: "${OPENPANEL_CLIENT_ID:-}"
-      OPENPANEL_SCRIPT_URL: "${OPENPANEL_SCRIPT_URL:-}"
-      CANARY_DOMAIN: "${PUBLIC_DOMAIN:?PUBLIC_DOMAIN is required}"
-      CANARY_SERVICE_NAME: "canary-${ENVIRONMENT}"
-      REDIS_KEY_PREFIX: "canary:${ENVIRONMENT}:"
-      S3_KEY_PREFIX: "canary/${ENVIRONMENT}/"
-      PREFECT_API_URL: "http://prefect:4200/api"
     volumes:
       - secrets:/secrets:ro
     networks:
@@ -255,13 +236,11 @@ services:
     command:
       - sh
       - -c
-      - ". /secrets/app.env && exec python /app/worker.py --interval 30 --health-url http://app:8000/health"
+      - ". /secrets/app.env && export OTEL_SERVICE_NAME=\"$${OTEL_SERVICE_NAME:-infra3-canary}-worker\" && exec python /app/worker.py --interval 30 --health-url http://app:8000/health"
     environment:
       ENVIRONMENT: "${ENVIRONMENT:?ENVIRONMENT is required}"
       SERVICE_VERSION: "${SERVICE_VERSION:?SERVICE_VERSION is required}"
       INFRA_SERVICE_ID: "${INFRA_SERVICE_ID:?INFRA_SERVICE_ID is required}"
-      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:?OTEL_EXPORTER_OTLP_ENDPOINT is required}"
-      OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-infra3-canary-todo}-worker"
     volumes:
       - secrets:/secrets:ro
     networks:
@@ -288,19 +267,11 @@ services:
     command:
       - sh
       - -c
-      - ". /secrets/app.env && exec python /app/reminders.py"
+      - ". /secrets/app.env && export OTEL_SERVICE_NAME=\"$${OTEL_SERVICE_NAME:-infra3-canary}-reminder\" && export PREFECT_RUNNER_POLL_FREQUENCY=2 && exec python /app/reminders.py"
     environment:
       ENVIRONMENT: "${ENVIRONMENT:?ENVIRONMENT is required}"
       SERVICE_VERSION: "${SERVICE_VERSION:?SERVICE_VERSION is required}"
       INFRA_SERVICE_ID: "${INFRA_SERVICE_ID:?INFRA_SERVICE_ID is required}"
-      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:?OTEL_EXPORTER_OTLP_ENDPOINT is required}"
-      OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-infra3-canary-todo}-reminder"
-      OPENPANEL_API_URL: "${OPENPANEL_API_URL:-}"
-      OPENPANEL_CLIENT_ID: "${OPENPANEL_CLIENT_ID:-}"
-      CANARY_SERVICE_NAME: "canary-${ENVIRONMENT}"
-      REDIS_KEY_PREFIX: "canary:${ENVIRONMENT}:"
-      PREFECT_API_URL: "http://prefect:4200/api"
-      PREFECT_RUNNER_POLL_FREQUENCY: "2"
     volumes:
       - secrets:/secrets:ro
     networks:

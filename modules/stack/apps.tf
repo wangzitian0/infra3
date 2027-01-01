@@ -7,8 +7,6 @@ locals {
   app_env        = local.is_app_env ? var.app_environment : ""
   is_prod_env    = local.app_env == "production"
   prod_pin       = local.is_prod_env ? jsondecode(file("${path.module}/../../production.json")) : null
-  otlp_shared    = local.names.shared.otlp
-  an_shared      = local.names.shared.analytics
   app_data_roots = { production = "/srv/infra3-prod", staging = "/srv/infra3-staging", preview = "/srv/infra3-preview" }
   rustfs_paths   = { production = "/srv/rustfs/data", staging = "/srv/rustfs-staging", preview = "/srv/rustfs-preview" }
   app_descriptions = {
@@ -121,18 +119,18 @@ locals {
         RELEASE_ID                  = local.is_prod_env ? local.prod_pin.train : null
         INFRA_SERVICE_ID            = "${app}/app"
         PORT                        = "8000"
-        S3_ENDPOINT                 = cfg.inst.s3_target != null ? "http://${split("/", cfg.inst.s3_target)[0]}:9000" : null
-        S3_BUCKET                   = cfg.inst.s3_target != null ? split("/", cfg.inst.s3_target)[1] : null
-        S3_REGION                   = cfg.inst.s3_target != null ? "us-east-1" : null
-        OTEL_EXPORTER_OTLP_ENDPOINT = "http://${local.otlp_shared.internal_host}:${local.otlp_shared.port}"
-        OTEL_SERVICE_NAME           = "infra3-${app}-${local.app_env}"
-        OPENPANEL_API_URL           = "http://${local.an_shared.internal_host}:${local.an_shared.port}"
+        S3_ENDPOINT                 = null
+        S3_BUCKET                   = null
+        S3_REGION                   = null
+        OTEL_EXPORTER_OTLP_ENDPOINT = null
+        OTEL_SERVICE_NAME           = null
+        OPENPANEL_API_URL           = null
         OPENPANEL_CLIENT_ID         = null
-        OPENPANEL_SCRIPT_URL        = "https://${local.an_shared.ingest_host}/op1.js"
+        OPENPANEL_SCRIPT_URL        = null
         LLM_API_KEY                 = null
         LLM_BASE_URL                = null
-        FORWARDED_ALLOW_IPS         = "127.0.0.1,::1"
-        GITHUB_ACTIONS              = "false"
+        FORWARDED_ALLOW_IPS         = null
+        GITHUB_ACTIONS              = null
       }
       extra_env = merge(
         {

@@ -367,7 +367,11 @@ def test_preview_train_generates_zero_secret_compose_overrides_and_pinback(
     assert "S3_ACCESS_KEY_ID" not in canary_text
     assert "dokploy-network" in canary_text
     assert "egress" in canary_text
-    assert "preview-42" not in canary_text
+    assert "container_name" not in canary_text
+    canary_doc = yaml.safe_load(canary_text)
+    va_cmd = canary_doc["services"]["vault-agent"]["entrypoint"][2]
+    assert "export S3_ENDPOINT='http://infra3-preview-42-rustfs:9000'" in va_cmd
+    assert "export CANARY_DOMAIN='preview-42-canary.invalid'" in va_cmd
 
     bad_green = {"canary": {"version": "v0.0.1", "images": {"app": "sha256:" + "0" * 64}}}
     bad = subprocess.run(
