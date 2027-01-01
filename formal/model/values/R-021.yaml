@@ -15,6 +15,7 @@ units:
     programs_that_read_or_write_drive: 1
     warehouse_copy_is_encrypted_before_upload: true
     warehouse_copy_target_has_object_lock: true
+    warehouse_copy_lock_days: 30
     hot_copy_alert_age_hours: 0.75
     missing_copy_check_wait_hours: 1
   MOD-01.r1:

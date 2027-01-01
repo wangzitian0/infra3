@@ -15,7 +15,7 @@ nodes:
     module: MOD-01
     says: The locked backup bucket sits in an account whose only member is the owner, and no machine or AI account holds a token that edits its configuration.
     formula: members_of_the_locked_backup_account == 1 and machine_or_ai_tokens_that_edit_the_locked_bucket == 0
-    source: round 1; to build (wangzitian0/infra3#295)
+    source: 'round 1; to build (wangzitian0/infra3#295); no second account needed: a bucket-scoped object token cannot change lock rules (Cloudflare permissions; inferred, to be tested)'
   owner_only_lock_rule:
     kind: rule
     says: Only a member or a configuration token can change a lock rule.
@@ -65,20 +65,20 @@ nodes:
     says: Where one tested program holds the remote, every read and write goes through it.
     formula: implies((programs_that_read_or_write_drive == 1), every_read_and_write_of_google_drive_goes_through_one_tested_place)
     source: 'round 1: why the promise gives the claim'
-  a_second_store_with_object_lock_is_paid_for:
+  the_backup_machine_is_apart_and_big_enough:
     kind: assumption
-    says: The owner pays for object storage outside R2 that offers an object lock, such as Backblaze B2.
-    source: 'outside: the owner accepts a purchase; Google Drive has no object lock'
+    says: The backup machine is a physical machine apart from the home host, with disk enough for the warehouse copy.
+    source: 'outside: to check; the warehouse size is not counted'
   MOD-08.warehouse-copy-locked:
     kind: promise
     module: MOD-08
-    says: The warehouse's cold copy is encrypted before upload and written to a locked bucket outside R2.
-    formula: warehouse_copy_is_encrypted_before_upload and warehouse_copy_target_has_object_lock
-    source: round 1; to build
+    says: The warehouse's cold copy is encrypted before upload and written to the object-locked RustFS of the backup machine.
+    formula: warehouse_copy_is_encrypted_before_upload and warehouse_copy_target_has_object_lock and warehouse_copy_lock_days >= 30
+    source: 'round 1; partly: storage_backup.sh already locks copies in the backup machine''s RustFS; the warehouse source is to build'
   warehouse_copy_locked_rule:
     kind: rule
-    says: An encrypted copy under an object lock is both.
-    formula: implies((warehouse_copy_is_encrypted_before_upload and warehouse_copy_target_has_object_lock) and a_second_store_with_object_lock_is_paid_for, the_warehouse_cold_copy_is_encrypted_and_locked)
+    says: An encrypted copy under an object lock is both, and it needs no bought storage.
+    formula: implies((warehouse_copy_is_encrypted_before_upload and warehouse_copy_target_has_object_lock and warehouse_copy_lock_days >= 30) and the_backup_machine_is_apart_and_big_enough, the_warehouse_cold_copy_is_encrypted_and_locked)
     source: 'round 1: why the promise gives the claim'
   MOD-08.hot-alert-age:
     kind: promise

@@ -34,7 +34,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M2-03` dokploy00 OpenBao auto-unseal retries and Swarm address
 
-- [R-013](proof/R-013.md) Four-Vault Secret SSOT and tmpfs Injection · **open** 0 of 13 parts derived; not approved as stated in full · if the proposals pass: **open** 5 of 13 parts derived; not approved as stated in full · lines waiting for the owner: 20
+- [R-013](proof/R-013.md) Four-Vault Secret SSOT and tmpfs Injection · **open** 0 of 13 parts derived; not approved as stated in full · if the proposals pass: **open** 4 of 13 parts derived; not approved as stated in full · lines waiting for the owner: 19
 
 ### `V-M2-07` Three-environment serial release train and module contract closure
 

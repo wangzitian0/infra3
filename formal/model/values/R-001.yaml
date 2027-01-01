@@ -5,9 +5,12 @@ units:
     server_bucket_token_can_edit_bucket_configuration: false
     locked_bucket_rule_is_indefinite: true
     server_bucket_token_grants_object_read_and_write: true
-    owner_secrets_the_code_places_beyond_the_bucket_key: 0
     rules_without_the_owner_as_bypass_actor: 0
     release_job_accepts_a_force_from_the_owner: true
+  MOD-02.r1:
+    owner_secrets_the_code_places_beyond_the_bucket_key: 0
+    owner_logins_forward_an_agent_or_copy_a_key: false
+    owner_login_profile_on_a_server_is_wiped_at_session_end: true
   MOD-03.r1:
     internal_flows_from_the_sandbox_to_production_machines: 0
     the_sandbox_is_dropped_towards_the_home_network: true

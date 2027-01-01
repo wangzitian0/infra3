@@ -12,8 +12,8 @@ nodes:
     source: 'round 1: why the promise gives the claim'
   old_copies_go_only_through_the_delete_step:
     kind: assumption
-    says: Old copies on the VPS are deleted only through the delete step.
-    source: 'outside: the owner accepts; nothing stops a manual delete on the VPS'
+    says: Old copies on the VPS are removed only by the delete script, by an agent on the owner's confirmation, or by the owner.
+    source: 'outside: the owner accepted (2027-01-01); a delete by the owner or on their confirmation is their override'
   MOD-08.delete-needs-proof:
     kind: promise
     module: MOD-08

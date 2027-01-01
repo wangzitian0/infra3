@@ -14,20 +14,20 @@ nodes:
     says: A token without configuration rights cannot change the lock, and an indefinite lock keeps every copy from that token for as long as the rule stands.
     formula: implies((server_bucket_token_bucket_count == 1 and not server_bucket_token_can_edit_bucket_configuration and locked_bucket_rule_is_indefinite and server_bucket_token_grants_object_read_and_write) and r2_lock_refuses_delete_and_overwrite, (buckets_the_owner_key_on_a_server_reaches == 1 and locks_a_key_on_a_server_can_change == 0 and stored_copies_a_key_on_a_server_can_delete_or_change == 0) and (the_owner_key_on_a_server_writes_and_reads))
     source: 'round 1: why the promise gives the claim'
-  owner_signs_in_to_no_account_on_a_server:
+  a_login_wiped_at_session_end_does_not_reside:
     kind: assumption
-    says: The owner never signs in to an account of their own on any server, the shared browser of ops00 included.
-    source: 'outside: the owner accepts (it covers the ops00 browser)'
-  MOD-01.no-owner-secret-placed:
+    says: A credential or cookie that lives only in the owner's own open session, and is wiped when it ends, does not count as residing on the server.
+    source: 'outside: open, the owner has not been asked; while a session is open an AI account with root on that machine can read it'
+  MOD-02.owner-login-leaves-nothing:
     kind: promise
-    module: MOD-01
-    says: The code places no secret of the owner's on a server but the locked bucket's token.
-    formula: owner_secrets_the_code_places_beyond_the_bucket_key == 0
-    source: 'round 1; to build: no check lists what the code places'
-  no_owner_secret_placed_rule:
+    module: MOD-02
+    says: The owner logs in on a server without forwarding an agent or copying a key, and any account login there runs in a profile held in memory that is wiped when the session ends; the code places no secret of the owner's but the bucket token.
+    formula: owner_secrets_the_code_places_beyond_the_bucket_key == 0 and not owner_logins_forward_an_agent_or_copy_a_key and owner_login_profile_on_a_server_is_wiped_at_session_end
+    source: 'round 1; to build: no separate login user or wiped profile exists'
+  owner_login_leaves_nothing_rule:
     kind: rule
-    says: An owner secret reaches a server only if code puts it there or the owner types it there.
-    formula: implies((owner_secrets_the_code_places_beyond_the_bucket_key == 0) and owner_signs_in_to_no_account_on_a_server, owner_secrets_on_servers_beyond_the_bucket_key == 0)
+    says: An owner secret stays on a server only if code puts it there or a login leaves it there.
+    formula: implies((owner_secrets_the_code_places_beyond_the_bucket_key == 0 and not owner_logins_forward_an_agent_or_copy_a_key and owner_login_profile_on_a_server_is_wiped_at_session_end) and a_login_wiped_at_session_end_does_not_reside, owner_secrets_on_servers_beyond_the_bucket_key == 0)
     source: 'round 1: why the promise gives the claim'
   onepassword_and_pve_enforce_their_grants:
     kind: assumption
@@ -36,7 +36,7 @@ nodes:
   MOD-03.sandbox-walls:
     kind: promise
     module: MOD-03
-    says: The sandbox has no internal flow to a production machine, the home network, the host or ops00, sends its telemetry to a public address, and its 1Password account is granted its own vault only.
+    says: The sandbox has no internal flow to a production or management machine, the home network, the host or ops00, sends its telemetry to a public address, and its 1Password account is granted its own vault only.
     formula: internal_flows_from_the_sandbox_to_production_machines == 0 and the_sandbox_is_dropped_towards_the_home_network and sandbox_telemetry_goes_through_a_public_address and other_vaults_granted_to_the_sandbox_account == 0
     source: 'round 1; partly: firewall on main (stacks/00-foundation/firewall.tf); public-address telemetry and vault grant check to build'
   sandbox_walls_rule:

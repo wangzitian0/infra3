@@ -1,18 +1,14 @@
 nodes:
-  vaults_fit_the_daily_read_quota:
-    kind: assumption
-    says: The four vaults hold at most 200 items, so a daily export stays inside the account's daily read limit beside the other reads.
-    source: 'verified limit: 1,000 reads a day per individual account (1Password docs); item count not counted'
   MOD-08.vault-export-daily:
     kind: promise
     module: MOD-08
-    says: A daily timer reads the four vaults with their read accounts, encrypts the items and stores the copy.
-    formula: 0 < vault_export_period_hours <= 24 and vaults_in_the_export == 4
-    source: 'round 1; to build: storage_backup.sh only reads an export that nothing makes'
+    says: A 1Password Connect server serves the reads of a daily timer that encrypts the items of the four vaults and stores the copy, so the export does not count against the daily request limit.
+    formula: 0 < vault_export_period_hours <= 24 and vaults_in_the_export == 4 and connect_server_serves_the_vault_reads
+    source: 'round 1; to build: no Connect server and no export job; R-014 (deprecated) once prohibited Connect on dokploy00'
   vault_export_daily_rule:
     kind: rule
-    says: A job that runs daily and reads all four vaults makes a daily offline copy.
-    formula: implies((0 < vault_export_period_hours <= 24 and vaults_in_the_export == 4) and vaults_fit_the_daily_read_quota, an_offline_vault_copy_is_made_every_day)
+    says: A job that runs daily, reads all four vaults and is not stopped by a request limit makes a daily offline copy.
+    formula: implies((0 < vault_export_period_hours <= 24 and vaults_in_the_export == 4 and connect_server_serves_the_vault_reads), an_offline_vault_copy_is_made_every_day)
     source: 'round 1: why the promise gives the claim'
   MOD-08.vault-export-kept:
     kind: promise
@@ -33,7 +29,7 @@ nodes:
   a_person_edits_only_the_original:
     kind: assumption
     says: A person changes a secret only at its original, never at a synced copy.
-    source: 'outside: the owner accepts'
+    source: 'outside: the owner accepted (2027-01-01): one source of truth'
   MOD-04.original-and-replica:
     kind: promise
     module: MOD-04
@@ -53,8 +49,8 @@ nodes:
     source: 'round 1; partly: accounts made by hand; check to build'
   one_account_per_vault_rule:
     kind: rule
-    says: A service account reads only the vaults granted to it.
-    formula: implies((service_accounts_granted_two_vaults == 0) and onepassword_and_pve_enforce_their_grants, each_vault_is_read_by_its_own_account_only)
+    says: A service account reads only the vaults granted to it; a Connect server is a second reader of every vault it serves.
+    formula: implies((service_accounts_granted_two_vaults == 0) and onepassword_and_pve_enforce_their_grants and not connect_server_serves_the_vault_reads, each_vault_is_read_by_its_own_account_only)
     source: 'round 1: why the promise gives the claim'
   MOD-04.no-password-manager-on-business:
     kind: promise

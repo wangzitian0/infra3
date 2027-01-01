@@ -10,6 +10,7 @@ units:
   MOD-08.r1:
     vault_export_period_hours: 24
     vaults_in_the_export: 4
+    connect_server_serves_the_vault_reads: true
     vault_copy_retention_days: 92
   MOD-04.r1:
     secrets_with_two_originals: 0
