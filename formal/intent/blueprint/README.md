@@ -30,8 +30,8 @@ look for one of these.
 | Copy schedule | `hot_copy_period_hours`, `hot_copy_max_run_hours`, `code_prod_backup_period_hours`, `code_prod_backup_max_run_hours` |
 | Alert delay, seconds | `server_silence_to_alert_sec`, `monitor_silence_to_alert_sec` |
 | Who reaches what | `connections_from_<who>_into_<what>`, a count |
-| Who can change a locked copy | `locks_<who>_can_change`, `locked_copies_<who>_can_delete_or_change`, counts |
-| Secrets | `business_secrets_read_from_1password_at_run_time`, a count |
+| Who can change a lock or a stored copy | `locks_<who>_can_change`, `stored_copies_<who>_can_delete_or_change`, counts |
+| Secrets | `business_secrets_read_at_run_time_from_anywhere_but_openbao`, a count |
 
 A line that a proof needs and that no sentence of the owner's states is proposed in
 `formal/model/proposed/`, with a `source`.

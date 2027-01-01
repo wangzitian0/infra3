@@ -58,7 +58,7 @@ nodes:
     kind: claim
     of: R-013
     says: "The applications of the business plane read their secrets at run time only from OpenBao, never from 1Password."
-    formula: "business_secrets_read_from_1password_at_run_time == 0"
+    formula: "business_secrets_read_at_run_time_from_anywhere_but_openbao == 0"
     not_yet: "No check reads where an application gets each secret while it runs (wangzitian0/infra3#470)."
 
   R-013.one-source:
@@ -87,6 +87,12 @@ nodes:
     says: "No secret made elsewhere on the platform reaches a state file through a variable or an environment block."
     formula: "no_platform_secret_reaches_state_through_an_input"
     not_yet: "No check follows where the value of a variable comes from; AppRole secret IDs reach state this way today (wangzitian0/infra3#468)."
+
+  R-013.code-writes-no-vault:
+    kind: claim
+    of: R-013
+    says: "No code here writes to the password manager."
+    formula: "code_that_writes_to_the_password_manager == 0"
 
   R-013.no-reusable-join-key:
     kind: claim

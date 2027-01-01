@@ -48,8 +48,8 @@ nodes:
   MOD-05.silent-server-alerts:
     kind: promise
     module: MOD-05
-    says: "An incomplete report of any pool VM, and a missing report of a pool VM other than the sandbox, raise an alert: not before three heartbeats are missed, and the line after which a report is stale plus the checks before sending add up to at most 120 seconds."
-    formula: "host_report_stale_after_sec + alert_check_period_sec * (alert_checks_before_send - 1) >= 3 * (host_report_period_sec + host_report_timer_slack_sec + host_report_run_max_sec) and host_report_stale_after_sec + alert_check_period_sec * alert_checks_before_send <= 120 and silent_server_is_alerted and incomplete_report_is_alerted"
+    says: "An incomplete report of any pool VM, and a missing report of a pool VM other than the sandbox, raise an alert: not before three heartbeats are missed, and the line after which a report is stale plus the checks before sending add up to at most 120 seconds, as do the checks before an incomplete report is sent."
+    formula: "host_report_stale_after_sec + alert_check_period_sec * (alert_checks_before_send - 1) >= 3 * (host_report_period_sec + host_report_timer_slack_sec + host_report_run_max_sec) and host_report_stale_after_sec + alert_check_period_sec * alert_checks_before_send <= 120 and alert_check_period_sec * alert_checks_before_send <= 120 and silent_server_is_alerted and incomplete_report_is_alerted"
     not_yet: "A report is stale above 300 seconds and the evaluator sends at its third check, 60 seconds apart: 480 seconds (wangzitian0/infra3#431)."
 
   MOD-05.silent-sandbox-alerts:
@@ -62,9 +62,9 @@ nodes:
   MOD-08.monitor-watched:
     kind: promise
     module: MOD-08
-    says: "The watchdog outside the house raises an alert when the evaluator's heartbeat stops: not before three are missed, and its stale line plus its interval add up to at most 120 seconds."
-    formula: "3 * (alert_check_period_sec + alert_check_run_max_sec) <= monitor_heartbeat_stale_after_sec and monitor_heartbeat_stale_after_sec + watchdog_check_period_sec <= 120 and silent_monitor_is_alerted"
-    not_yet: "The evaluator beats every 60 seconds, the line is 180 and the watchdog looks every 300. With a beat of 30 the line is at least 90, so the watchdog has to look every 30 seconds: twice in each run of a once-a-minute trigger (wangzitian0/infra3#431)."
+    says: "The watchdog outside the house raises an alert when the evaluator's heartbeat stops: it beats at least every 30 seconds, not before three are missed, and its stale line plus its interval add up to at most 120 seconds."
+    formula: "alert_check_period_sec + alert_check_run_max_sec <= 30 and 3 * (alert_check_period_sec + alert_check_run_max_sec) <= monitor_heartbeat_stale_after_sec and monitor_heartbeat_stale_after_sec + watchdog_check_period_sec <= 120 and silent_monitor_is_alerted"
+    not_yet: "The evaluator beats every 60 seconds, the line is 180 and the watchdog looks every 300. With a beat of exactly 30 the line is at least 90, so the watchdog has to look every 30 seconds, more often than a once-a-minute trigger (wangzitian0/infra3#431)."
 
   R-023.full-disk-alerted:
     kind: claim
@@ -85,9 +85,9 @@ nodes:
   R-023.silent-vm-alerted:
     kind: claim
     of: R-023
-    says: "A pool VM that misses 3 heartbeats in a row, and not fewer, or that sends an incomplete report, raises an alert within 2 minutes of going silent."
-    formula: "host_report_stale_after_sec + alert_check_period_sec * (alert_checks_before_send - 1) >= 3 * (host_report_period_sec + host_report_timer_slack_sec + host_report_run_max_sec) and incomplete_report_is_alerted and server_silence_to_alert_sec <= 120 and monitor_silence_to_alert_sec <= 120"
-    not_yet: "The alert leaves up to 480 seconds after the last report, and up to 540 seconds for the VM that runs the evaluator: a report is stale only above 300 seconds and the evaluator then sends at its third check (wangzitian0/infra3#431)."
+    says: "A pool VM that misses 3 heartbeats in a row, and not fewer, or that sends an incomplete report, raises an alert within 2 minutes: of going silent, or of the incomplete report arriving."
+    formula: "host_report_stale_after_sec + alert_check_period_sec * (alert_checks_before_send - 1) >= 3 * (host_report_period_sec + host_report_timer_slack_sec + host_report_run_max_sec) and incomplete_report_is_alerted and server_silence_to_alert_sec <= 120 and monitor_silence_to_alert_sec <= 120 and incomplete_report_to_alert_sec <= 120"
+    not_yet: "The alert leaves up to 480 seconds after the last report, and up to 540 seconds for the VM that runs the evaluator: a report is stale only above 300 seconds and the evaluator then sends at its third check; no figure bounds the delay for an incomplete report (wangzitian0/infra3#431)."
 
   R-023.silent-sandbox-alerted:
     kind: claim

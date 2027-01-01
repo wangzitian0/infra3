@@ -4,7 +4,7 @@ links:
     - sentence: a4392b9f113eb108
       note: The older model keeps no formula for it. The relation between the warning and the cleanup
         line is design, kept by the promise MOD-08.storage-lines (wangzitian0/infra3#435).
-    - sentence: c6ed1f08f9447b71
+    - sentence: e27bfbf172180885
       clauses:
         - container_autostart_and_liveness
       missing: that a heartbeat arrives, its 30 second interval, the alert after three missed

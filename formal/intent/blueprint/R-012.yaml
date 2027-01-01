@@ -30,7 +30,7 @@ nodes:
     kind: claim
     of: R-012
     says: "The release writes the production version file for its train; adding an application does not edit it by hand."
-    formula: "the_release_writes_the_production_version_file"
+    formula: "the_release_of_each_train_writes_the_production_version_file_of_that_train and hand_edits_of_the_version_file_to_add_an_application == 0"
     not_yet: "No check reads who writes that file (wangzitian0/infra3#495)."
 
   R-012.address-change-edits-no-code:
