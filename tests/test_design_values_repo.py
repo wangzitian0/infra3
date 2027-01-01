@@ -79,13 +79,13 @@ NO_SECRET_IN_STATE = {
 # Settings of the plain-text environment that hold nothing secret.
 PUBLIC_SETTINGS = {
     "APP_CONTAINER",
+    "CONFIGURATION_SHA256",
     "DATA_PATH",
     "DATA_ROOT",
     "ENVIRONMENT",
     "EXPECTED_JOB_SERVERS",
     "EXPECTED_PROD_APP_CONTAINERS",
     "FORWARDED_ALLOW_IPS",
-    "GIT_COMMIT_SHA",
     "GITHUB_ACTIONS",
     "IMAGE_DIGEST",
     "INFRA_SERVICE_ID",

@@ -189,11 +189,10 @@ services:
       - sh
       - -c
       - ". /secrets/app.env && python -m infra2_sdk.delivery start-schema --manifest /app/runtime-hooks.manifest.json && exec python /app/app.py"
-    environment:
+    environment: &canary_environment
       PORT: "${PORT:-8000}"
       ENVIRONMENT: "${ENVIRONMENT:?ENVIRONMENT is required}"
       SERVICE_VERSION: "${SERVICE_VERSION:?SERVICE_VERSION is required}"
-      GIT_COMMIT_SHA: "${GIT_COMMIT_SHA:-unknown}"
       IMAGE_DIGEST: "${IMAGE_DIGEST:-}"
       CONFIGURATION_SHA256: "${CONFIGURATION_SHA256:-}"
       RELEASE_ID: "${RELEASE_ID:-}"
@@ -233,6 +232,32 @@ services:
       - "traefik.http.routers.canary-${ENVIRONMENT}.tls=true"
       - "traefik.http.routers.canary-${ENVIRONMENT}.service=canary-${ENVIRONMENT}"
       - "traefik.http.services.canary-${ENVIRONMENT}.loadbalancer.server.port=8000"
+
+  release-check:
+    image: *canary_image
+    pull_policy: always
+    profiles: [release-check]
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+    mem_limit: "384m"
+    cpus: 0.5
+    cpu_shares: 512
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command:
+      - sh
+      - -c
+      - ". /secrets/app.env && python -m infra2_sdk.config assert /app/env.manifest.json --deployed && python -m infra2_sdk.delivery check-schema --manifest /app/runtime-hooks.manifest.json"
+    environment: *canary_environment
+    volumes:
+      - secrets:/secrets:ro
+    networks:
+      - backend
 
   worker:
     image: *canary_image

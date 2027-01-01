@@ -53,6 +53,15 @@ PREFECT_IMAGE = (
     "@sha256:cb6874b745d3c61b0bcfd6a1d65c6bf7bd1427aaceea203625ce5923ce8a61f8"
 )
 APP_USER = "65532:65532"
+# What a release asks of the new image while the old one still serves: the command that
+# modules/stack gives Dokploy runs this before `up`, which is what stops the old containers.
+# A one-shot service that the app depends on would be too late: `up` replaces every changed
+# container first and waits for dependencies after.
+RELEASE_CHECK = "release-check"
+_SETTINGS_CHECK = "python -m infra2_sdk.config assert /app/env.manifest.json --deployed"
+_SCHEMA_CHECK = (
+    "python -m infra2_sdk.delivery check-schema --manifest /app/runtime-hooks.manifest.json"
+)
 
 _SECRETS_CTMPL_PRINTF = (
     "printf '{{- with secret \"kv/data/%s\" -}}\\n{{- range $$k, $$v := .Data.data }}\\n"
@@ -310,6 +319,39 @@ def _s3_init_lines(image_ref: str) -> list[str]:
     ]
 
 
+def _release_check_lines(
+    image_ref: str, environment_ref: str, resources: dict[str, Any], database: str | None
+) -> list[str]:
+    """The one-shot check of the settings, then of the schema. Its profile keeps it out of `up`."""
+    checks = [". /secrets/app.env", _SETTINGS_CHECK, *([_SCHEMA_CHECK] if database else [])]
+    lines = [
+        f"  {RELEASE_CHECK}:",
+        f"    image: {image_ref}",
+        "    pull_policy: always",
+        f"    profiles: [{RELEASE_CHECK}]",
+        f'    user: "{APP_USER}"',
+        "    cap_drop:",
+        "      - ALL",
+        "    security_opt:",
+        "      - no-new-privileges:true",
+        '    restart: "no"',
+    ]
+    _emit_resources(lines, "    ", resources)
+    _emit_depends_on(lines, "    ", {database or "vault-agent": "service_healthy"})
+    lines.extend(
+        [
+            "    command:",
+            "      - sh",
+            "      - -c",
+            f"      - {_yaml_quote(' && '.join(checks))}",
+            f"    environment: {environment_ref}",
+        ]
+    )
+    _emit_list(lines, "    ", "volumes", ["secrets:/secrets:ro"])
+    _emit_list(lines, "    ", "networks", ["backend" if database else "egress"])
+    return lines
+
+
 def render_app_compose(
     app_name: str, app_spec: dict[str, Any], facts_app: dict[str, Any]
 ) -> str:
@@ -358,7 +400,6 @@ def render_app_compose(
         "PORT": f"${{PORT:-{port}}}",
         "ENVIRONMENT": "${ENVIRONMENT:?ENVIRONMENT is required}",
         "SERVICE_VERSION": "${SERVICE_VERSION:?SERVICE_VERSION is required}",
-        "GIT_COMMIT_SHA": "${GIT_COMMIT_SHA:-unknown}",
         "IMAGE_DIGEST": "${IMAGE_DIGEST:-}",
         "CONFIGURATION_SHA256": "${CONFIGURATION_SHA256:-}",
         "RELEASE_ID": "${RELEASE_ID:-}",
@@ -406,7 +447,7 @@ def render_app_compose(
             "      - sh",
             "      - -c",
             f"      - {_yaml_quote(f'. /secrets/app.env && {app_command}')}",
-            "    environment:",
+            f"    environment: &{app_name}_environment",
         ]
     )
     _emit_mapping(app_lines, "      ", app_env)
@@ -434,6 +475,14 @@ def render_app_compose(
         ]
     )
     sections.append(app_lines)
+    sections.append(
+        _release_check_lines(
+            app_image_ref,
+            f"*{app_name}_environment",
+            dict(app_spec.get("resources") or {}),
+            "postgres" if has_postgres else None,
+        )
+    )
 
     for proc_name, proc in processes.items():
         proc_deps = {dep: "service_healthy" for dep in (proc.get("depends_on") or ["app"])}

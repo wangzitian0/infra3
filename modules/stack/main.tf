@@ -51,6 +51,16 @@ locals {
     )
   }
 
+  # The hash of what Dokploy is handed: the compose file and the plain settings, without the login to
+  # the secret store, which changes on a rotation and has no place on a health page.
+  settings_sha256 = {
+    for k, s in local.all_compose_stacks : k => sha256(jsonencode([
+      local.rendered_compose[k],
+      s.sdk_env,
+      { for name, value in s.extra_env : name => value if !contains(["VAULT_ROLE_ID", "VAULT_SECRET_ID"], name) },
+    ]))
+  }
+
   # Flatten infra2-sdk contract env keys (omitting unset optional keys) and merge extra_env.
   rendered_env = {
     for k, s in local.all_compose_stacks : k => merge(
@@ -71,9 +81,8 @@ locals {
           PORT                        = s.sdk_env.PORT
           ENVIRONMENT                 = s.sdk_env.ENVIRONMENT
           SERVICE_VERSION             = s.sdk_env.SERVICE_VERSION
-          GIT_COMMIT_SHA              = s.sdk_env.GIT_COMMIT_SHA
           IMAGE_DIGEST                = s.sdk_env.IMAGE_DIGEST
-          CONFIGURATION_SHA256        = s.sdk_env.CONFIGURATION_SHA256
+          CONFIGURATION_SHA256        = local.settings_sha256[k]
           RELEASE_ID                  = s.sdk_env.RELEASE_ID
           INFRA_SERVICE_ID            = s.sdk_env.INFRA_SERVICE_ID
           FORWARDED_ALLOW_IPS         = s.sdk_env.FORWARDED_ALLOW_IPS
@@ -143,6 +152,7 @@ resource "dokploy_compose" "stack" {
   server_id        = each.value.server_id
   deploy_on_change = false
   pull_images      = true
+  command          = each.value.command
   env              = local.rendered_env[each.key]
 
   raw {
