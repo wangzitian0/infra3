@@ -12,7 +12,7 @@ nodes:
   router_holds_no_address_of_a_machine:
     kind: assumption
     says: "The router and the access points hold no address of a machine."
-    source: "the owner accepted it as an assumption, 2027-01-01"
+    source: "not confirmed: the owner judges it with this change"
   MOD-02.render-hand-places:
     kind: promise
     module: MOD-02

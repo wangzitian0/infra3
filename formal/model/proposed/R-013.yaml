@@ -7,7 +7,7 @@ nodes:
   the_client_that_makes_join_keys_is_no_join_key:
     kind: assumption
     says: "The client that makes one-time join keys does not count as a reusable join key."
-    source: "the owner accepted it, 2027-01-01"
+    source: "not confirmed: the owner judges it with this change"
   the_password_vendor_allows_1000_reads_a_day:
     kind: assumption
     says: "1Password lets the account read and write 1000 times a day."

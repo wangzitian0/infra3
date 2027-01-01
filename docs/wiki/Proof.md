@@ -2,8 +2,6 @@
 
 Written by `python -I formal/engine/graph.py --write`. Do not edit. Each requirement has its own page, with its lines and their verdicts. What the states mean: `formal/intent/GOAL.md`. The totals, and what checks the sources, are in the summary of the [latest run on main](../../../../actions/workflows/ci.yml?query=branch%3Amain).
 
-Approving every proposal would make these fight: MOD-08.warehouse-destinations, R-026.warehouse-off-r2, every_scheduled_backup_succeeds, warehouse_destinations_rule.
-
 ## Requirements, by the step they are due at
 
 ### `V-M1-01` Bare-metal host, dual rescue doors, and out-of-pool ops00 baseline

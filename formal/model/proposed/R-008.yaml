@@ -3,7 +3,7 @@ nodes:
   company_network_allows_https_to_cloudflare:
     kind: assumption
     says: "The company network lets a computer open an HTTPS page behind Cloudflare."
-    source: "the owner accepted it, 2027-01-01"
+    source: "not confirmed: the owner judges it with this change"
   MOD-02.browser-doors:
     kind: promise
     module: MOD-02

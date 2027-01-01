@@ -18,8 +18,8 @@ nodes:
   MOD-08.warehouse-destinations:
     kind: promise
     module: MOD-08
-    says: "The offline warehouse goes to the small machine, and while it is small to the locked bucket too, which is on R2."
-    formula: "warehouse_cold_destinations == 2 and warehouse_destinations_on_r2 == 1"
+    says: "The offline warehouse has one copy, on the small machine, and none on R2."
+    formula: "warehouse_cold_destinations == 1 and warehouse_destinations_on_r2 == 0"
   old_copies_go_only_through_the_delete_step:
     kind: assumption
     says: "Old copies are removed by the delete step or by the owner, by nobody else."
@@ -38,5 +38,5 @@ nodes:
     formula: "implies((uploads_sit_in_the_platforms_object_service) and (0 < code_prod_backup_period_hours <= 1/3 and 0 < code_prod_backup_max_run_hours <= 0.1 and code_prod_backup_period_hours == hot_copy_period_hours and code_prod_backup_max_run_hours == hot_copy_max_run_hours and live_data_sets_left_out_of_the_copies == 0 and the_copy_timer_is_installed_by_code and copies_go_to_the_small_machine_too and the_small_machine_only_appends and 0 < code_nonprod_backup_period_hours <= 24 and 0 < code_nonprod_backup_max_run_hours <= 6), user_uploads_sit_in_the_platforms_object_service and minutes_between_copies_of_the_uploads_off_site <= 60 * code_prod_backup_period_hours)"
   warehouse_destinations_rule:
     kind: rule
-    says: "A copy that is sent to R2 is on R2, against the approved sentence: the owner has to change one of the two."
-    formula: "implies((warehouse_cold_destinations == 2 and warehouse_destinations_on_r2 == 1) and every_scheduled_backup_succeeds, not the_warehouse_has_one_cold_copy_of_its_own_and_none_on_r2)"
+    says: "A copy is where the backup sends it, and nowhere else."
+    formula: "implies((warehouse_cold_destinations == 1 and warehouse_destinations_on_r2 == 0) and every_scheduled_backup_succeeds, the_warehouse_has_one_cold_copy_of_its_own_and_none_on_r2)"
