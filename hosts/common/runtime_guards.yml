@@ -68,6 +68,57 @@
     enabled: true
     state: started
 
+# Apart from the health report: a Prefect server that hangs must not use up that report's time.
+- name: Install the report of failed and missed jobs
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../services/otlp/job_states.py"
+    dest: /usr/local/sbin/infra3-job-states
+    mode: "0755"
+  when: guard_job_states | default(false) | bool
+
+- name: Install infra3-job-states systemd service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/infra3-job-states.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Report the failed and missed jobs of the Prefect servers on this host
+
+      [Service]
+      Type=oneshot
+      TimeoutStartSec=60s
+      # A report that did not get out is tried again. The evaluator alerts when none arrives.
+      Restart=on-failure
+      RestartSec=30s
+      ExecStart=/usr/local/sbin/infra3-job-states --otlp-url http://otlp.in.{{ infra3_guard_facts.domain }}:{{ infra3_guard_facts.shared.otlp.port }}/v1/logs
+  when: guard_job_states | default(false) | bool
+  notify: Reload systemd daemon
+
+- name: Install infra3-job-states systemd timer
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/infra3-job-states.timer
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Report failed and missed jobs every 5 minutes
+
+      [Timer]
+      OnCalendar=*:0/5
+      AccuracySec=5s
+
+      [Install]
+      WantedBy=timers.target
+  when: guard_job_states | default(false) | bool
+  notify: Reload systemd daemon
+
+- name: Enable infra3-job-states timer
+  ansible.builtin.systemd:
+    name: infra3-job-states.timer
+    daemon_reload: true
+    enabled: true
+    state: started
+  when: guard_job_states | default(false) | bool
+
 # The cleanup can take minutes on a full disk, so it does not share the report's run or its timeout.
 - name: Install infra3-storage-guard systemd service
   ansible.builtin.copy:

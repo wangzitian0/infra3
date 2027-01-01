@@ -175,6 +175,7 @@
       vars:
         guard_path: /
         guard_no_backup: true
+        guard_job_states: true
         guard_traefik_boot: true
 
     - name: Check for retired infra3-backup-verify timer (#240)

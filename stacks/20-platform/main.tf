@@ -10,6 +10,14 @@ locals {
     && local.names.instances["${app}:production"].machine == "prod00"
   ]))
 
+  # environment|machine|container of each Prefect server whose jobs the evaluator watches: one for
+  # every deployed app with a `prefect` service (in production: those that production.json pins).
+  expected_job_servers = join(",", sort([
+    for key, inst in local.names.instances : "${inst.env}|${inst.machine}|${inst.container}-prefect"
+    if can(yamldecode(file("${path.module}/../../services/${inst.app}/compose.yaml")).services.prefect)
+    && (inst.env != "production" || contains(keys(try(local.prod_pin.apps, {})), inst.app))
+  ]))
+
   otlp_domain             = local.names.shared.otlp.public_host
   analytics_domain        = local.names.shared.analytics.public_host
   analytics_ingest_domain = local.names.shared.analytics.ingest_host
@@ -42,6 +50,7 @@ module "platform" {
         PUBLIC_DOMAIN                = local.otlp_domain
         INTERNAL_DOMAIN              = "in.${local.facts.domain}"
         EXPECTED_PROD_APP_CONTAINERS = local.expected_prod_app_containers
+        EXPECTED_JOB_SERVERS         = local.expected_job_servers
         VAULT_ADDR                   = local.openbao_addr
         VAULT_ROLE_ID                = var.portal_role_id
         VAULT_SECRET_ID              = var.portal_secret_id

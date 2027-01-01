@@ -19,6 +19,9 @@ locals {
       statuses    = [200]
       severity    = r.environment == "production" ? "P0" : "P2"
       gated       = r.access != "public"
+      # An app that exports the manifest of infra2-sdk keeps its contract: the health page answers
+      # 200 while the process runs, and its JSON body says whether the app works.
+      health_body = fileexists("${path.module}/../../services/${split(":", k)[0]}/env.manifest.json")
     }
   ])
 }
