@@ -4,6 +4,7 @@ nodes:
     module: MOD-03
     says: "For Dokploy, SigNoz, OpenPanel, Homer, Prefect and the digital worker's SSH, the stacks declare a route from outside behind an Access policy that asks for sign-in."
     formula: "control_surfaces_without_a_sign_in_route == 0"
+    not_yet: "OpenPanel, Homer and Prefect have no route from outside in this repository (wangzitian0/infra3#222)."
 
   R-008.tailscale-is-enough:
     kind: claim

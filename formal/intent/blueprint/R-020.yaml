@@ -4,6 +4,7 @@ nodes:
     module: MOD-04
     says: "Preview runs a version on infra3, and a version that it rejects gets no release train."
     formula: "preview_runs_the_version_on_infra3 and version_that_preview_rejects_gets_no_train"
+    not_yet: "Preview boots the app on a hosted CI runner against the SDK's stand-ins, not on infra3; the version that production already runs may also boot without its journey (wangzitian0/infra3#499)."
 
   MOD-04.one-train-everywhere:
     kind: promise
@@ -18,12 +19,14 @@ nodes:
     formula: >-
       not red_app_holds_back_the_others and train_holds_the_last_good_version_of_a_red_app
       and red_staging_app_falls_back_to_its_last_good_version
+    not_yet: "A failed app turns the whole preview run red, so no train is issued for any app, and nothing returns a red staging app to its last good version (wangzitian0/infra3#500)."
 
   MOD-06.agent-walk:
     kind: promise
     module: MOD-06
     says: "An agent can walk through the To Do app as a user."
     formula: "agent_can_walk_todo_as_a_user"
+    not_yet: "The journey runs only as a step of a deployment; no agent routine walks the app (wangzitian0/infra3#501)."
 
   MOD-06.walk-coverage:
     kind: promise
@@ -37,6 +40,7 @@ nodes:
     module: MOD-06
     says: "The walk can be started on its own, or runs once a day."
     formula: "todo_walk_can_be_started_on_its_own or todo_walk_runs_daily"
+    not_yet: "The walk runs only after a deployment (wangzitian0/infra3#501)."
 
   R-020.unrun-version-stopped:
     kind: claim

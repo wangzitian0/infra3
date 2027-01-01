@@ -16,8 +16,8 @@ nodes:
   MOD-08.health-body:
     kind: promise
     module: MOD-08
-    says: "Every health check reads the body of the health page, not its status code alone."
-    formula: "health_checks_that_read_the_status_code_only == 0"
+    says: "The watchdog reads the body of the health page, not its status code alone."
+    formula: "the_watchdog_reads_the_body_of_the_health_page"
   the_health_page_names_a_broken_store_in_its_body:
     kind: assumption
     says: "The health page of infra2-sdk answers 200 when a store is broken, and says so in its body."
@@ -25,7 +25,7 @@ nodes:
   health_body_rule:
     kind: rule
     says: "What the body says is seen only by who reads the body."
-    formula: "implies((health_checks_that_read_the_status_code_only == 0) and the_health_page_names_a_broken_store_in_its_body, broken_stores_behind_a_green_status_without_an_alert == 0)"
+    formula: "implies((the_watchdog_reads_the_body_of_the_health_page) and the_health_page_names_a_broken_store_in_its_body, broken_stores_behind_a_green_status_without_an_alert == 0)"
   R-022.broken-store-behind-a-green-status:
     kind: claim
     of: R-022

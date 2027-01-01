@@ -36,24 +36,28 @@ nodes:
     module: MOD-08
     says: "Every pool VM runs the health reporter so that a report leaves even when a read hangs and can be killed, a run is over before the next is due, and period, starting slack and longest run add up to at most 30 seconds."
     formula: "report_leaves_when_a_read_hangs and pool_vms_without_health_reporter == 0 and 0 < host_report_period_sec and 0 <= host_report_timer_slack_sec and 0 <= host_report_run_max_sec < host_report_period_sec and host_report_period_sec + host_report_timer_slack_sec + host_report_run_max_sec <= 30"
+    not_yet: "The reporter runs every 30 seconds with 5 of slack and a run of up to 25: 60 seconds between two sends (wangzitian0/infra3#431)."
 
   MOD-05.silent-server-alerts:
     kind: promise
     module: MOD-05
     says: "An incomplete report of any pool VM, and a missing report of a pool VM other than the sandbox, raise an alert: not before three heartbeats are missed, and the line after which a report is stale plus the checks before sending add up to at most 120 seconds, as do the checks before an incomplete report is sent."
     formula: "host_report_stale_after_sec + alert_check_period_sec * (alert_checks_before_send - 1) >= 3 * (host_report_period_sec + host_report_timer_slack_sec + host_report_run_max_sec) and host_report_stale_after_sec + alert_check_period_sec * alert_checks_before_send <= 120 and alert_check_period_sec * alert_checks_before_send <= 120 and silent_server_is_alerted and incomplete_report_is_alerted"
+    not_yet: "A report is stale above 300 seconds and the evaluator sends at its third check, 60 seconds apart: 480 seconds (wangzitian0/infra3#431)."
 
   MOD-05.silent-sandbox-alerts:
     kind: promise
     module: MOD-05
     says: "A sandbox that disappears raises the same alert as any other pool VM."
     formula: "silent_sandbox_is_alerted"
+    not_yet: "No silent sandbox raises an alert: the evaluator cannot tell a stopped one from a vanished one (wangzitian0/infra3#410)."
 
   MOD-08.monitor-watched:
     kind: promise
     module: MOD-08
     says: "The watchdog outside the house raises an alert when the evaluator's heartbeat stops: it beats at least every 30 seconds, not before three are missed, and its stale line plus its interval add up to at most 120 seconds."
     formula: "alert_check_period_sec + alert_check_run_max_sec <= 30 and 3 * (alert_check_period_sec + alert_check_run_max_sec) <= monitor_heartbeat_stale_after_sec and monitor_heartbeat_stale_after_sec + watchdog_check_period_sec <= 120 and silent_monitor_is_alerted"
+    not_yet: "The evaluator beats every 60 seconds, the line is 180 and the watchdog looks every 300. With a beat of exactly 30 the line is at least 90, so the watchdog has to look every 30 seconds, more often than a once-a-minute trigger (wangzitian0/infra3#431)."
 
   R-023.full-disk-alerted:
     kind: claim
@@ -67,6 +71,7 @@ nodes:
     of: R-023
     says: "Every pool VM sends a heartbeat at least every 30 seconds."
     formula: "pool_vms_without_health_reporter == 0 and health_report_gap_sec <= 30"
+    not_yet: "Two sends can be 60 seconds apart (wangzitian0/infra3#431)."
 
   # The owner, 2027-01-01 (chat, wangzitian0/infra3#435): a beat every 30 seconds, an alert after
   # three misses and within two minutes of the machine going silent.

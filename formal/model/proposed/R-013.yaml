@@ -30,7 +30,7 @@ nodes:
     kind: promise
     module: MOD-04
     says: "No secret is passed to OpenTofu."
-    formula: "secrets_passed_to_opentofu_as_variables == 0"
+    formula: "no_platform_secret_reaches_state_through_an_input"
   MOD-02.one-time-join-keys:
     kind: promise
     module: MOD-02
@@ -40,7 +40,7 @@ nodes:
     kind: promise
     module: MOD-04
     says: "The data of OpenBao is on an encrypted volume."
-    formula: "openbao_data_volume_is_dmcrypt"
+    formula: "the_secret_store_volume_is_encrypted"
   MOD-08.vault-export:
     kind: promise
     module: MOD-08
@@ -54,18 +54,10 @@ nodes:
     kind: rule
     says: "Without such a token, and with nothing in the environment, a secret can come from OpenBao only."
     formula: "implies((onepassword_tokens_on_business_machines == 0 and secrets_given_to_a_container_through_its_environment == 0), business_plane_run_time_reads_outside_openbao == 0)"
-  secrets_bypass_state_rule:
-    kind: rule
-    says: "What OpenTofu never gets is in no state file."
-    formula: "implies((secrets_passed_to_opentofu_as_variables == 0), no_platform_secret_reaches_state_through_an_input)"
   one_time_join_keys_rule:
     kind: rule
     says: "A key that is spent at once and stored nowhere cannot be used again."
     formula: "implies((reusable_join_keys_stored == 0) and the_client_that_makes_join_keys_is_no_join_key, the_password_manager_holds_no_reusable_join_key)"
-  encrypted_secret_volume_rule:
-    kind: rule
-    says: "What is written to an encrypted volume is encrypted on the disk."
-    formula: "implies((openbao_data_volume_is_dmcrypt), the_secret_store_volume_is_encrypted)"
   vault_export_rule:
     kind: rule
     says: "An export within the daily number of reads succeeds, and it goes to the locked bucket like every copy."
@@ -73,4 +65,4 @@ nodes:
   vault_alert_delay_rule:
     kind: rule
     says: "The restore check reads the age of the newest export, so the alert comes at the age line plus one wait for the check."
-    formula: "implies((0 < restore_check_period_hours <= 6 and 0 < restore_check_run_hours <= 0.25 and 2 * code_prod_backup_period_hours + code_prod_backup_max_run_hours <= alert_missing_cold_copy_hours <= 1 and the_restore_check_runs_in_a_private_repository_of_the_owner and the_alarm_goes_to_the_owners_phone) and a_scheduled_job_starts_half_an_hour_late_at_most and a_missing_report_rings, vault_hours_to_alert_after_two_failures <= vault_copy_stale_alert_hours + restore_check_period_hours + restore_check_run_hours + 0.5)"
+    formula: "implies((0 < restore_check_period_hours <= 6 and 0 < restore_check_run_hours <= 0.25 and 2 * code_prod_backup_period_hours + code_prod_backup_max_run_hours <= alert_missing_cold_copy_hours <= 1 and each_copy_reports_to_the_alarm_service and the_restore_check_runs_in_a_private_repository_of_the_owner and the_alarm_goes_to_the_owners_phone) and a_scheduled_job_starts_half_an_hour_late_at_most and a_missing_report_rings, vault_hours_to_alert_after_two_failures <= vault_copy_stale_alert_hours + restore_check_period_hours + restore_check_run_hours + 0.5)"

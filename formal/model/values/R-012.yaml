@@ -1,14 +1,14 @@
 units:
   MOD-01:
-    only_the_release_writes_the_production_file: true
-    github_secrets_added_for_a_new_application: 0  # today: 4
-    pipeline_files_edited_for_a_new_application: 0  # today: 3
+    only_the_release_writes_the_production_file: false  # design: true
+    github_secrets_added_for_a_new_application: 4  # design: 0
+    pipeline_files_edited_for_a_new_application: 3  # design: 0
   MOD-03:
     code_files_that_hold_a_machine_address: 0
   MOD-04:
-    application_directories_written_by_hand_for_a_new_app: 0
-    environments_the_generator_fills_by_default: true
-    versions_read_from_the_registry: true
-    storage_keys_made_by_hand_for_a_new_app: 0  # today: 2
+    application_directories_written_by_hand_for_a_new_app: 1  # design: 0
+    environments_the_generator_fills_by_default: false  # design: true
+    versions_read_from_the_registry: false  # design: true
+    storage_keys_made_by_hand_for_a_new_app: 2  # design: 0
   MOD-02:
-    hand_written_host_files_that_name_an_address: 0
+    hand_written_host_files_that_name_an_address: 1  # design: 0

@@ -4,6 +4,7 @@ nodes:
     module: MOD-04
     says: "The code puts no sensitive name in the plain-text environment of the deployment platform."
     formula: "sensitive_names_the_code_puts_in_plain_settings == 0"
+    not_yet: "VAULT_SECRET_ID is set there (wangzitian0/infra3#161)."
 
   MOD-04.required-settings-supplied:
     kind: promise
@@ -16,12 +17,14 @@ nodes:
     module: MOD-04
     says: "No key is taken in place of a missing one."
     formula: "keys_with_another_key_standing_in == 0"
+    not_yet: "Six keys have a stand-in: a shared store password or cookie secret for five service keys, and the watchdog's status token for its trigger token (wangzitian0/infra3#469)."
 
   MOD-04.no-empty-key:
     kind: promise
     module: MOD-04
     says: "No compose file passes a missing key on as an empty one, however it writes the read."
     formula: "keys_passed_on_empty_when_missing == 0"
+    not_yet: "Four compose files pass a missing VAULT_SECRET_ID on as an empty string (wangzitian0/infra3#469)."
 
   MOD-04.portal-sign-in:
     kind: promise

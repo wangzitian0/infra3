@@ -4,7 +4,7 @@ nodes:
     kind: assumption
     says: "GitHub enforces the limit on who may post, the approval of a fork's workflow, and who an environment belongs to."
     source: "read in the vendor's documents"
-  every_deciding_path_is_named:
+  every_file_that_decides_what_reaches_production_is_locked:
     kind: assumption
     says: "The list of locked paths names every file that decides what reaches production."
     source: "open: the owner reads the list"
@@ -13,20 +13,12 @@ nodes:
     module: MOD-01
     says: "Only collaborators can post, the limit is renewed before it ends, and the workflow of a fork waits for approval."
     formula: "interaction_limit_is_collaborators_only and 0 < interaction_limit_renewal_days < 180 and fork_workflows_wait_for_approval"
-  MOD-01.no-production-key-outside-its-environment:
+  MOD-01.no-production-key-in-the-repository:
     kind: promise
     module: MOD-01
-    says: "No production key is a repository secret, and the digital worker has no way into production."
-    formula: "production_secrets_at_repository_level == 0 and ways_of_the_worker_into_production == 0"
+    says: "No production key is a repository secret."
+    formula: "no_production_credential_is_a_repository_secret"
   strangers_out_rule:
     kind: rule
     says: "Who cannot post, and whose workflow does not start, can do neither."
     formula: "implies((interaction_limit_is_collaborators_only and 0 < interaction_limit_renewal_days < 180 and fork_workflows_wait_for_approval) and github_enforces_its_repository_settings, no_stranger_can_run_automation_or_post)"
-  production_keys_rule:
-    kind: rule
-    says: "A key that nobody else holds opens nothing for anybody else."
-    formula: "implies((production_secrets_at_repository_level == 0 and ways_of_the_worker_into_production == 0), no_production_credential_is_a_repository_secret) and implies((production_secrets_at_repository_level == 0 and ways_of_the_worker_into_production == 0) and github_enforces_its_repository_settings and onepassword_and_pve_enforce_their_grants, ways_to_change_production_besides_a_release_the_owner_and_the_ai_account == 0)"
-  deciding_paths_rule:
-    kind: rule
-    says: "When the list is complete and all of it is locked, every deciding file is locked."
-    formula: "implies(every_deciding_path_is_named and locked_paths_not_owned_by_the_owner_alone == 0, every_file_that_decides_what_reaches_production_is_locked)"

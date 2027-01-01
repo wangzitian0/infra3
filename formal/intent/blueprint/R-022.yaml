@@ -10,6 +10,7 @@ nodes:
     formula: >-
       stopped_shared_service_is_alerted and every_app_outage_is_alerted
       and stopped_deploy_console_is_alerted
+    not_yet: "The analytics API, worker and three stores and the OTLP ZooKeeper have no probe, so they stop without an alert (wangzitian0/infra3#446). No probe aims at the deploy console (wangzitian0/infra3#446)."
 
   MOD-05.foundations-watched:
     kind: promise
@@ -18,6 +19,7 @@ nodes:
     formula: >-
       silent_physical_host_is_alerted and closed_rescue_path_is_alerted
       and silent_ops00_is_alerted
+    not_yet: "The physical host and ops00 send no report and are on no list of expected machines, and no guard measures a rescue path (wangzitian0/infra3#320). No test can read the rescue-path term until a guard measures it."
 
   MOD-08.outside-probes:
     kind: promise
@@ -36,6 +38,7 @@ nodes:
     module: MOD-08
     says: "The monitoring gets a health or governance signal from every architecture module."
     formula: "modules_without_a_signal == 0"
+    not_yet: "The physical host, its two rescue paths and ops00 (MOD-02) send nothing: their state is in a log kept by hand (wangzitian0/infra3#320)."
 
   MOD-08.watchdog-watched:
     kind: promise
@@ -48,12 +51,14 @@ nodes:
     module: MOD-08
     says: "The watchdog's status answer reads a heartbeat that never came or is too old, and every reading that came with it, as UNKNOWN."
     formula: "silent_heartbeat_reads_unknown and silent_monitor_readings_read_unknown"
+    not_yet: "The answer keeps the last reading of each VM that a dead monitor sent, OK and disk figure included (wangzitian0/infra3#444)."
 
   MOD-05.unread-host-unknown:
     kind: promise
     module: MOD-05
     says: "A VM with no report, an old report or a missing reading is UNKNOWN, and a VM's report marks a reading that it did not take as missing."
     formula: "unread_host_reading_reads_unknown and report_marks_unread_containers_as_missing"
+    not_yet: "In what the evaluator sends the status view, a report with a missing reading reads OK and a VM with no report is left out; only an old report reads UNKNOWN (wangzitian0/infra3#444). A VM with Podman sends an empty list of unhealthy containers that it never read (wangzitian0/infra3#405)."
 
   MOD-08.failed-monitor-death:
     kind: promise
@@ -72,12 +77,14 @@ nodes:
     module: MOD-08
     says: "The status answer gives the current reading of every probe, VM, public route and the backup mail channel, and it does not read OK while a fault that the evaluator alerts is active."
     formula: "status_view_shows_every_reading and active_fault_shows_on_the_status_view"
+    not_yet: "A fault inside the home that the evaluator alerts leaves the watchdog's answer at OK, no probe, public route or mail channel reading is in it, and the status page shows no readings (wangzitian0/infra3#319)."
 
   MOD-08.downtime-record:
     kind: promise
     module: MOD-08
     says: "The availability record counts every silence as down time from the moment it passes the heartbeat limit until heartbeats resume, and counts nothing as down while they arrive on time."
     formula: "every_silence_counts_as_down and not normal_wait_counts_as_down"
+    not_yet: "An outage starts at the check that notices it and ends at a later check, not at the beat that ends the silence, so up to 5 minutes at the start are missed, up to 5 minutes at the end are added, and a silence of just under 8 minutes can pass unrecorded; and a heartbeat two seconds early at the turn of an hour is counted as missed (wangzitian0/infra3#450)."
 
   MOD-05.alert-routing:
     kind: promise
@@ -86,6 +93,7 @@ nodes:
     formula: >-
       production_faults_reach_the_production_chat
       and nonproduction_alerts_stay_off_the_production_chat
+    not_yet: "A SigNoz alert from preview, or from any non-production name without 'stag' in it, goes to the production chat (wangzitian0/infra3#443)."
 
   MOD-08.channel-routing:
     kind: promise
@@ -99,12 +107,14 @@ nodes:
     says: "The watchdog tests the backup mail channel every 1 to 7 days and raises an alert when the channel is not set up."
     formula: >-
       1 <= backup_mail_test_period_days <= 7 and missing_backup_mail_setup_is_alerted
+    not_yet: "With no mail key set, the weekly test is skipped without a word and the status view reads OK (wangzitian0/infra3#445)."
 
   MOD-08.backup-mail-failure:
     kind: promise
     module: MOD-08
     says: "A backup mail that the mail service does not take, the test or one that stands in for the chat, raises an alert in the same check."
     formula: "failed_test_mail_is_alerted and failed_fallback_mail_is_alerted"
+    not_yet: "A refused or capped mail that stands in for the chat is only written to the watchdog's console, and a failing weekly test is retried every 5 minutes until it has used the day's cap of 100 mails (wangzitian0/infra3#449)."
 
   MOD-05.reader-read-only:
     kind: promise
@@ -113,12 +123,14 @@ nodes:
     formula: >-
       not monitor_reads_with_an_account_that_can_write and not monitor_posts_records_it_reads
       and not monitor_can_add_records_it_reads
+    not_yet: "The evaluator no longer shares a Docker network with the collector or posts synthetic logs, but the collector still binds host ports 4317/4318 without auth and the evaluator has egress, so it can still reach them via host or bridge IP (wangzitian0/infra3#463)."
 
   MOD-08.monitor-holds-no-write-key:
     kind: promise
     module: MOD-08
     says: "No part of the monitoring is given a credential that deploys, or a key that writes."
     formula: "not monitor_is_given_a_deploy_credential and not monitor_is_given_a_key_that_writes"
+    not_yet: "The daily drift job is given the production plan's secrets, the deploy console's key and the vault token among them; live removal of the retired backup write key from the watchdog environment secret happens right after merge (wangzitian0/infra3#463)."
 
   MOD-05.evaluator-named-secrets:
     kind: promise
@@ -131,6 +143,7 @@ nodes:
     module: MOD-08
     says: "The host guard changes nothing on the host that it reports on."
     formula: "not host_guard_changes_the_host_it_reports_on"
+    not_yet: "The guard removes unused images when the disk is over the cleanup line, which R-023 plans on, and starts the Traefik proxy when it failed to start (wangzitian0/infra3#472)."
 
   MOD-05.alerts-own-path:
     kind: promise
@@ -145,6 +158,7 @@ nodes:
     module: MOD-05
     says: "An application that the infrastructure deploys, staging included, raises an alert when its containers are gone and its probe fails."
     formula: "deployed_apps_without_a_default_alert == 0"
+    not_yet: "A stopped canary or object store of staging raises no alert (wangzitian0/infra3#457)."
 
   MOD-08.watchdog-own-quota:
     kind: promise

@@ -1,6 +1,6 @@
 units:
   MOD-02:
-    rescue_channels_on_the_host: 2
-    rescue_channels_that_need_the_gateway: 0
-    rescue_sign_in_needs_the_management_plane: false
-    rescue_channels_that_trust_the_edge_policy_alone: 0
+    rescue_channels_on_the_host: 0  # design: 2
+    rescue_channels_that_need_the_gateway: 2  # design: 0
+    rescue_sign_in_needs_the_management_plane: true  # design: false
+    rescue_channels_that_trust_the_edge_policy_alone: 2  # design: 0

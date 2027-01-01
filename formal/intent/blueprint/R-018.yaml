@@ -12,6 +12,7 @@ nodes:
     module: MOD-01
     says: "Every scheduled job that writes or alerts against production runs code that the owner approved."
     formula: "scheduled_jobs_against_production_run_only_approved_code"
+    not_yet: "The daily watchdog job runs the head of main, writes the archive and sends alerts, and no code owner reviews its script (wangzitian0/infra3#515)."
 
   MOD-01.release-is-a-train:
     kind: promise
@@ -24,6 +25,7 @@ nodes:
     module: MOD-01
     says: "Only a preview that passed issues a train, and a train made any other way is refused."
     formula: "only_a_green_preview_issues_a_train and a_train_made_by_hand_is_refused"
+    not_yet: "Any train tag whose manifest matches its files passes once staging verified its commit, one made by hand included (wangzitian0/infra3#507)."
 
   R-018.merge-leaves-production:
     kind: claim

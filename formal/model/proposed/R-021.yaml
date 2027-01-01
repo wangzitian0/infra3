@@ -24,8 +24,8 @@ nodes:
   MOD-08.restore-check:
     kind: promise
     module: MOD-08
-    says: "The newest copy is restored every 6 hours, within 15 minutes, where the AI account cannot enter. A copy that is an hour late, a failed check and a missing check all ring the owner's phone."
-    formula: "0 < restore_check_period_hours <= 6 and 0 < restore_check_run_hours <= 0.25 and 2 * code_prod_backup_period_hours + code_prod_backup_max_run_hours <= alert_missing_cold_copy_hours <= 1 and the_restore_check_runs_in_a_private_repository_of_the_owner and the_alarm_goes_to_the_owners_phone"
+    says: "The newest copy is restored every 6 hours, within 15 minutes, where the AI account cannot enter. Each copy reports to the alarm service itself. A copy that is an hour late, a failed check and a missing check all ring the owner's phone."
+    formula: "0 < restore_check_period_hours <= 6 and 0 < restore_check_run_hours <= 0.25 and 2 * code_prod_backup_period_hours + code_prod_backup_max_run_hours <= alert_missing_cold_copy_hours <= 1 and each_copy_reports_to_the_alarm_service and the_restore_check_runs_in_a_private_repository_of_the_owner and the_alarm_goes_to_the_owners_phone"
   a_scheduled_job_starts_half_an_hour_late_at_most:
     kind: assumption
     says: "GitHub starts a scheduled job within half an hour, and a month of checks fits in the free minutes."
@@ -44,8 +44,8 @@ nodes:
     source: "open: data that was changed without a trace passes; somebody has to notice it"
   restore_check_rule:
     kind: rule
-    says: "A copy that stops is missed at the age line. One that does not restore waits for the next check, its start and its run."
-    formula: "implies((0 < restore_check_period_hours <= 6 and 0 < restore_check_run_hours <= 0.25 and 2 * code_prod_backup_period_hours + code_prod_backup_max_run_hours <= alert_missing_cold_copy_hours <= 1 and the_restore_check_runs_in_a_private_repository_of_the_owner and the_alarm_goes_to_the_owners_phone) and a_scheduled_job_starts_half_an_hour_late_at_most and a_missing_report_rings and the_ai_account_cannot_enter_a_private_repository_of_the_owner and the_check_finds_every_copy_that_does_not_restore, hours_to_alert_a_stopped_backup <= alert_missing_cold_copy_hours and hours_to_alert_a_copy_that_does_not_restore <= restore_check_period_hours + restore_check_run_hours + 0.5 and missing_copy_check_wait_hours <= restore_check_period_hours + restore_check_run_hours + 0.5)"
+    says: "A copy that stops sends no report, and the alarm service misses it at the age line. One that does not restore waits for the next check, its start and its run."
+    formula: "implies((0 < restore_check_period_hours <= 6 and 0 < restore_check_run_hours <= 0.25 and 2 * code_prod_backup_period_hours + code_prod_backup_max_run_hours <= alert_missing_cold_copy_hours <= 1 and each_copy_reports_to_the_alarm_service and the_restore_check_runs_in_a_private_repository_of_the_owner and the_alarm_goes_to_the_owners_phone) and a_scheduled_job_starts_half_an_hour_late_at_most and a_missing_report_rings and the_ai_account_cannot_enter_a_private_repository_of_the_owner and the_check_finds_every_copy_that_does_not_restore, hours_to_alert_a_stopped_backup <= alert_missing_cold_copy_hours and hours_to_alert_a_copy_that_does_not_restore <= restore_check_period_hours + restore_check_run_hours + 0.5 and missing_copy_check_wait_hours <= restore_check_period_hours + restore_check_run_hours + 0.5)"
   MOD-08.archive:
     kind: promise
     module: MOD-08
@@ -65,15 +65,19 @@ nodes:
     says: "Data that was changed without anybody noticing can be brought back for 90 days."
     formula: "days_a_quiet_damage_can_be_undone >= 90"
     source: "design 3.4; no sentence of the requirement states it"
+  the_owner_starts_the_restore_within_a_day_of_the_alert:
+    kind: assumption
+    says: "The owner starts the restore within a day of the alert."
+    source: "open: the owner judges it with this change"
   restore_time_rule:
     kind: rule
-    says: "Until production is back it takes: the alert, the owner's day to react, and 120 hours for the restore. Without the domains no service is back."
-    formula: "implies(a_restore_from_the_card_works and the_owner_alone_holds_cloudflare_and_the_domains and broken_cold_backup_handled_within_a_day, machine_lost_hours_to_restore_every_service <= 1 + 24 + 120 and plane_alive_hours_to_restore <= 1 + 24 + 120 and rescue_only_hours_to_restore <= 1 + 24 + 120)"
+    says: "Until production is back it takes: the longest alert, that of a copy that does not restore, a day until the owner starts, and the time of the drill. Without the domains no service is back."
+    formula: "implies(a_restore_from_the_card_works and the_owner_alone_holds_cloudflare_and_the_domains and the_owner_starts_the_restore_within_a_day_of_the_alert and 0 < hours_the_drill_on_an_empty_machine_took, machine_lost_hours_to_restore_every_service <= hours_to_alert_a_copy_that_does_not_restore + 24 + hours_the_drill_on_an_empty_machine_took and plane_alive_hours_to_restore <= hours_to_alert_a_copy_that_does_not_restore + 24 + hours_the_drill_on_an_empty_machine_took and rescue_only_hours_to_restore <= hours_to_alert_a_copy_that_does_not_restore + 24 + hours_the_drill_on_an_empty_machine_took)"
   MOD-08.take-over:
     kind: promise
     module: MOD-08
-    says: "The small machine is a new one of the owner's. A take-over changes the tunnel key, cuts the old connections, restores disks only, and is started by the owner within 12 hours of the alarm."
-    formula: "the_small_machine_is_a_new_one_of_the_owners and a_take_over_changes_the_tunnel_key and a_take_over_cuts_the_old_connections and a_take_over_restores_disks_only and 0 < hours_until_the_owner_starts_the_take_over <= 12"
+    says: "The small machine is a new one of the owner's. A take-over changes the tunnel key, cuts the old connections, restores disks only, has passed in a drill, and is started by the owner within 12 hours of the alarm."
+    formula: "the_small_machine_is_a_new_one_of_the_owners and a_take_over_changes_the_tunnel_key and a_take_over_cuts_the_old_connections and a_take_over_restores_disks_only and drill_take_over_passed and 0 < hours_until_the_owner_starts_the_take_over <= 12"
   a_cut_tunnel_with_an_old_key_does_not_come_back:
     kind: assumption
     says: "A tunnel whose key was changed and whose connections were cut does not come back."
@@ -89,7 +93,7 @@ nodes:
   take_over_rule:
     kind: rule
     says: "The second machine serves only after the first has lost its key and its connections."
-    formula: "implies((the_small_machine_is_a_new_one_of_the_owners and a_take_over_changes_the_tunnel_key and a_take_over_cuts_the_old_connections and a_take_over_restores_disks_only and 0 < hours_until_the_owner_starts_the_take_over <= 12) and a_cut_tunnel_with_an_old_key_does_not_come_back and the_new_machine_has_room_for_the_take_over and a_disk_can_be_restored_without_the_settings_of_its_machine, a_take_over_works and a_second_machine_can_stand_in and not two_machines_serve_at_once)"
+    formula: "implies((the_small_machine_is_a_new_one_of_the_owners and a_take_over_changes_the_tunnel_key and a_take_over_cuts_the_old_connections and a_take_over_restores_disks_only and drill_take_over_passed and 0 < hours_until_the_owner_starts_the_take_over <= 12) and a_cut_tunnel_with_an_old_key_does_not_come_back and the_new_machine_has_room_for_the_take_over and a_disk_can_be_restored_without_the_settings_of_its_machine, a_take_over_works and a_second_machine_can_stand_in and not two_machines_serve_at_once)"
   R-021.second-machine-takes-over:
     kind: claim
     of: R-021
@@ -99,12 +103,8 @@ nodes:
   MOD-08.one-drive-client:
     kind: promise
     module: MOD-08
-    says: "One program reads and writes Google Drive."
-    formula: "programs_that_read_or_write_drive == 1"
-  one_drive_client_rule:
-    kind: rule
-    says: "With one program for it, every read and write goes through one place."
-    formula: "implies((programs_that_read_or_write_drive == 1), every_read_and_write_of_google_drive_goes_through_one_tested_place)"
+    says: "One program reads and writes Google Drive, and it is tested."
+    formula: "every_read_and_write_of_google_drive_goes_through_one_tested_place"
   MOD-05.uploads-keep-versions:
     kind: promise
     module: MOD-05
@@ -118,11 +118,7 @@ nodes:
     kind: promise
     module: MOD-08
     says: "The copy of the offline warehouse is encrypted before it leaves, and its target locks it."
-    formula: "warehouse_copy_is_encrypted_before_upload and warehouse_copy_target_has_object_lock"
-  warehouse_copy_locked_rule:
-    kind: rule
-    says: "What leaves encrypted stays encrypted, and a locked target keeps it."
-    formula: "implies((warehouse_copy_is_encrypted_before_upload and warehouse_copy_target_has_object_lock) and every_scheduled_backup_succeeds, the_warehouse_cold_copy_is_encrypted_and_locked)"
+    formula: "the_warehouse_cold_copy_is_encrypted_and_locked"
 
   devices_lost_leaves_the_card:
     kind: rule

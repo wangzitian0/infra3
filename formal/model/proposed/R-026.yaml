@@ -34,8 +34,8 @@ nodes:
     formula: "implies((restores_the_delete_step_asks_for >= 2 and drills_the_erase_step_asks_for >= 1) and old_copies_go_only_through_the_delete_step, full_restores_passed_before_an_old_copy_is_deleted >= 2 and drills_passed_before_the_old_vps_is_erased >= 1)"
   uploads_rule:
     kind: rule
-    says: "The object service is one of the live data sets, so its copy goes with theirs."
-    formula: "implies((uploads_sit_in_the_platforms_object_service) and (0 < code_prod_backup_period_hours <= 1/3 and 0 < code_prod_backup_max_run_hours <= 0.1 and code_prod_backup_period_hours == hot_copy_period_hours and code_prod_backup_max_run_hours == hot_copy_max_run_hours and live_data_sets_left_out_of_the_copies == 0 and the_copy_timer_is_installed_by_code and copies_go_to_the_small_machine_too and the_small_machine_only_appends and 0 < code_nonprod_backup_period_hours <= 24 and 0 < code_nonprod_backup_max_run_hours <= 6), user_uploads_sit_in_the_platforms_object_service and minutes_between_copies_of_the_uploads_off_site <= 60 * code_prod_backup_period_hours)"
+    says: "The object service is one of the live data sets, so its copy starts with theirs."
+    formula: "implies((uploads_sit_in_the_platforms_object_service) and (0 < code_prod_backup_period_hours <= 1/3 and 0 < code_prod_backup_max_run_hours <= 0.1 and code_prod_backup_period_hours == hot_copy_period_hours and code_prod_backup_max_run_hours == hot_copy_max_run_hours and live_data_sets_left_out_of_the_copies == 0 and the_copy_timer_is_installed_by_code and copies_go_to_the_small_machine_too and the_small_machine_only_appends and 0 < code_nonprod_backup_period_hours <= 24 and 0 < code_nonprod_backup_max_run_hours <= 6), user_uploads_sit_in_the_platforms_object_service and minutes_between_starts_of_the_copies_of_the_uploads <= 60 * code_prod_backup_period_hours)"
   warehouse_destinations_rule:
     kind: rule
     says: "A copy is where the backup sends it, and nowhere else."

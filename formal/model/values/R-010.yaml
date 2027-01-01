@@ -1,4 +1,4 @@
 units:
   MOD-03:
     port_forwards_declared_by_the_code: 0
-    external_scan_period_days: 30
+    external_scan_period_days: 0  # design: 30

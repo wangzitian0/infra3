@@ -2,6 +2,7 @@
 
     python3 formal/model/grounding.py                # print the report
     python3 formal/model/grounding.py --base <ref>   # fail when a value lost its test since <ref>
+    python3 formal/model/grounding.py --at-design    # what follows at the targets of the design
 
 It prints and commits nothing: what checks a line of one requirement can be a test that another
 change adds, so a committed page would go stale when two changes merge. CI adds the output to the
@@ -22,6 +23,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -34,7 +36,6 @@ sys.path.insert(0, str(ROOT))  # run as a file, this is how the engine is found
 from formal.engine import graph  # noqa: E402
 
 NOTHING = "**nothing yet**"
-NOT_BUILT = "**the code does not follow it yet**"
 
 
 def _followed(tests: Iterable[tuple[str, str]]) -> dict[str, str]:
@@ -72,16 +73,45 @@ def lost_values(root: Path, base: str) -> list[str]:
     return sorted((set(then) - set(followed_values(root))) & kept)
 
 
-def not_built(root: Path) -> list[tuple[str, Any, Any]]:
-    """Each value of the design that the code does not follow yet, what the code has today, and
-    what the design asks for. The values file says it beside the value: `# today: ...`."""
+def targets(root: Path) -> dict[str, Any]:
+    """Each value that the design wants to change, and what it wants. The values file holds what
+    the code has today, and says the target beside it: `# design: ...`."""
     files = [root / "formal/model/design.yaml", *(root / "formal/model/values").glob("*.yaml")]
-    found = [
-        re.findall(r"(?m)^    (\w+): (\S+)  # today: (\S+)$", f.read_text("utf-8"))
-        for f in sorted(files)
-        if f.exists()
-    ]
-    return [(n, yaml.safe_load(now), yaml.safe_load(to)) for rows in found for n, to, now in rows]
+    lines = [re.findall(r"(?m)^    (\w+): .*# design: (\S+)$", f.read_text("utf-8")) for f in files]
+    return {word: yaml.safe_load(to) for found in lines for word, to in found}
+
+
+def at_design(root: Path) -> tuple[str, list[str]]:
+    """What would follow if the code did all that the design asks for, with the proposals approved,
+    and what is wrong with the targets. It changes no file and no verdict: the board proves from
+    today's values."""
+    kinds, nodes = graph.load(root)
+    today = {p: graph.derive(kinds, nodes, proposals=p) for p in (False, True)}
+    wanted = targets(root)
+    for word, to in wanted.items():
+        text = (word if to else f"not {word}") if isinstance(to, bool) else f"{word} == {to!r}"
+        nodes[word] = replace(nodes[word], formula=text, expr=graph.formula(text, {}))
+    then = graph.derive(kinds, nodes, proposals=True)
+    given = {i: n.expr for i, n in nodes.items() if n.kind in ("value", "assumption", "rule")}
+    fight = graph.fighting(given)
+    wrong = [f"the sources fight: {', '.join(fight)}"] if fight else []
+    for i, node in nodes.items():
+        # A target that makes a line false contradicts it; a line that stays open is a gap.
+        if node.expr is not None and i not in given and then[i][0] != "derived":
+            core = graph.fighting({**given, i: node.expr}) or []
+            if wanted.keys() & core:
+                wrong.append(f"{i} is contradicted by {', '.join(j for j in core if j != i)}")
+        if node.approved and today[False][i][0] == "derived" and then[i][0] != "derived":
+            wrong.append(f"{i} is derived today and not at the design")
+    claims = [i for i, n in nodes.items() if n.kind == "claim"]
+    lines = ["## If the code did what the design asks for", ""]
+    for name, approved in (("Approved file", True), ("Proposed only", False)):
+        mine = [i for i in claims if nodes[i].approved is approved]
+        now = sum(today[approved is False][i][0] == "derived" for i in mine)
+        later = sum(then[i][0] == "derived" for i in mine)
+        lines += [f"{name}: {later} of {len(mine)} claims derived then; {now} today.", ""]
+    lines += [f"- `{i}`: {then[i][0]}, {then[i][1]}" for i in claims if then[i][0] != "derived"]
+    return graph.written(lines), wrong
 
 
 def read_assumptions(root: Path) -> dict[str, str]:
@@ -101,7 +131,6 @@ def judged(proof: dict[str, Any], root: Path) -> tuple[Any, ...]:
     checks."""
     kinds, rows = proof["kinds"], proof["nodes"]
     checked = {**followed_values(root), **read_assumptions(root)}
-    checked |= {name: NOT_BUILT for name, _, _ in not_built(root)}
     by_id = {row["id"]: row for row in rows}
 
     def source(row: dict[str, Any]) -> bool:
@@ -124,7 +153,7 @@ def judged(proof: dict[str, Any], root: Path) -> tuple[Any, ...]:
         found: set[str] = set()
         for j in verdict(row).get("uses") or []:
             if source(by_id[j]):
-                if by_id[j]["kind"] != "rule" and grounding(by_id[j]) in (NOTHING, NOT_BUILT):
+                if by_id[j]["kind"] != "rule" and grounding(by_id[j]) == NOTHING:
                     found.add(j)
             else:
                 found |= set(unread(by_id[j]))
@@ -192,7 +221,7 @@ def summary(proof: dict[str, Any], root: Path) -> str:
         "## What checks the sources",
         "",
         f"Sources in use that something outside the graph checks: "
-        f"{sum(grounding(row) not in (NOTHING, NOT_BUILT) for row in in_use)} of {len(in_use)}.",
+        f"{sum(grounding(row) != NOTHING for row in in_use)} of {len(in_use)}.",
         "",
         f"Sources that nothing stands on yet: {len(sources) - len(in_use)}.",
         "",
@@ -205,7 +234,13 @@ def summary(proof: dict[str, Any], root: Path) -> str:
 def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     args = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     args.add_argument("--base", help="Compare with this commit instead of printing the report.")
-    if base := args.parse_args(argv).base:
+    args.add_argument("--at-design", action="store_true", help="Prove from the design's targets.")
+    chosen = args.parse_args(argv)
+    if chosen.at_design:
+        text, wrong = at_design(root)
+        print(text, *(f"ERROR: {line}" for line in wrong), sep="\n")
+        return 1 if wrong else 0
+    if base := chosen.base:
         lost = lost_values(root, base)
         for name in lost:
             print(f"ERROR: no test reads the design value {name} any more; a test did at {base}")

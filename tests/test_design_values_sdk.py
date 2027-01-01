@@ -1,122 +1,215 @@
-"""What infra2-sdk asks of the platform, read from this repository.
+"""What infra2-sdk asks of the platform and what design 3.4 builds on, as the code has it today.
 
-A value that the code does not follow yet carries `# today: ...` in formal/model/values.
+Each row measures the code and compares it with the value in `formal/model`. A regression fails, and
+so does a change that builds the thing, until the value and its note are updated with it.
 """
 
 from __future__ import annotations
 
+import ast
+import json
 import re
-import subprocess
+import shutil
+from pathlib import Path
 from typing import Any
 
+import hcl2
 import pytest
 import yaml
 
-from formal.model.grounding import not_built
-from tests.design_fakes import ROOT
+from formal.model import grounding
+from lib.compose import resolve_app_settings
+from tests.design_fakes import ROOT, outside_watchdog
 from tests.test_design_values import design_value
+from tests.test_r011_home_lan_isolation import (
+    _iter_ansible_tasks,
+    _strip_nft_comments,
+    check_gateway_forward_home_lan_drop,
+)
 
 DEMO = yaml.safe_load((ROOT / "services/canary/compose.yaml").read_text("utf-8"))["services"]
-SDK_OWN = ("services/canary/env.manifest.json", "services/canary/sdk_shared_env.yaml")
+NAMES = json.loads((ROOT / "names.json").read_text("utf-8"))
+SETTINGS = resolve_app_settings("canary", "production", NAMES, {"prefect": True})
+GATEWAY = ROOT / "hosts/gateway00/playbook.yml"
 
 
-def source(path: str) -> str:
-    """A file of the repository without its comment lines."""
-    return re.sub(r"(?m)^\s*(#|//).*$", "", (ROOT / path).read_text("utf-8"))
+def words(path: str) -> set[str]:
+    """The text constants and names of a Python file, its comments and docstrings left out."""
+    tree = ast.parse((ROOT / path).read_text("utf-8"))
+    docs = {
+        id(n.body[0].value)
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Module | ast.FunctionDef | ast.ClassDef)
+        and n.body
+        and isinstance(n.body[0], ast.Expr)
+    }
+    texts = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and id(n) not in docs}
+    return {t for t in texts if isinstance(t, str)}
+
+
+def stack_settings() -> dict[str, str]:
+    """What the parsed stack module hands to an application, each name with its expression."""
+    text = json.dumps(hcl2.loads((ROOT / "modules/stack/apps.tf").read_text("utf-8")))
+    inner = text[text.index("sdk_env = app") :]
+    return dict(re.findall(r"\b([A-Z][A-Z0-9_]+) = (.+?)(?=, [A-Z][A-Z0-9_]+ = |\})", inner))
+
+
+STACK = stack_settings()
+START = " ".join(DEMO["app"]["command"])
+LABELS = " ".join(DEMO["app"]["labels"])
+# A name that the stack passes as null comes from the secret store, where a person may have put it.
+HANDED = {*DEMO["app"]["environment"], *SETTINGS, *(n for n, v in STACK.items() if v != "null")}
+HANDED |= words("stacks/15-secrets/provision.py")
 
 
 def given(*names: str) -> bool:
-    """Something here hands the setting on, besides the two files that the SDK writes."""
-    where = [":!docs", ":!tests", ":!formal", *(f":!{f}" for f in SDK_OWN)]
-    return all(
-        subprocess.run(["git", "grep", "-qw", name, "--", *where], cwd=ROOT).returncode == 0
-        for name in names
-    )
+    return set(names) <= HANDED
 
 
-def step_of(check: str, path: str) -> int:
-    """The step of a release that makes the check: before the stop (step 3), or after it."""
-    return 2 if re.search(check, source(path)) else 4
+def nftables() -> str:
+    play = yaml.safe_load(GATEWAY.read_text("utf-8"))
+    tasks = [t.get("ansible.builtin.copy") for t in _iter_ansible_tasks(play)]
+    [rules] = [t["content"] for t in tasks if t and t.get("dest") == "/etc/nftables.conf"]
+    return _strip_nft_comments(rules)
 
 
-APP_TF = source("modules/stack/apps.tf")
-COMPOSE = source("lib/compose.py")
-READ: list[tuple[Any, Any]] = [
-    (given("DATABASE_URL"), design_value("settings_given_for_the_postgres")),
-    (given("REDIS_URL"), design_value("settings_given_for_the_redis")),
-    (
-        given("S3_ENDPOINT", "S3_BUCKET", "S3_ACCESS_KEY", "S3_SECRET_KEY"),
-        design_value("settings_given_for_the_object_store"),
+def seconds(compose: dict[str, Any]) -> int:
+    return int(str(compose.get("stop_grace_period", "10s")).removesuffix("s"))
+
+
+def secret_inputs() -> int:
+    """The variables of the stacks that are marked as secret."""
+    files = [p for p in (ROOT / "stacks").rglob("variables.tf") if ".terraform" not in p.parts]
+    found = [v for p in files for v in hcl2.loads(p.read_text("utf-8")).get("variable", [])]
+    return sum(bool(spec.get("sensitive")) for v in found for spec in v.values())
+
+
+def owners_of(path: str) -> set[str]:
+    rows = [r.split() for r in (ROOT / ".github/CODEOWNERS").read_text("utf-8").splitlines()]
+    return {who for row in rows if row and row[0] == path for who in row[1:]}
+
+
+def test_the_watchdog_reads_the_body_of_the_health_page() -> None:
+    """A page that answers 200 and says in its body that a store is broken, seen twice."""
+    told = outside_watchdog("""
+fresh({ WATCHDOG_TARGETS_JSON: JSON.stringify([{ name: "app", environment: "production",
+  severity: "P0", url: "https://app.invalid/health", statuses: [200], gated: false }]) });
+const plain = globalThis.fetch;
+globalThis.fetch = async (url, init) => String(url) === "https://app.invalid/health"
+  ? new Response('{"status":"degraded","components":{"database":"down"}}') : plain(url, init);
+for (let turn = 0; turn < 3; turn++) { await beat(); await cron(); clock += 300000; }
+console.log(JSON.stringify(pushed));
+""")
+
+    assert bool(told) is design_value("the_watchdog_reads_the_body_of_the_health_page")
+
+
+S3 = ("S3_ENDPOINT", "S3_BUCKET", "S3_ACCESS_KEY", "S3_SECRET_KEY")
+MODEL = ("LLM_PROVIDER", "LLM_BASE_URL", "LLM_API_KEY", "LLM_SMALL_MODEL")
+BROWSER = "NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT"
+GOOGLE = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET")
+OTLP = ("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_SERVICE_NAME")
+PANEL = ("OPENPANEL_API_URL", "OPENPANEL_CLIENT_ID")
+LEASES = "PREFECT_SERVER_CONCURRENCY_LEASE_STORAGE"
+FACTS = json.loads((ROOT / "formal/pinned/live_facts.json").read_text("utf-8"))["facts"]
+# The start command of the container checks the schema, so the old version has stopped by then.
+AT_START, BEFORE_THE_STOP = 4, 2
+ROWS: dict[str, tuple[Any, Any]] = {
+    "postgres": (given("DATABASE_URL"), design_value("settings_given_for_the_postgres")),
+    "redis": (given("REDIS_URL"), design_value("settings_given_for_the_redis")),
+    "files": (given(*S3), design_value("settings_given_for_the_object_store")),
+    "link": (given("S3_PUBLIC_ENDPOINT"), design_value("settings_given_for_the_public_file_link")),
+    "browser": (given(BROWSER), design_value("settings_given_for_the_browser_trace")),
+    "telemetry": (given(*OTLP), design_value("settings_given_for_the_telemetry_store")),
+    "jobs": (
+        given("PREFECT_API_URL", "JOBS_QUEUE"),
+        design_value("settings_given_for_the_job_server"),
     ),
-    (given("S3_PUBLIC_ENDPOINT"), design_value("settings_given_for_the_public_file_link")),
-    (
-        given("NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT"),
-        design_value("settings_given_for_the_browser_trace"),
-    ),
-    (
-        given("OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_SERVICE_NAME"),
-        design_value("settings_given_for_the_telemetry_store"),
-    ),
-    (given("PREFECT_API_URL", "JOBS_QUEUE"), design_value("settings_given_for_the_job_server")),
-    (
-        given("LLM_PROVIDER", "LLM_BASE_URL", "LLM_API_KEY", "LLM_SMALL_MODEL"),
-        design_value("settings_given_for_the_model_vendor"),
-    ),
-    (
-        given("OPENPANEL_API_URL", "OPENPANEL_CLIENT_ID"),
-        design_value("settings_given_for_the_product_analytics"),
-    ),
-    (given("NOTIFY_URLS"), design_value("settings_given_for_the_mail_vendor")),
-    (
-        given("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"),
-        design_value("settings_given_for_the_social_sign_in"),
-    ),
-    (
-        int(str(DEMO["app"].get("stop_grace_period", "10s")).rstrip("s")),
-        design_value("app_stop_grace_sec"),
-    ),
-    (
-        "PREFECT_SERVER_CONCURRENCY_LEASE_STORAGE" in DEMO["prefect"].get("environment", {}),
+    "model": (given(*MODEL), design_value("settings_given_for_the_model_vendor")),
+    "analytics": (given(*PANEL), design_value("settings_given_for_the_product_analytics")),
+    "mail": (given("NOTIFY_URLS"), design_value("settings_given_for_the_mail_vendor")),
+    "sign-in": (given(*GOOGLE), design_value("settings_given_for_the_social_sign_in")),
+    "grace": (seconds(DEMO["app"]), design_value("app_stop_grace_sec")),
+    "lease": (
+        LEASES in DEMO["prefect"]["environment"],
         design_value("job_slots_survive_a_restart"),
     ),
-    (
-        '"FORWARDED_ALLOW_IPS"] = "127.0.0.1,::1"' not in COMPOSE,
+    "proxy": (
+        SETTINGS["FORWARDED_ALLOW_IPS"] != "127.0.0.1,::1",
         design_value("the_application_trusts_the_gateway_only"),
     ),
-    ("ratelimit" in COMPOSE.lower(), design_value("the_gateway_limits_sign_in_by_address")),
-    (
-        step_of("check-schema", "lib/probes/app_acceptance.py"),
+    "sign-in limit": (
+        ".ratelimit." in LABELS.lower(),
+        design_value("the_gateway_limits_sign_in_by_address"),
+    ),
+    "schema": (
+        AT_START if "start-schema" in START else BEFORE_THE_STOP,
         design_value("release_step_that_checks_the_schema"),
     ),
-    (
-        "OBJECT_STORE" in source("stacks/15-secrets/provision.py") and 2 or 0,
+    "storage keys": (
+        len({"S3_ACCESS_KEY", "S3_SECRET_KEY"} & words("stacks/15-secrets/provision.py")),
         design_value("storage_keys_made_by_hand_for_a_new_app"),
     ),
-    (
-        not re.search(r"GIT_COMMIT_SHA\s*=\s*local\.is_prod_env", APP_TF),
+    "commit": (
+        "is_prod_env" not in STACK["GIT_COMMIT_SHA"],
         design_value("the_commit_reported_is_the_one_in_the_image"),
     ),
-    (
-        not re.search(r"CONFIGURATION_SHA256\s*=\s*null", APP_TF),
+    "settings hash": (
+        STACK["CONFIGURATION_SHA256"] != "null",
         design_value("the_settings_hash_is_made_from_what_is_deployed"),
     ),
-    (
-        "prefect" in source("services/otlp/alert_runner.py").lower(),
+    "job alert": (
+        any("prefect" in w.lower() for w in words("services/otlp/alert_runner.py")),
         design_value("failed_and_late_jobs_raise_an_alert"),
     ),
-    (
-        int("degraded" not in source("services/watchdog/worker.js")),
-        design_value("health_checks_that_read_the_status_code_only"),
+    "home network": (
+        not check_gateway_forward_home_lan_drop(GATEWAY),
+        design_value("pool_connections_to_the_home_network_are_dropped"),
     ),
-]
+    "sandbox": (
+        not check_gateway_forward_home_lan_drop(GATEWAY),
+        design_value("the_sandbox_is_dropped_towards_the_home_network"),
+    ),
+    "port forwards": (
+        len(re.findall(r"\bdnat\b|\bredirect\b", nftables())),
+        design_value("port_forwards_declared_by_the_code"),
+    ),
+    "secret inputs": (
+        secret_inputs() == 0,
+        design_value("no_platform_secret_reaches_state_through_an_input"),
+    ),
+    "repository secrets": (
+        not FACTS["repo_secrets_hold_prod_creds"]["value"],
+        design_value("no_production_credential_is_a_repository_secret"),
+    ),
+    "release owners": (
+        len(owners_of("/production.json") - {"@wangzitian0"}),
+        design_value("accounts_besides_the_owner_that_approve_a_held_release"),
+    ),
+    "uploads": (
+        str(NAMES["instances"]["canary:production"]["s3_target"]).split("/")[0]
+        == NAMES["instances"]["rustfs:production"]["internal_host"],
+        design_value("uploads_sit_in_the_platforms_object_service"),
+    ),
+}
 
 
-@pytest.mark.parametrize(("measured", "stated"), READ)
-def test_the_code_has_what_is_stated_for_it(measured: Any, stated: Any) -> None:
-    assert measured == stated
+@pytest.mark.parametrize("row", ROWS)
+def test_the_code_has_what_its_value_says(row: str) -> None:
+    measured, stated = ROWS[row]
+    assert type(measured) is type(stated) and measured == stated
 
 
-@pytest.mark.parametrize(("name", "today", "design"), not_built(ROOT))
-@pytest.mark.xfail(strict=True, reason="the design asks for it and the code does not do it yet")
-def test_the_code_follows_the_design(name: str, today: Any, design: Any) -> None:
-    assert today == design, name
+def test_no_target_of_the_design_contradicts_a_line() -> None:
+    text, wrong = grounding.at_design(ROOT)
+
+    assert not wrong
+    assert "Approved file: " in text
+
+
+def test_a_target_that_breaks_an_approved_line_is_named(tmp_path: Path) -> None:
+    shutil.copytree(ROOT / "formal", tmp_path / "formal")
+    values = tmp_path / "formal/model/values/R-023.yaml"
+    values.write_text(values.read_text().replace("halt_pct: 85", "halt_pct: 85  # design: 95"))
+
+    assert any("MOD-08.storage-lines" in line for line in grounding.at_design(tmp_path)[1])

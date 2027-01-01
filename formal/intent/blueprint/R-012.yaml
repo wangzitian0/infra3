@@ -4,6 +4,7 @@ nodes:
     module: MOD-01
     says: "A new application adds no secret to the code host and edits no pipeline file."
     formula: "github_secrets_added_for_a_new_application == 0 and pipeline_files_edited_for_a_new_application == 0"
+    not_yet: "An application with its own AppRole adds four secrets and edits three workflow files (wangzitian0/infra3#495)."
 
   MOD-03.machine-address-only-in-the-inventory:
     kind: promise

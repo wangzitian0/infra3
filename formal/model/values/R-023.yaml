@@ -1,10 +1,10 @@
 units:
   MOD-05.obs:
-    host_report_stale_after_sec: 90  # today: 300
-    alert_check_period_sec: 15  # today: 60
-    alert_checks_before_send: 2  # today: 3
+    host_report_stale_after_sec: 300  # design: 90
+    alert_check_period_sec: 60  # design: 15
+    alert_checks_before_send: 3  # design: 2
     silent_server_is_alerted: true
-    silent_sandbox_is_alerted: true  # today: false
+    silent_sandbox_is_alerted: false  # design: true
     incomplete_report_is_alerted: true
   MOD-08.homer:
     alert_warn_pct: 75
@@ -12,16 +12,16 @@ units:
     storage_halt_pct: 85
     max_daily_ingest_growth_pct: 5
     pool_vms_without_health_reporter: 0
-    host_report_period_sec: 15  # today: 30
+    host_report_period_sec: 30  # design: 15
     host_report_timer_slack_sec: 5
-    host_report_run_max_sec: 10  # today: 25
+    host_report_run_max_sec: 25  # design: 10
     report_leaves_when_a_read_hangs: true
   MOD-08.watchdog:
-    monitor_heartbeat_stale_after_sec: 60  # today: 180
-    watchdog_check_period_sec: 60  # today: 300
+    monitor_heartbeat_stale_after_sec: 180  # design: 60
+    watchdog_check_period_sec: 300  # design: 60
     silent_monitor_is_alerted: true
   MOD-08:
-    machines_without_a_disk_report: 0
+    machines_without_a_disk_report: 1  # design: 0
   MOD-05:
-    sandbox_stop_is_recorded_before_the_stop: true
-    alert_check_run_max_sec: 5
+    sandbox_stop_is_recorded_before_the_stop: false  # design: true
+    alert_check_run_max_sec: 60  # design: 5
