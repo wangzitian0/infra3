@@ -12,12 +12,26 @@ nodes:
     says: "No code file outside the inventory holds the address of a machine."
     formula: "code_files_that_hold_a_machine_address == 0"
 
-  R-012.application-added-in-three-places:
+  R-012.application-added-in-two-places:
     kind: claim
     of: R-012
-    says: "Adding a new application edits only the inventory, the application's directory and the password manager."
-    formula: "github_secrets_added_for_a_new_application == 0 and pipeline_files_edited_for_a_new_application == 0 and a_new_application_needs_no_other_edit"
-    not_yet: "It also adds four secrets and edits three workflow files, and no check lists what else it has to edit (wangzitian0/infra3#495)."
+    says: "Adding a standard application edits only the application list and the password manager."
+    formula: "github_secrets_added_for_a_new_application == 0 and pipeline_files_edited_for_a_new_application == 0 and application_directories_edited_for_a_new_application == 0 and a_new_application_needs_no_other_edit"
+    not_yet: "An application still needs its own directory, may add four secrets and edit three workflow files, and no check lists what else it has to edit (wangzitian0/infra3#495)."
+
+  R-012.application-filled-by-default:
+    kind: claim
+    of: R-012
+    says: "The environments of a new application are filled by default and its versions are pulled automatically."
+    formula: "a_new_application_gets_its_environments_by_default and versions_are_pulled_automatically"
+    not_yet: "No check adds an application and reads what it had to state by hand (wangzitian0/infra3#495)."
+
+  R-012.version-file-written-by-the-release:
+    kind: claim
+    of: R-012
+    says: "The release writes the production version file for its train; adding an application does not edit it by hand."
+    formula: "the_release_writes_the_production_version_file"
+    not_yet: "No check reads who writes that file (wangzitian0/infra3#495)."
 
   R-012.address-change-edits-no-code:
     kind: claim

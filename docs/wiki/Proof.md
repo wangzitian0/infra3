@@ -2,8 +2,6 @@
 
 Written by `python -I formal/engine/graph.py --write`. Do not edit. Each requirement has its own page, with its lines and their verdicts. What the states mean: `formal/intent/GOAL.md`. The totals, and what checks the sources, are in the summary of the [latest run on main](../../../../actions/workflows/ci.yml?query=branch%3Amain).
 
-Approving every proposal would make these fight: R-012.application-added-in-three-places, a_new_application_edits_the_release_file, production_lists_every_application_in_the_release_file.
-
 ## Requirements, by the step they are due at
 
 ### `V-M1-01` Bare-metal host, dual rescue doors, and out-of-pool ops00 baseline
@@ -16,7 +14,7 @@ Approving every proposal would make these fight: R-012.application-added-in-thre
 
 - [R-010](proof/R-010.md) Zero Inbound WAN Exposure and No Public IPv6 RA · **open** 0 of 1 parts derived; not approved as stated in full
 
-- [R-012](proof/R-012.md) Single Source of Truth, Private Internal DNS, and Naming · **open** 1 of 3 parts derived; not approved as stated in full · lines waiting for the owner: 2
+- [R-012](proof/R-012.md) Single Source of Truth, Private Internal DNS, and Naming · **open** 1 of 5 parts derived; not approved as stated in full
 
 - [R-017](proof/R-017.md) Public-Repository Anti-Poisoning, Hygiene, and Engine Trust Root · **open** 6 of 13 parts derived; not approved as stated in full
 

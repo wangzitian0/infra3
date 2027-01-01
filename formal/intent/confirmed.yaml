@@ -201,7 +201,10 @@ laws:
     predicate: r012_ssot_and_private_dns
     clauses:
       - "A machine that changes its address needs an edit of the inventory only."
-      - "Adding a standard application edits only the inventory, the application's directory and the password manager."
+      # The owner, 2027-01-01 (chat, wangzitian0/infra3#435).
+      - "Adding a standard application edits only two places: the application list, which names it, and the password manager, which may hold two or three records for it."
+      - "Environments are filled by default and versions are pulled automatically, and no per-application directory is edited by hand."
+      - "The production version file belongs to a release train and is written by the release, not edited to add an application."
       - "Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with `0` public DNS records, resolved privately only by `gateway00` local DNS and Tailscale Split DNS."
 
   - id: R-013
@@ -428,7 +431,7 @@ laws:
       - "https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt"
     clauses:
       - "A disk of any machine that is filling up raises an alert before it is full."
-      - "Every pool VM sends a heartbeat every `15` to `20` seconds, and three missed in a row, or an incomplete report, raise an alert at minute level, within `120` seconds. A sandbox stopped on purpose raises no alert; a sandbox that disappears does."
+      - "Every pool VM sends a heartbeat every `30` seconds, and three missed in a row, or an incomplete report, raise an alert within `2` minutes of the machine going silent. A sandbox stopped on purpose raises no alert; a sandbox that disappears does."
       - "The digital worker (`ubuntu102`) cannot spend past a hard limit that its vendors enforce."
 
   - id: R-024

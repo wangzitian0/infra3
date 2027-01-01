@@ -7,10 +7,10 @@ links:
         - compose_zero_hardcoded_internal_ips
       missing: 'address constants in code, playbooks and port tables: only compose files are read'
       note: single_editable_facts is the means of this need.
-    - sentence: 83782ca32f8ae3fd
+    - sentence: 4659ddffd83f07da
       clauses:
         - names_bijective
-      missing: adding a standard app edits only facts.yaml, its service directory and 1Password
+      missing: adding a standard app edits only the application list and 1Password
     - sentence: 34cba2cd1fa80ddd
       clauses:
         - internal_dns_zero_public
