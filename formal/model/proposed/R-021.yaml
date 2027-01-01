@@ -13,6 +13,12 @@ nodes:
     kind: assumption
     says: "One broken stream of copies leaves the other working, though one export feeds both."
     source: "open: the restore check reads the first stream only"
+  MOD-08.staging-copy-watched:
+    kind: promise
+    module: MOD-08
+    says: "The age at which a staging copy raises an alert leaves room for a check that comes 6.75 hours later and for one run, within two periods."
+    formula: "0 < alert_weekly_backup_stale_hours and alert_weekly_backup_stale_hours + 6.75 + code_nonprod_backup_max_run_hours <= 2 * code_nonprod_backup_period_hours"
+
   copies_rule:
     kind: rule
     says: "After one missed run the next copy is there, so the data lost is two periods and a run at most."

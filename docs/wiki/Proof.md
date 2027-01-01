@@ -62,7 +62,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M3-03` Dedicated production RustFS storage and offsite backups
 
-- [R-021](proof/R-021.md) Deletion Protection, Dedicated Storage, and Immutable WORM Backups · **open** 0 of 20 parts derived; not approved as stated in full · if the proposals pass: **open** 0 of 22 parts derived; not approved as stated in full · lines waiting for the owner: 28
+- [R-021](proof/R-021.md) Deletion Protection, Dedicated Storage, and Immutable WORM Backups · **open** 0 of 20 parts derived; not approved as stated in full · if the proposals pass: **open** 0 of 22 parts derived; not approved as stated in full · lines waiting for the owner: 29
 
 ### `V-M3-06` Old VPS stopped and 7-day home autonomy soak
 
