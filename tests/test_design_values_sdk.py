@@ -68,15 +68,15 @@ def constant(path: str, name: str) -> Any:
 
 
 MADE = {url for _, url, _ in constant("stacks/15-secrets/provision.py", "STORES").values()}
-BY_HAND = set(constant("stacks/15-secrets/provision.py", "OBJECT_STORE"))
+MADE_TOO = set(constant("stacks/15-secrets/provision.py", "OBJECT_STORE"))
 
 
 def handed(name: str) -> bool:
     """A setting gets to the application through its one way: the container's own plain settings,
-    with a value of their own or one from the stack, or the secret store. Of the store, the stack
-    names what the code makes, and the provisioning reports a missing key that a person makes."""
+    with a value of their own or one from the stack, or the secret store. Of the secret store, the
+    stack names the URLs that the code makes, and the code makes the object store key too."""
     if name not in (plain := DEMO["app"]["environment"]):
-        return name in BY_HAND or (name in MADE and STACK.get(name) == "null")
+        return name in MADE_TOO or (name in MADE and STACK.get(name) == "null")
     read = re.fullmatch(r"\$\{(\w+)(?::([-?])(.*))?\}", str(plain[name]))
     if read is None or (read[2] == "-" and read[3]):
         return True
@@ -167,10 +167,6 @@ ROWS: dict[str, tuple[Any, Any]] = {
     "schema": (
         AT_START if "start-schema" in START else BEFORE_THE_STOP,
         design_value("release_step_that_checks_the_schema"),
-    ),
-    "storage keys": (
-        len(BY_HAND),
-        design_value("storage_keys_made_by_hand_for_a_new_app"),
     ),
     "commit": (
         "is_prod_env" not in STACK["GIT_COMMIT_SHA"],

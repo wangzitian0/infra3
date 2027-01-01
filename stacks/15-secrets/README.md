@@ -14,6 +14,7 @@ Declares OpenBao KV v2 paths, AppRoles, and policies derived from `facts.yaml` a
 `provision.py --app <app> --env <env>` compares the app's OpenBao entry with its sources and prints names only. `--apply` writes. It keeps what exists and creates what is missing:
 
 - store passwords and connection URLs follow the stores that `facts.yaml` declares for the app;
+- an app with a bucket and no object store key gets an account, a policy and the bucket of its own (see below);
 - a value issued outside arrives as `EXTERNAL_<NAME>`, for example through `op run --env-file`;
 - a manifest field may declare `source` (`platform`, `generated`, `service`, `external`; infra2-sdk#680);
 - a stored name with no source is kept and listed.
@@ -21,6 +22,12 @@ Declares OpenBao KV v2 paths, AppRoles, and policies derived from `facts.yaml` a
 A change made by hand since the last run is named, and `--apply` refuses until a person passes `--accept-hand-edits` or `--revert-hand-edits`.
 
 A stored value is replaced without `--overwrite NAME` only when the script has seen it equal to its source, so a rotation made by hand is not undone by an old source value. A value that ever came from outside and is not supplied again is reported as not compared, and the run ends with exit 3 (cannot tell); so does a supplied value that is empty. The script records what it is about to write in the entry's custom metadata first, so a run that stops half way is recognised by the next one. No workflow runs this script yet.
+
+### The object store key
+
+The account is named `<app>-<env>` and its policy reaches the objects of that app's bucket only; it cannot create a bucket, so the script makes the bucket too. The key is stored in OpenBao first and then made in the store, so a run that stops half way is finished by the next one. A key with any other name was made by a person: it stays, and the store is not asked about it. An account whose key, policy or rights differ from the entry is named and never changed.
+
+The script reads the store's root key from `kv/rustfs/<env>/app` and runs the store's own client `rc` in the pinned image of `services/rustfs/compose.yaml`, so it needs Docker on the machine that runs it. `STORE_ADDR` overrides the address when the internal one of the app is not reachable, for example through a tunnel; the key travels to that address, so use `https` outside the private network.
 
 The same script also owns the production entries that have no app manifest (`#528`):
 
