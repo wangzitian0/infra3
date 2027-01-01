@@ -2,11 +2,13 @@
 
 Written by `python -I formal/engine/graph.py --write`. Do not edit. Each requirement has its own page, with its lines and their verdicts. What the states mean: `formal/intent/GOAL.md`. The totals, and what checks the sources, are in the summary of the [latest run on main](../../../../actions/workflows/ci.yml?query=branch%3Amain).
 
+Approving every proposal would make these fight: R-001.ai-kept-from-owner-access, agents_on_ops00_can_use_a_login_the_owner_has_open, an_open_login_reaches_the_owner_rule.
+
 ## Requirements, by the step they are due at
 
 ### `V-M1-01` Bare-metal host, dual rescue doors, and out-of-pool ops00 baseline
 
-- [R-001](proof/R-001.md) Separation of Powers and Anti-Self-Lockout Sovereignty · **open** 0 of 9 parts derived; not approved as stated in full · if the proposals pass: **open** 5 of 9 parts derived; not approved as stated in full · lines waiting for the owner: 12
+- [R-001](proof/R-001.md) Separation of Powers and Anti-Self-Lockout Sovereignty · **open** 0 of 9 parts derived; not approved as stated in full · if the proposals pass: **open** 5 of 9 parts derived; not approved as stated in full · lines waiting for the owner: 14
 
 - [R-004](proof/R-004.md) Dual Outbound Rescue Channels and Local Fail-Closed Auth · **open** 0 of 5 parts derived; not approved as stated in full · if the proposals pass: **open** 4 of 5 parts derived; not approved as stated in full · lines waiting for the owner: 6
 
@@ -34,7 +36,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M2-03` dokploy00 OpenBao auto-unseal retries and Swarm address
 
-- [R-013](proof/R-013.md) Four-Vault Secret SSOT and tmpfs Injection · **open** 0 of 13 parts derived; not approved as stated in full · if the proposals pass: **open** 4 of 13 parts derived; not approved as stated in full · lines waiting for the owner: 19
+- [R-013](proof/R-013.md) Four-Vault Secret SSOT and tmpfs Injection · **open** 0 of 13 parts derived; not approved as stated in full · if the proposals pass: **open** 5 of 13 parts derived; not approved as stated in full · lines waiting for the owner: 20
 
 ### `V-M2-07` Three-environment serial release train and module contract closure
 

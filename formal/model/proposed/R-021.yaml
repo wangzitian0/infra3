@@ -67,8 +67,8 @@ nodes:
     source: 'round 1: why the promise gives the claim'
   the_backup_machine_is_apart_and_big_enough:
     kind: assumption
-    says: The backup machine is a physical machine apart from the home host, with disk enough for the warehouse copy.
-    source: 'outside: to check; the warehouse size is not counted'
+    says: The machine that holds the warehouse copy is not the one that holds the warehouse, and it has disk enough for the copy.
+    source: 'outside: open; the storage node is to carry object storage too, so the original must not live there'
   MOD-08.warehouse-copy-locked:
     kind: promise
     module: MOD-08

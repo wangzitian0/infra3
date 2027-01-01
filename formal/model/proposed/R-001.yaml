@@ -17,7 +17,7 @@ nodes:
   a_login_wiped_at_session_end_does_not_reside:
     kind: assumption
     says: A credential or cookie that lives only in the owner's own open session, and is wiped when it ends, does not count as residing on the server.
-    source: 'outside: open, the owner has not been asked; while a session is open an AI account with root on that machine can read it'
+    source: 'outside: open, the owner has not been asked; requirement wording names ops00 among the servers'
   MOD-02.owner-login-leaves-nothing:
     kind: promise
     module: MOD-02
@@ -58,6 +58,15 @@ nodes:
     kind: rule
     says: A check that the owner can pass or override does not block the owner.
     formula: implies((rules_without_the_owner_as_bypass_actor == 0 and release_job_accepts_a_force_from_the_owner) and github_lets_a_bypass_actor_pass, owner_changes_blocked == 0 and the_owner_can_force_a_release_past_its_refusal)
+    source: 'round 1: why the promise gives the claim'
+  agents_on_ops00_can_use_a_login_the_owner_has_open:
+    kind: assumption
+    says: An agent that runs on ops00 can use a login of the owner's while it is open there.
+    source: 'outside: follows from the owner''s answer of 2027-01-01: ops00 is their own computer, outside the internal network and the management plane, depending on the rescue plane only, and logging in there is expected'
+  an_open_login_reaches_the_owner_rule:
+    kind: rule
+    says: An AI account that can use the owner's open login reaches the owner's account.
+    formula: implies(agents_on_ops00_can_use_a_login_the_owner_has_open, not no_ai_account_reaches_the_owners_accounts)
     source: 'round 1: why the promise gives the claim'
 unstated:
   R-001:

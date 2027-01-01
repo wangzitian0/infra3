@@ -11,6 +11,7 @@ units:
     vault_export_period_hours: 24
     vaults_in_the_export: 4
     connect_server_serves_the_vault_reads: true
+    connect_server_runs_on_the_storage_node: true
     vault_copy_retention_days: 92
   MOD-04.r1:
     secrets_with_two_originals: 0
@@ -20,5 +21,6 @@ units:
     openbao_data_volume_is_dmcrypt: true
   MOD-01.r1:
     service_accounts_granted_two_vaults: 0
+    connect_tokens_granted_two_vaults: 0
   MOD-02.r1:
     reusable_join_keys_stored: 0

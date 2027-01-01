@@ -2,7 +2,7 @@ nodes:
   one_rescue_provider_fails_alone:
     kind: assumption
     says: Cloudflare and Tailscale do not depend on each other, so one of them failing leaves the other working.
-    source: 'outside: the owner accepts'
+    source: 'outside: accepted by the owner (2027-01-01)'
   MOD-02.rescue-on-its-own:
     kind: promise
     module: MOD-02
@@ -17,7 +17,7 @@ nodes:
   router_forwards_no_port_and_drops_inbound_ipv6:
     kind: assumption
     says: The home router forwards no port, offers no UPnP and drops unsolicited inbound IPv6.
-    source: 'outside: a router setting; an external scan checks it'
+    source: 'outside: accepted by the owner as an assumption for now (2027-01-01), a security measure added later'
   MOD-02.doors-check-identity:
     kind: promise
     module: MOD-02

@@ -13,7 +13,7 @@ nodes:
   company_network_allows_https_to_cloudflare:
     kind: assumption
     says: The company network allows HTTPS to Cloudflare, so a managed computer reaches a published route without a VPN.
-    source: 'outside: the owner accepts'
+    source: 'outside: accepted by the owner (2027-01-01)'
   MOD-03.browser-consoles:
     kind: promise
     module: MOD-03

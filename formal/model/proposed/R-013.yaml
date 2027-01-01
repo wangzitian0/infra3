@@ -3,12 +3,12 @@ nodes:
     kind: promise
     module: MOD-08
     says: A 1Password Connect server serves the reads of a daily timer that encrypts the items of the four vaults and stores the copy, so the export does not count against the daily request limit.
-    formula: 0 < vault_export_period_hours <= 24 and vaults_in_the_export == 4 and connect_server_serves_the_vault_reads
-    source: 'round 1; to build: no Connect server and no export job; R-014 (deprecated) once prohibited Connect on dokploy00'
+    formula: 0 < vault_export_period_hours <= 24 and vaults_in_the_export == 4 and connect_server_serves_the_vault_reads and connect_server_runs_on_the_storage_node
+    source: 'round 1; to build when the storage machine arrives (owner, 2027-01-01): Connect runs on that long-lived node'
   vault_export_daily_rule:
     kind: rule
     says: A job that runs daily, reads all four vaults and is not stopped by a request limit makes a daily offline copy.
-    formula: implies((0 < vault_export_period_hours <= 24 and vaults_in_the_export == 4 and connect_server_serves_the_vault_reads), an_offline_vault_copy_is_made_every_day)
+    formula: implies((0 < vault_export_period_hours <= 24 and vaults_in_the_export == 4 and connect_server_serves_the_vault_reads and connect_server_runs_on_the_storage_node), an_offline_vault_copy_is_made_every_day)
     source: 'round 1: why the promise gives the claim'
   MOD-08.vault-export-kept:
     kind: promise
@@ -41,16 +41,20 @@ nodes:
     says: A copy that only the sync writes is not a second source.
     formula: implies((secrets_with_two_originals == 0 and copies_written_by_anything_but_the_sync == 0) and a_person_edits_only_the_original, secrets_without_exactly_one_source == 0)
     source: 'round 1: why the promise gives the claim'
+  a_connect_server_holding_several_vaults_is_not_a_second_reader:
+    kind: assumption
+    says: The Connect server holds several vaults itself, and a consumer's read-only token of one vault counts as that vault's own account.
+    source: 'outside: the owner accepted Connect as part of 1Password with the same permissions (2027-01-01); the export job holds one token of each vault'
   MOD-01.one-account-per-vault:
     kind: promise
     module: MOD-01
-    says: Each of the four vaults has one service account, and no service account is granted two vaults.
-    formula: service_accounts_granted_two_vaults == 0
-    source: 'round 1; partly: accounts made by hand; check to build'
+    says: Each consumer has its own account or read-only Connect token, and none of them is granted two vaults.
+    formula: service_accounts_granted_two_vaults == 0 and connect_tokens_granted_two_vaults == 0
+    source: 'round 1; partly: accounts made by hand; Connect tokens to build (op connect token create --vaults X,r, 1Password docs)'
   one_account_per_vault_rule:
     kind: rule
-    says: A service account reads only the vaults granted to it; a Connect server is a second reader of every vault it serves.
-    formula: implies((service_accounts_granted_two_vaults == 0) and onepassword_and_pve_enforce_their_grants and not connect_server_serves_the_vault_reads, each_vault_is_read_by_its_own_account_only)
+    says: A consumer reads only the vault its account or token is granted.
+    formula: implies((service_accounts_granted_two_vaults == 0 and connect_tokens_granted_two_vaults == 0) and onepassword_and_pve_enforce_their_grants and a_connect_server_holding_several_vaults_is_not_a_second_reader, each_vault_is_read_by_its_own_account_only)
     source: 'round 1: why the promise gives the claim'
   MOD-04.no-password-manager-on-business:
     kind: promise
@@ -77,7 +81,7 @@ nodes:
   an_oauth_client_is_not_a_join_key:
     kind: assumption
     says: The Tailscale OAuth client that mints one-off keys does not count as a reusable join key.
-    source: 'outside: the owner accepts'
+    source: 'outside: accepted by the owner (2027-01-01)'
   MOD-02.one-off-join-keys:
     kind: promise
     module: MOD-02

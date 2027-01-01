@@ -13,7 +13,7 @@ nodes:
   router_holds_no_address_of_a_machine:
     kind: assumption
     says: The router and access points hold no address of a machine that a change of address would touch.
-    source: 'outside: the owner accepts'
+    source: 'outside: accepted by the owner as an assumption for now (2027-01-01)'
   MOD-02.render-hand-places:
     kind: promise
     module: MOD-02
