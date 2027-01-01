@@ -31,5 +31,5 @@ nodes:
     kind: claim
     of: R-008
     says: "Someone who is not signed in gets into none of the rescue doors or control surfaces."
-    formula: "nobody_gets_in_without_signing_in"
+    formula: "connections_from_signed_out_people_into_the_rescue_doors_and_consoles == 0"
     not_yet: "The graph reads no sign-in rule: the older model reads the bypass pattern of the stacks only, and nothing reads the doors set up by hand (wangzitian0/infra3#267)."

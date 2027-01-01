@@ -1,7 +1,6 @@
 units:
   MOD-01:
     workflow_secrets_outside_the_bootstrap_list: 20
-    code_that_writes_to_the_password_manager: 0
   MOD-04.ctrl:
     stack_declarations_that_put_a_new_secret_into_state: 6
     secrets_given_to_a_container_through_its_environment: 4

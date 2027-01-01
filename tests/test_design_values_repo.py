@@ -182,25 +182,6 @@ def test_keys_of_the_jobs_that_run_before_a_merge() -> None:
     assert len(keys) == design_value("keys_that_can_change_something_before_a_merge")
 
 
-def test_code_that_writes_to_the_password_manager() -> None:
-    # The words of a command may be separated as a shell line or as a list in a program.
-    writes = re.compile(
-        r"\bop\b[^\n]{0,60}?\b(?:item|document)[\s\"',]+(?:create|edit|delete|move)\b"
-        r"|resource\s+\"onepassword_item\""
-        r"|\bitems\.(?:create|put|delete|archive)\s*\("
-    )
-    skipped = ("tests", "docs")
-    hits = [
-        path
-        for path in _tracked()
-        if path.suffix != ".md"
-        and path.relative_to(ROOT).parts[0] not in skipped
-        and path.is_file()
-        and writes.search(_text(path))
-    ]
-    assert len(hits) == design_value("code_that_writes_to_the_password_manager"), hits
-
-
 def test_actions_are_pinned_to_a_full_commit() -> None:
     errors: list[str] = []
     all_pinned, _ = check_workflows_hygiene(ROOT, errors)

@@ -10,7 +10,7 @@ nodes:
     kind: claim
     of: R-004
     says: "While the management plane is broken, outsiders are still kept out."
-    formula: "outsiders_are_kept_out_while_the_management_plane_is_broken"
+    formula: "connections_from_outsiders_into_anything_while_the_management_plane_is_broken == 0"
     not_yet: "No check reads the sign-in rule that the rescue paths enforce on the host (wangzitian0/infra3#267)."
 
   R-004.rescue-reaches-host-and-router:

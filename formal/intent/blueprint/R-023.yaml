@@ -16,21 +16,14 @@ nodes:
     says: "While a pool VM stays up, with a read that hangs cut off so that the report still leaves, and a run that is over before the next is due, two successive sends are at most the period, the timer's starting slack and the longest run apart. A report lost on the way is a missing report."
     formula: "implies(report_leaves_when_a_read_hangs and pool_vms_without_health_reporter == 0 and host_report_run_max_sec < host_report_period_sec, health_report_gap_sec <= host_report_period_sec + host_report_timer_slack_sec + host_report_run_max_sec)"
 
-  silent_server_alert_delay:
+  silent_machine_alert_delay:
     kind: rule
-    says: "While the VM that runs the evaluator is up, a pool VM other than the sandbox that stops reporting is alerted at most the stale-report line plus the evaluator's checks before it sends after its last report."
+    says: "A machine that goes silent is alerted at most the line after which it counts as silent plus the checker's interval times the checks it makes before sending: for a pool VM the evaluator's interval and checks, for the evaluator's own VM the watchdog's interval and one check."
     formula: >-
       implies(evaluator_alerts_on_time and silent_server_is_alerted,
-      server_silence_to_alert_sec
-      <= host_report_stale_after_sec + alert_check_period_sec * alert_checks_before_send)
-
-  silent_monitor_alert_delay:
-    kind: rule
-    says: "When the VM that runs the evaluator goes silent, its last heartbeat is no later than that moment, so the watchdog outside the house alerts at most the stale-heartbeat line and one watchdog interval after it."
-    formula: >-
-      implies(watchdog_alerts_on_time and silent_monitor_is_alerted,
-      monitor_silence_to_alert_sec
-      <= monitor_heartbeat_stale_after_sec + watchdog_check_period_sec)
+      server_silence_to_alert_sec <= host_report_stale_after_sec + alert_check_period_sec * alert_checks_before_send)
+      and implies(watchdog_alerts_on_time and silent_monitor_is_alerted,
+      monitor_silence_to_alert_sec <= monitor_heartbeat_stale_after_sec + watchdog_check_period_sec)
 
   MOD-08.storage-lines:
     kind: promise

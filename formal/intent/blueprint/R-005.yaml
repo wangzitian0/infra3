@@ -23,7 +23,7 @@ nodes:
     kind: claim
     of: R-005
     says: "Every change to the rescue plane reverts by itself after 10 minutes unless it is confirmed."
-    formula: "rescue_changes_without_an_automatic_revert == 0 and minutes_until_an_unconfirmed_rescue_change_reverts <= 10"
+    formula: "rescue_changes_without_an_automatic_revert == 0 and minutes_until_an_unconfirmed_change_reverts <= 10"
     not_yet: "The revert timer is armed by hand, and nothing reads that it was (wangzitian0/infra3#267)."
 
   R-005.network-and-machines-by-code:
@@ -37,5 +37,5 @@ nodes:
     kind: claim
     of: R-005
     says: "Every manual network, firewall or rescue edit on the host is made with a 10-minute rollback timer armed and is logged."
-    formula: "manual_edits_without_a_revert_timer_or_a_log_entry == 0"
+    formula: "manual_edits_without_a_revert_timer_or_a_log_entry == 0 and minutes_until_an_unconfirmed_change_reverts <= 10"
     not_yet: "The timer is armed and the log written by hand, and nothing reads either (wangzitian0/infra3#267)."
