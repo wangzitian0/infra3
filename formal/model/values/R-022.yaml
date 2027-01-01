@@ -46,3 +46,8 @@ units:
     missing_backup_mail_setup_is_alerted: true  # today: false
     watchdog_binds_a_key_value_namespace: false
     report_job_can_write_repository_contents: false
+  MOD-05:
+    minutes_between_reads_of_the_job_states: 5
+    failed_and_late_jobs_raise_an_alert: true  # today: false
+  MOD-08:
+    health_checks_that_read_the_status_code_only: 0  # today: 1

@@ -16,3 +16,6 @@ units:
     agent_can_walk_todo_as_a_user: true
     todo_walk_can_be_started_on_its_own: true  # today: false
     todo_walk_runs_daily: true  # today: false
+  MOD-04:
+    the_commit_reported_is_the_one_in_the_image: true  # today: false
+    the_settings_hash_is_made_from_what_is_deployed: true  # today: false

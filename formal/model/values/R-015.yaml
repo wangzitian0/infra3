@@ -8,9 +8,31 @@ units:
     portal_public_address_asks_for_sign_in: true
     places_that_name_the_retired_login_system: 0
   MOD-06:
+    receivers_that_the_check_writes_and_reads: 11
+    the_check_runs_after_every_release: true
+    the_check_runs_in_production_too: true
     files_here_that_an_application_release_writes: 0
     the_old_server_is_erased: true
   MOD-04:
+    settings_given_for_the_postgres: true
+    settings_given_for_the_redis: true
+    settings_given_for_the_object_store: true
+    settings_given_for_the_public_file_link: true  # today: false
+    settings_given_for_the_browser_trace: true  # today: false
+    settings_given_for_the_telemetry_store: true
+    settings_given_for_the_job_server: true  # today: false
+    settings_given_for_the_model_vendor: true
+    settings_given_for_the_product_analytics: true
+    settings_given_for_the_mail_vendor: true  # today: false
+    settings_given_for_the_social_sign_in: true  # today: false
+    job_slots_survive_a_restart: true  # today: false
+    app_stop_grace_sec: 45  # today: 10
+    the_application_trusts_the_gateway_only: true  # today: false
+    addresses_sent_by_a_visitor_that_the_gateway_keeps: 0
+    the_gateway_limits_sign_in_by_address: true  # today: false
+    release_step_that_checks_the_settings: 1  # today: 4
+    release_step_that_checks_the_schema: 2  # today: 4
+    release_step_that_stops_the_old_version: 3
     portal_port_admits_sources_besides_the_gateway: 0
   MOD-05:
     drill_telemetry_off_passed: true

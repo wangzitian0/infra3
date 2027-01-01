@@ -1,5 +1,107 @@
 # Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
 nodes:
+  the_postgres_works_with_its_settings:
+    kind: assumption
+    says: "PostgreSQL starts with the settings that infra2-sdk names, and gives back one thing written to it."
+    source: "seen in staging with the demo application of the SDK"
+  the_redis_works_with_its_settings:
+    kind: assumption
+    says: "Redis starts with the settings that infra2-sdk names, and gives back one thing written to it."
+    source: "seen in staging with the demo application of the SDK"
+  the_object_store_works_with_its_settings:
+    kind: assumption
+    says: "The object store starts with the settings that infra2-sdk names, and gives back one thing written to it."
+    source: "seen in staging with the demo application of the SDK"
+  the_public_file_link_works_with_its_settings:
+    kind: assumption
+    says: "The public link to a file starts with the settings that infra2-sdk names, and gives back one thing written to it."
+    source: "open: staging made the link and nobody downloaded it"
+  the_browser_trace_works_with_its_settings:
+    kind: assumption
+    says: "The trace of a browser starts with the settings that infra2-sdk names, and gives back one thing written to it."
+    source: "open: staging had no public address for it"
+  the_telemetry_store_works_with_its_settings:
+    kind: assumption
+    says: "The store for logs, traces and metrics starts with the settings that infra2-sdk names, and gives back one thing written to it."
+    source: "seen in staging with the demo application of the SDK"
+  the_job_server_works_with_its_settings:
+    kind: assumption
+    says: "The job server starts with the settings that infra2-sdk names, and gives back one thing written to it."
+    source: "seen in staging with the demo application of the SDK"
+  the_model_vendor_works_with_its_settings:
+    kind: assumption
+    says: "The model vendor starts with the settings that infra2-sdk names, and gives back one thing written to it."
+    source: "seen in staging with the demo application of the SDK"
+  the_product_analytics_works_with_its_settings:
+    kind: assumption
+    says: "The product analytics starts with the settings that infra2-sdk names, and gives back one thing written to it."
+    source: "open: staging sent an event and had no way to read it back"
+  the_mail_vendor_works_with_its_settings:
+    kind: assumption
+    says: "The mail vendor starts with the settings that infra2-sdk names, and gives back one thing written to it."
+    source: "open: only the local stand-in was tried"
+  the_social_sign_in_works_with_its_settings:
+    kind: assumption
+    says: "Social sign-in starts with the settings that infra2-sdk names, and gives back one thing written to it."
+    source: "open: a vendor wants a person to click, so the check ends at the redirect and the owner signs in once"
+  production_works_like_staging:
+    kind: assumption
+    says: "What gives back a thing in staging gives it back in production, with the same versions and settings of its own."
+    source: "open: the check has never run in production"
+  MOD-04.receivers-get-their-settings:
+    kind: promise
+    module: MOD-04
+    says: "Each of the eleven things that an infra2-sdk client writes to gets every setting that the SDK names for it; the job server gets a queue name for each application and keeps its slots in files."
+    formula: "settings_given_for_the_postgres and settings_given_for_the_redis and settings_given_for_the_object_store and settings_given_for_the_public_file_link and settings_given_for_the_browser_trace and settings_given_for_the_telemetry_store and settings_given_for_the_job_server and settings_given_for_the_model_vendor and settings_given_for_the_product_analytics and settings_given_for_the_mail_vendor and settings_given_for_the_social_sign_in and job_slots_survive_a_restart"
+  MOD-06.receiver-check:
+    kind: promise
+    module: MOD-06
+    says: "After every release, in staging and in production, a check writes one thing to each of the eleven and reads it back."
+    formula: "receivers_that_the_check_writes_and_reads == 11 and the_check_runs_after_every_release and the_check_runs_in_production_too"
+  receivers_rule:
+    kind: rule
+    says: "What works with its settings, and gets them, works; the check shows it after each release."
+    formula: "implies((settings_given_for_the_postgres and settings_given_for_the_redis and settings_given_for_the_object_store and settings_given_for_the_public_file_link and settings_given_for_the_browser_trace and settings_given_for_the_telemetry_store and settings_given_for_the_job_server and settings_given_for_the_model_vendor and settings_given_for_the_product_analytics and settings_given_for_the_mail_vendor and settings_given_for_the_social_sign_in and job_slots_survive_a_restart) and (receivers_that_the_check_writes_and_reads == 11 and the_check_runs_after_every_release and the_check_runs_in_production_too) and the_postgres_works_with_its_settings and the_redis_works_with_its_settings and the_object_store_works_with_its_settings and the_public_file_link_works_with_its_settings and the_browser_trace_works_with_its_settings and the_telemetry_store_works_with_its_settings and the_job_server_works_with_its_settings and the_model_vendor_works_with_its_settings and the_product_analytics_works_with_its_settings and the_mail_vendor_works_with_its_settings and the_social_sign_in_works_with_its_settings, receivers_not_basic_usable_in_staging == 0 and implies(production_works_like_staging, receivers_not_basic_usable_in_production == 0))"
+  prefect_waits_30_seconds_for_a_running_job:
+    kind: assumption
+    says: "Prefect waits 30 seconds for a running job before it kills it."
+    source: "docs/jobs.md of infra2-sdk"
+  an_application_runs_a_cut_off_job_again:
+    kind: assumption
+    says: "An application keeps its own list of jobs, and runs again what was cut off."
+    source: "open: docs/jobs.md of infra2-sdk asks each application for it"
+  MOD-04.stop-grace:
+    kind: promise
+    module: MOD-04
+    says: "A container gets longer to stop than the 30 seconds that Prefect waits for a job; Compose alone gives 10."
+    formula: "30 < app_stop_grace_sec"
+  stop_grace_rule:
+    kind: rule
+    says: "A job gets the shorter of two waits: that of Prefect, and that of the container."
+    formula: "implies(prefect_waits_30_seconds_for_a_running_job and app_stop_grace_sec > 30, seconds_a_running_job_gets_to_finish == 30) and implies(app_stop_grace_sec <= 30, seconds_a_running_job_gets_to_finish <= app_stop_grace_sec)"
+  cut_off_job_rule:
+    kind: rule
+    says: "What its application runs again runs again."
+    formula: "implies(an_application_runs_a_cut_off_job_again, a_job_that_a_release_cut_off_runs_again)"
+  MOD-04.visitor-address:
+    kind: promise
+    module: MOD-04
+    says: "The application takes an address from the gateway only, the gateway drops what a visitor sent as address, and it limits sign-in by address."
+    formula: "the_application_trusts_the_gateway_only and addresses_sent_by_a_visitor_that_the_gateway_keeps == 0 and the_gateway_limits_sign_in_by_address"
+  visitor_address_rule:
+    kind: rule
+    says: "A limit by address works only on a true address: with one address for all visitors it would stop all of them."
+    formula: "implies(the_application_trusts_the_gateway_only and addresses_sent_by_a_visitor_that_the_gateway_keeps == 0, the_application_sees_the_true_address_of_a_visitor) and implies(the_application_sees_the_true_address_of_a_visitor and the_gateway_limits_sign_in_by_address, sign_in_attempts_are_limited_for_each_visitor)"
+  MOD-04.checks-before-the-stop:
+    kind: promise
+    module: MOD-04
+    says: "A release checks the settings, then the database schema, and only then stops the old version."
+    formula: "0 < release_step_that_checks_the_settings < release_step_that_checks_the_schema and release_step_that_checks_the_schema < release_step_that_stops_the_old_version"
+  settings_before_the_stop_rule:
+    kind: rule
+    says: "A release that stops at a missing setting before it touches the old version goes live with every setting only."
+    formula: "implies(release_step_that_checks_the_settings < release_step_that_stops_the_old_version, every_required_value_is_present_before_go_live)"
+
   MOD-06.release-writes-nothing-here:
     kind: promise
     module: MOD-06

@@ -40,9 +40,9 @@ Approving every proposal would make these fight: MOD-08.warehouse-destinations, 
 
 ### `V-M2-07` Three-environment serial release train and module contract closure
 
-- [R-015](proof/R-015.md) App SDK Environment Contract Compatibility and Legacy Auth Retirement · **open** 6 of 17 parts derived; not approved as stated in full · if the proposals pass: **open** 10 of 17 parts derived; not approved as stated in full · lines waiting for the owner: 8
+- [R-015](proof/R-015.md) App SDK Environment Contract Compatibility and Legacy Auth Retirement · **open** 6 of 17 parts derived; not approved as stated in full · if the proposals pass: **open** 14 of 17 parts derived; not approved as stated in full · lines waiting for the owner: 32
 
-- [R-020](proof/R-020.md) Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks · **open** 5 of 8 parts derived; not approved as stated in full
+- [R-020](proof/R-020.md) Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks · **open** 5 of 8 parts derived; not approved as stated in full · if the proposals pass: **open** 7 of 8 parts derived; not approved as stated in full · lines waiting for the owner: 5
 
 ### `V-M2-08` Immutable backup lock target and bot externalized reversion drill
 
@@ -52,7 +52,7 @@ Approving every proposal would make these fight: MOD-08.warehouse-destinations, 
 
 - [R-003](proof/R-003.md) Downtime Budget, Empirical Priors, and Anti-Overengineering Floor · **open** 4 of 5 parts derived; not approved as stated in full · if the proposals pass: **open** 5 of 5 parts derived; not approved as stated in full · lines waiting for the owner: 2
 
-- [R-022](proof/R-022.md) Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain · **open** 17 of 18 parts derived; not approved as stated in full
+- [R-022](proof/R-022.md) Single-Page Status Summary, Topological Monitoring, and Anti-Silent-Failure Heartbeat Chain · **open** 17 of 18 parts derived; not approved as stated in full · if the proposals pass: **open** 19 of 19 parts derived; not approved as stated in full · lines waiting for the owner: 7
 
 - [R-023](proof/R-023.md) Storage Watermarks, Host Runtime Liveness, and Upstream Spend Caps · **open** 2 of 5 parts derived; not approved as stated in full · if the proposals pass: **open** 5 of 5 parts derived; not approved as stated in full · lines waiting for the owner: 5
 
