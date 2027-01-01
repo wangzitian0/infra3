@@ -16,11 +16,11 @@ nodes:
     kind: promise
     module: MOD-01
     says: "The locked bucket is in an account that the AI account is no member of. The key on the machines reads and writes objects of that bucket only. The lock goes by folder, a folder serves one month, and the lock outlasts that month by 90 days."
-    formula: "not the_ai_account_is_a_member_of_the_locked_backup_account and buckets_the_backup_key_is_scoped_to == 1 and the_backup_key_only_reads_and_writes_objects and the_bucket_lock_is_on and the_bucket_lock_goes_by_folder and worm_retention_days - days_one_backup_folder_is_used >= 90"
+    formula: "not the_ai_account_is_a_member_of_the_locked_backup_account and buckets_the_backup_key_is_scoped_to == 1 and the_backup_key_only_reads_and_writes_objects and the_bucket_lock_is_on and the_bucket_lock_goes_by_folder and 0 < days_one_backup_folder_is_used <= worm_retention_days - 90"
   locked_bucket_rule:
     kind: rule
     says: "A copy needs blocks from the first day of its folder, so it is safe for the lock less the days that the folder is used."
-    formula: "implies((not the_ai_account_is_a_member_of_the_locked_backup_account and buckets_the_backup_key_is_scoped_to == 1 and the_backup_key_only_reads_and_writes_objects and the_bucket_lock_is_on and the_bucket_lock_goes_by_folder and worm_retention_days - days_one_backup_folder_is_used >= 90) and an_object_key_cannot_change_a_bucket_lock and a_locked_object_cannot_be_deleted and the_backup_tool_writes_to_a_bucket_locked_by_folder, buckets_the_owner_key_on_a_server_reaches == 1 and locks_a_key_on_a_server_can_change == 0 and days_a_copy_is_safe_from_a_key_on_a_server >= worm_retention_days - days_one_backup_folder_is_used and the_owner_key_on_a_server_writes_and_reads and neither_a_machine_nor_the_ai_account_can_shorten_the_lock)"
+    formula: "implies((not the_ai_account_is_a_member_of_the_locked_backup_account and buckets_the_backup_key_is_scoped_to == 1 and the_backup_key_only_reads_and_writes_objects and the_bucket_lock_is_on and the_bucket_lock_goes_by_folder and 0 < days_one_backup_folder_is_used <= worm_retention_days - 90) and an_object_key_cannot_change_a_bucket_lock and a_locked_object_cannot_be_deleted and the_backup_tool_writes_to_a_bucket_locked_by_folder, buckets_the_owner_key_on_a_server_reaches == 1 and locks_a_key_on_a_server_can_change == 0 and days_a_copy_is_safe_from_a_key_on_a_server >= worm_retention_days - days_one_backup_folder_is_used and the_owner_key_on_a_server_writes_and_reads and neither_a_machine_nor_the_ai_account_can_shorten_the_lock)"
   a_key_has_only_the_permissions_it_was_issued_with:
     kind: assumption
     says: "A Cloudflare key without the permission to issue keys cannot get another key."

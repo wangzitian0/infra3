@@ -11,6 +11,8 @@ drills:
 
 # Values that no code shows: a look at what runs, or an act of a person.
 observed:
+  - days_in_a_row_the_restore_check_ran_well
+  - the_production_reservation_allows_an_automatic_release
   - a_fault_above_leaves_every_layer_below_healthy_and_repairable
   - a_machine_with_only_tailscale_completes_a_rescue
   - applications_stay_ready_without_telemetry
@@ -33,6 +35,10 @@ observed:
 untrue:
   MOD-01.no-write-key-before-merge: "The design gives no number. It asks only that the change of an outsider gets no key before a merge, and the production plan of our own pull requests keeps its keys (wangzitian0/infra3#135)."
   R-017.no-write-key-before-merge: "Follows from the promise above."
+
+# Targets that no derived line stands on. Listed, so that none can vanish unseen.
+unused:
+  - todo_walk_runs_daily
 
 # Lines for which the design names no way yet. Any other open line is an error, and so is a line
 # here that the design closes.

@@ -21,6 +21,8 @@ units:
     an_automatic_release_may_add_an_outside_action: true  # design: false
     an_automatic_release_makes_a_copy_first: false  # design: true
     a_failed_release_check_takes_the_release_back: false  # design: true
+    the_production_reservation_allows_an_automatic_release: false  # design: true
+    days_in_a_row_the_restore_check_ran_well: 0  # design: 7
   MOD-04:
     staging_steps_that_wait_for_the_owner: 1  # design: 0
     one_wildcard_address_serves_staging: false  # design: true

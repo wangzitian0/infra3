@@ -65,7 +65,7 @@ nodes:
   R-017.nothing-else-reaches-production:
     kind: claim
     of: R-017
-    says: "Nothing but a release, the owner and the AI account changes what production runs or stores: no other key, path or unlocked file."
+    says: "Nothing but a release, the owner and the AI account changes what production runs or stores: no other key, path or unlocked file; that the AI account is able to is a limit of the protection, not a permission."
     formula: "ways_to_change_production_besides_a_release_the_owner_and_the_ai_account == 0"
     not_yet: "No check shows that there is no other way (wangzitian0/infra3#267)."
 

@@ -204,6 +204,10 @@ ROWS: dict[str, tuple[Any, Any]] = {
         "release hooks against production stay read-only" not in RESERVATION,
         design_value("the_production_reservation_allows_the_check_to_write"),
     ),
+    "release without the owner": (
+        "approves the exact commit SHA or release tag of each production" not in RESERVATION,
+        design_value("the_production_reservation_allows_an_automatic_release"),
+    ),
     "repository secrets": (
         not FACTS["repo_secrets_hold_prod_creds"]["value"],
         design_value("no_production_credential_is_a_repository_secret"),
@@ -230,6 +234,43 @@ def test_the_design_closes_what_it_says_and_contradicts_nothing() -> None:
     assert not grounding.at_design(ROOT)[1]
 
 
+DRILLS = """
+days_the_drill_without_the_old_server_lasted
+drill_take_over_passed
+hours_the_dirtied_staging_drill_took
+hours_the_drill_on_an_empty_machine_took
+hours_the_whole_staging_drill_took
+seconds_the_reset_drill_took
+"""
+OBSERVED = """
+a_fault_above_leaves_every_layer_below_healthy_and_repairable
+a_machine_with_only_tailscale_completes_a_rescue
+applications_stay_ready_without_telemetry
+days_in_a_row_the_restore_check_ran_well
+every_request_for_approval_states_background_and_impact
+every_rescue_surface_opens_in_a_browser_with_nothing_installed
+every_train_that_production_ran_before_was_verified_by_staging
+hours_until_the_owner_starts_the_take_over
+only_the_owner_holds_the_password_and_second_factor_of_cloudflare
+owner_accounts_signed_in_on_a_server
+receivers_that_passed_the_check_in_production
+receivers_that_passed_the_check_in_staging
+the_bucket_lock_is_on
+the_card_is_made
+the_card_needs_a_rescue_door
+the_card_reads_without_a_lock
+the_production_reservation_allows_an_automatic_release
+the_production_reservation_allows_the_check_to_write
+the_retired_login_system_runs_nowhere
+"""
+
+
+def test_no_drill_and_no_observation_is_counted_as_built() -> None:
+    known = yaml.safe_load((ROOT / "formal/model/at_design.yaml").read_text("utf-8"))
+    assert sorted(known["drills"]) == DRILLS.split()
+    assert sorted(known["observed"]) == OBSERVED.split()
+
+
 TAKE_OVER = "drill_take_over_passed: false  # design: true"
 
 
@@ -239,6 +280,8 @@ TAKE_OVER = "drill_take_over_passed: false  # design: true"
         (r"halt_pct: 85", "halt_pct: 85  # design: 95", "MOD-08.storage-lines is untrue"),
         (r"  # design: .*", "", "drill_take_over_passed is marked"),
         (r"(fork_workflows_wait_for_approval: false)  # design: true", r"\1", "R-017."),
+        (r"(todo_walk_runs_daily: false)  # design: true", r"\1", "todo_walk_runs_daily is"),
+        (r"(ran_well: 0)  # design: 7", r"\1  # design: 6", "R-018.one-approval is open"),
         (TAKE_OVER, TAKE_OVER + " ", "no value"),
         (TAKE_OVER, TAKE_OVER.replace("true", "12 hours"), "no value"),
         (TAKE_OVER, TAKE_OVER.replace("# design", "#design"), "no value"),

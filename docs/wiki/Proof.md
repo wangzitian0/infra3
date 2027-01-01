@@ -18,7 +18,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 - [R-017](proof/R-017.md) Public-Repository Anti-Poisoning, Hygiene, and Engine Trust Root · **open** 6 of 13 parts derived; not approved as stated in full · if the proposals pass: **open** 8 of 13 parts derived; not approved as stated in full · lines waiting for the owner: 5
 
-- [R-018](proof/R-018.md) Single Production Pointer, Tagging, and Zero Production Touch on Merge to main · **open** 0 of 6 parts derived; not approved as stated in full · if the proposals pass: **open** 0 of 7 parts derived; not approved as stated in full · lines waiting for the owner: 8
+- [R-018](proof/R-018.md) Single Production Pointer, Tagging, and Zero Production Touch on Merge to main · **open** 0 of 6 parts derived; not approved as stated in full · if the proposals pass: **open** 0 of 7 parts derived; not approved as stated in full · lines waiting for the owner: 9
 
 ### `V-M2-01` Pool bridge, template, state buckets, and inventory governance
 

@@ -135,6 +135,11 @@ def at_design(root: Path) -> tuple[str, list[str]]:
             f"{i} is {name} at the design: {untrue.get(i, '')}" for i in sorted(found - listed)
         ]
         wrong += [f"{i} is listed as {name} and is not" for i in sorted(listed - found)]
+    used = {w for state, _, uses in then.values() if state == "derived" for w in uses}
+    idle, listed = {*wanted} - used, set(known["unused"] or [])
+    wrong += [
+        f"{w} is a target that nothing uses, or used to be one" for w in sorted(idle ^ listed)
+    ]
     wrong += [f"{i} is derived today only" for i in missed if today.get(i, " ")[0] == "derived"]
 
     claims = [i for i, n in nodes.items() if n.kind == "claim" and n.approved]

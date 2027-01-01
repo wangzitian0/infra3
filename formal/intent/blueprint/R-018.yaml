@@ -40,7 +40,7 @@ nodes:
   R-018.only-approved-release:
     kind: claim
     of: R-018
-    says: "Production runs only a pinned release that the owner approved or that meets the rule for going live by itself."
+    says: "Production runs only a pinned release that the owner approved, or one that goes live by itself, only once the production reservation in AGENTS.md allows it and the restore check has run well for 7 days in a row; until then the owner approves each one."
     formula: "releases_neither_approved_nor_within_the_automatic_rule == 0 and release_must_equal_its_train and not production_hosts_follow_an_unreleased_commit and scheduled_jobs_against_production_run_only_approved_code"
     not_yet: "Design 3.4, not built. Nothing tells the two kinds of release apart."
 
@@ -48,7 +48,7 @@ nodes:
   R-018.automatic-release-undone:
     kind: claim
     of: R-018
-    says: "A release that goes live by itself can be undone."
+    says: "A release that goes live by itself can be undone. One goes live by itself only once the production reservation in AGENTS.md allows it and the restore check has run well for 7 days in a row; until then the owner approves each one."
     formula: "an_automatic_release_can_be_undone"
     not_yet: "Design 3.4, not built. No release goes live by itself."
 
@@ -56,7 +56,7 @@ nodes:
   R-018.one-approval:
     kind: claim
     of: R-018
-    says: "Going live, and going back, take one approval by the owner, none when the release meets the rule for going live by itself, and a second one when Cloudflare changes too."
+    says: "Going live, and going back, take one approval by the owner, and a second one when Cloudflare changes too. A release that goes live by itself takes none, only once the production reservation in AGENTS.md allows it and the restore check has run well for 7 days in a row; until then the owner approves each one."
     formula: "approvals_an_automatic_release_waits_for == 0 and approvals_any_other_release_waits_for == 1 and approvals_a_cloudflare_change_waits_for_on_top == 1"
     not_yet: "Design 3.4, not built. Every release waits for one approval, and a change of Cloudflare for no further one."
 
@@ -71,6 +71,6 @@ nodes:
   R-018.rollback-approved:
     kind: claim
     of: R-018
-    says: "Production goes back only by the rule for going live, or by itself when the release check fails."
+    says: "Production goes back only with the owner's approval. A release that went live by itself goes back by itself when its release check fails, only once the production reservation in AGENTS.md allows it and the restore check has run well for 7 days in a row; until then the owner approves each one."
     formula: "rollbacks_neither_approved_nor_within_the_automatic_rule == 0"
     not_yet: "Design 3.4, not built. Nothing would notice another way to go back being added (wangzitian0/infra3#508)."
