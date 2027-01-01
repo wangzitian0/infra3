@@ -52,7 +52,7 @@ nodes:
     kind: claim
     of: R-013
     says: "The applications of the business plane read their secrets at run time only from OpenBao, never from 1Password."
-    formula: "business_plane_run_time_reads_outside_its_designated_store == 0"
+    formula: "business_plane_run_time_reads_outside_openbao == 0"
     not_yet: "No check reads where an application gets each secret while it runs (wangzitian0/infra3#470)."
 
   R-013.one-source:

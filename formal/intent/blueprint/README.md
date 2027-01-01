@@ -32,7 +32,7 @@ look for one of these.
 | Minutes until an unconfirmed change reverts | `minutes_until_an_unconfirmed_change_reverts` |
 | Who reaches what | `connections_from_<who>_into_<what>`, a count |
 | Who can change a lock or a stored copy | `locks_<who>_can_change`, `stored_copies_<who>_can_delete_or_change`, counts |
-| Secrets | `secrets_without_exactly_one_source`, `<plane>_plane_run_time_reads_outside_its_designated_store`, counts: one source for each secret, one designated store for each plane |
+| Secrets | `secrets_without_exactly_one_source`, `<plane>_plane_run_time_reads_outside_<its store>`, counts: one source for each secret, one designated store for each plane, named in the name |
 
 A line that a proof needs and that no sentence of the owner's states is proposed in
 `formal/model/proposed/`, with a `source`.
