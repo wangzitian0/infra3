@@ -71,7 +71,7 @@
 # Apart from the health report: a Prefect server that hangs must not use up that report's time.
 - name: Install the report of failed and missed jobs
   ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../../scripts/job_states.py"
+    src: "{{ playbook_dir }}/../../services/otlp/job_states.py"
     dest: /usr/local/sbin/infra3-job-states
     mode: "0755"
   when: guard_job_states | default(false) | bool

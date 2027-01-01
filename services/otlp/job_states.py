@@ -3,7 +3,7 @@
 
 Prefect listens on an internal container network that only its own host reaches, so each host reads
 its own servers and sends the result with its health reports: no port opens, and no environment
-reads another. services/otlp/alert_runner.py alerts on the report, and on a missing one.
+reads another. alert_runner.py beside it alerts on the report, and on a missing one.
 """
 
 from __future__ import annotations

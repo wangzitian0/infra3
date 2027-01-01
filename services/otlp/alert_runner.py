@@ -633,7 +633,7 @@ def read_job_servers(
     """(environment, server, its failed and missed runs) of every Prefect server that has to report.
 
     None: no report of the last 15 minutes holds a reading of it, which never counts as healthy.
-    The host of each server sends the reports (scripts/job_states.py).
+    The host of each server sends the reports (services/otlp/job_states.py).
     """
     raw = cfg.get("EXPECTED_JOB_SERVERS") or ""
     servers = [tuple(entry.split("|")) for entry in raw.split(",") if entry]

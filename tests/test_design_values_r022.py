@@ -121,7 +121,7 @@ class Platform:
 
     def report(self) -> None:
         """One run of the reader on each host."""
-        reader = private_module("scripts/job_states.py", "job_states_under_test")
+        reader = private_module("services/otlp/job_states.py", "job_states_under_test")
         for server, host in HOST_OF.items():
 
             def docker(*args: str, name: str = server) -> str:
@@ -256,7 +256,7 @@ def test_the_hosts_read_the_jobs_every_5_minutes_and_the_evaluator_knows_which()
         r"^OnCalendar=\*:0/(\d+)$", units["infra3-job-states.timer"]["content"], re.M
     )
     assert int(minutes) == design_value("minutes_between_reads_of_the_job_states")
-    assert units["infra3-job-states"]["src"].endswith("/scripts/job_states.py")
+    assert units["infra3-job-states"]["src"].endswith("/services/otlp/job_states.py")
     for host in HOST_OF.values():
         [play] = yaml.safe_load((ROOT / f"hosts/{host}/playbook.yml").read_text("utf-8"))
         given = [t.get("vars", {}) for t in play["tasks"]]
