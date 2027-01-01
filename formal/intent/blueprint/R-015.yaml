@@ -114,7 +114,7 @@ nodes:
     kind: claim
     of: R-015
     says: "Nobody opens the portal without signing in, by any address."
-    formula: "nobody_opens_the_portal_without_signing_in"
+    formula: "connections_from_signed_out_people_into_the_portal == 0"
     not_yet: "No check reads how the portal is reached from inside the home network; only its published address is read (wangzitian0/infra3#267)."
 
   R-015.retired-login-not-deployed:

@@ -1,0 +1,20 @@
+nodes:
+  MOD-08.hot-schedule:
+    kind: promise
+    module: MOD-08
+    says: "A hot copy is taken often enough that one period plus one run fits in an hour."
+    formula: "0 < hot_copy_period_hours and 0 < hot_copy_max_run_hours and hot_copy_period_hours + hot_copy_max_run_hours <= 1"
+    not_yet: "No hot copy runs yet (wangzitian0/infra3#301)."
+    source: "issue 435: the hour lost is the need, the period is design (owner, 2027-01-01)"
+
+  hot_loss_is_at_most_a_period_and_a_run:
+    kind: rule
+    says: "While backups succeed, losing the application plane costs at most one period of the hot copy plus one run."
+    formula: "implies(every_scheduled_backup_succeeds and production_has_a_hot_copy, plane_alive_hours_of_data_lost <= hot_copy_period_hours + hot_copy_max_run_hours)"
+    source: "arithmetic"
+
+  devices_lost_leaves_the_card:
+    kind: rule
+    says: "With every device of the owner lost, the only way back in is the recovery card and their own vault."
+    formula: "implies(the_third_class_holds_with_every_device_of_the_owner_lost, the_card_and_the_owners_vault_sign_in_and_decrypt_the_backups)"
+    source: "design v2.4, four-layer model, rescue plane"

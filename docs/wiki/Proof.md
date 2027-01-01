@@ -14,7 +14,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 - [R-010](proof/R-010.md) Zero Inbound WAN Exposure and No Public IPv6 RA · **open** 0 of 1 parts derived; not approved as stated in full
 
-- [R-012](proof/R-012.md) Single Source of Truth, Private Internal DNS, and Naming · **open** 1 of 3 parts derived; not approved as stated in full
+- [R-012](proof/R-012.md) Single Source of Truth, Private Internal DNS, and Naming · **open** 1 of 5 parts derived; not approved as stated in full
 
 - [R-017](proof/R-017.md) Public-Repository Anti-Poisoning, Hygiene, and Engine Trust Root · **open** 6 of 13 parts derived; not approved as stated in full
 
@@ -34,7 +34,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M2-03` dokploy00 OpenBao auto-unseal retries and Swarm address
 
-- [R-013](proof/R-013.md) Four-Vault Secret SSOT and tmpfs Injection · **open** 1 of 14 parts derived; not approved as stated in full
+- [R-013](proof/R-013.md) Four-Vault Secret SSOT and tmpfs Injection · **open** 0 of 13 parts derived; not approved as stated in full
 
 ### `V-M2-07` Three-environment serial release train and module contract closure
 
@@ -62,7 +62,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M3-03` Dedicated production RustFS storage and offsite backups
 
-- [R-021](proof/R-021.md) Deletion Protection, Dedicated Storage, and Immutable WORM Backups · **open** 0 of 19 parts derived; not approved as stated in full
+- [R-021](proof/R-021.md) Deletion Protection, Dedicated Storage, and Immutable WORM Backups · **open** 0 of 19 parts derived; not approved as stated in full · lines waiting for the owner: 3
 
 ### `V-M3-06` Old VPS stopped and 7-day home autonomy soak
 

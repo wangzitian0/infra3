@@ -2,3 +2,7 @@ units:
   MOD-08:
     # No code follows this value yet; issue #300 brings the alert and its test.
     alert_missing_cold_copy_hours: 27
+    # No code follows these two yet; issue #301 brings the hot copy and its tests. Period and run
+    # together fit the 1 hour that the requirement allows to be lost.
+    hot_copy_period_hours: 0.5
+    hot_copy_max_run_hours: 0.5

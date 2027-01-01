@@ -1,4 +1,5 @@
 nodes:
+  # The owner, 2027-01-01 (chat, wangzitian0/infra3#435): a public address is not a way into production.
   R-001.ai-kept-from-owner-access:
     kind: claim
     of: R-001
@@ -10,7 +11,7 @@ nodes:
     kind: claim
     of: R-001
     says: "A key of the owner's on a server reaches one locked backup bucket and nothing else: it cannot change the lock, or delete or change a stored copy."
-    formula: "the_owner_key_on_a_server_reaches_one_bucket_and_cannot_undo_its_lock and the_owner_key_on_a_server_cannot_delete_or_change_a_stored_copy"
+    formula: "buckets_the_owner_key_on_a_server_reaches == 1 and locks_a_key_on_a_server_can_change == 0 and stored_copies_a_key_on_a_server_can_delete_or_change == 0"
     not_yet: "The locked bucket and its key are not made yet, and no check reads them. A bucket lock protects a copy until its retention ends and no longer, so a key that writes can delete an expired copy (wangzitian0/infra3#295)."
 
   R-001.bucket-key-writes-and-reads:
@@ -30,8 +31,8 @@ nodes:
   R-001.digital-worker-walled-off:
     kind: claim
     of: R-001
-    says: "The digital worker reaches neither production, the physical host, the shared browser of ops00, nor the AI, production or staging vault."
-    formula: "the_digital_worker_reaches_none_of_what_it_is_walled_off_from"
+    says: "The digital worker reaches neither production, except at the addresses that are public to anyone, the physical host, the shared browser of ops00, nor the AI, production or staging vault."
+    formula: "connections_from_the_digital_worker_into_production_except_public_addresses == 0 and connections_from_the_digital_worker_into_the_host_or_the_ops00_browser == 0 and vaults_of_others_that_the_digital_worker_opens == 0"
     not_yet: "The network rules and a search of the sandbox's setup code cover a part; no check reads what the worker's own keys open (wangzitian0/infra3#267)."
 
   R-001.owner-never-blocked:

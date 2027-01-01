@@ -4,10 +4,10 @@ links:
     - sentence: a4392b9f113eb108
       note: The older model keeps no formula for it. The relation between the warning and the cleanup
         line is design, kept by the promise MOD-08.storage-lines (wangzitian0/infra3#435).
-    - sentence: e081ca504d0adff9
+    - sentence: e27bfbf172180885
       clauses:
         - container_autostart_and_liveness
-      missing: that a heartbeat arrives, its 15 to 20 second interval, the alert after three missed
+      missing: that a heartbeat arrives, its 30 second interval, the alert after three missed
         ones or an incomplete report, and the sandbox (the formula reads that every managed host installs
         the guard, and that the guard writes a report with every field on its own disk when the probe
         runs it with its own flags)

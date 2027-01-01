@@ -201,7 +201,10 @@ laws:
     predicate: r012_ssot_and_private_dns
     clauses:
       - "A machine that changes its address needs an edit of the inventory only."
-      - "Adding a standard application edits only the inventory, the application's directory and the password manager."
+      # The owner, 2027-01-01 (chat, wangzitian0/infra3#435).
+      - "Adding a standard application edits only two places: the application list, which names it, and the password manager, which may hold two or three records for it."
+      - "Environments are filled by default and versions are pulled automatically, and no per-application directory is edited by hand."
+      - "The production version file belongs to a release train and is written by the release, not edited to add an application."
       - "Pool-internal cross-VM traffic uses `*.$INTERNAL_DOMAIN` (`in.$BASE_DOMAIN`) with `0` public DNS records, resolved privately only by `gateway00` local DNS and Tailscale Split DNS."
 
   - id: R-013
@@ -217,7 +220,10 @@ laws:
       - "https://developer.1password.com/docs/service-accounts/rate-limits/"
       - "https://openbao.org/docs/agent-and-proxy/agent/"
     clauses:
-      - "Secrets have one source of truth by origin: externally issued secrets in four 1Password vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) with strict `1:1` Service Accounts, and secrets the platform generates or rotates in OpenBao, never in `.tfstate` and never written back to 1Password; zero reusable Tailscale auth keys stored in 1Password."
+      # Restated by the owner on 2027-01-01 (chat, wangzitian0/infra3#435): the rule that a generated
+      # secret is never written back to 1Password is removed.
+      - "Owner intent: every secret has one source, and each plane reads its secrets at run time from the store designated for it: the business plane only from OpenBao, never from 1Password."
+      - "Secrets of the rescue plane, the management plane and third-party services may be stored in 1Password, in four vaults (`$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$OP_VAULT_BOT_NAME`) with strict `1:1` Service Accounts; no secret that the platform generates or rotates is in `.tfstate`, and zero reusable Tailscale auth keys are stored in 1Password."
       - "OpenBao uses an encrypted persistent volume on `dokploy00`."
       - "No plaintext application secret is kept on a persistent server disk or in Git, and the only credentials on a server disk are root-only bootstrap files."
       - "GitHub Actions workflows use only a fixed list of bootstrap secrets: no password of one application, no identifier of one stack and no notification webhook."
@@ -425,7 +431,7 @@ laws:
       - "https://www.kernel.org/doc/Documentation/networking/ip-sysctl.txt"
     clauses:
       - "A disk of any machine that is filling up raises an alert before it is full."
-      - "Every pool VM sends a heartbeat every `15` to `20` seconds, and three missed in a row, or an incomplete report, raise an alert at minute level, before a fourth is due. A sandbox stopped on purpose raises no alert; a sandbox that disappears does."
+      - "Every pool VM sends a heartbeat every `30` seconds, and three missed in a row, or an incomplete report, raise an alert within `2` minutes, counted from the machine going silent or from the incomplete report. A sandbox stopped on purpose raises no alert; a sandbox that disappears does."
       - "The digital worker (`ubuntu102`) cannot spend past a hard limit that its vendors enforce."
 
   - id: R-024

@@ -1,7 +1,9 @@
 schema_version: 1
 links:
   R-013:
-    - sentence: 3f2b485fe42afb94
+    - sentence: fbb20cc0a7d1b7a0
+      note: 'no formula of the older model states it; see R-013.business-reads-openbao-only'
+    - sentence: d2dea866b77c8afe
       note: 'no formula reads the vaults, their service accounts, the state files or the items of the
         agent vault: see the R-013 lines on the proof board'
     - sentence: 0fef692dbc5a3a31

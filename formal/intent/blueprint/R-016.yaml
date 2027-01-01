@@ -97,7 +97,7 @@ nodes:
     kind: claim
     of: R-016
     says: "The recovery card has one copy in Google Drive, one in 1Password and one printed copy kept away from the machine."
-    formula: "the_recovery_card_is_in_all_three_places"
+    formula: "the_card_is_in_drive_and_in_1password_and_printed_away_from_the_machine"
     not_yet: "No check reads where the card is kept (wangzitian0/infra3#295)."
 
 unstated:

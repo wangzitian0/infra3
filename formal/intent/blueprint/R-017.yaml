@@ -123,7 +123,8 @@ nodes:
     kind: claim
     of: R-017
     says: "A job that runs before a merge gets no key that can change anything."
-    formula: "keys_that_can_change_something_before_a_merge == 0"
+    formula: "keys_that_can_change_something_before_a_merge == 0 and an_unmerged_workflow_edit_gets_no_write_key"
+    not_yet: "The count reads the keys that committed workflows name; a job of an edited workflow is such a job too, and no check reads which branches each GitHub environment takes (wangzitian0/infra3#135)."
 
   R-017.edited-workflow-gets-no-write-key:
     kind: claim

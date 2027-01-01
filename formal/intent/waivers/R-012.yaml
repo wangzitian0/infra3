@@ -1,0 +1,6 @@
+schema_version: 1
+waivers:
+  - id: sentence:R-012/83782ca32f8ae3fd
+    to: gone
+    reason: "Restated by the owner on 2027-01-01 (chat, wangzitian0/infra3#435): two places, the application list and the password manager, and no per-application directory."
+    decided_on: 2027-01-01
