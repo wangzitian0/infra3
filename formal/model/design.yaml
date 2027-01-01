@@ -25,12 +25,12 @@ units:
   MOD-08.homer:
     alert_daily_backup_stale_hours: 48
     alert_weekly_backup_stale_hours: 192
-    worm_retention_days: 30
+    worm_retention_days: 121  # today: 30
   MOD-08.worm:
-    code_prod_backup_period_hours: 24
-    code_prod_backup_max_run_hours: 2
-    code_nonprod_backup_period_hours: 168
-    code_nonprod_backup_max_run_hours: 6
+    code_prod_backup_period_hours: 0.3333  # today: 24
+    code_prod_backup_max_run_hours: 0.1  # today: 2
+    code_nonprod_backup_period_hours: 24  # today: 168
+    code_nonprod_backup_max_run_hours: 1.5  # today: 6
     code_auto_integrity_verify_hours: 24
 measured:
   R-025/glue_to_compose_ratio_le_bound: "it counts the lines of the scripts and Compose files that exist"

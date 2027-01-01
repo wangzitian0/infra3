@@ -1,3 +1,46 @@
+# Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
+nodes:
+  company_network_allows_https_to_cloudflare:
+    kind: assumption
+    says: "The company network lets a computer open an HTTPS page behind Cloudflare."
+    source: "the owner accepted it, 2027-01-01"
+  MOD-02.browser-doors:
+    kind: promise
+    module: MOD-02
+    says: "The five rescue surfaces are published to a browser."
+    formula: "rescue_surfaces_published_to_a_browser == 5"
+  MOD-03.browser-consoles:
+    kind: promise
+    module: MOD-03
+    says: "Each of the six control surfaces has a route to a browser, SSH included."
+    formula: "control_surfaces_published_to_a_browser == 6 and control_surfaces_without_a_sign_in_route == 0"
+  MOD-03.every-door-asks:
+    kind: promise
+    module: MOD-03
+    says: "Every rescue and control route asks who comes in; the only exception is the socket of the console, which asks for a ticket of its own."
+    formula: "published_doors_without_an_access_policy == 0 and access_bypasses_beyond_the_console_socket == 0"
+  MOD-02.tailscale-drill:
+    kind: promise
+    module: MOD-02
+    says: "A rescue has been completed with Tailscale alone."
+    formula: "drill_rescue_with_tailscale_alone_passed"
+  browser_doors_rule:
+    kind: rule
+    says: "What a browser shows over HTTPS needs nothing installed."
+    formula: "implies((rescue_surfaces_published_to_a_browser == 5), every_rescue_surface_opens_in_a_browser_with_nothing_installed)"
+  browser_consoles_rule:
+    kind: rule
+    says: "A route over HTTPS works from a company computer."
+    formula: "implies((control_surfaces_published_to_a_browser == 6 and control_surfaces_without_a_sign_in_route == 0) and company_network_allows_https_to_cloudflare, a_company_computer_reaches_every_one_of_the_routes)"
+  every_door_asks_rule:
+    kind: rule
+    says: "Who is not signed in is turned away on every route that asks."
+    formula: "implies((published_doors_without_an_access_policy == 0 and access_bypasses_beyond_the_console_socket == 0), connections_from_signed_out_people_into_the_rescue_doors_and_consoles == 0)"
+  tailscale_drill_rule:
+    kind: rule
+    says: "What was done once can be done."
+    formula: "implies((drill_rescue_with_tailscale_alone_passed), a_machine_with_only_tailscale_completes_a_rescue)"
+
 unstated:
   R-008:
     - "means: the exact bypass pattern of the console websocket, and the Access team domain."

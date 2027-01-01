@@ -1,3 +1,9 @@
 units:
   MOD-03:
-    control_surfaces_without_a_sign_in_route: 2
+    control_surfaces_published_to_a_browser: 6
+    published_doors_without_an_access_policy: 0
+    access_bypasses_beyond_the_console_socket: 0
+    control_surfaces_without_a_sign_in_route: 0  # today: 2
+  MOD-02:
+    rescue_surfaces_published_to_a_browser: 5
+    drill_rescue_with_tailscale_alone_passed: true

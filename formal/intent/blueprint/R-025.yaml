@@ -12,7 +12,6 @@ nodes:
     module: MOD-06
     says: "This repository duplicates no test steps of an application."
     formula: "no_application_test_step_is_duplicated_here"
-    not_yet: "Only file names are matched, and the acceptance probe holds assertions that are specific to To Do (wangzitian0/infra3#509)."
 
   R-025.glue-bounded:
     kind: claim

@@ -1,3 +1,19 @@
+# Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
+nodes:
+  MOD-02.deploy-keys-off-rescue:
+    kind: promise
+    module: MOD-02
+    says: "No deploy credential administers the tailnet or writes on a host outside the resource pool."
+    formula: "deploy_credentials_that_administer_the_tailnet == 0 and pve_deploy_roles_that_write_outside_the_pool == 0"
+  deploy_keys_off_rescue_rule:
+    kind: rule
+    says: "The doors hang on the host, on the tailnet and on Cloudflare; the pipeline has no key to the first two, and waits for the owner at the third."
+    formula: "implies((deploy_credentials_that_administer_the_tailnet == 0 and pve_deploy_roles_that_write_outside_the_pool == 0) and cloudflare_changes_by_the_pipeline_without_the_owner == 0, changes_of_the_rescue_plane_by_the_pipeline_without_the_owner == 0)"
+  walls_between_planes_rule:
+    kind: rule
+    says: "A machine of an application has no flow to a host or a console, and its keys open only its own records."
+    formula: "implies(pool_connections_to_the_home_network_are_dropped and program_keys_that_can_change_the_management_platform == 0 and onepassword_and_pve_enforce_their_grants, an_application_mistake_cannot_touch_rescue_or_management)"
+
 unstated:
   R-005:
     - "means: which files and tokens keep IaC out, and the pool of the OpenTofu token."

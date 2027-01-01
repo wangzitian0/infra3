@@ -1,0 +1,38 @@
+# Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
+nodes:
+  MOD-06.release-writes-nothing-here:
+    kind: promise
+    module: MOD-06
+    says: "An application releases in its own repository, and the train reads its images from the registry."
+    formula: "files_here_that_an_application_release_writes == 0"
+  MOD-04.portal-behind-the-tunnel:
+    kind: promise
+    module: MOD-04
+    says: "The port of the portal lets in the tunnel only, and the route to it asks for sign-in."
+    formula: "portal_port_admits_sources_besides_the_gateway == 0 and portal_public_address_asks_for_sign_in"
+  MOD-06.old-server-erased:
+    kind: promise
+    module: MOD-06
+    says: "The old server is erased, after two full restores of everything it held."
+    formula: "the_old_server_is_erased"
+  MOD-05.telemetry-drill:
+    kind: promise
+    module: MOD-05
+    says: "With the telemetry stopped on purpose, every application stayed ready and every lower layer stayed healthy."
+    formula: "drill_telemetry_off_passed"
+  release_writes_nothing_here_rule:
+    kind: rule
+    says: "A release that writes nothing here does not need this repository."
+    formula: "implies((files_here_that_an_application_release_writes == 0), applications_release_without_this_repository)"
+  portal_behind_the_tunnel_rule:
+    kind: rule
+    says: "With one way in, and sign-in on it, nobody gets to the portal signed out."
+    formula: "implies((portal_port_admits_sources_besides_the_gateway == 0 and portal_public_address_asks_for_sign_in) and onepassword_and_pve_enforce_their_grants, connections_from_signed_out_people_into_the_portal == 0)"
+  old_server_erased_rule:
+    kind: rule
+    says: "The retired login system ran nowhere else."
+    formula: "implies((the_old_server_is_erased), the_retired_login_system_runs_nowhere)"
+  telemetry_drill_rule:
+    kind: rule
+    says: "What was seen once with the same settings stays true."
+    formula: "implies((drill_telemetry_off_passed), applications_stay_ready_without_telemetry and a_fault_above_leaves_every_layer_below_healthy_and_repairable)"

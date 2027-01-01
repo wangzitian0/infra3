@@ -1,3 +1,6 @@
 units:
   MOD-03:
     iac_resources_that_reach_the_rescue_layer: 0
+  MOD-02:
+    deploy_credentials_that_administer_the_tailnet: 0
+    pve_deploy_roles_that_write_outside_the_pool: 0

@@ -1,5 +1,17 @@
 units:
   MOD-02:
+    the_card_is_made: true
+    the_card_reads_without_a_lock: true
+    the_card_needs_a_rescue_door: false
     machines_without_converge_code: 0
   MOD-04.ctrl:
     dependencies_on_a_layer_above: 0
+  MOD-08:
+    stores_neither_backed_up_nor_marked_disposable: 0
+    store_coverage_check_period_hours: 24
+    backup_programs_per_environment_difference: 0
+    drill_dirtied_machine_reset_passed: true
+    drill_whole_staging_restore_passed: true
+    drill_home_without_the_old_server_passed: true
+  MOD-01:
+    things_in_ai_accounts_without_a_copy_or_code: 0

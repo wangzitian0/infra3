@@ -1,3 +1,14 @@
+# Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
+nodes:
+  the_known_causes_cost_no_more_than_the_plan:
+    kind: assumption
+    says: "In a year the known causes cost no more downtime than the planned estimate, and the big machine breaks at most once more."
+    source: "open: an estimate; the watchdog books every outage, and a year of books decides"
+  real_downtime_rule:
+    kind: rule
+    says: "The downtime of a year is the planned estimate, plus the wait for the owner when the big machine breaks."
+    formula: "implies(the_known_causes_cost_no_more_than_the_plan and a_take_over_works and not two_machines_serve_at_once, real_yearly_downtime_hours <= planned_yearly_downtime_hours + hours_until_the_owner_starts_the_take_over)"
+
 unstated:
   R-003:
     - "means: the monthly availability ledger that records overrides."

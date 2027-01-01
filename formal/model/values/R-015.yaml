@@ -1,9 +1,16 @@
 units:
   MOD-04.ctrl:
-    sensitive_names_the_code_puts_in_plain_settings: 1
+    sensitive_names_the_code_puts_in_plain_settings: 0  # today: 1
     required_settings_without_a_supplier: 0
-    keys_with_another_key_standing_in: 6
-    keys_passed_on_empty_when_missing: 4
+    keys_with_another_key_standing_in: 0  # today: 6
+    keys_passed_on_empty_when_missing: 0  # today: 4
   MOD-04.edge:
     portal_public_address_asks_for_sign_in: true
     places_that_name_the_retired_login_system: 0
+  MOD-06:
+    files_here_that_an_application_release_writes: 0
+    the_old_server_is_erased: true
+  MOD-04:
+    portal_port_admits_sources_besides_the_gateway: 0
+  MOD-05:
+    drill_telemetry_off_passed: true

@@ -1,0 +1,24 @@
+# Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
+nodes:
+  MOD-08.every-disk-reports:
+    kind: promise
+    module: MOD-08
+    says: "Every machine, the host and ops00 included, reports its disks."
+    formula: "machines_without_a_disk_report == 0"
+  MOD-05.stop-intent:
+    kind: promise
+    module: MOD-05
+    says: "Who stops the sandbox on purpose records it first, and only that record keeps the alert quiet."
+    formula: "sandbox_stop_is_recorded_before_the_stop and silent_sandbox_is_alerted"
+  every_disk_reports_rule:
+    kind: rule
+    says: "A disk that is read against a line below full raises the alert before it is full, unless it fills between two reads."
+    formula: "implies((machines_without_a_disk_report == 0) and alert_warn_pct < 100, a_filling_disk_of_every_machine_is_alerted)"
+  stop_intent_rule:
+    kind: rule
+    says: "Silence after a recorded stop is meant; any other silence is not."
+    formula: "implies((sandbox_stop_is_recorded_before_the_stop and silent_sandbox_is_alerted), a_sandbox_stopped_on_purpose_raises_no_alert)"
+  incomplete_report_delay_rule:
+    kind: rule
+    says: "An incomplete report raises the alert after the checks that have to agree."
+    formula: "implies(evaluator_alerts_on_time and incomplete_report_is_alerted, incomplete_report_to_alert_sec <= alert_check_period_sec * alert_checks_before_send)"

@@ -1,0 +1,53 @@
+# Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
+nodes:
+  MOD-03.pool-cannot-dial-home:
+    kind: promise
+    module: MOD-03
+    says: "The firewall drops every connection from a pool machine to the home network, spoofed ones included."
+    formula: "pool_connections_to_the_home_network_are_dropped"
+  MOD-02.console-admits-the-host-only:
+    kind: promise
+    module: MOD-02
+    says: "The firewall of ops00 lets in the host only."
+    formula: "ops00_admits_only_the_host"
+  MOD-04.non-production-has-its-own-store:
+    kind: promise
+    module: MOD-04
+    says: "Staging and preview have a secret store of their own, and no flow runs from them into production but telemetry."
+    formula: "non_production_secret_store_runs_outside_production and flows_from_non_production_into_production_beyond_telemetry == 0"
+  MOD-04.keys-per-environment:
+    kind: promise
+    module: MOD-04
+    says: "Each environment and the worker has keys of its own, which open only its own records and cannot change the platform."
+    formula: "production_grants_held_by_non_production_keys == 0 and console_keys_that_are_not_a_limited_member == 0 and program_keys_that_can_change_the_management_platform == 0 and compose_sources_a_member_key_can_change == 0"
+  MOD-04.one-bucket-per-key:
+    kind: promise
+    module: MOD-04
+    says: "Every key to object storage is scoped to one bucket."
+    formula: "buckets_one_storage_key_is_scoped_to_at_most == 1"
+  a_limited_console_member_does_only_what_its_role_may_do:
+    kind: assumption
+    says: "A member of the deployment console that is limited to some services does only what its role may do."
+    source: "open: read in the vendor's documents, not tried"
+  a_storage_key_can_be_scoped_to_one_bucket:
+    kind: assumption
+    says: "Cloudflare can scope a storage key to one bucket; keys for tunnels, sign-in rules and Workers reach the whole account."
+    source: "read 2027-01-02 in the list of permissions"
+  firewall_rule:
+    kind: rule
+    says: "A connection that the firewall drops is not made."
+    formula: "implies((pool_connections_to_the_home_network_are_dropped) and onepassword_and_pve_enforce_their_grants, connections_from_internal_machines_to_household_devices == 0) and implies((ops00_admits_only_the_host) and onepassword_and_pve_enforce_their_grants, connections_from_household_devices_to_the_operator_console == 0) and implies((non_production_secret_store_runs_outside_production and flows_from_non_production_into_production_beyond_telemetry == 0) and onepassword_and_pve_enforce_their_grants, connections_from_non_production_into_production_or_live_data_except_telemetry_and_public_addresses == 0)"
+  keys_per_environment_rule:
+    kind: rule
+    says: "A key opens only what was granted to it."
+    formula: "implies((production_grants_held_by_non_production_keys == 0 and console_keys_that_are_not_a_limited_member == 0 and program_keys_that_can_change_the_management_platform == 0 and compose_sources_a_member_key_can_change == 0) and a_limited_console_member_does_only_what_its_role_may_do, things_in_production_a_non_production_key_opens == 0 and every_console_key_does_only_what_its_role_may_do)"
+  one_bucket_per_key_rule:
+    kind: rule
+    says: "Who finds a key gets what the key opens."
+    formula: "implies((buckets_one_storage_key_is_scoped_to_at_most == 1) and a_storage_key_can_be_scoped_to_one_bucket, buckets_within_reach_of_one_lost_storage_key <= 1)"
+  R-011.lost-storage-key-reaches-one-bucket:
+    kind: claim
+    of: R-011
+    says: "Who finds a lost key to object storage reaches one bucket at most."
+    formula: "buckets_within_reach_of_one_lost_storage_key <= 1"
+    source: "design 3.4; no sentence of the requirement states it"

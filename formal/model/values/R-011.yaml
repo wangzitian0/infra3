@@ -1,0 +1,13 @@
+units:
+  MOD-03:
+    pool_connections_to_the_home_network_are_dropped: true
+  MOD-02:
+    ops00_admits_only_the_host: true
+  MOD-04:
+    non_production_secret_store_runs_outside_production: true
+    flows_from_non_production_into_production_beyond_telemetry: 0
+    production_grants_held_by_non_production_keys: 0
+    console_keys_that_are_not_a_limited_member: 0
+    program_keys_that_can_change_the_management_platform: 0
+    compose_sources_a_member_key_can_change: 0
+    buckets_one_storage_key_is_scoped_to_at_most: 1

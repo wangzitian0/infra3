@@ -1,3 +1,32 @@
+# Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
+nodes:
+  one_rescue_provider_fails_alone:
+    kind: assumption
+    says: "Of the two providers of the rescue doors one can fail without the other."
+    source: "the owner accepted it, 2027-01-01"
+  router_forwards_no_port_and_drops_inbound_ipv6:
+    kind: assumption
+    says: "The home router forwards no port and drops what comes in over IPv6 uninvited."
+    source: "the owner accepted it as an assumption, 2027-01-01"
+  MOD-02.rescue-on-its-own:
+    kind: promise
+    module: MOD-02
+    says: "Both rescue doors run on the host, with two providers, and need neither the gateway nor the management plane."
+    formula: "rescue_channels_on_the_host == 2 and rescue_channels_that_need_the_gateway == 0 and not rescue_sign_in_needs_the_management_plane"
+  MOD-02.doors-check-identity:
+    kind: promise
+    module: MOD-02
+    says: "Each rescue door checks for itself who comes in."
+    formula: "rescue_channels_that_trust_the_edge_policy_alone == 0"
+  rescue_on_its_own_rule:
+    kind: rule
+    says: "A door that needs nothing of the broken part keeps working, and the host reaches the router."
+    formula: "implies((rescue_channels_on_the_host == 2 and rescue_channels_that_need_the_gateway == 0 and not rescue_sign_in_needs_the_management_plane) and one_rescue_provider_fails_alone, the_owner_gets_in_while_the_management_plane_is_broken and the_rescue_plane_reaches_the_host_and_the_router and rescue_survives_a_down_gateway_and_one_failed_channel)"
+  doors_check_identity_rule:
+    kind: rule
+    says: "A broken management plane opens nothing when each door checks for itself and the router forwards nothing."
+    formula: "implies((rescue_channels_that_trust_the_edge_policy_alone == 0) and router_forwards_no_port_and_drops_inbound_ipv6, connections_from_outsiders_into_anything_except_public_addresses_while_the_management_plane_is_broken == 0)"
+
 unstated:
   R-004:
     - "not stated yet: with gateway00 down and one rescue path failed, access survives by the other."

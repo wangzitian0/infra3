@@ -1,3 +1,60 @@
+# Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
+nodes:
+  the_ai_account_cannot_bypass_the_rules_of_main:
+    kind: assumption
+    says: "The AI account can write to this repository and cannot pass the rules of its main branch."
+    source: "read 2027-01-02 from the GitHub interface"
+  the_automatic_rule_misses_no_other_loss:
+    kind: assumption
+    says: "A release within the rule for going live by itself does no damage that the copy and the way back leave."
+    source: "open: the rule is run over past releases first"
+  a_wildcard_address_works_for_staging:
+    kind: assumption
+    says: "One wildcard address for staging works with sign-in, tunnel and DNS."
+    source: "open: tried with the first application; otherwise the owner says yes once for each new application"
+  MOD-01.release-check:
+    kind: promise
+    module: MOD-01
+    says: "Every release passes a required check whose own files are locked; what it cannot decide it refuses, only the owner approves what it holds, and no second reviewer waits behind it."
+    formula: "the_release_check_is_required and release_check_files_not_locked == 0 and undecided_counts_as_refused and accounts_besides_the_owner_that_approve_a_held_release == 0 and production_environment_reviewers == 0"
+  MOD-01.automatic-rule:
+    kind: promise
+    module: MOD-01
+    says: "A release that goes live by itself changes no database, adds no action towards the outside, makes a copy first, and is taken back when its check fails."
+    formula: "not an_automatic_release_may_change_a_database and not an_automatic_release_may_add_an_outside_action and an_automatic_release_makes_a_copy_first and a_failed_release_check_takes_the_release_back"
+  MOD-01.staging-record:
+    kind: promise
+    module: MOD-01
+    says: "The release job takes a train only with a green record of staging."
+    formula: "release_job_asks_for_a_green_staging_record"
+  MOD-04.staging-without-the-owner:
+    kind: promise
+    module: MOD-04
+    says: "No step on the way to staging waits for the owner, and one wildcard address serves every application there."
+    formula: "staging_steps_that_wait_for_the_owner == 0 and one_wildcard_address_serves_staging"
+  release_check_rule:
+    kind: rule
+    says: "What is not merged does not reach production by the pipeline, and a release that the check holds needs one yes."
+    formula: "implies((the_release_check_is_required and release_check_files_not_locked == 0 and undecided_counts_as_refused and accounts_besides_the_owner_that_approve_a_held_release == 0 and production_environment_reviewers == 0) and the_ai_account_cannot_bypass_the_rules_of_main and ruleset_requires_codeowner, releases_neither_approved_nor_within_the_automatic_rule == 0 and rollbacks_neither_approved_nor_within_the_automatic_rule == 0 and approvals_an_automatic_release_waits_for == 0 and approvals_any_other_release_waits_for == 1)"
+  automatic_rule_rule:
+    kind: rule
+    says: "Application versions go back, data comes back from the copy, and nothing has left the house."
+    formula: "implies((not an_automatic_release_may_change_a_database and not an_automatic_release_may_add_an_outside_action and an_automatic_release_makes_a_copy_first and a_failed_release_check_takes_the_release_back) and the_automatic_rule_misses_no_other_loss, an_automatic_release_can_be_undone)"
+  staging_record_rule:
+    kind: rule
+    says: "A job that asks for the record every time ran only trains that staging verified."
+    formula: "implies((release_job_asks_for_a_green_staging_record), every_train_that_production_ran_before_was_verified_by_staging)"
+  staging_without_the_owner_rule:
+    kind: rule
+    says: "The owner acts only where a step waits for them."
+    formula: "implies((staging_steps_that_wait_for_the_owner == 0 and one_wildcard_address_serves_staging) and a_wildcard_address_works_for_staging, acts_of_the_owner_from_a_task_to_staging == 0)"
+  R-018.staging-waits-for-nobody:
+    kind: claim
+    of: R-018
+    says: "From a task to a verified staging the owner acts 0 times; opening the wildcard address once is the exception."
+    formula: "acts_of_the_owner_from_a_task_to_staging == 0"
+    source: "design 3.4; no sentence of the requirement states it"
+
 unstated:
   R-018:
     - "means: the production.json pin, ansible-pull and its flags, the plan digest check, the single lane and the environment locked to main."

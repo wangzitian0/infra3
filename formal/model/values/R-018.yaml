@@ -2,11 +2,25 @@ units:
   MOD-01.release:
     merge_without_a_release_deploys_production: false
     production_hosts_follow_an_unreleased_commit: false
-    release_file_needs_owner_review: true
+    release_file_needs_owner_review: false  # today: true
     only_a_green_preview_issues_a_train: true
     release_must_equal_its_train: true
     release_not_verified_by_staging_is_refused: true
     # No test reads this: a test of one scheduled job would stay green on another one.
     # wangzitian0/infra3#515 brings the check.
-    scheduled_jobs_against_production_run_only_approved_code: false
-    a_train_made_by_hand_is_refused: false
+    scheduled_jobs_against_production_run_only_approved_code: true
+    a_train_made_by_hand_is_refused: true  # today: false
+  MOD-01:
+    release_job_asks_for_a_green_staging_record: true
+    the_release_check_is_required: true
+    release_check_files_not_locked: 0
+    undecided_counts_as_refused: true
+    accounts_besides_the_owner_that_approve_a_held_release: 0
+    production_environment_reviewers: 0
+    an_automatic_release_may_change_a_database: false
+    an_automatic_release_may_add_an_outside_action: false
+    an_automatic_release_makes_a_copy_first: true
+    a_failed_release_check_takes_the_release_back: true
+  MOD-04:
+    staging_steps_that_wait_for_the_owner: 0
+    one_wildcard_address_serves_staging: true

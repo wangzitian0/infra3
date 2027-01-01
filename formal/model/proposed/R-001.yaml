@@ -1,3 +1,138 @@
+# Proposed with design 3.4 (2027-01-01), for the owner to approve. An assumption names its evidence, a rule its reason.
+nodes:
+  an_object_key_cannot_change_a_bucket_lock:
+    kind: assumption
+    says: "A Cloudflare key that only reads and writes objects cannot change the lock of a bucket."
+    source: "read in the vendor's permission table; to be tried on the day the bucket opens"
+  a_locked_object_cannot_be_deleted:
+    kind: assumption
+    says: "R2 refuses to delete or overwrite an object while its lock lasts."
+    source: "tested 2027-01-02 on a throwaway bucket, with an object key and with an administrator key"
+  the_backup_tool_writes_to_a_bucket_locked_by_folder:
+    kind: assumption
+    says: "The backup tool can write to a bucket whose lock leaves out the folder of its own short-lived locks."
+    source: "tested 2027-01-02: with the whole bucket locked it hangs, with the lock by folder two backups passed"
+  MOD-01.locked-bucket:
+    kind: promise
+    module: MOD-01
+    says: "The locked bucket is in an account that the AI account is no member of. The key on the machines reads and writes objects of that bucket only. The lock goes by folder, a folder serves one month, and the lock outlasts that month by 90 days."
+    formula: "not the_ai_account_is_a_member_of_the_locked_backup_account and buckets_the_backup_key_is_scoped_to == 1 and the_backup_key_only_reads_and_writes_objects and the_bucket_lock_is_on and the_bucket_lock_goes_by_folder and worm_retention_days - days_one_backup_folder_is_used >= 90"
+  locked_bucket_rule:
+    kind: rule
+    says: "A copy needs blocks from the first day of its folder, so it is safe for the lock less the days that the folder is used."
+    formula: "implies((not the_ai_account_is_a_member_of_the_locked_backup_account and buckets_the_backup_key_is_scoped_to == 1 and the_backup_key_only_reads_and_writes_objects and the_bucket_lock_is_on and the_bucket_lock_goes_by_folder and worm_retention_days - days_one_backup_folder_is_used >= 90) and an_object_key_cannot_change_a_bucket_lock and a_locked_object_cannot_be_deleted and the_backup_tool_writes_to_a_bucket_locked_by_folder, buckets_the_owner_key_on_a_server_reaches == 1 and locks_a_key_on_a_server_can_change == 0 and days_a_copy_is_safe_from_a_key_on_a_server >= worm_retention_days - days_one_backup_folder_is_used and the_owner_key_on_a_server_writes_and_reads and neither_a_machine_nor_the_ai_account_can_shorten_the_lock)"
+  a_key_has_only_the_permissions_it_was_issued_with:
+    kind: assumption
+    says: "A Cloudflare key without the permission to issue keys cannot get another key."
+    source: "read in the vendor's documents"
+  a_password_alone_does_not_pass_the_second_factor:
+    kind: assumption
+    says: "Whoever has only the password cannot sign in to Cloudflare."
+    source: "open: read in the vendor's documents; what its support would do is not known"
+  an_account_key_cannot_move_a_domain:
+    kind: assumption
+    says: "No key that belongs to the account can transfer a domain."
+    source: "read in the vendor's compatibility table"
+  MOD-01.cloudflare-top-power:
+    kind: promise
+    module: MOD-01
+    says: "Only the owner can sign in to Cloudflare, no key can issue keys, every key belongs to the account, and the keys from before are revoked."
+    formula: "only_the_owner_holds_the_password_and_second_factor_of_cloudflare and api_keys_that_can_issue_keys == 0 and api_keys_older_than_the_split == 0 and api_keys_that_belong_to_a_person == 0"
+  cloudflare_top_power_rule:
+    kind: rule
+    says: "Top power comes from signing in, from a key that issues keys, or from an old key; a domain moves only with top power."
+    formula: "implies((only_the_owner_holds_the_password_and_second_factor_of_cloudflare and api_keys_that_can_issue_keys == 0 and api_keys_older_than_the_split == 0 and api_keys_that_belong_to_a_person == 0) and a_key_has_only_the_permissions_it_was_issued_with and a_password_alone_does_not_pass_the_second_factor and an_account_key_cannot_move_a_domain, the_owner_alone_holds_cloudflare_and_the_domains)"
+  R-001.cloudflare-stays-with-the-owner:
+    kind: claim
+    of: R-001
+    says: "The top power over Cloudflare, and the domains, are in the hands of the owner alone."
+    formula: "the_owner_alone_holds_cloudflare_and_the_domains"
+    source: "design 3.4; no sentence of the requirement states it"
+  github_keeps_an_environment_secret_until_the_reviewer_says_yes:
+    kind: assumption
+    says: "GitHub gives the secret of an environment to a run only after the named reviewer approved that run."
+    source: "read in the vendor's documents"
+  the_pipeline_works_with_keys_of_the_account:
+    kind: assumption
+    says: "Every Cloudflare call of the pipeline works with a key that belongs to the account."
+    source: "open: the vendor's table lists each of them, nobody has run one; otherwise this one key belongs to a person"
+  MOD-01.cloudflare-write-key:
+    kind: promise
+    module: MOD-01
+    says: "The one key that writes to Cloudflare sits in a GitHub environment of its own, which waits for the owner."
+    formula: "the_cloudflare_write_key_waits_for_the_owner"
+  cloudflare_write_key_rule:
+    kind: rule
+    says: "Without that key the pipeline changes nothing in Cloudflare, and it gets the key with a yes only."
+    formula: "implies((the_cloudflare_write_key_waits_for_the_owner) and github_keeps_an_environment_secret_until_the_reviewer_says_yes and the_pipeline_works_with_keys_of_the_account, cloudflare_changes_by_the_pipeline_without_the_owner == 0 and approvals_a_cloudflare_change_waits_for_on_top == 1)"
+  an_outsider_of_a_repository_can_only_propose_a_change:
+    kind: assumption
+    says: "Who is no collaborator of a repository on GitHub can propose a change and can neither push nor merge."
+    source: "read in the vendor's documents"
+  MOD-01.worker-is-no-collaborator:
+    kind: promise
+    module: MOD-01
+    says: "The digital worker is a collaborator of no main repository."
+    formula: "repositories_where_the_worker_is_a_collaborator == 0"
+  worker_is_no_collaborator_rule:
+    kind: rule
+    says: "Who can only propose changes nothing by itself."
+    formula: "implies((repositories_where_the_worker_is_a_collaborator == 0) and an_outsider_of_a_repository_can_only_propose_a_change, main_repositories_the_worker_can_change == 0)"
+  R-001.worker-changes-no-main-repository:
+    kind: claim
+    of: R-001
+    says: "The digital worker cannot change a main repository by itself."
+    formula: "main_repositories_the_worker_can_change == 0"
+    source: "design 3.4; no sentence of the requirement states it"
+  MOD-03.sandbox-walls:
+    kind: promise
+    module: MOD-03
+    says: "The sandbox has no internal flow to a production machine, the home network, the host or ops00, sends its telemetry to a public address, and its vault account opens its own vault only."
+    formula: "internal_flows_from_the_sandbox_to_production_machines == 0 and the_sandbox_is_dropped_towards_the_home_network and sandbox_telemetry_goes_through_a_public_address and other_vaults_granted_to_the_sandbox_account == 0"
+  onepassword_and_pve_enforce_their_grants:
+    kind: assumption
+    says: "1Password and the firewall of the host let through what they were told to let through, and nothing else."
+    source: "read in the vendors' documents"
+  sandbox_walls_rule:
+    kind: rule
+    says: "Without an internal flow production is reached at public addresses only, and a vault that was not granted does not open."
+    formula: "implies((internal_flows_from_the_sandbox_to_production_machines == 0 and the_sandbox_is_dropped_towards_the_home_network and sandbox_telemetry_goes_through_a_public_address and other_vaults_granted_to_the_sandbox_account == 0) and onepassword_and_pve_enforce_their_grants, connections_from_the_digital_worker_into_production_except_public_addresses == 0 and connections_from_the_digital_worker_into_the_host_or_the_ops00_browser == 0 and vaults_of_others_that_the_digital_worker_opens == 0)"
+  github_lets_a_bypass_actor_pass:
+    kind: assumption
+    says: "GitHub lets an account that a rule names as bypass actor pass that rule."
+    source: "read in the vendor's documents"
+  MOD-01.owner-can-force:
+    kind: promise
+    module: MOD-01
+    says: "Every branch and environment rule lets the owner pass, and the release job takes a force from the owner's account."
+    formula: "rules_without_the_owner_as_bypass_actor == 0 and release_job_accepts_a_force_from_the_owner"
+  owner_can_force_rule:
+    kind: rule
+    says: "A check that the owner can pass does not block the owner."
+    formula: "implies((rules_without_the_owner_as_bypass_actor == 0 and release_job_accepts_a_force_from_the_owner) and github_lets_a_bypass_actor_pass, owner_changes_blocked == 0 and the_owner_can_force_a_release_past_its_refusal)"
+  MOD-02.owner-signs-in-nowhere:
+    kind: promise
+    module: MOD-02
+    says: "The owner signs in to no account of theirs on a server that the AI account enters, and the code puts no secret of theirs there but the key to the locked bucket."
+    formula: "owner_accounts_signed_in_on_a_server == 0 and owner_secrets_the_code_places_beyond_the_bucket_key == 0"
+  owner_signs_in_nowhere_rule:
+    kind: rule
+    says: "A secret is on a server because somebody signed in there or because the code put it there, and an agent uses only what is there. The new small machine is the owner's and may hold more, so nothing follows for it."
+    formula: "implies((owner_accounts_signed_in_on_a_server == 0 and owner_secrets_the_code_places_beyond_the_bucket_key == 0), no_ai_account_reaches_the_owners_accounts)"
+  the_card_is_in_drive_and_in_1password_and_printed_away_from_the_machine:
+    kind: assumption
+    says: "The owner keeps the three copies of the recovery card that R-001 asks for."
+    source: "open: an act of the owner, done with the step that makes the card"
+  MOD-01.request-form:
+    kind: promise
+    module: MOD-01
+    says: "Every request for the owner's approval is written from a form with its background and its impact."
+    formula: "approval_requests_outside_the_form == 0"
+  request_form_rule:
+    kind: rule
+    says: "What only the form makes has the fields of the form."
+    formula: "implies((approval_requests_outside_the_form == 0), every_request_for_approval_states_background_and_impact)"
+
 unstated:
   R-001:
     - "means: which accounts hold the infrastructure (the AI account) and how (a bypass of the branch rules)."
