@@ -1,5 +1,4 @@
 schema_version: 1
-# The sentences changed with design 3.4 (2027-01-01) are proposals until the owner approves the change that carries them.
 laws:
   - id: R-001
     title: Separation of Powers and Anti-Self-Lockout Sovereignty
@@ -12,13 +11,15 @@ laws:
     sources:
       - "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners"
     clauses:
-      - "`$OWNER_GITHUB` and `$OWNER_EMAIL` credentials, browser cookies, and private keys must never reside on any server, including `$HOST_NODE_NAME` and `ops00`. The one exception is a key to one locked backup bucket of the owner: it reaches nothing else, and cannot change the lock or delete or change a copy of the last `90` days. The second copy, on the small machine, is not protected like that while the AI account administers that machine."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
+      - "`$OWNER_GITHUB` and `$OWNER_EMAIL` credentials, browser cookies, and private keys must never reside on any server, including `$HOST_NODE_NAME` and `ops00`. The one exception is a key to one locked backup bucket of the owner: it reaches nothing else, and cannot change the lock or delete or change a copy of the last `90` days. The locked bucket is the protection; the other copy is not counted."
       - "`$AI_EMAIL` (via `$AI_GITHUB` and `$OP_VAULT_AI_ID`) holds custody of Cloudflare, R2, Tailscale, Google Drive cold backups, and `ops00`, isolating infrastructure risk from `$OWNER_EMAIL` personal accounts. The one exception is the locked backup R2 account, its lock rules and the offline recovery keys, which stay with `$OWNER_EMAIL` alone."
       - "`$BOT_EMAIL` on `ubuntu102` is authorized for `$OP_VAULT_BOT_NAME`, `$R2_BOT_BUCKET`, `$BOT_DOMAIN`, and non-protected GitHub branches, and must hold zero access to `$OP_VAULT_AI_ID`, `$OP_VAULT_PROD_NAME`, `$OP_VAULT_STAGING_NAME`, `$HOST_NODE_NAME`, or `ops00` shared Chrome (`:9222`)."
       - "Every request for the owner's approval states its background and its impact."
       - "The owner's account can force any change of theirs past every check, the release refusal included, so no rule or check blocks the owner."
       - "With the AI account and every server lost, the owner can still sign in and decrypt the backups with a recovery card and their own vault."
       - "The owner keeps one copy of the recovery card in their own Google Drive, one in their own 1Password and one printed away from the machine."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
       - "Owner intent: the key to the locked backup bucket on a server can write and read, and cannot delete or change a copy of the last `90` days."
 
   - id: R-002
@@ -55,7 +56,9 @@ laws:
     clauses:
       - "Annual allowed downtime is capped at `43.80` hours (`99.50%` availability out of `8760` hours), measured monthly by an availability ledger that records observed overrides."
       - "The sum of the 8 empirical outage priors in `lib/pinned/priors.yaml` (`16.55` h/yr baseline) must remain `<= 43.80` h/yr both under a `2x` baseline drift (`33.10` h/yr) and under a single `20.00`-hour fiber-cut shock (`36.55` h/yr)."
-      - "Any availability measure with recurring cost or maintenance overhead that saves less than `4.40` h/yr (`10%` of budget) must be rejected (pruning UPS `0.01h`, NVMe RAID1 `0.24h`, NIC auto-reset `1.00h`, smart power plug `2.00h`, and auto-prod-rollback `2.00h`)."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
+      - "Any availability measure with recurring cost or maintenance overhead that saves less than `4.40` h/yr (`10%` of budget) must be rejected (pruning UPS `0.01h`, NVMe RAID1 `0.24h`, NIC auto-reset `1.00h`, smart power plug `2.00h`, and auto-prod-rollback `2.00h`, except the return of a release that went live by itself and failed its release check, `R-018`)."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
       - "Owner intent: the `7`-day restore after a lost machine, which happens once in years, is not counted in the yearly downtime budget."
 
   - id: R-004
@@ -93,6 +96,7 @@ laws:
       - "https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html"
     clauses:
       - "`$HOST_NODE_NAME` networking (`host.fw`), dual rescue channels, and out-of-pool `ops00` at `$OPS_LAN_IP` (`<ops00-vmid>.fw` allowing inbound `$HOST_LAN_IP` `TCP 22/8443` and `ICMP` only), and the datacenter firewall settings (`cluster.fw`, including its on/off switch, which also decides how the host itself is filtered) stay excluded from automated IaC management. Automation never writes the switch; it only reads that it is on (`stacks/00-foundation/run.sh verify-firewalls`, and after each apply of that stack)."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
       - "Owner intent: IaC must not be able to touch the rescue layer on its own (board `V-M2-05`). The one key of the pipeline that can change a rescue door, the one that writes to Cloudflare, is given to a run only after the owner says yes to that run, and the recovery card and the locked backup bucket need no rescue door. IaC holds no other credential that can change the rescue layer (the host, both rescue channels, `ops00`), so exclusion never rests on code that merely leaves it out: OpenTofu virtualization API tokens can change only what is in the `infra3` resource pool, with zero permission to alter host networking or out-of-pool `ops00`; outside the pool they only read audit data and attach machines to the host's existing bridges."
       - "Owner intent: the rest of the network and firewall, and each new container or machine, is taken over by IaC (board `R-016` `V-M2-10`). All other network and firewall configuration, including that of every new container and machine, is IaC-managed. One exception today: the internal bridge is not part of the rescue layer, but it is managed by hand for now; managing it with IaC through an SDN simple zone is untested."
       - "Before any manual network, firewall, or rescue edit on `$HOST_NODE_NAME`, an unconfirmed `10`-minute `systemd-run --on-active=10m` rollback timer must be armed first and the operation logged (timestamp, summary, verification) in `$GDRIVE_OPS_LOG_DOC`."
@@ -262,8 +266,11 @@ laws:
       - "Application repositories release immutable `vX.Y.Z` versions independently via a self-contained Compose and SDK environment contract check with zero cross-repo ledger coupling."
       - "Legacy self-hosted `authentik` identity middleware is retired in favor of Cloudflare Access; `0` tracked configs, Compose stacks, or OpenTofu modules may deploy or reference `authentik`."
       - "Shared platform telemetry outages (`otlp`, `analytics`) degrade application observability without breaking application `/health` readiness responses."
-      - "Each thing that a client of the `infra2-sdk` writes to starts, and gives back one thing written to it, in `staging` and in `production`; this is checked after every release."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
+      - "Each thing that a client of the `infra2-sdk` writes to starts, and gives back one thing written to it, in `staging` and in `production`; a check that removes what it wrote shows it after every release."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
       - "A release gives a running job `30` seconds to finish; a job that needs longer is run again by its application."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
       - "The true address of a visitor reaches the application, and sign-in attempts are limited for each address."
 
   - id: R-016
@@ -319,7 +326,8 @@ laws:
       - /stacks/00-foundation/
     clauses:
       - "`$INFRA_REPO` stays public with mandatory workflow approval for outside contributors and 6-month-renewed collaborator-only interaction limits."
-      - "The GitHub `production` environment locks deployments to `main` under Single-Approval Merge-to-Apply (`main` ruleset requiring `@wangzitian0` `CODEOWNERS` review and required status checks `ci` and `iac_gate`, where `iac_gate` fails closed whenever stack or formal plan dependencies change without a green `plan_production_pr` run), and repository-level Secrets hold zero `production` credentials; the owner's account alone may force a change past these checks. Nothing stops the AI account from going round the pipeline on the machines it administers; what it does there is undone from the locked backup bucket."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
+      - "The GitHub `production` environment locks deployments to `main` under Single-Approval Merge-to-Apply (`main` ruleset requiring `@wangzitian0` `CODEOWNERS` review, except for a release that goes live by itself (`R-018`), and required status checks `ci` and `iac_gate`, where `iac_gate` fails closed whenever stack or formal plan dependencies change without a green `plan_production_pr` run), and repository-level Secrets hold zero `production` credentials; the owner's account alone may force a change past these checks. Besides a release, the owner and the AI account can change production; the locked backup bucket is the protection."
       - "Tracked files, Wiki pages, and PR `tofu plan` comments (resource counts and names only) expose zero plaintext secrets, `.tfstate`, private emails, `$VPS_PUBLIC_IP`, Tailscale IPs, 1Password UUIDs, local home paths, or `$RESCUE_*_URL` hosts."
       - "Third-party GitHub Actions referenced in workflows must be pinned to full `40`-character lowercase hex commit SHAs."
       - "AI may change rules and gates; merging a change to a rule or gate file that decides what reaches production, or to the judge of the proofs itself, takes the owner's review."
@@ -338,7 +346,9 @@ laws:
       - "https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment"
     clauses:
       - "Merging into main changes nothing in the live applications, network or data of production."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
       - "Production runs only a pinned release that the owner approved or that goes live by itself. A release goes live by itself only when it changes nothing but application versions, documents and tests, changes no database, adds no new action towards the outside, keeps a copy made just before it, and carries a release check that takes it back when it fails."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
       - "Going live, and going back, each take one approval by the owner, none for a release that goes live by itself, and a second one when Cloudflare changes too; and what is applied to production matches what was reviewed. In production only a failed release check takes a release back by itself."
 
   - id: R-019
@@ -370,9 +380,13 @@ laws:
     clauses:
       - "`preview`, `staging` and `production` can each be deployed both by an event and on demand."
       - "A version that does not run in `preview` reaches neither `staging` nor `production`; an application that fails before `production` falls back to its last good version and holds no other application back."
-      - "Owner intent: the real `M2` goal is that the agent uses the To Do app itself and checks monitoring (board `V-M2-10`). The `M2` goal is that the agent itself, as a standard routine, creates, reads, updates and deletes items in the deployed To Do app (`canary`), uploads a file to it, and checks that monitoring recorded the run. In `production` it writes only through its own test account and only what that account made (`AGENTS.md`, Production reservation); release hooks against `production` stay read-only."
-      - "All three environments take the same train, the same commit and images; `staging` holds small-sample data and never a full production dump, and release hooks against `production` write nothing."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
+      - "Owner intent: the real `M2` goal is that the agent uses the To Do app itself and checks monitoring (board `V-M2-10`). The `M2` goal is that the agent itself, as a standard routine, creates, reads, updates and deletes items in the deployed To Do app (`canary`), uploads a file to it, and checks that monitoring recorded the run. In `production` it writes only through its own test account and only what that account made (`AGENTS.md`, Production reservation); release hooks against `production` write nothing but the one thing that the check of `R-015` writes, reads back and removes."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
+      - "All three environments take the same train, the same commit and images; `staging` holds small-sample data and never a full production dump, and release hooks against `production` write nothing but the one thing that the check of `R-015` writes, reads back and removes."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
       - "The database schema is checked before a release: when it does not fit, the release stops and the old version keeps running."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
       - "The version and the settings that a running application reports are the ones that it runs."
 
   - id: R-021
@@ -390,14 +404,17 @@ laws:
       - "https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html"
       - "https://github.com/rustfs/rustfs/releases"
     clauses:
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
       - "Owner intent: recovery is designed in three classes, kept apart: (1) with the rescue and management planes alive and the application plane down, its data damaged or deleted included, at most `1h` of production data is lost; (2) with only the rescue plane alive, at most `48h` are lost; in both, production is back within `7` days while no second machine can stand in, and once one can, the owner starts the take-over within `12h` of the alarm; (3) with the machine destroyed, or the rescue plane down too, at most `48h` are lost and every service is back within `7` days, the operating steps and the data transfer together within one day. The large offline warehouse bucket is not bound by the `7`-day recovery of a lost machine."
       - "Owner intent: the third class holds also when every device of the owner is lost and only the bought third-party services are left."
       - "Owner intent: staging has no hot-copy requirement and one floor, at most `48h` of data lost and restorable within `72h`; preview and other ephemeral environments are not backed up."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
       - "Owner intent: production copies that stop raise an alert within `1h`, and a production copy that arrives but does not restore raises one within `7h`. For staging, two scheduled runs in a row without a success, runs that never started included, raise an alert no later than when the last good copy is two backup periods old."
       - "Owner intent: no new database or storage bucket is silently left out of backup."
       - "Persistent VMs (`keep: true`) enforce dual deletion protection in both OpenTofu (`prevent_destroy = true`) and Proxmox (`protection = true`), while disposable VMs (`keep: false`) remain rebuildable from code."
       - "Encrypted backups, the cold copy of the offline warehouse excepted, are written to an R2 account that only the owner controls, under a bucket lock that neither machine tokens nor `$AI_EMAIL` can remove or shorten; the number of days is design and strictly exceeds automated integrity verification plus derived cold-restore time (`worm_days * 24 > auto_verify_hours + cold_restore_hours`). The cold copy of the offline warehouse is kept off R2, and is encrypted and locked against deletion all the same."
       - "Owner intent: production has a hot copy, and every loss figure holds on the premise that backups succeed."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
       - "Owner intent: a broken hot copy is handled within `1h`, so it costs at most two periods plus that time; a broken cold copy is handled within `1` day and costs at most `32h` in all."
       - "Files that users upload are production data, and can be recovered after a delete or a bad overwrite."
       - "Google Drive holds cold copies, and every read and write of those copies goes through one small, well-tested place."
@@ -422,6 +439,7 @@ laws:
       - "Notification routing physically isolates `production` real-time fault transitions, non-production alerts, and periodic summary reports by `env` and message kind, proves backup email channel liveness via a scheduled weekly Resend heartbeat (`[1d, 7d]` cadence, surfacing delivery failure immediately), and keeps public surfaces to sanitized enum values."
       - "The monitoring is read-only: it can change neither what it watches nor the data it reads, and its alerts go out by a path of their own."
       - "Every application that the infrastructure deploys, staging included, has the infrastructure's default alert, raised when the application is down as a whole; no alert tuned to one application is required."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
       - "A job that failed, or that did not run when it was due, raises an alert to the AI account."
 
   - id: R-023
@@ -485,4 +503,5 @@ laws:
       - "https://pve.proxmox.com/wiki/Dynamic_Memory_Management"
       - "https://pve.proxmox.com/pve-docs/pve-admin-guide.html"
     clauses:
-      - "Files that users upload sit in the platform's own object service, and a copy of them goes to the locked backup bucket every `20` minutes; the very large offline warehouse bucket, which can be crawled again, uses the platform's own object service plus one cold copy, and no R2. Applications leave the VPS one at a time; an application's old copy there is deleted only after two full restores of it, and the VPS is erased only after those and a drill."
+      # Proposed with design 3.4, 2027-01-01: not approved before the owner approves this change.
+      - "Files that users upload sit in the platform's own object service, and a copy of them starts for the locked backup bucket every `20` minutes; the very large offline warehouse bucket, which can be crawled again, uses the platform's own object service plus one cold copy, and no R2. Applications leave the VPS one at a time; an application's old copy there is deleted only after two full restores of it, and the VPS is erased only after those and a drill."
