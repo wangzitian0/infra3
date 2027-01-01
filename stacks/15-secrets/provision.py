@@ -7,7 +7,12 @@ the environment's 1Password vault. The entry records what this script wrote, so 
 by hand is found and named. A stored value is replaced without --overwrite only when this
 script has seen it equal to its source. Only names are printed, never a value.
 
-Environment: BAO_ADDR, BAO_TOKEN, and any EXTERNAL_<NAME>. Without --apply nothing is written.
+An app with a bucket and no key gets an account of its own in the object store (#579): the key is
+stored first and then made there, so a run that stops half way is finished by the next one. A key
+that a person made stays, and the store is not asked about it.
+
+Environment: BAO_ADDR, BAO_TOKEN, any EXTERNAL_<NAME>, and STORE_ADDR when the object store is not
+reached at the address the app uses. Without --apply nothing is written.
 Exit 0: nothing to do, or done. 1: there is something for a person or --apply to do.
 3: cannot tell, for example when the source of a copied value was not supplied.
 """
@@ -30,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 
 from bao import CannotTell, call  # noqa: E402
+from object_store import Account  # noqa: E402
 
 from lib import names  # noqa: E402
 from lib.compose import resolve_app_settings  # noqa: E402
@@ -43,7 +49,8 @@ STORES = {
     ),
     "redis": ("REDIS_PASSWORD", "REDIS_URL", "redis://:{pw}@redis:6379/0"),
 }
-# Accounts in a shared service. Code does not make them yet, so a missing one is reported.
+# The account in the shared object store, made together or not at all: one without the other is a
+# key that a person began, and its missing half is reported.
 OBJECT_STORE = ("S3_ACCESS_KEY", "S3_SECRET_KEY")
 # Built-in targets for platform and backup secrets that no app manifest describes (#528).
 PORTAL_PROD_GENERATED = ("OTLP_CLICKHOUSE_READER_PASSWORD", "SIGNOZ_JWT_SECRET")
@@ -255,6 +262,9 @@ def desired(
         if "'" in value or "\x00" in value:
             raise CannotTell(f"{name} holds a character that the app's env file cannot carry")
         want.follow(name, value)
+    if spec.get("bucket") and not any(want.data.get(name) for name in OBJECT_STORE):
+        for name, value in zip(OBJECT_STORE, (f"{app}-{env}", secrets.token_hex(32)), strict=True):
+            want.keep_or_create(name, lambda value=value: value)
     for name in OBJECT_STORE if spec.get("bucket") else ():
         if name not in want.covered:
             want.require(name, True)
@@ -325,6 +335,23 @@ def last_written(
         return None, 0, set()
     data = current if synced == version else entry.read(synced)
     return data, synced, unpack("source", metadata)
+
+
+def store_account(args, settings, facts: dict, names_doc: dict, data: dict) -> Account | None:
+    """The app's account in the object store when this script makes it, None for any other key."""
+    key_id, secret = (data.get(name) for name in OBJECT_STORE)
+    if not (args.app and facts["apps"].get(args.app, {}).get("bucket") and secret):
+        return None
+    if key_id != f"{args.app}-{args.env}":
+        return None
+    path = names.encode("rustfs", args.env, None, "secret_path:app", facts=facts)
+    admin, _, _ = Entry(settings["BAO_ADDR"].rstrip("/"), settings["BAO_TOKEN"], path).state()
+    root = (admin.get("RUSTFS_ACCESS_KEY"), admin.get("RUSTFS_SECRET_KEY"))
+    if not all(root):
+        raise CannotTell(f"kv/{path} holds no key of the object store")
+    given = resolve_app_settings(args.app, args.env, facts, names_doc)
+    address = settings.get("STORE_ADDR") or given["S3_ENDPOINT"]
+    return Account(address, root, key_id, given["S3_BUCKET"])
 
 
 def target_spec(args, facts: dict) -> tuple[str, dict, str, tuple]:
@@ -541,12 +568,23 @@ def run(args, settings, say) -> int:
         if values:
             say(f"{title}: {', '.join(values)}")
 
+    account = store_account(args, settings, facts, names_doc, want.data)
+    key = OBJECT_STORE[1]
+    held = None if key in want.added else want.data.get(key)
+    absent, wrong = account.look(held) if account else ([], [])
+    for title, values in (
+        ("object store, to make", absent),
+        ("object store, for a person", wrong),
+    ):
+        if values:
+            say(f"{title}: {', '.join(values)}")
+
     writes = want.data != current
     if not args.apply:
         if want.data and not synced:
             say("not yet adopted: --apply records this entry as the starting point")
         stale = bool(want.data) and synced != version
-        pending = writes or stale or want.conflicts or want.missing or hand
+        pending = writes or stale or want.conflicts or want.missing or hand or absent or wrong
         say("cannot tell" if unchecked else "something to do" if pending else "nothing to do")
         return 3 if unchecked else 1 if pending else 0
 
@@ -555,6 +593,9 @@ def run(args, settings, say) -> int:
         return 1
     if want.conflicts:
         say("refused: fix the source, or name each value to replace with --overwrite NAME")
+        return 1
+    if wrong:
+        say("refused: the account in the object store is not replaced; a person decides")
         return 1
     others = {key: value for key, value in metadata.items() if not OURS.fullmatch(key)}
     if writes:
@@ -576,11 +617,14 @@ def run(args, settings, say) -> int:
             if writes
             else "nothing was written",
         )
+    if absent:
+        account.make(absent, want.data[key])
+        say(f"made in the object store: {', '.join(absent)}")
     if writes:
         say(f"written: version {version}")
     elif recorded:
         say(f"recorded: version {version} is the new starting point")
-    else:
+    elif not absent:
         say("nothing to change")
     return 3 if unchecked else 1 if want.missing else 0
 

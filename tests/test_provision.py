@@ -13,6 +13,8 @@ SPEC.loader.exec_module(provision)
 
 DATA = "http://bao/v1/kv/data/canary/staging/app"
 META = "http://bao/v1/kv/metadata/canary/staging/app"
+STORE_ENTRY = "http://bao/v1/kv/{}/rustfs/staging/app"
+STORE_ROOT = {"RUSTFS_ACCESS_KEY": "root-id-secret", "RUSTFS_SECRET_KEY": "root-key-secret"}
 STORE = {
     "POSTGRES_USER": "todo",
     "POSTGRES_DB": "todo",
@@ -37,6 +39,10 @@ class Bao:
 
     def call(self, method, url, headers, body=None):
         base, _, query = url.partition("?version=")
+        if (method, base) == ("GET", STORE_ENTRY.format("metadata")):
+            return 200, {"data": {"current_version": 1}}
+        if (method, base) == ("GET", STORE_ENTRY.format("data")):
+            return 200, {"data": {"data": STORE_ROOT}}
         if base == DATA and method == "GET":
             number = int(query)
             if number in self.gone:
@@ -70,6 +76,26 @@ class Bao:
     @property
     def data(self):
         return self.versions[-1]
+
+
+class FakeAccount:
+    """The account in the object store; `test_object_store.py` tries the real one."""
+
+    def __init__(self, _address, _admin, name, _bucket):
+        self.name = name
+
+    def look(self, _secret):
+        return [] if self.name in FakeAccount.made else ["account"], []
+
+    def make(self, _missing, secret):
+        FakeAccount.made[self.name] = secret
+
+
+@pytest.fixture(autouse=True)
+def object_store(monkeypatch):
+    monkeypatch.setattr(FakeAccount, "made", {}, raising=False)
+    monkeypatch.setattr(provision, "Account", FakeAccount)
+    return FakeAccount.made
 
 
 @pytest.fixture
@@ -109,20 +135,29 @@ def run(monkeypatch, capsys, tmp_path):
     return call
 
 
-def test_an_empty_store_is_filled_and_a_second_run_changes_nothing(run):
+def test_an_empty_store_is_filled_and_a_second_run_changes_nothing(run, object_store):
     bao = Bao()
-    code, said = run(bao, "--apply")
-    # The object store account is not made by code yet, so the run names it.
-    assert code == 1 and "missing: S3_ACCESS_KEY, S3_SECRET_KEY" in said
+    assert run(bao)[0] == 1 and not bao.versions and not object_store
+    assert run(bao, "--apply")[0] == 0
     made = bao.data
     assert made["DATABASE_URL"] == (
         f"postgresql://todo:{made['POSTGRES_PASSWORD']}@postgres:5432/todo"
     )
     assert made["REDIS_URL"] == f"redis://:{made['REDIS_PASSWORD']}@redis:6379/0"
     assert made["APP_PUBLIC_URL"].startswith("https://") and len(made["AUTH_TOKEN_SECRET"]) == 64
-    assert "S3_ACCESS_KEY" not in made
-    run(bao, "--apply")
+    assert object_store == {made["S3_ACCESS_KEY"]: made["S3_SECRET_KEY"]}
+    assert run(bao, "--apply")[0] == 0
     assert bao.writes == 1
+
+
+@pytest.mark.parametrize("kept", ["S3_ACCESS_KEY", "S3_SECRET_KEY"])
+def test_a_key_that_a_person_made_or_began_is_left_to_them(run, object_store, kept):
+    [other] = {"S3_ACCESS_KEY", "S3_SECRET_KEY"} - {kept}
+    bao = Bao({name: value for name, value in STORE.items() if name != other})
+    code, said = run(bao, "--apply")
+    assert code == 1 and f"missing: {other}" in said
+    assert other not in bao.data and bao.data[kept] == STORE[kept] and not object_store
+    assert run(Bao(STORE), "--apply")[0] == 0 and not object_store
 
 
 def test_adopting_a_hand_filled_store_replaces_no_value(run):
@@ -304,7 +339,7 @@ def test_the_released_manifest_of_the_canary_leads_to_every_store_password(monke
     bao = Bao()
     monkeypatch.setattr(provision, "call", bao.call)
     settings = {"BAO_ADDR": "http://bao", "BAO_TOKEN": "t"}
-    assert provision.main(["--app", "canary", "--env", "staging", "--apply"], settings) == 1
+    assert provision.main(["--app", "canary", "--env", "staging", "--apply"], settings) == 0
     assert {"POSTGRES_PASSWORD", "DATABASE_URL", "REDIS_PASSWORD", "REDIS_URL"} <= set(bao.data)
 
 
@@ -693,7 +728,7 @@ def test_real_canary_manifest_populates_platform_and_app_settings_without_identi
     code = provision.main(["--app", "canary", "--env", "staging", "--apply"], settings)
     out = capsys.readouterr()
     said = out.out + out.err
-    assert code == 1 and "missing: S3_ACCESS_KEY, S3_SECRET_KEY" in said
+    assert code == 0 and "missing: " not in said
     assert "llm-test-secret" not in said and "notify-test-secret" not in said
     expected = {
         "APP_PUBLIC_URL": "https://infra3-staging.xiaozai.win",
@@ -731,7 +766,7 @@ def test_real_canary_manifest_populates_platform_and_app_settings_without_identi
     writes = bao.writes
     code2 = provision.main(["--app", "canary", "--env", "staging"], settings)
     out2 = capsys.readouterr()
-    assert code2 == 1 and "missing: S3_ACCESS_KEY, S3_SECRET_KEY" in out2.out
+    assert code2 == 0 and "nothing to do" in out2.out
     assert "add:" not in out2.out and "update:" not in out2.out
     assert bao.writes == writes
 

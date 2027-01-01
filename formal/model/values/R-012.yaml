@@ -9,6 +9,6 @@ units:
     application_directories_written_by_hand_for_a_new_app: 1  # design: 0
     environments_the_generator_fills_by_default: false  # design: true
     versions_read_from_the_registry: false  # design: true
-    storage_keys_made_by_hand_for_a_new_app: 2  # design: 0
+    storage_keys_made_by_hand_for_a_new_app: 0
   MOD-02:
     hand_written_host_files_that_name_an_address: 1  # design: 0
