@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 from lib.compose import render_app_compose, resolve_app_settings
@@ -111,8 +114,6 @@ def test_canary_compose_config_matches_baseline() -> None:
 
 
 def test_resolve_app_settings_across_environments() -> None:
-    import json
-
     facts = yaml.safe_load((ROOT / "facts.yaml").read_text(encoding="utf-8"))
     names_doc = json.loads((ROOT / "names.json").read_text(encoding="utf-8"))
     app_spec = yaml.safe_load((ROOT / "services/canary/app.yaml").read_text(encoding="utf-8"))
@@ -159,3 +160,76 @@ def test_resolve_app_settings_across_environments() -> None:
         "INFRA_SERVICE_ID",
     ):
         assert identity_key not in stg and identity_key not in prod and identity_key not in prev
+
+
+def _seen_by_programs(
+    at: Path, compose: str, platform: dict[str, str], stored: dict[str, str]
+) -> dict[tuple[str, str], tuple[set[str], dict[str, str]]]:
+    """Run each command and healthcheck that reads the secret file, with `env` in place of Python,
+    and tell which settings the service was given and what the program then sees."""
+
+    def filled(match: re.Match[str]) -> str:
+        return platform.get(match[1]) or (match[3] if match[2] == "-" else "") or ""
+
+    secrets, python = at / "app.env", at / "python"
+    secrets.write_text("".join(f"export {k}='{v}'\n" for k, v in stored.items()), "utf-8")
+    python.write_text("#!/bin/sh\necho ---\nexec env\n", encoding="utf-8")
+    python.chmod(0o755)
+    seen = {}
+    for name, service in yaml.safe_load(compose)["services"].items():
+        own = {
+            key: re.sub(r"\$\{(\w+)(?::([-?])([^}]*))?\}", filled, str(value))
+            for key, value in (service.get("environment") or {}).items()
+        }
+        scripts = {
+            "command": (service.get("command") or [""])[-1],
+            "healthcheck": (service.get("healthcheck") or {"test": [""]})["test"][-1],
+        }
+        for kind, script in scripts.items():
+            if ". /secrets/app.env" not in script or "python" not in script:
+                continue
+            done = subprocess.run(
+                ["sh", "-c", script.replace("$$", "$").replace("/secrets/app.env", str(secrets))],
+                env={**own, "PATH": f"{at}:/usr/bin:/bin"},
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=True,
+            )
+            last = done.stdout.split("---\n")[-1].splitlines()
+            seen[name, kind] = (set(own), dict(line.split("=", 1) for line in last if "=" in line))
+    return seen
+
+
+@pytest.mark.parametrize("env", ["staging", "production"])
+@pytest.mark.parametrize("app", sorted(p.parent.name for p in ROOT.glob("services/*/app.yaml")))
+def test_the_stored_settings_replace_no_setting_of_a_process(
+    app: str, env: str, tmp_path: Path
+) -> None:
+    """One secret file serves every process of an app and is read after the process's own settings:
+    what a program sees must not depend on whether the file repeats a setting (#588)."""
+    facts = yaml.safe_load((ROOT / "facts.yaml").read_text("utf-8"))
+    names_doc = json.loads((ROOT / "names.json").read_text("utf-8"))
+    spec = yaml.safe_load((ROOT / f"services/{app}/app.yaml").read_text("utf-8"))
+    compose = (ROOT / f"services/{app}/compose.yaml").read_text("utf-8")
+    stored = resolve_app_settings(app, env, facts, names_doc, spec)
+    domain = names_doc["instances"][f"{app}:{env}"]["domain"]
+    platform = {**_DUMMY_ENV, **stored, "ENVIRONMENT": env, "PUBLIC_DOMAIN": domain}
+
+    without = _seen_by_programs(tmp_path, compose, platform, {})
+    with_file = _seen_by_programs(tmp_path, compose, platform, stored)
+
+    replaced = {
+        (*program, key): (seen[key], with_file[program][1][key])
+        for program, (own, seen) in without.items()
+        for key in own
+        if seen[key] != with_file[program][1][key]
+    }
+    assert not replaced
+    suffixes = {"app": ""} | {
+        name: process.get("otel_suffix", f"-{name}") for name, process in spec["processes"].items()
+    }
+    for seen in (without, with_file):
+        names = {p: got["OTEL_SERVICE_NAME"] for p, (_, got) in seen.items() if p[0] in suffixes}
+        assert names == {p: f"infra3-{app}-{env}{suffixes[p[0]]}" for p in names}
+        assert {(name, "command") for name in suffixes} <= set(names)

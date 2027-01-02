@@ -313,13 +313,13 @@ services:
     command:
       - sh
       - -c
-      - ". /secrets/app.env && exec python /app/worker.py --interval 30 --health-url http://app:8000/health"
+      - ". /secrets/app.env && export OTEL_SERVICE_NAME=\"$${OTEL_SERVICE_NAME:-infra3-canary}-worker\" && exec python /app/worker.py --interval 30 --health-url http://app:8000/health"
     environment:
       ENVIRONMENT: "${ENVIRONMENT:?ENVIRONMENT is required}"
       SERVICE_VERSION: "${SERVICE_VERSION:?SERVICE_VERSION is required}"
       INFRA_SERVICE_ID: "${INFRA_SERVICE_ID:?INFRA_SERVICE_ID is required}"
       OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:?OTEL_EXPORTER_OTLP_ENDPOINT is required}"
-      OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-infra3-canary-todo}-worker"
+      OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-infra3-canary-todo}"
     volumes:
       - secrets:/secrets:ro
     networks:
@@ -347,13 +347,13 @@ services:
     command:
       - sh
       - -c
-      - ". /secrets/app.env && exec python /app/reminders.py"
+      - ". /secrets/app.env && export OTEL_SERVICE_NAME=\"$${OTEL_SERVICE_NAME:-infra3-canary}-reminder\" && exec python /app/reminders.py"
     environment:
       ENVIRONMENT: "${ENVIRONMENT:?ENVIRONMENT is required}"
       SERVICE_VERSION: "${SERVICE_VERSION:?SERVICE_VERSION is required}"
       INFRA_SERVICE_ID: "${INFRA_SERVICE_ID:?INFRA_SERVICE_ID is required}"
       OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:?OTEL_EXPORTER_OTLP_ENDPOINT is required}"
-      OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-infra3-canary-todo}-reminder"
+      OTEL_SERVICE_NAME: "${OTEL_SERVICE_NAME:-infra3-canary-todo}"
       OPENPANEL_API_URL: "${OPENPANEL_API_URL:-}"
       OPENPANEL_CLIENT_ID: "${OPENPANEL_CLIENT_ID:-}"
       CANARY_SERVICE_NAME: "canary-${ENVIRONMENT}"
@@ -367,7 +367,7 @@ services:
       - backend
       - egress
     healthcheck:
-      test: ["CMD-SHELL", ". /secrets/app.env && python /app/reminders.py --registered"]
+      test: ["CMD-SHELL", ". /secrets/app.env && export OTEL_SERVICE_NAME=\"$${OTEL_SERVICE_NAME:-infra3-canary}-reminder\" && python /app/reminders.py --registered"]
       interval: 10s
       timeout: 30s
       retries: 30
