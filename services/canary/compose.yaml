@@ -128,6 +128,7 @@ services:
     environment:
       PREFECT_HOME: /data
       PREFECT_SERVER_ANALYTICS_ENABLED: "false"
+      PREFECT_SERVER_CONCURRENCY_LEASE_STORAGE: prefect.server.concurrency.lease_storage.filesystem
       PREFECT_SERVER_SERVICES_DB_VACUUM_ENABLED: "events,flow_runs"
       PREFECT_SERVER_SERVICES_DB_VACUUM_RETENTION_PERIOD: "3 days"
     volumes:
@@ -175,6 +176,7 @@ services:
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
+    stop_grace_period: 45s
     mem_limit: "384m"
     cpus: 0.5
     cpu_shares: 512
@@ -197,9 +199,11 @@ services:
       CONFIGURATION_SHA256: "${CONFIGURATION_SHA256:-}"
       RELEASE_ID: "${RELEASE_ID:-}"
       INFRA_SERVICE_ID: "${INFRA_SERVICE_ID:?INFRA_SERVICE_ID is required}"
+      FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}"
       S3_ENDPOINT: "${S3_ENDPOINT:?S3_ENDPOINT is required}"
       S3_BUCKET: "${S3_BUCKET:?S3_BUCKET is required}"
       S3_REGION: "${S3_REGION:-us-east-1}"
+      S3_PUBLIC_ENDPOINT: "${S3_PUBLIC_ENDPOINT:-}"
       LLM_BASE_URL: "${LLM_BASE_URL:-https://api.z.ai/api/coding/paas/v4}"
       LLM_PROVIDER: "${LLM_PROVIDER:-zai}"
       LLM_SMALL_MODEL: "${LLM_SMALL_MODEL:-glm-5.3-flash}"
@@ -208,11 +212,13 @@ services:
       OPENPANEL_API_URL: "${OPENPANEL_API_URL:-}"
       OPENPANEL_CLIENT_ID: "${OPENPANEL_CLIENT_ID:-}"
       OPENPANEL_SCRIPT_URL: "${OPENPANEL_SCRIPT_URL:-}"
+      NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT: "${NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT:-}"
       CANARY_DOMAIN: "${PUBLIC_DOMAIN:?PUBLIC_DOMAIN is required}"
       CANARY_SERVICE_NAME: "canary-${ENVIRONMENT}"
       REDIS_KEY_PREFIX: "canary:${ENVIRONMENT}:"
       S3_KEY_PREFIX: "canary/${ENVIRONMENT}/"
       PREFECT_API_URL: "http://prefect:4200/api"
+      JOBS_QUEUE: "canary-${ENVIRONMENT}"
     volumes:
       - secrets:/secrets:ro
     networks:
@@ -231,6 +237,32 @@ services:
       - "traefik.http.routers.canary-${ENVIRONMENT}.entrypoints=websecure"
       - "traefik.http.routers.canary-${ENVIRONMENT}.tls=true"
       - "traefik.http.routers.canary-${ENVIRONMENT}.service=canary-${ENVIRONMENT}"
+      - "traefik.http.routers.canary-${ENVIRONMENT}.middlewares=canary-${ENVIRONMENT}-clean"
+      - "traefik.http.routers.canary-${ENVIRONMENT}-sign-in.rule=Host(`${PUBLIC_DOMAIN}`) && Method(`POST`) && PathRegexp(`/(login|register|forgot-password|reset-password)/?$$`)"
+      - "traefik.http.routers.canary-${ENVIRONMENT}-sign-in.entrypoints=websecure"
+      - "traefik.http.routers.canary-${ENVIRONMENT}-sign-in.tls=true"
+      - "traefik.http.routers.canary-${ENVIRONMENT}-sign-in.service=canary-${ENVIRONMENT}"
+      - "traefik.http.routers.canary-${ENVIRONMENT}-sign-in.middlewares=canary-${ENVIRONMENT}-clean,canary-${ENVIRONMENT}-sign-in"
+      - "traefik.http.routers.canary-${ENVIRONMENT}-sent.rule=Host(`${PUBLIC_DOMAIN}`) && HeaderRegexp(`X-Forwarded-For`, `,`)"
+      - "traefik.http.routers.canary-${ENVIRONMENT}-sent.entrypoints=websecure"
+      - "traefik.http.routers.canary-${ENVIRONMENT}-sent.tls=true"
+      - "traefik.http.routers.canary-${ENVIRONMENT}-sent.service=canary-${ENVIRONMENT}"
+      - "traefik.http.routers.canary-${ENVIRONMENT}-sent.middlewares=canary-${ENVIRONMENT}-clean,canary-${ENVIRONMENT}-unsent"
+      - "traefik.http.routers.canary-${ENVIRONMENT}-sign-in-sent.rule=Host(`${PUBLIC_DOMAIN}`) && Method(`POST`) && PathRegexp(`/(login|register|forgot-password|reset-password)/?$$`) && HeaderRegexp(`X-Forwarded-For`, `,`)"
+      - "traefik.http.routers.canary-${ENVIRONMENT}-sign-in-sent.entrypoints=websecure"
+      - "traefik.http.routers.canary-${ENVIRONMENT}-sign-in-sent.tls=true"
+      - "traefik.http.routers.canary-${ENVIRONMENT}-sign-in-sent.service=canary-${ENVIRONMENT}"
+      - "traefik.http.routers.canary-${ENVIRONMENT}-sign-in-sent.middlewares=canary-${ENVIRONMENT}-clean,canary-${ENVIRONMENT}-sign-in,canary-${ENVIRONMENT}-unsent"
+      - "traefik.http.middlewares.canary-${ENVIRONMENT}-clean.headers.customrequestheaders.X-Real-Ip="
+      - "traefik.http.middlewares.canary-${ENVIRONMENT}-clean.headers.customrequestheaders.True-Client-Ip="
+      - "traefik.http.middlewares.canary-${ENVIRONMENT}-clean.headers.customrequestheaders.Forwarded="
+      - "traefik.http.middlewares.canary-${ENVIRONMENT}-clean.headers.customrequestheaders.X-Forwarded-Host="
+      - "traefik.http.middlewares.canary-${ENVIRONMENT}-unsent.headers.customrequestheaders.X-Forwarded-For="
+      - "traefik.http.middlewares.canary-${ENVIRONMENT}-sign-in.ratelimit.average=30"
+      - "traefik.http.middlewares.canary-${ENVIRONMENT}-sign-in.ratelimit.period=1m"
+      - "traefik.http.middlewares.canary-${ENVIRONMENT}-sign-in.ratelimit.burst=60"
+      - "traefik.http.middlewares.canary-${ENVIRONMENT}-sign-in.ratelimit.sourcecriterion.ipstrategy.depth=1"
+      - "traefik.http.middlewares.canary-${ENVIRONMENT}-sign-in.ratelimit.sourcecriterion.ipstrategy.ipv6subnet=64"
       - "traefik.http.services.canary-${ENVIRONMENT}.loadbalancer.server.port=8000"
 
   release-check:
@@ -269,6 +301,7 @@ services:
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
+    stop_grace_period: 45s
     mem_limit: "128m"
     cpus: 0.25
     cpu_shares: 256
@@ -302,6 +335,7 @@ services:
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
+    stop_grace_period: 45s
     mem_limit: "512m"
     cpus: 0.5
     cpu_shares: 256
@@ -325,6 +359,7 @@ services:
       CANARY_SERVICE_NAME: "canary-${ENVIRONMENT}"
       REDIS_KEY_PREFIX: "canary:${ENVIRONMENT}:"
       PREFECT_API_URL: "http://prefect:4200/api"
+      JOBS_QUEUE: "canary-${ENVIRONMENT}"
       PREFECT_RUNNER_POLL_FREQUENCY: "2"
     volumes:
       - secrets:/secrets:ro

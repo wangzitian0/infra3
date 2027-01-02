@@ -9,6 +9,7 @@ receivers:
           allowed_origins:
             - "http://127.0.0.1:3000"
             - "http://localhost:3000"
+            - "https://*.xiaozai.win"
           allowed_headers:
             - "*"
           max_age: 7200

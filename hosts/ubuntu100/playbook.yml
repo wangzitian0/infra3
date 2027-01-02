@@ -158,6 +158,28 @@
       register: traefik_insecure_fix
       changed_when: "'changed' in traefik_insecure_fix.stdout"
 
+    - name: Read the Traefik settings that Dokploy wrote
+      ansible.builtin.slurp:
+        src: /etc/dokploy/traefik/traefik.yml
+      register: traefik_raw
+
+    - name: Trust the tunnel, and nothing else, for a visitor's address
+      ansible.builtin.copy:
+        dest: /etc/dokploy/traefik/traefik.yml
+        mode: preserve
+        content: "{{ traefik_raw.content | b64decode | from_yaml | combine(tunnel, recursive=True) | to_nice_yaml }}"
+      vars:
+        tunnel:
+          entryPoints:
+            websecure:
+              forwardedHeaders:
+                trustedIPs: ["{{ infra3_facts.machines.gateway00.ip }}"]
+      register: traefik_trust
+
+    - name: Restart Traefik on its new settings
+      ansible.builtin.command: docker restart dokploy-traefik
+      when: traefik_trust is changed
+
     - name: Ensure backup config, staging, and status directories exist
       ansible.builtin.file:
         path: "{{ item.path }}"

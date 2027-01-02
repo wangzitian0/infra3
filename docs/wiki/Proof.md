@@ -38,7 +38,7 @@ Written by `python -I formal/engine/graph.py --write`. Do not edit. Each require
 
 ### `V-M2-07` Three-environment serial release train and module contract closure
 
-- [R-015](proof/R-015.md) App SDK Environment Contract Compatibility and Legacy Auth Retirement · **open** 3 of 17 parts derived; not approved as stated in full · lines waiting for the owner: 17
+- [R-015](proof/R-015.md) App SDK Environment Contract Compatibility and Legacy Auth Retirement · **open** 3 of 17 parts derived; not approved as stated in full · if the proposals pass: **open** 5 of 17 parts derived; not approved as stated in full · lines waiting for the owner: 17
 
 - [R-020](proof/R-020.md) Declarative Release Train, Same-Digest Promotion, and Read-Only Production Hooks · **open** 1 of 8 parts derived; not approved as stated in full · if the proposals pass: **open** 3 of 8 parts derived; not approved as stated in full · lines waiting for the owner: 5
 

@@ -116,6 +116,8 @@
 
     - name: Configure remote Dokploy worker prerequisites and Traefik ingress
       ansible.builtin.import_tasks: ../common/dokploy_worker.yml
+      vars:
+        traefik_tunnel_ip: "{{ infra3_facts.machines.gateway00.ip }}"
 
     - name: Ensure canary persistent data directory exists
       ansible.builtin.file:

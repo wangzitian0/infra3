@@ -160,6 +160,10 @@
           address: :80
         websecure:
           address: :443
+          # The tunnel is the one peer whose word about a visitor's address counts. A host that
+          # serves no app names none.
+          forwardedHeaders:
+            trustedIPs: ["{{ traefik_tunnel_ip | default('127.0.0.1') }}"]
           http3:
             advertisedPort: 443
           http:

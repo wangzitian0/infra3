@@ -68,6 +68,10 @@ _SCHEMA_CHECK = (
     "else PGOPTIONS='-c default_transaction_read_only=on' "
     "python -m infra2_sdk.delivery start-schema --manifest /app/runtime-hooks.manifest.json; fi"
 )
+# Prefect gives a running job 30 seconds to finish; Compose alone gives the container 10.
+STOP_GRACE = "    stop_grace_period: 45s"
+# The paths of infra2_sdk.auth that take a password or send a mail, under any prefix.
+SIGN_IN = "Method(`POST`) && PathRegexp(`/(login|register|forgot-password|reset-password)/?$$`)"
 
 _SECRETS_CTMPL_PRINTF = (
     "printf '{{- with secret \"kv/data/%s\" -}}\\n{{- range $$k, $$v := .Data.data }}\\n"
@@ -283,6 +287,9 @@ def _prefect_lines() -> list[str]:
         "    environment:",
         "      PREFECT_HOME: /data",
         '      PREFECT_SERVER_ANALYTICS_ENABLED: "false"',
+        # A job slot is a file under PREFECT_HOME, so a restart of the server does not free it.
+        "      PREFECT_SERVER_CONCURRENCY_LEASE_STORAGE: "
+        "prefect.server.concurrency.lease_storage.filesystem",
         '      PREFECT_SERVER_SERVICES_DB_VACUUM_ENABLED: "events,flow_runs"',
         '      PREFECT_SERVER_SERVICES_DB_VACUUM_RETENTION_PERIOD: "3 days"',
         "    volumes:",
@@ -358,6 +365,51 @@ def _release_check_lines(
     return lines
 
 
+def _router_lines(router: str, port: int) -> list[str]:
+    """The labels that route a host to its app, limit sign-in for each address, and drop the
+    addresses that a visitor sent.
+
+    Cloudflare adds the true address at the end of X-Forwarded-For. With an entry before it, the
+    visitor sent one: that request goes on with no address, and the app counts it as the gateway's.
+    The longer rule wins, so each request meets one router.
+    """
+    host = "Host(`${PUBLIC_DOMAIN}`)"
+    sent = "HeaderRegexp(`X-Forwarded-For`, `,`)"
+    clean, limit, unsent = (f"{router}-{name}" for name in ("clean", "sign-in", "unsent"))
+    routes = {
+        router: ([host], [clean]),
+        f"{router}-sign-in": ([host, SIGN_IN], [clean, limit]),
+        f"{router}-sent": ([host, sent], [clean, unsent]),
+        f"{router}-sign-in-sent": ([host, SIGN_IN, sent], [clean, limit, unsent]),
+    }
+    labels = ["traefik.enable=true"]
+    for name, (rule, middlewares) in routes.items():
+        prefix = f"traefik.http.routers.{name}"
+        labels += [
+            f"{prefix}.rule={' && '.join(rule)}",
+            f"{prefix}.entrypoints=websecure",
+            f"{prefix}.tls=true",
+            f"{prefix}.service={router}",
+            f"{prefix}.middlewares={','.join(middlewares)}",
+        ]
+    headers = "headers.customrequestheaders"
+    middleware = "traefik.http.middlewares"
+    labels += [
+        f"{middleware}.{clean}.{headers}.{name}="
+        for name in ("X-Real-Ip", "True-Client-Ip", "Forwarded", "X-Forwarded-Host")
+    ]
+    labels += [
+        f"{middleware}.{unsent}.{headers}.X-Forwarded-For=",
+        f"{middleware}.{limit}.ratelimit.average=30",
+        f"{middleware}.{limit}.ratelimit.period=1m",
+        f"{middleware}.{limit}.ratelimit.burst=60",
+        f"{middleware}.{limit}.ratelimit.sourcecriterion.ipstrategy.depth=1",
+        f"{middleware}.{limit}.ratelimit.sourcecriterion.ipstrategy.ipv6subnet=64",
+        f"traefik.http.services.{router}.loadbalancer.server.port={port}",
+    ]
+    return [f'      - "{label}"' for label in labels]
+
+
 def render_app_compose(
     app_name: str, app_spec: dict[str, Any], facts_app: dict[str, Any]
 ) -> str:
@@ -410,11 +462,13 @@ def render_app_compose(
         "CONFIGURATION_SHA256": "${CONFIGURATION_SHA256:-}",
         "RELEASE_ID": "${RELEASE_ID:-}",
         "INFRA_SERVICE_ID": "${INFRA_SERVICE_ID:?INFRA_SERVICE_ID is required}",
+        "FORWARDED_ALLOW_IPS": "${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}",
     }
     if has_bucket:
         app_env["S3_ENDPOINT"] = "${S3_ENDPOINT:?S3_ENDPOINT is required}"
         app_env["S3_BUCKET"] = "${S3_BUCKET:?S3_BUCKET is required}"
         app_env["S3_REGION"] = "${S3_REGION:-us-east-1}"
+        app_env["S3_PUBLIC_ENDPOINT"] = "${S3_PUBLIC_ENDPOINT:-}"
     app_extra_env = dict(app_spec.get("environment") or {})
     for key in ("LLM_BASE_URL", "LLM_PROVIDER", "LLM_SMALL_MODEL"):
         if key in app_extra_env:
@@ -426,9 +480,13 @@ def render_app_compose(
     app_env["OPENPANEL_API_URL"] = "${OPENPANEL_API_URL:-}"
     app_env["OPENPANEL_CLIENT_ID"] = "${OPENPANEL_CLIENT_ID:-}"
     app_env["OPENPANEL_SCRIPT_URL"] = "${OPENPANEL_SCRIPT_URL:-}"
+    app_env["NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT"] = (
+        "${NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT:-}"
+    )
     app_env.update(app_extra_env)
     if has_prefect:
         app_env.setdefault("PREFECT_API_URL", "http://prefect:4200/api")
+        app_env.setdefault("JOBS_QUEUE", f"{app_name}-${{ENVIRONMENT}}")
 
     app_command = str(app_spec.get("command") or "exec python /app/app.py").strip()
     app_networks = (["backend"] if uses_backend else []) + ["egress", "dokploy-network"]
@@ -444,6 +502,7 @@ def render_app_compose(
         "    security_opt:",
         "      - no-new-privileges:true",
         "    restart: unless-stopped",
+        STOP_GRACE,
     ]
     _emit_resources(app_lines, "    ", dict(app_spec.get("resources") or {}))
     _emit_depends_on(app_lines, "    ", app_deps)
@@ -472,12 +531,7 @@ def render_app_compose(
             "      retries: 5",
             "      start_period: 45s",
             "    labels:",
-            '      - "traefik.enable=true"',
-            f'      - "traefik.http.routers.{router}.rule=Host(`${{PUBLIC_DOMAIN}}`)"',
-            f'      - "traefik.http.routers.{router}.entrypoints=websecure"',
-            f'      - "traefik.http.routers.{router}.tls=true"',
-            f'      - "traefik.http.routers.{router}.service={router}"',
-            f'      - "traefik.http.services.{router}.loadbalancer.server.port={port}"',
+            *_router_lines(router, port),
         ]
     )
     sections.append(app_lines)
@@ -504,6 +558,7 @@ def render_app_compose(
         proc_env.update(dict(proc.get("environment") or {}))
         if has_prefect and "prefect" in proc_deps:
             proc_env.setdefault("PREFECT_API_URL", "http://prefect:4200/api")
+            proc_env.setdefault("JOBS_QUEUE", f"{app_name}-${{ENVIRONMENT}}")
             proc_env.setdefault("PREFECT_RUNNER_POLL_FREQUENCY", "2")
         proc_lines = [
             f"  {proc_name}:",
@@ -516,6 +571,7 @@ def render_app_compose(
             "    security_opt:",
             "      - no-new-privileges:true",
             "    restart: unless-stopped",
+            STOP_GRACE,
         ]
         _emit_resources(proc_lines, "    ", dict(proc.get("resources") or {}))
         _emit_depends_on(proc_lines, "    ", proc_deps)
@@ -605,10 +661,15 @@ def resolve_app_settings(
         out["OPENPANEL_API_URL"] = f"http://{an['internal_host']}:{an['port']}"
     if an.get("ingest_host"):
         out["OPENPANEL_SCRIPT_URL"] = f"https://{an['ingest_host']}/op1.js"
-    out["FORWARDED_ALLOW_IPS"] = "127.0.0.1,::1"
+    if public_files := inst.get("s3_public_endpoint"):
+        out["S3_PUBLIC_ENDPOINT"] = public_files
+    if browser_traces := otlp.get("browser_endpoint"):
+        out["NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT"] = browser_traces
+    out["FORWARDED_ALLOW_IPS"] = names_doc["proxies"]
     out["GITHUB_ACTIONS"] = "false"
     if app_spec and app_spec.get("prefect"):
         out["PREFECT_API_URL"] = "http://prefect:4200/api"
+        out["JOBS_QUEUE"] = f"{app}-{env}"
     declared = (app_spec or {}).get("settings") or (app_spec or {}).get("environment") or {}
     for key, raw_value in declared.items():
         if key == "OTEL_SERVICE_NAME" or key in _IDENTITY_KEYS:

@@ -98,6 +98,7 @@ variable "compose_stacks" {
       S3_ENDPOINT                 = optional(string)
       S3_BUCKET                   = optional(string)
       S3_REGION                   = optional(string)
+      S3_PUBLIC_ENDPOINT          = optional(string)
       OTEL_EXPORTER_OTLP_ENDPOINT = optional(string)
       OTEL_SERVICE_NAME           = optional(string)
       OPENPANEL_API_URL           = optional(string)
@@ -113,6 +114,8 @@ variable "compose_stacks" {
       INFRA_SERVICE_ID            = optional(string)
       FORWARDED_ALLOW_IPS         = optional(string)
       GITHUB_ACTIONS              = optional(string)
+
+      NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT = optional(string)
     }))
     extra_env = optional(map(string), {})
     domains = optional(map(object({

@@ -3,6 +3,7 @@
     "generated_by": "python3 -m lib.names --generate",
     "do_not_edit": true
   },
+  "proxies": "dokploy-traefik,gateway00.in.zitian.party",
   "shared": {
     "bao": {
       "at": "dokploy00",
@@ -16,7 +17,10 @@
       "port": 4318,
       "internal_host": "otlp.in.zitian.party",
       "public_label": "signoz",
-      "public_host": "signoz.xiaozai.win"
+      "public_host": "signoz.xiaozai.win",
+      "ingest_label": "traces",
+      "ingest_host": "traces.xiaozai.win",
+      "browser_endpoint": null
     },
     "analytics": {
       "at": "data00",
@@ -56,6 +60,7 @@
         "prefect": "finance_report/staging/prefect"
       },
       "s3_target": "s3-staging.in.zitian.party/statements",
+      "s3_public_endpoint": null,
       "backup_dir": "/srv/backup/services/finance_report/staging"
     },
     "finance_report:production": {
@@ -85,6 +90,7 @@
         "prefect": "finance_report/production/prefect"
       },
       "s3_target": "s3.in.zitian.party/statements",
+      "s3_public_endpoint": null,
       "backup_dir": "/srv/backup/services/finance_report/production"
     },
     "truealpha:staging": {
@@ -111,6 +117,7 @@
         "data_engine": "truealpha/staging/data_engine"
       },
       "s3_target": "s3-staging.in.zitian.party/truealpha-raw",
+      "s3_public_endpoint": null,
       "backup_dir": "/srv/backup/services/truealpha/staging"
     },
     "truealpha:production": {
@@ -137,6 +144,7 @@
         "data_engine": "truealpha/production/data_engine"
       },
       "s3_target": "s3.in.zitian.party/truealpha-raw",
+      "s3_public_endpoint": null,
       "backup_dir": "/srv/backup/services/truealpha/production"
     },
     "canary:staging": {
@@ -162,6 +170,7 @@
         "redis": "canary/staging/redis"
       },
       "s3_target": "s3-staging.in.zitian.party/canary-todo",
+      "s3_public_endpoint": null,
       "backup_dir": "/srv/backup/services/canary/staging"
     },
     "canary:production": {
@@ -187,6 +196,7 @@
         "redis": "canary/production/redis"
       },
       "s3_target": "s3.in.zitian.party/canary-todo",
+      "s3_public_endpoint": null,
       "backup_dir": "/srv/backup/services/canary/production"
     },
     "canary_vps:production": {
@@ -212,6 +222,7 @@
         "redis": "canary_vps/production/redis"
       },
       "s3_target": "s3.in.zitian.party/canary-vps",
+      "s3_public_endpoint": null,
       "backup_dir": "/srv/backup/services/canary_vps/production"
     },
     "rustfs:staging": {
@@ -230,6 +241,7 @@
         "app": "rustfs/staging/app"
       },
       "s3_target": null,
+      "s3_public_endpoint": null,
       "backup_dir": "/srv/backup/services/rustfs/staging"
     },
     "rustfs:production": {
@@ -248,6 +260,7 @@
         "app": "rustfs/production/app"
       },
       "s3_target": null,
+      "s3_public_endpoint": null,
       "backup_dir": "/srv/backup/services/rustfs/production"
     },
     "portal:staging": {
@@ -266,6 +279,7 @@
         "app": "portal/staging/app"
       },
       "s3_target": null,
+      "s3_public_endpoint": null,
       "backup_dir": "/srv/backup/services/portal/staging"
     },
     "portal:production": {
@@ -284,6 +298,7 @@
         "app": "portal/production/app"
       },
       "s3_target": null,
+      "s3_public_endpoint": null,
       "backup_dir": "/srv/backup/services/portal/production"
     },
     "free:production": {
@@ -302,6 +317,7 @@
         "app": "free/production/app"
       },
       "s3_target": null,
+      "s3_public_endpoint": null,
       "backup_dir": "/srv/backup/services/free/production"
     }
   },

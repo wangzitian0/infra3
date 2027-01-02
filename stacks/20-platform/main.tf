@@ -48,6 +48,7 @@ module "platform" {
       }
       extra_env = {
         PUBLIC_DOMAIN                = local.otlp_domain
+        INGEST_DOMAIN                = local.names.shared.otlp.ingest_host
         INTERNAL_DOMAIN              = "in.${local.facts.domain}"
         EXPECTED_PROD_APP_CONTAINERS = local.expected_prod_app_containers
         EXPECTED_JOB_SERVERS         = local.expected_job_servers

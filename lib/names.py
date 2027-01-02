@@ -322,6 +322,17 @@ def decode(
     raise KeyError(f"unknown generated name {name!r} for kind {kind!r}")
 
 
+def _public_files(env: str, facts: dict[str, Any]) -> str | None:
+    """The address that a signed file link names: none until the object store has a route that asks
+    for no sign-in, so that no app signs a link that nobody can open. Staging routes always ask."""
+    store = facts["apps"].get("rustfs") or {}
+    if env != "production" or store.get("access") != "public":
+        return None
+    if f"rustfs:{env}" not in (facts.get("public_routes") or ()):
+        return None
+    return f"https://{encode('rustfs', env, None, 'domain', facts=facts)}"
+
+
 def encode_instance(app: str, env: str, facts: dict[str, Any]) -> dict[str, Any]:
     """Encode all resident unversioned names for an (app, env) instance via encode()."""
     if env not in VALID_ENVS:
@@ -370,6 +381,7 @@ def encode_instance(app: str, env: str, facts: dict[str, Any]) -> dict[str, Any]
         "vault_agents": vault_agents,
         "secret_paths": secret_paths,
         "s3_target": s3_target,
+        "s3_public_endpoint": _public_files(env, facts) if s3_target else None,
         "backup_dir": backup_dir,
     }
 
@@ -502,12 +514,18 @@ def build_names_table(facts: dict[str, Any]) -> dict[str, Any]:
         if ingest_label:
             entry["ingest_label"] = ingest_label
             entry["ingest_host"] = ihost_pub
+        if name == "otlp":
+            # Where a browser sends its traces, once the route is open.
+            is_open = ingest_label and f"{name}:ingest" in (facts.get("public_routes") or ())
+            entry["browser_endpoint"] = f"https://{ihost_pub}" if is_open else None
         shared[name] = entry
     return {
         "meta": {
             "generated_by": "python3 -m lib.names --generate",
             "do_not_edit": True,
         },
+        # Whom an app takes a visitor's address from: Traefik, and the tunnel in front of it.
+        "proxies": f"dokploy-traefik,gateway00.{get_internal_domain(facts)}",
         "shared": shared,
         "instances": instances,
         "reverse": dict(sorted(reverse.items())),

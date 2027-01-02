@@ -229,6 +229,25 @@ services:
       - "traefik.http.routers.otlp-signoz.tls=true"
       - "traefik.http.routers.otlp-signoz.service=otlp-signoz"
       - "traefik.http.services.otlp-signoz.loadbalancer.server.port=8080"
+      # Browsers send traces with no sign-in, so this route takes nothing else, and limits the size
+      # and the rate of an address, which Cloudflare names. The labels sit here and not on the
+      # collector, which shares no network with the alert bridge.
+      - "traefik.http.routers.otlp-browser.rule=Host(`${INGEST_DOMAIN}`) && Path(`/v1/traces`)"
+      - "traefik.http.routers.otlp-browser.entrypoints=websecure"
+      - "traefik.http.routers.otlp-browser.tls=true"
+      - "traefik.http.routers.otlp-browser.service=otlp-browser"
+      - "traefik.http.routers.otlp-browser.middlewares=otlp-browser-rate,otlp-browser-size"
+      - "traefik.http.services.otlp-browser.loadbalancer.server.url=http://otlp.${INTERNAL_DOMAIN}:4318"
+      - "traefik.http.middlewares.otlp-browser-rate.ratelimit.average=10"
+      - "traefik.http.middlewares.otlp-browser-rate.ratelimit.burst=50"
+      - "traefik.http.middlewares.otlp-browser-rate.ratelimit.sourcecriterion.requestheadername=Cf-Connecting-Ip"
+      - "traefik.http.middlewares.otlp-browser-size.buffering.maxrequestbodybytes=1048576"
+      - "traefik.http.routers.otlp-browser-health.rule=Host(`${INGEST_DOMAIN}`) && Path(`/healthcheck`)"
+      - "traefik.http.routers.otlp-browser-health.entrypoints=websecure"
+      - "traefik.http.routers.otlp-browser-health.tls=true"
+      - "traefik.http.routers.otlp-browser-health.service=otlp-signoz"
+      - "traefik.http.routers.otlp-browser-health.middlewares=otlp-browser-health"
+      - "traefik.http.middlewares.otlp-browser-health.replacepath.path=/api/v1/health"
 
   otel-collector:
     image: signoz/signoz-otel-collector:v0.129.12@sha256:84df7d9786ce12ee5983fc8460225371a204bca6320c85717801bf110b84ed65

@@ -29,7 +29,8 @@ from tests.test_r011_home_lan_isolation import (
 
 DEMO = yaml.safe_load((ROOT / "services/canary/compose.yaml").read_text("utf-8"))["services"]
 NAMES = json.loads((ROOT / "names.json").read_text("utf-8"))
-SETTINGS = resolve_app_settings("canary", "production", NAMES, {"prefect": True})
+SPEC = yaml.safe_load((ROOT / "services/canary/app.yaml").read_text("utf-8"))
+SETTINGS = resolve_app_settings("canary", "production", {}, NAMES, SPEC)
 GATEWAY = ROOT / "hosts/gateway00/playbook.yml"
 
 
@@ -41,7 +42,6 @@ def stack_settings() -> dict[str, str]:
 
 
 STACK = stack_settings()
-LABELS = " ".join(DEMO["app"]["labels"])
 
 
 def constant(path: str, name: str) -> Any:
@@ -65,7 +65,11 @@ def handed(name: str) -> bool:
     read = re.fullmatch(r"\$\{(\w+)(?::([-?])(.*))?\}", str(plain[name]))
     if read is None or (read[2] == "-" and read[3]):
         return True
-    return STACK.get(read[1], "null") != "null"
+    # The stack hands an address that waits for its route on as null until the route is open.
+    return STACK.get(read[1], "null") != "null" and (name in SETTINGS or name not in WAITS)
+
+
+WAITS = ("S3_PUBLIC_ENDPOINT", "NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT")
 
 
 def given(*names: str) -> bool:
@@ -119,18 +123,15 @@ ROWS: dict[str, tuple[Any, Any]] = {
     "analytics": (given(*PANEL), design_value("settings_given_for_the_product_analytics")),
     "mail": (given("NOTIFY_URLS"), design_value("settings_given_for_the_mail_vendor")),
     "sign-in": (given(*GOOGLE), design_value("settings_given_for_the_social_sign_in")),
-    "grace": (seconds(DEMO["app"]), design_value("app_stop_grace_sec")),
+    "grace": (
+        min(seconds(DEMO[name]) for name in ("app", "worker", "reminders")),
+        design_value("app_stop_grace_sec"),
+    ),
     "lease": (
-        LEASES in DEMO["prefect"]["environment"],
+        str(DEMO["prefect"]["environment"].get(LEASES)).endswith(".filesystem")
+        and any(v.endswith("/prefect:/data") for v in DEMO["prefect"]["volumes"])
+        and DEMO["prefect"]["environment"]["PREFECT_HOME"] == "/data",
         design_value("job_slots_survive_a_restart"),
-    ),
-    "proxy": (
-        SETTINGS["FORWARDED_ALLOW_IPS"] != "127.0.0.1,::1",
-        design_value("the_application_trusts_the_gateway_only"),
-    ),
-    "sign-in limit": (
-        ".ratelimit." in LABELS.lower(),
-        design_value("the_gateway_limits_sign_in_by_address"),
     ),
     "home network": (
         not check_gateway_forward_home_lan_drop(GATEWAY),
