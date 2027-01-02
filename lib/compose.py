@@ -59,8 +59,14 @@ APP_USER = "65532:65532"
 # container first and waits for dependencies after.
 RELEASE_CHECK = "release-check"
 _SETTINGS_CHECK = "python -m infra2_sdk.config assert /app/env.manifest.json --deployed"
+# `check-schema` also refuses a harmless newer column when the database is ahead of the image, which
+# is every rollback. For a revision that the image does not know, `start-schema` is the judge: it
+# only compares then. The read-only setting keeps it from migrating whatever the reason was.
 _SCHEMA_CHECK = (
-    "python -m infra2_sdk.delivery check-schema --manifest /app/runtime-hooks.manifest.json"
+    "if python -m alembic -c /app/alembic.ini current; "
+    "then python -m infra2_sdk.delivery check-schema --manifest /app/runtime-hooks.manifest.json; "
+    "else PGOPTIONS='-c default_transaction_read_only=on' "
+    "python -m infra2_sdk.delivery start-schema --manifest /app/runtime-hooks.manifest.json; fi"
 )
 
 _SECRETS_CTMPL_PRINTF = (

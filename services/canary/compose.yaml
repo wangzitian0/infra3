@@ -252,7 +252,7 @@ services:
     command:
       - sh
       - -c
-      - ". /secrets/app.env && python -m infra2_sdk.config assert /app/env.manifest.json --deployed && python -m infra2_sdk.delivery check-schema --manifest /app/runtime-hooks.manifest.json"
+      - ". /secrets/app.env && python -m infra2_sdk.config assert /app/env.manifest.json --deployed && if python -m alembic -c /app/alembic.ini current; then python -m infra2_sdk.delivery check-schema --manifest /app/runtime-hooks.manifest.json; else PGOPTIONS='-c default_transaction_read_only=on' python -m infra2_sdk.delivery start-schema --manifest /app/runtime-hooks.manifest.json; fi"
     environment: *canary_environment
     volumes:
       - secrets:/secrets:ro

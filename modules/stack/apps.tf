@@ -24,11 +24,13 @@ locals {
 
   # What Dokploy runs for an app in place of its own `up`. The new image checks the settings and the
   # schema next to the old containers, and only `up` stops those: a refused check leaves them
-  # running and the deployment red. The .env file of Dokploy names the project; the flags of `up`
-  # are those that Dokploy gives by itself.
+  # running and the deployment red. Dokploy clears the environment of the first command alone; in the
+  # next ones its own variables (PORT, DATABASE_URL) would win over the .env file. So the first
+  # command writes every value into release.yml, and the next ones have nothing left to look up.
   checked_release = join(" && ", [
-    "compose run --rm -T release-check",
-    "docker compose up -d --build --remove-orphans --pull always",
+    "compose --profile release-check config --output release.yml",
+    "docker compose -f release.yml run --rm -T release-check",
+    "docker compose -f release.yml up -d --build --remove-orphans --pull always",
   ])
 
   # Derived automatically from names.json instances with a services/<app>/compose.yaml (R-012).
