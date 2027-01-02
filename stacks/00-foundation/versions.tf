@@ -6,9 +6,5 @@ terraform {
       source  = "bpg/proxmox"
       version = "~> 0.127.0"
     }
-    cloudflare = {
-      source  = "cloudflare/cloudflare"
-      version = "~> 5.30.0"
-    }
   }
 }

@@ -45,27 +45,49 @@ locals {
     }
   }
 
-  # Each Access application's hostnames, as the account reports them now.
-  access_app_hosts = [
-    for app in data.cloudflare_zero_trust_access_applications.all.result :
-    compact(concat([app.domain], try([for d in app.destinations : d.uri], [])))
-  ]
+  # Browser and CLI Access applications of the control plane.
+  access_apps = {
+    dokploy_prod = {
+      name                = "Infra3 Dokploy Production"
+      hostname            = "dokploy.${local.domain}"
+      alias_hostname      = "dokploy.${local.domain_alias}"
+      type                = "self_hosted"
+      allow_ci_staging    = false
+      allow_ci_production = true
+    }
+    dokploy_staging = {
+      name                = "Infra3 Dokploy Staging"
+      hostname            = "dokploy-staging.${local.domain}"
+      alias_hostname      = "dokploy-staging.${local.domain_alias}"
+      type                = "self_hosted"
+      allow_ci_staging    = true
+      allow_ci_production = true
+    }
+    bao = {
+      name                = "Infra3 OpenBao"
+      hostname            = "bao.${local.domain}"
+      alias_hostname      = "bao.${local.domain_alias}"
+      type                = "self_hosted"
+      allow_ci_staging    = true
+      allow_ci_production = true
+    }
+    ssh_bot = {
+      name                = "Infra3 Bot Sandbox SSH"
+      hostname            = "ssh-bot.${local.domain}"
+      alias_hostname      = "ssh-bot.${local.domain_alias}"
+      type                = "ssh"
+      allow_ci_staging    = false
+      allow_ci_production = false
+    }
+  }
 
-  # The control plane under the second zone. This stack creates the Access gate of a TCP name itself.
-  # Every other name is routed only when the one Access app that lists its first-zone name lists it
-  # too (stacks/00-foundation adds it), so both names share one gate. A separate path-scoped app on a
-  # second-zone name would still take precedence there, and nothing checks for one.
-  # home-health has no gate and stays out.
+  # The control plane under the second zone. A gate of this stack lists both names of a route, so a
+  # name is routed here only when a gate lists it; home-health has no gate and stays out.
   alias_control_plane_routes = {
     for k, r in local.primary_control_plane_routes : "${k}_alias" => {
       hostname = replace(r.hostname, ".${local.domain}", ".${local.domain_alias}")
       service  = r.service
-    }
-    if contains(keys(local.tcp_access_apps), k) || anytrue([
-      for hosts in local.access_app_hosts :
-      contains(hosts, r.hostname) &&
-      contains(hosts, replace(r.hostname, ".${local.domain}", ".${local.domain_alias}"))
-    ])
+    } if contains([for a in concat(values(local.access_apps), values(local.tcp_access_apps)) : a.hostname], r.hostname)
   }
 
   control_plane_routes = merge(local.primary_control_plane_routes, local.alias_control_plane_routes)

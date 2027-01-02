@@ -8,7 +8,7 @@
 1. Enable collaborator-only pull requests in GitHub repository settings (Lock 1).
 2. Set GitHub Actions fork approval to require approval for all outside collaborators (Lock 2).
 3. Protect `main` via ruleset: require pull requests, linear history, `ci` status check, Code Owner review (with Repository admin bypass), and auto-delete merged head branches (Lock 3).
-4. Enforce 14-path `.github/CODEOWNERS` (`/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/formal/__init__.py`, `/formal/engine/`, `/formal/intent/`, `/formal/pinned/`, `/lib/__init__.py`, `/lib/hygiene.py`, `/lib/pinned/`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, `/stacks/00-foundation/`) and GitHub `production` environment restricted to `main` (single-approval Merge-to-Apply, Lock 4).
+4. Enforce 15-path `.github/CODEOWNERS` (`/.github/CODEOWNERS`, `/.github/actions/`, `/.github/workflows/`, `/formal/__init__.py`, `/formal/engine/`, `/formal/intent/`, `/formal/pinned/`, `/lib/__init__.py`, `/lib/hygiene.py`, `/lib/pinned/`, `/production.json`, `/pyproject.toml`, `/scripts/ansible_pull_run.sh`, `/stacks/00-foundation/`, `/stacks/10-base/`), the GitHub environment `production-cloudflare` with the owner as its only required reviewer and restricted to `main`, and the GitHub `production` environment restricted to `main` (single-approval Merge-to-Apply, Lock 4).
 
 In-home `runner00` is retired (`R-007`); CI and deployments use GitHub-hosted runners with Cloudflare Access service tokens.
 

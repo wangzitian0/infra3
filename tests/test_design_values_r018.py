@@ -17,6 +17,7 @@ from tests.test_release_train import (
     JOBS,
     NEW_APPS,
     Remote,
+    _ancestors,
     _git,
     _holds,
     _issued,
@@ -52,8 +53,10 @@ def _production_job_runs(tmp_path: Path, path: str) -> bool:
         capture_output=True,
     )
     outputs = dict(line.split("=", 1) for line in output.read_text("utf-8").splitlines())
+    # The job before every job that touches production; the others run only after it.
+    assert "release_checks" in _ancestors("production")
     return _holds(
-        JOBS["production"]["if"],
+        JOBS["release_checks"]["if"],
         {
             "github.ref": "refs/heads/main",
             "github.event_name": "push",

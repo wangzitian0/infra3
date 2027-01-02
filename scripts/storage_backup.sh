@@ -36,6 +36,7 @@ apply_rc() {
 load_cfg() {
   [ -f "$CFG" ] || die "config missing: $CFG" 2
   jq -e 'type == "object"' "$CFG" >/dev/null || die "config must be a JSON object" 2
+  jq -e '(has("state_s3_access_key") or has("state_s3_secret_key")) | not' "$CFG" >/dev/null || die "state_s3_access_key and state_s3_secret_key are now state_s3_keys: {bucket: {access_key, secret_key}}" 2
   if grep -q 'AGE-SECRET-KEY-' "$CFG" || env | grep -qE '^(AGE_SECRET_KEY|AGE_IDENTITY)=|AGE-SECRET-KEY-'; then
     die "forbidden age private key in config or environment" 2
   fi
@@ -131,7 +132,7 @@ cmd_store() {
   stg="$TD/stage"
   mkdir -p "$stg/ssh"
   touch "$TD"/{entries.jsonl,src.jsonl,err.txt,tf.txt}
-  jq -r '"[LOCAL]\ntype = s3\nprovider = Other\nno_check_bucket = true\nforce_path_style = true\nendpoint = \(.local_endpoint|rtrimstr("/"))\naccess_key_id = \(.local_access_key)\nsecret_access_key = \(.local_secret_key)\n\n[OWNER]\ntype = s3\nprovider = Cloudflare\nno_check_bucket = true\nendpoint = \(.owner_r2_endpoint|rtrimstr("/"))\naccess_key_id = \(.owner_r2_access_key)\nsecret_access_key = \(.owner_r2_secret_key)" + (if (.state_s3_endpoint // "") != "" and (.state_s3_access_key // "") != "" and (.state_s3_secret_key // "") != "" then "\n\n[STATE]\ntype = s3\nprovider = Cloudflare\nno_check_bucket = true\nendpoint = \(.state_s3_endpoint|rtrimstr("/"))\naccess_key_id = \(.state_s3_access_key)\nsecret_access_key = \(.state_s3_secret_key)" else "" end) + (if (.drive_root_folder_id // "") != "" and (.drive_token_json // "") != "" then "\n\n[gdrive]\ntype = drive\nscope = drive.file\nroot_folder_id = \(.drive_root_folder_id)" + (if (.drive_client_id // "") != "" then "\nclient_id = \(.drive_client_id)" else "" end) + (if (.drive_client_secret // "") != "" then "\nclient_secret = \(.drive_client_secret)" else "" end) + "\ntoken = \((if (.drive_token_json|type)=="string" then .drive_token_json else (.drive_token_json|tojson) end))" else "" end)' "$CFG" > "$TD/rclone.conf"
+  jq -r '"[LOCAL]\ntype = s3\nprovider = Other\nno_check_bucket = true\nforce_path_style = true\nendpoint = \(.local_endpoint|rtrimstr("/"))\naccess_key_id = \(.local_access_key)\nsecret_access_key = \(.local_secret_key)\n\n[OWNER]\ntype = s3\nprovider = Cloudflare\nno_check_bucket = true\nendpoint = \(.owner_r2_endpoint|rtrimstr("/"))\naccess_key_id = \(.owner_r2_access_key)\nsecret_access_key = \(.owner_r2_secret_key)" + (. as $c | (.state_s3_keys // {}) | to_entries | map("\n\n[STATE-\(.key)]\ntype = s3\nprovider = Cloudflare\nno_check_bucket = true\nendpoint = \($c.state_s3_endpoint|rtrimstr("/"))\naccess_key_id = \(.value.access_key)\nsecret_access_key = \(.value.secret_key)") | join("")) + (if (.drive_root_folder_id // "") != "" and (.drive_token_json // "") != "" then "\n\n[gdrive]\ntype = drive\nscope = drive.file\nroot_folder_id = \(.drive_root_folder_id)" + (if (.drive_client_id // "") != "" then "\nclient_id = \(.drive_client_id)" else "" end) + (if (.drive_client_secret // "") != "" then "\nclient_secret = \(.drive_client_secret)" else "" end) + "\ntoken = \((if (.drive_token_json|type)=="string" then .drive_token_json else (.drive_token_json|tojson) end))" else "" end)' "$CFG" > "$TD/rclone.conf"
   export RCLONE_CONFIG="$TD/rclone.conf"
   if [ "$mode" = export ]; then
     [[ "${SSH_ORIGINAL_COMMAND:-export latest}" =~ ^export\ (latest|[0-9]{4}-[0-9]{2}-[0-9]{2})$ ]] || die "only: export latest|YYYY-MM-DD" 2
@@ -191,10 +192,11 @@ cmd_store() {
   if [ -n "$repo" ] && [ -d "$repo/stacks" ]; then
     grep -rl --include='*.tf' --exclude='*.example' -E '^[[:space:]]*backend[[:space:]]+"s3"[[:space:]]*\{' "$repo/stacks" 2>/dev/null | sed -e "s|^$repo/|tfstate/|" -e 's|/[^/]*$||' | sort -u > "$TD/tf.txt" || true
   fi
-  if [ -n "${C[state_s3_endpoint]:-}" ] && [ -n "${C[state_s3_access_key]:-}" ] && [ -n "${C[state_s3_secret_key]:-}" ] && [ -n "$repo" ] && [ -d "$repo/stacks" ]; then
+  # One read-only key for each state bucket: a stack whose bucket has none fails its copy below.
+  if [ -n "${C[state_s3_endpoint]:-}" ] && [ -n "$repo" ] && [ -d "$repo/stacks" ]; then
     while IFS=$'\t' read -r s_stk s_bkt s_key; do
       if [ -z "$s_stk" ] || [ -z "$s_bkt" ] || [ -z "$s_key" ]; then continue; fi
-      if rclone cat "STATE:$s_bkt/$s_key" > "$TD/cur.tfstate" 2>/dev/null && jq -e '(type=="object") and (has("resources")|not) and (has("version")|not) and (has("outputs")|not) and ((.encrypted_data|type)=="string") and ((.encrypted_data|length)>0) and ((.meta|type)=="object") and ((.meta|length)>0)' "$TD/cur.tfstate" >/dev/null 2>&1; then
+      if rclone cat "STATE-$s_bkt:$s_bkt/$s_key" > "$TD/cur.tfstate" 2>/dev/null && jq -e '(type=="object") and (has("resources")|not) and (has("version")|not) and (has("outputs")|not) and ((.encrypted_data|type)=="string") and ((.encrypted_data|length)>0) and ((.meta|type)=="object") and ((.meta|length)>0)' "$TD/cur.tfstate" >/dev/null 2>&1; then
         s_h="$(sha256sum "$TD/cur.tfstate" | cut -c1-16)"
         rclone_put "$TD/cur.tfstate" "OWNER:$ob/tfstate/$s_stk/$ts-$s_h.tfstate" || true
       else

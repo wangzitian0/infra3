@@ -149,6 +149,9 @@ def test_this_repository_binds_every_wrapper_call() -> None:
     stacks = ("10-base", "10-base/nodes", "15-secrets/prod", "20-platform", "30-apps/production")
     jobs = ("iac-plan/plan", "iac/production")
     expected = {f"B3.{job}/stacks/{s}" for job in jobs for s in stacks}
+    # Cloudflare has two jobs of its own: one that plans, and one that waits for the owner.
+    expected.remove("B3.iac/production/stacks/10-base")
+    expected |= {f"B3.iac/cloudflare_{job}/stacks/10-base" for job in ("plan", "apply")}
     expected.add("B3.iac/staging/stacks/30-apps/staging")
     # The daily check names the staging stack; it plans the production ones from a list.
     expected.add("B3.drift/drift_staging/stacks/30-apps/staging")

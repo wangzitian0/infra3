@@ -510,16 +510,16 @@ def test_a_release_that_is_not_its_train_is_refused(
 
 def test_the_release_pr_and_the_production_job_run_the_same_check() -> None:
     pr = _step("validate", "Refuse a release")
-    production = _step("production", "Verify the release is a verified or applied train")
+    production = _step("release_checks", "Verify the release is a verified or applied train")
 
     assert pr["run"] == production["run"]
     assert pr["if"] == (
         "github.event_name == 'pull_request' && steps.changes.outputs.prod_pin_changed == 'true'"
     )
     assert production["if"] == "github.event_name == 'push' || inputs.action == 'apply'"
-    names = [str(s.get("name", "")) for s in JOBS["production"]["steps"]]
-    first_apply = next(i for i, n in enumerate(names) if n.startswith("Run stacks/"))
-    assert names.index(production["name"]) < first_apply
+    # Every job that applies comes after it, and none goes on when it failed.
+    for name in ("production", "cloudflare_apply"):
+        assert "release_checks" in _ancestors(name)
     assert JOBS["validate"]["permissions"] == {"contents": "read", "actions": "read"}
 
 

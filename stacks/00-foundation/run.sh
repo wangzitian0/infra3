@@ -7,6 +7,7 @@
 #     [--confirm-approved-sha <40-hex>] \
 #     [--expected-plan-sha256 <64-hex>] \
 #     [--confirm-destroy-targets <addr1,addr2>]
+#   bash stacks/00-foundation/run.sh <move-state|restore-state> <arguments of move_state.sh>
 # verify-firewalls and apply also read the datacenter firewall switch and never write it: the
 # API token needs Sys.Audit on / without propagation, on top of its pool grants.
 set -euo pipefail
@@ -28,6 +29,9 @@ EXPECTED_PLAN_SHA256="${EXPECTED_PLAN_SHA256:-}"
 CONFIRM_DESTROY_TARGETS="${CONFIRM_DESTROY_TARGETS:-}"
 declare -a REPLACE_ARGS=()
 
+case "$CMD" in
+  move-state | restore-state) set -- ;; # move_state.sh reads their arguments
+esac
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --plan-file)
@@ -82,7 +86,7 @@ case "$CMD" in
   fmt-check)
     exec tofu -chdir="$STACK_DIR" fmt -check
     ;;
-  init|validate|plan-summary|verify-firewalls)
+  init|validate|plan-summary|verify-firewalls|move-state|restore-state)
     ;;
   apply)
     [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: apply requires --confirm-approved-sha <40-char-hex>" >&2; exit 2; }
@@ -129,10 +133,6 @@ if [ "${INFRA3_OP_LOADED:-0}" != "1" ]; then
     "TF_VAR_pve_node_name=op://\($v)/\(id("infra3/env/HOST_ISP_HW"))/HOST_NODE_NAME",
     "TF_VAR_operator_lan_ip=op://\($v)/\(id("infra3/env/HOST_ISP_HW"))/OPS_LAN_IP",
     "TF_VAR_lan_gateway_ip=op://\($v)/\(id("infra3/env/NETWORK"))/ONT_LAN_IP",
-    "TF_VAR_cloudflare_api_token=op://\($v)/\(id("infra3/ci/cloudflare-tokens"))/CF_CI_API_TOKEN",
-    "TF_VAR_cloudflare_account_id=op://\($v)/\(id("infra3/env/CLOUD_SECRETS"))/CF_ACCOUNT_ID",
-    "TF_VAR_owner_email=op://\($v)/\(id("infra3/env/IDENTITY"))/OWNER_EMAIL",
-    "TF_VAR_ai_email=op://\($v)/\(id("infra3/env/IDENTITY"))/AI_EMAIL",
     "SSH_PUB_PRIMARY=op://\($v)/\(id("ops00/ssh-key"))/public_key",
     (if $m["Infra-SSH"] != null then "SSH_PUB_SECONDARY=op://\($v)/\($m["Infra-SSH"].id)/public key" else empty end)
   ' > "$op_env"
@@ -271,6 +271,9 @@ PY
 }
 
 case "$CMD" in
+  move-state | restore-state)
+    bash "$STACK_DIR/move_state.sh" "${ORIG_ARGS[@]}"
+    ;;
   init)
     tofu -chdir="$STACK_DIR" init -input=false
     ;;

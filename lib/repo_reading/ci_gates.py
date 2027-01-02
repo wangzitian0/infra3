@@ -287,7 +287,12 @@ def check_plan_closure_and_gates(
         )
 
     # 5. Verify all 5 production stacks verify PR-head + iac changeset match before apply.
-    prod_steps = [s for s in (prod_job.get("steps") or ()) if isinstance(s, dict)]
+    prod_steps = [
+        s
+        for job in (prod_job, jobs.get("cloudflare_apply") or {})
+        for s in (job.get("steps") or ())
+        if isinstance(s, dict)
+    ]
     recheck_ok = True
     for stack_rel in _PROD_STACK_DIRS:
         matched = [

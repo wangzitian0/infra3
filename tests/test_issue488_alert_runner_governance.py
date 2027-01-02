@@ -42,63 +42,29 @@ def test_alert_reader_is_readonly_and_used_for_clickhouse_reads(
     assert seen_users == ["alert_reader", "alert_reader"]
 
 
-def test_cold_backup_checks_27h_freshness_and_30d_lock_on_backup_fault() -> None:
+def test_cold_backup_checks_27h_freshness_with_the_bucket_key_alone() -> None:
     assert ar.DAILY_COLD_COPY_MAX_AGE_HOURS == design_value("alert_missing_cold_copy_hours") == 27
     now = datetime(2026, 12, 31, 12, 0, 0, tzinfo=UTC)
     fresh = (now - timedelta(hours=4)).strftime("%Y-%m-%dT%H:%M:%SZ")
     stale = (now - timedelta(hours=28)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    cfg = {
-        "CF_ACCOUNT_ID": "acct",
-        "CF_WATCHDOG_RO_TOKEN": "tok",
-        "COLD_R2_BUCKET": "infra3-cold-backups",
-        "COLD_R2_CHECK_1PASSWORD": "1",
-    }
+    # No account key in the configuration, and no call but the listing of the bucket.
+    cfg = {"COLD_R2_BUCKET": "infra3-cold-backups", "COLD_R2_CHECK_1PASSWORD": "1"}
 
-    def ok_lock(*_a: Any, **_kw: Any) -> tuple[int, str]:
-        return 200, json.dumps(
-            {
-                "success": True,
-                "result": {
-                    "rules": [{"enabled": True, "condition": {"maxAgeSeconds": 30 * 86400}}]
-                },
-            }
-        )
-
-    assert (
-        ar.check_cold_backup_health(
+    def faults(stale_prefix: str) -> list[dict[str, Any]]:
+        return ar.check_cold_backup_health(
             cfg,
             now_ts=int(now.timestamp()),
-            http_fn=ok_lock,
-            list_fn=lambda _p: [{"key": "a", "size": 100, "mod_time": fresh}],
+            http_fn=lambda *_a, **_kw: pytest.fail("asked the Cloudflare API"),
+            list_fn=lambda pfx: [
+                {"key": "a", "size": 10, "mod_time": stale if pfx == stale_prefix else fresh}
+            ],
+            require_complete=True,
         )
-        == []
-    )
 
-    faults = ar.check_cold_backup_health(
-        cfg,
-        now_ts=int(now.timestamp()),
-        http_fn=lambda *_a, **_kw: (
-            200,
-            json.dumps(
-                {
-                    "success": True,
-                    "result": {
-                        "rules": [{"enabled": True, "condition": {"maxAgeSeconds": 10 * 86400}}]
-                    },
-                }
-            ),
-        ),
-        list_fn=lambda pfx: (
-            [{"key": "old", "size": 10, "mod_time": stale}]
-            if pfx == "openbao/"
-            else [{"key": "ok", "size": 10, "mod_time": fresh}]
-        ),
-    )
-    assert len(faults) == 1
-    assert faults[0]["id"] == "host:storage:backup"
-    assert faults[0]["severity"] == "P1"
-    assert "lock_below_30d" in faults[0]["symptom"]
-    assert "stale:openbao/" in faults[0]["symptom"]
+    assert faults("") == []
+    [fault] = faults("openbao/")
+    assert (fault["id"], fault["severity"]) == ("host:storage:backup", "P1")
+    assert fault["symptom"] == "stale:openbao/:28.0h"
 
 
 def test_governance_accepts_owner_user_bypass_and_reports_route_separately() -> None:
@@ -141,7 +107,7 @@ def test_governance_accepts_owner_user_bypass_and_reports_route_separately() -> 
             return 200, json.dumps({"approval_policy": "all_external_contributors"})
         if url.endswith("/access/apps"):
             return 200, json.dumps({"success": True, "result": [{}] * 5})
-        if "/user/tokens?" in url:
+        if "/accounts/acct/tokens?" in url:
             acct_hex = "0123456789abcdef0123456789abcdef"
             return 200, json.dumps(
                 {
@@ -181,6 +147,26 @@ def test_governance_accepts_owner_user_bypass_and_reports_route_separately() -> 
 
     assert ar.check_governance_drift(cfg, http_fn=fake_gov) == []
 
+    # While the key still belongs to a person, that person's list counts.
+    def personal_key(url: str, **_kw: Any) -> tuple[int, str]:
+        if "/accounts/acct/tokens?" in url:
+            return 200, json.dumps({"success": True, "result": []})
+        return fake_gov(url.replace("/user/tokens?", "/accounts/acct/tokens?"))
+
+    # A key of the account may get an empty list there: the list of the account counts then.
+    def account_key(url: str, **_kw: Any) -> tuple[int, str]:
+        if "/user/tokens?" in url:
+            return 200, json.dumps({"success": True, "result": [], "result_info": {"count": 0}})
+        return fake_gov(url)
+
+    def no_list(url: str, **_kw: Any) -> tuple[int, str]:
+        return (403, "{}") if "/tokens?" in url else fake_gov(url)
+
+    assert ar.check_governance_drift(cfg, http_fn=personal_key) == []
+    assert ar.check_governance_drift(cfg, http_fn=account_key) == []
+    [unread] = ar.check_governance_drift(cfg, http_fn=no_list)
+    assert "cf_r2_token_isolation:http_403" in unread["symptom"]
+
     # Fail-closed when admin switches drift, nonprod R2 token touches prod/omits effect/
     # grants account write, tokens missing/duplicated/truncated, ruleset 500, or config missing.
     def bad_gov(url: str, **_kw: Any) -> tuple[int, str]:
@@ -188,7 +174,7 @@ def test_governance_accepts_owner_user_bypass_and_reports_route_separately() -> 
             return 500, ""
         if url.endswith("/interaction-limits"):
             return 200, json.dumps({"limit": "existing_users"})
-        if "/user/tokens?" in url:
+        if "/accounts/acct/tokens?" in url:
             return 200, json.dumps(
                 {
                     "success": True,
@@ -222,7 +208,7 @@ def test_governance_accepts_owner_user_bypass_and_reports_route_separately() -> 
     assert "cf_r2_token_isolation:wildcard_or_unscoped:infra3-bot-memory-rw" in sym
 
     def acct_write_gov(url: str, **_kw: Any) -> tuple[int, str]:
-        if "/user/tokens?" in url:
+        if "/accounts/acct/tokens?" in url:
             acct_hex = "0123456789abcdef0123456789abcdef"
             return 200, json.dumps(
                 {
@@ -266,11 +252,11 @@ def test_governance_accepts_owner_user_bypass_and_reports_route_separately() -> 
 
     def dup_and_trunc_gov(kind: str):
         def _fn(url: str, **_kw: Any) -> tuple[int, str]:
-            if "/user/tokens?" in url:
+            if "/accounts/acct/tokens?" in url:
                 if kind == "trunc":
                     return 200, json.dumps(
                         {"success": True, "result": [],
-                         "result_info": {"total_pages": 1, "count": 2}}
+                         "result_info": {"count": 0, "total_count": 2}}
                     )
                 return 200, json.dumps(
                     {
