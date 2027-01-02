@@ -18,3 +18,25 @@ output "watchdog_service_token_client_secret" {
   value       = cloudflare_zero_trust_access_service_token.watchdog.client_secret
   sensitive   = true
 }
+
+output "ci_staging_service_token_client_id" {
+  description = "Client ID for the staging CI Cloudflare Access service token"
+  value       = cloudflare_zero_trust_access_service_token.ci_staging.client_id
+}
+
+output "ci_production_service_token_client_id" {
+  description = "Client ID for the production CI Cloudflare Access service token"
+  value       = cloudflare_zero_trust_access_service_token.ci_production.client_id
+}
+
+output "ci_staging_service_token_client_secret" {
+  description = "Sensitive client secret for infra3-ci-staging"
+  value       = cloudflare_zero_trust_access_service_token.ci_staging.client_secret
+  sensitive   = true
+}
+
+output "ci_production_service_token_client_secret" {
+  description = "Sensitive client secret for infra3-ci-production"
+  value       = cloudflare_zero_trust_access_service_token.ci_production.client_secret
+  sensitive   = true
+}

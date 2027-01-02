@@ -1070,7 +1070,10 @@ cmd = args[0]
 if cmd == "size":
     print(json.dumps({{"count": 2, "bytes": 200}}))
 elif cmd == "cat":
-    if args[-1].startswith("STATE:"):
+    if args[-1].startswith("STATE-"):
+        # As the real one: a remote that the configuration does not hold is an error.
+        if f"[{{args[-1].split(':')[0]}}]" not in pathlib.Path(rc_path).read_text("utf-8"):
+            sys.exit(1)
         sys.stdout.write({tf_blob!r})
     else:
         sys.stdout.buffer.write(b"age-encryption.org/v1\\n")
@@ -1136,7 +1139,7 @@ elif cmd == "deletefile":
     origin.mkdir()
     (origin / "stacks" / "10-base").mkdir(parents=True)
     (origin / "stacks" / "10-base" / "backend.tf").write_text(
-        'terraform { backend "s3" { bucket = "st-bkt" key = "10-base.tfstate" } }\n',
+        'terraform { backend "s3" { bucket = "infra3-state-prod" key = "10-base.tfstate" } }\n',
         encoding="utf-8",
     )
     subprocess.run(["git", "init", "-q", str(origin)], check=True)
@@ -1187,8 +1190,10 @@ elif cmd == "deletefile":
             "owner_r2_secret_key": "osk",
             "owner_r2_bucket": "ob",
             "state_s3_endpoint": "http://127.0.0.1:9",
-            "state_s3_access_key": "sak",
-            "state_s3_secret_key": "ssk",
+            "state_s3_keys": {
+                "infra3-state-prod": {"access_key": "prod-ak", "secret_key": "prod-sk"},
+                "infra3-state-nonprod": {"access_key": "nonprod-ak", "secret_key": "nonprod-sk"},
+            },
             "watchdog_url": f"http://127.0.0.1:{port}",
             "watchdog_auth_token": "wa-tok",
             "drive_root_folder_id": "rfid",
@@ -1217,7 +1222,11 @@ elif cmd == "deletefile":
         assert res.returncode == 0, res.stdout + res.stderr
         rconf = conf_dump.read_text("utf-8")
         assert "client_id = cid-439" in rconf and "client_secret = csec-439" in rconf
-        assert "[STATE]" in rconf
+        keys = {
+            part.split("]")[0]: part.split("access_key_id = ")[1].split("\n")[0]
+            for part in rconf.split("[STATE-")[1:]
+        }
+        assert keys == {"infra3-state-prod": "prod-ak", "infra3-state-nonprod": "nonprod-ak"}
         rlog = rclone_log.read_text("utf-8")
         assert "OWNER:ob/tfstate/stacks/10-base/" in rlog
         assert "OWNER:ob/d1-ledger/" in rlog
@@ -1226,6 +1235,20 @@ elif cmd == "deletefile":
         assert "LOCAL:lb/prod00/new.tar.age" not in dels
         assert "LOCAL:lb/package/package-old.tar.age" in dels
         assert "LOCAL:lb/package/package-new.tar.age" not in dels
+
+        def run_with(**changes: Any) -> subprocess.CompletedProcess[str]:
+            changed = tmp_path / "cfg_keys.json"
+            changed.write_text(json.dumps({**cfg, **changes}), encoding="utf-8")
+            return subprocess.run(
+                ["bash", str(SCRIPT), "daily-run", "--config", str(changed)],
+                env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+            )  # fmt: skip
+
+        # A bucket without a key of its own is an error, and so is the one key for both buckets.
+        other = {"infra3-state-nonprod": {"access_key": "a", "secret_key": "b"}}
+        keyless = run_with(state_s3_keys=other)
+        assert keyless.returncode == 1 and "state_pull_failed:stacks/10-base" in keyless.stdout
+        assert run_with(state_s3_access_key="sak").returncode == 2
 
         prior_state = sf.read_text("utf-8")
         cf_disk = tmp_path / "cfg_disk.json"

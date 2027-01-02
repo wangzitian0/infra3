@@ -12,3 +12,4 @@
 /pyproject.toml @wangzitian0
 /scripts/ansible_pull_run.sh @wangzitian0
 /stacks/00-foundation/ @wangzitian0
+/stacks/10-base/ @wangzitian0

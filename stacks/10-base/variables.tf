@@ -37,21 +37,6 @@ variable "ai_email" {
   default     = ""
 }
 
-variable "gateway00_tunnel_id" {
-  description = "Tunnel ID output from stacks/00-foundation."
-  type        = string
-}
-
-variable "ci_staging_service_token_id" {
-  description = "Cloudflare Access service token ID for infra3-ci-staging (from stacks/00-foundation)."
-  type        = string
-}
-
-variable "ci_production_service_token_id" {
-  description = "Cloudflare Access service token ID for infra3-ci-production (from stacks/00-foundation)."
-  type        = string
-}
-
 variable "enabled_public_route_keys" {
   description = "Optional extra route keys merged with facts.yaml public_routes."
   type        = set(string)

@@ -2,7 +2,7 @@ units:
   MOD-01:
     workflow_secrets_outside_the_bootstrap_list: 20  # design: 0
   MOD-04.ctrl:
-    stack_declarations_that_put_a_new_secret_into_state: 6  # design: 0
+    stack_declarations_that_put_a_new_secret_into_state: 5  # design: 0
     secrets_given_to_a_container_through_its_environment: 4  # design: 0
   MOD-08:
     vaults_in_the_export: 0  # design: 4

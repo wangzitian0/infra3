@@ -50,7 +50,6 @@ NOT_A_KEY = {
 }
 # Resource and data types that put no new secret into state.
 NO_SECRET_IN_STATE = {
-    "data.cloudflare_zero_trust_access_applications",
     "data.cloudflare_zone",
     "cloudflare_d1_database",
     "cloudflare_dns_record",

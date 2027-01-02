@@ -59,7 +59,6 @@ DEFAULT_THRESHOLDS = {
 }
 DAILY_COLD_COPY_MAX_AGE_HOURS = 27
 ONEPASSWORD_COLD_COPY_MAX_AGE_HOURS = 192
-MIN_R2_LOCK_DAYS = 30
 AUX_CHECK_INTERVAL_SEC = 1800
 OWNER_USER_ID = 8103666
 REQUIRED_MAIN_CHECKS = frozenset({"ci", "iac_gate"})
@@ -822,17 +821,14 @@ def check_cold_backup_health(
     require_complete: bool = False,
 ) -> list[dict[str, Any]]:
     now = int(time.time()) if now_ts is None else int(now_ts)
-    acct = (cfg.get("CF_ACCOUNT_ID") or "").strip()
     bkt = (cfg.get("COLD_R2_BUCKET") or "").strip()
-    cf_tok = (cfg.get("CF_WATCHDOG_RO_TOKEN") or "").strip()
     s3_ep = (cfg.get("COLD_R2_S3_ENDPOINT") or "").strip()
     s3_ak = (cfg.get("COLD_R2_ACCESS_KEY") or "").strip()
     s3_sk = (cfg.get("COLD_R2_SECRET_KEY") or "").strip()
     has_list = list_fn is not None or bool(s3_ep and s3_ak and s3_sk)
-    if not (bkt and acct and cf_tok and has_list):
+    if not (bkt and has_list):
         if not require_complete:
-            if not (bkt and ((acct and cf_tok) or has_list)):
-                return []
+            return []
         else:
             return [
                 {
@@ -845,29 +841,6 @@ def check_cold_backup_health(
                 }
             ]
     problems: list[str] = []
-    if acct and cf_tok:
-        url = f"https://api.cloudflare.com/client/v4/accounts/{acct}/r2/buckets/{bkt}/lock"
-        try:
-            st, text = http_fn(url, headers={"Authorization": f"Bearer {cf_tok}"}, timeout=10.0)
-            body = json.loads(text) if text else {}
-            res = body.get("result") if st == 200 and body.get("success") else None
-            rules = res.get("rules") if isinstance(res, dict) else res
-            if not isinstance(rules, list):
-                problems.append(f"lock_unreadable:http_{st}")
-            else:
-                min_sec = MIN_R2_LOCK_DAYS * 86400
-                ok_lock = any(
-                    isinstance(r, dict)
-                    and r.get("enabled") is True
-                    and r.get("prefix") in (None, "")
-                    and isinstance((r.get("condition") or {}).get("maxAgeSeconds"), (int, float))
-                    and r["condition"]["maxAgeSeconds"] >= min_sec
-                    for r in rules
-                )
-                if not ok_lock:
-                    problems.append(f"lock_below_{MIN_R2_LOCK_DAYS}d")
-        except Exception as exc:
-            problems.append(f"lock_check_error:{type(exc).__name__}")
     lister = list_fn
     if lister is None and s3_ep and s3_ak and s3_sk:
         lister = lambda pfx: _sigv4_s3_list_v2(  # noqa: E731
@@ -1042,14 +1015,22 @@ def check_governance_drift(
             cnt = len(body.get("result") or ()) if body.get("success") else -1
             if st != 200 or cnt < min_apps:
                 problems.append(f"cf_access_apps:{cnt}")
-            tok_url = "https://api.cloudflare.com/client/v4/user/tokens?per_page=100"
-            ts, ttxt = http_fn(tok_url, headers={"Authorization": f"Bearer {cf_tok}"}, timeout=10.0)
-            tdoc = json.loads(ttxt) if ts == 200 and ttxt else {}
+            # A key of a person, as it was before #582, reads the list of that person; a key of the
+            # account only the list of the account, and may get an empty list from the other.
+            # Drop `user` once no key of a person is left.
+            for owner in ("user", f"accounts/{acct}"):
+                tok_url = f"https://api.cloudflare.com/client/v4/{owner}/tokens?per_page=50"
+                ts, ttxt = http_fn(
+                    tok_url, headers={"Authorization": f"Bearer {cf_tok}"}, timeout=10.0
+                )
+                tdoc = json.loads(ttxt) if ts == 200 and ttxt else {}
+                if isinstance(tdoc, dict) and tdoc.get("result"):
+                    break
             result = (tdoc.get("result") or ()) if isinstance(tdoc, dict) else ()
             info = (tdoc.get("result_info") or {}) if isinstance(tdoc, dict) else {}
             truncated = isinstance(info, dict) and (
                 int(info.get("total_pages") or 1) > 1
-                or int(info.get("count") or 0) > len(result)
+                or max(int(info.get(k) or 0) for k in ("count", "total_count")) > len(result)
             )
             if ts != 200 or not isinstance(tdoc, dict) or not tdoc.get("success") or truncated:
                 problems.append(f"cf_r2_token_isolation:http_{ts}:truncated_{truncated}")

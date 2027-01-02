@@ -66,27 +66,3 @@ variable "upstream_dns_servers" {
   default     = []
   description = "Optional override for gateway00 upstream DNS servers"
 }
-
-variable "cloudflare_api_token" {
-  type        = string
-  sensitive   = true
-  description = "Scoped Cloudflare API token for Tunnel and Access management"
-}
-
-variable "cloudflare_account_id" {
-  type        = string
-  sensitive   = true
-  description = "Cloudflare account ID hosting Zero Trust Tunnel and Access"
-}
-
-variable "owner_email" {
-  type        = string
-  sensitive   = true
-  description = "Owner human email allowed through non-rescue Access applications"
-}
-
-variable "ai_email" {
-  type        = string
-  sensitive   = true
-  description = "AI operator email allowed through non-rescue Access applications"
-}

@@ -1,6 +1,6 @@
 """A manual production apply runs only the change set that the release PR recorded (R-018).
 
-The step scripts of `jobs.production` run for real; only the stack wrapper is a stub.
+The step scripts of the jobs that apply run for real; only the stack wrapper is a stub.
 """
 
 from __future__ import annotations
@@ -46,7 +46,9 @@ def _production_steps() -> list[dict]:
     workflow = yaml.safe_load(
         (ROOT / ".github" / "workflows" / "iac.yml").read_text(encoding="utf-8")
     )
-    return workflow["jobs"]["production"]["steps"]
+    jobs = workflow["jobs"]
+    names = ("release_checks", "production", "cloudflare_apply")
+    return [step for name in names for step in jobs[name]["steps"]]
 
 
 def _run_step(tmp_path: Path, stack: str, event: str, action: str) -> list[dict]:
@@ -98,7 +100,7 @@ def test_every_production_apply_plans_in_the_job_and_checks_the_release_change_s
     )
 
 
-@pytest.mark.parametrize("stack", STACKS)
+@pytest.mark.parametrize("stack", STACKS[1:])  # stacks/10-base: tests/test_design_values_r001.py
 def test_manual_plan_summary_applies_nothing(tmp_path: Path, stack: str) -> None:
     calls = _run_step(tmp_path, stack, "workflow_dispatch", "plan-summary")
 
@@ -143,12 +145,19 @@ def _run_pin_step(tmp_path: Path, event: str, action: str, *, superseded: bool):
         _git(main, "commit", "-q", "--allow-empty", "-m", "more unrelated work")
 
     (step,) = [s for s in _production_steps() if s.get("id") == "pin"]
+    # Asked before the release is checked, and again by each job that applies.
+    latest, *again = [s for s in _production_steps() if "main has replaced" in s.get("run", "")]
+    assert again == [latest, latest]
+    assert latest["if"] == "github.event_name == 'push' || inputs.action == 'apply'"
+    script = step["run"]
+    if event == "push" or action == "apply":
+        script = latest["run"] + script
     output = tmp_path / "output"
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "EVENT_NAME": event}
     env.update(TARGET_ACTION=action, TARGET_SHA=pinned, GITHUB_SHA=head)
     env["GITHUB_OUTPUT"] = str(output)
     done = subprocess.run(
-        ["bash", "-c", step["run"]], cwd=checkout, env=env, capture_output=True, text=True
+        ["bash", "-c", script], cwd=checkout, env=env, capture_output=True, text=True
     )
     written = output.read_text(encoding="utf-8") if output.exists() else ""
     return done, dict(line.split("=", 1) for line in written.split()), release, head
@@ -189,7 +198,7 @@ def test_each_stack_step_is_wired_to_the_release_it_checks(stack: str) -> None:
     ]
     env = step["env"]
 
-    assert env["SHA"] == "${{ steps.pin.outputs.approval_sha }}"
+    assert env["SHA"] == "${{ needs.release_checks.outputs.approval_sha }}"
     assert env["CONFIRM_DESTROY_TARGETS"] == (
         "${{ github.event_name == 'workflow_dispatch' && inputs.confirm_destroy_targets || '' }}"
     )

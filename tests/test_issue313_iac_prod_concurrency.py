@@ -73,5 +73,9 @@ def test_iac_concurrency_isolates_queued_production_runs() -> None:
         "iac-staging", stg_c["group"], event_name="push", action="", run_id="102"
     )
     assert p_apply_1 == p_apply_2 == "iac-production-apply"
+    assert iac["jobs"]["cloudflare_apply"]["concurrency"] == {
+        "group": p_apply_1,
+        "cancel-in-progress": False,
+    }
     assert p_plan != p_apply_1
     assert s_apply != p_apply_1

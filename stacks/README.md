@@ -4,8 +4,8 @@ Each stack keeps its own encrypted state file in Cloudflare R2 (see [`backend.tf
 
 | Stack | Responsibility | Applied by |
 |---|---|---|
-| [`00-foundation`](00-foundation/README.md) | PVE VMs, NICs, firewalls, `gateway00` Tunnel resource, non-rescue Access apps | `ops00` only |
-| [`10-base`](10-base/README.md) | Dokploy machine registration, public Tunnel ingress rules, DNS (excluding rescue hostnames) | GitHub-hosted CI |
+| [`00-foundation`](00-foundation/README.md) | PVE VMs, NICs, firewalls | `ops00` only |
+| [`10-base`](10-base/README.md) | Cloudflare: tunnel, ingress rules, DNS, Access (excluding rescue hostnames); Dokploy machine registration | GitHub-hosted CI, the Cloudflare part after a second approval |
 | [`15-secrets`](15-secrets/README.md) | OpenBao KV paths, AppRoles, and policies (no Connect Server, `R-014`) | GitHub-hosted CI |
 | [`20-platform`](20-platform/README.md) | Shared services on `data00` (`otlp`, `analytics`) | GitHub-hosted CI |
 | [`30-apps`](30-apps/README.md) | Per-environment app stacks (`staging` and `production` split into 2 states) | GitHub-hosted CI |
