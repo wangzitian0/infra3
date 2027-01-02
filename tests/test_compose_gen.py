@@ -78,7 +78,7 @@ def test_minimal_postgres_only_app_omits_unused_services() -> None:
         {"stores": ["postgres"]},
     )
     doc = yaml.safe_load(rendered)
-    assert set(doc["services"]) == {"vault-agent", "postgres", "app"}
+    assert set(doc["services"]) == {"vault-agent", "postgres", "app", "release-check"}
     assert "redis" not in doc["services"]
     assert "prefect" not in doc["services"]
     assert "s3-init" not in doc["services"]

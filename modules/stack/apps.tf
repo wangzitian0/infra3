@@ -22,6 +22,17 @@ locals {
     : "http://${local.names.shared.bao.internal_host}:${local.names.shared.bao.port}"
   )
 
+  # What Dokploy runs for an app in place of its own `up`. The new image checks the settings and the
+  # schema next to the old containers, and only `up` stops those: a refused check leaves them
+  # running and the deployment red. Dokploy clears the environment of the first command alone; in the
+  # next ones its own variables (PORT, DATABASE_URL) would win over the .env file. So the first
+  # command writes every value into release.yml, and the next ones have nothing left to look up.
+  checked_release = join(" && ", [
+    "compose --profile release-check config --output release.yml",
+    "docker compose -f release.yml run --rm -T release-check",
+    "docker compose -f release.yml up -d --build --remove-orphans --pull always",
+  ])
+
   # Derived automatically from names.json instances with a services/<app>/compose.yaml (R-012).
   app_compose_files = {
     for pair, inst in local.names.instances :
@@ -110,14 +121,14 @@ locals {
       inline_configs      = {}
       image_overrides     = local.app_image_overrides[app]
       deploy_on_change    = true
+      command             = can(cfg.parsed.services["release-check"]) ? local.checked_release : null
+      # No GIT_COMMIT_SHA: the image carries the commit that it was built from.
       sdk_env = app == "rustfs" || (local.is_prod_env && cfg.pin == null) ? null : {
         DATABASE_URL                = null
         REDIS_URL                   = null
         ENVIRONMENT                 = local.app_env
         SERVICE_VERSION             = local.app_versions[app]
-        GIT_COMMIT_SHA              = local.is_prod_env ? local.prod_pin.iac : null
         IMAGE_DIGEST                = local.app_digests[app]
-        CONFIGURATION_SHA256        = null
         RELEASE_ID                  = local.is_prod_env ? local.prod_pin.train : null
         INFRA_SERVICE_ID            = "${app}/app"
         PORT                        = "8000"

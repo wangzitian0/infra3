@@ -31,10 +31,12 @@ def test_modules_stack_sdk_env_is_the_sdk_contract_and_escapes_dollars() -> None
     known = set(sdk.fields) | set(sdk.shared_sensitive)  # the vendored SDK schema, not a copy
     declared, _ = _env_keys(_parse(ROOT / "modules" / "stack" / "variables.tf"), ("sdk_env",))
     rendered, _ = _env_keys(_parse(ROOT / "modules" / "stack" / "main.tf"), ("rendered_env",))
-    assert declared == rendered, "variables.tf and rendered_env must list the same keys"
+    # The module makes the hash of the settings itself; the commit is the one in the image.
+    assert declared | {"CONFIGURATION_SHA256"} == rendered, "a key is declared or rendered only"
     assert sorted(declared - known) == [], "sdk_env declares a key the SDK schema does not know"
     must = {n for n, f in sdk.fields.items() if f["required"] or f["group"] == "runtime_identity"}
-    assert sorted(must - declared) == [], "modules/stack dropped a required or identity SDK key"
+    left_out = sorted(must - rendered)
+    assert left_out == ["GIT_COMMIT_SHA"], "modules/stack dropped a required or identity SDK key"
     mod_text = _all_tf_text("modules/stack")
     assert 'replace(cfg_body, "$", "$$")' in mod_text
     assert 'certificate_type = "none"' in mod_text

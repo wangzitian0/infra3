@@ -57,7 +57,6 @@ def test_staging_and_production_stacks_match_contract() -> None:
     canary_stg = staging["canary_staging"]()
     stg_sdk = canary_stg["sdk_env"]()
     assert stg_sdk["ENVIRONMENT"]() == "staging"
-    assert stg_sdk["GIT_COMMIT_SHA"]() is None
     assert stg_sdk["RELEASE_ID"]() is None
     assert canary_stg["extra_env"]()["DATA_ROOT"]() == "/srv/infra3-staging/canary"
     assert staging["rustfs_staging"]()["extra_env"]()["DATA_PATH"]() == "/srv/rustfs-staging"
@@ -67,7 +66,6 @@ def test_staging_and_production_stacks_match_contract() -> None:
     canary_prod = production["canary_production"]()
     prod_sdk = canary_prod["sdk_env"]()
     assert prod_sdk["ENVIRONMENT"]() == "production"
-    assert isinstance(prod_sdk["GIT_COMMIT_SHA"](), str)
     assert isinstance(prod_sdk["RELEASE_ID"](), str)
     assert canary_prod["extra_env"]()["DATA_ROOT"]() == "/srv/infra3-prod/canary"
     assert production["rustfs_production"]()["extra_env"]()["DATA_PATH"]() == "/srv/rustfs/data"

@@ -91,6 +91,7 @@ variable "compose_stacks" {
     image_overrides     = optional(map(string), {})
     server_id           = optional(string)
     deploy_on_change    = optional(bool, true)
+    command             = optional(string) # null: the `up` that Dokploy makes by itself
     sdk_env = optional(object({
       DATABASE_URL                = optional(string)
       REDIS_URL                   = optional(string)
@@ -107,9 +108,7 @@ variable "compose_stacks" {
       PORT                        = optional(string)
       ENVIRONMENT                 = optional(string)
       SERVICE_VERSION             = optional(string)
-      GIT_COMMIT_SHA              = optional(string)
       IMAGE_DIGEST                = optional(string)
-      CONFIGURATION_SHA256        = optional(string)
       RELEASE_ID                  = optional(string)
       INFRA_SERVICE_ID            = optional(string)
       FORWARDED_ALLOW_IPS         = optional(string)

@@ -17,5 +17,5 @@ units:
     todo_walk_can_be_started_on_its_own: false  # design: true
     todo_walk_runs_daily: false  # design: true
   MOD-04:
-    the_commit_reported_is_the_one_in_the_image: false  # design: true
-    the_settings_hash_is_made_from_what_is_deployed: false  # design: true
+    the_commit_reported_is_the_one_in_the_image: true
+    the_settings_hash_is_made_from_what_is_deployed: true

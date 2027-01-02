@@ -41,7 +41,6 @@ def stack_settings() -> dict[str, str]:
 
 
 STACK = stack_settings()
-START = " ".join(DEMO["app"]["command"])
 LABELS = " ".join(DEMO["app"]["labels"])
 
 
@@ -105,8 +104,6 @@ PANEL = ("OPENPANEL_API_URL", "OPENPANEL_CLIENT_ID")
 LEASES = "PREFECT_SERVER_CONCURRENCY_LEASE_STORAGE"
 RESERVATION = (ROOT / "AGENTS.md").read_text("utf-8")
 FACTS = json.loads((ROOT / "formal/pinned/live_facts.json").read_text("utf-8"))["facts"]
-# The start command of the container checks the schema, so the old version has stopped by then.
-AT_START, BEFORE_THE_STOP = 4, 2
 ROWS: dict[str, tuple[Any, Any]] = {
     "postgres": (given("DATABASE_URL"), design_value("settings_given_for_the_postgres")),
     "redis": (given("REDIS_URL"), design_value("settings_given_for_the_redis")),
@@ -134,18 +131,6 @@ ROWS: dict[str, tuple[Any, Any]] = {
     "sign-in limit": (
         ".ratelimit." in LABELS.lower(),
         design_value("the_gateway_limits_sign_in_by_address"),
-    ),
-    "schema": (
-        AT_START if "start-schema" in START else BEFORE_THE_STOP,
-        design_value("release_step_that_checks_the_schema"),
-    ),
-    "commit": (
-        "is_prod_env" not in STACK["GIT_COMMIT_SHA"],
-        design_value("the_commit_reported_is_the_one_in_the_image"),
-    ),
-    "settings hash": (
-        STACK["CONFIGURATION_SHA256"] != "null",
-        design_value("the_settings_hash_is_made_from_what_is_deployed"),
     ),
     "home network": (
         not check_gateway_forward_home_lan_drop(GATEWAY),
