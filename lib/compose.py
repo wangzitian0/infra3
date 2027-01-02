@@ -553,8 +553,13 @@ def render_app_compose(
             "OTEL_EXPORTER_OTLP_ENDPOINT": (
                 "${OTEL_EXPORTER_OTLP_ENDPOINT:?OTEL_EXPORTER_OTLP_ENDPOINT is required}"
             ),
-            "OTEL_SERVICE_NAME": f"{default_otel_name}{proc.get('otel_suffix', f'-{proc_name}')}",
+            "OTEL_SERVICE_NAME": default_otel_name,
         }
+        # The secret file holds one name for the whole app, so a process adds its own part after it.
+        otel_suffix = proc.get("otel_suffix", f"-{proc_name}")
+        prefix_exports = [
+            f'export OTEL_SERVICE_NAME="$${{OTEL_SERVICE_NAME:-infra3-{app_name}}}{otel_suffix}"'
+        ]
         proc_env.update(dict(proc.get("environment") or {}))
         if has_prefect and "prefect" in proc_deps:
             proc_env.setdefault("PREFECT_API_URL", "http://prefect:4200/api")
@@ -576,12 +581,13 @@ def render_app_compose(
         _emit_resources(proc_lines, "    ", dict(proc.get("resources") or {}))
         _emit_depends_on(proc_lines, "    ", proc_deps)
         proc_cmd = str(proc["command"]).strip()
+        joined_cmd = " && ".join([". /secrets/app.env", *prefix_exports, proc_cmd])
         proc_lines.extend(
             [
                 "    command:",
                 "      - sh",
                 "      - -c",
-                f"      - {_yaml_quote(f'. /secrets/app.env && {proc_cmd}')}",
+                f"      - {_yaml_quote(joined_cmd)}",
                 "    environment:",
             ]
         )
@@ -589,10 +595,12 @@ def render_app_compose(
         _emit_list(proc_lines, "    ", "volumes", ["secrets:/secrets:ro"])
         _emit_list(proc_lines, "    ", "networks", list(proc.get("networks") or ["egress"]))
         if proc.get("healthcheck"):
+            check = str(proc["healthcheck"]).removeprefix(". /secrets/app.env && ")
+            check = " && ".join([". /secrets/app.env", *prefix_exports, check])
             proc_lines.extend(
                 [
                     "    healthcheck:",
-                    f'      test: ["CMD-SHELL", {_yaml_quote(proc["healthcheck"])}]',
+                    f'      test: ["CMD-SHELL", {_yaml_quote(check)}]',
                     "      interval: 10s",
                     "      timeout: 30s",
                     "      retries: 30",
