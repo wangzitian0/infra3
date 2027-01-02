@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ACTION = ROOT / ".github" / "actions" / "accept" / "action.yml"
 TRAIN_PY = ROOT / ".github" / "actions" / "iac" / "train.py"
 
+TRAIN = "train-1.2.3"
 PINNED_DIGEST = "sha256:" + "a" * 64
 MAIN_DIGEST = "sha256:" + "b" * 64
 TODO_DIGEST = "sha256:" + "c" * 64
@@ -58,7 +59,8 @@ else:
     digests = json.loads(os.environ.get("STUB_DIGESTS", "{}"))
     digest = next((v for k, v in digests.items() if k in url), os.environ["STUB_DIGEST"])
     served = {"version": "v2.0.0", "image_digest": digest}
-    served["git_sha"] = os.environ.get("STUB_SHA", "unknown")
+    served["git_sha"] = "the-commit-in-the-image"
+    served["release_id"] = os.environ.get("STUB_TRAIN", "")
     print(json.dumps(served))
 """
 UV = """#!/usr/bin/env bash
@@ -148,7 +150,7 @@ def repository(tmp_path: Path, probe: str, *, with_second_app: bool = False) -> 
         main_apps["todo"] = TODO_DIGEST
         main_facts["apps"]["todo"] = {"repo": "todo", "envs": ["staging"], "accept": {}}
         prod_apps["todo"] = {"version": "v2.0.0", "images": {"app": TODO_DIGEST}}
-    write(repo / "production.json", json.dumps({"iac": pin, "apps": prod_apps}))
+    write(repo / "production.json", json.dumps({"train": TRAIN, "iac": pin, "apps": prod_apps}))
     commit(repo, "main", "unapproved.test", main_apps, main_facts)
     return repo, pin
 
@@ -231,10 +233,10 @@ def test_staging_logs_in_with_the_approle_and_hands_the_probe_the_read_key_only(
 
 
 def test_production_takes_code_host_and_image_from_what_was_approved(tmp_path) -> None:
-    repo, pin = repository(tmp_path, PROBE)
+    repo, _ = repository(tmp_path, PROBE)
     done = run_step(
         tmp_path, repo, "production", BAO_TOKEN="root-token",
-        STUB_DIGEST=PINNED_DIGEST, STUB_SHA=pin,
+        STUB_DIGEST=PINNED_DIGEST, STUB_TRAIN=TRAIN,
     )  # fmt: skip
     assert done.returncode == 0, done.stderr
     assert read(tmp_path, "probe.code") == "pinned\n"
@@ -267,9 +269,9 @@ def test_staging_runs_every_app_of_the_release_and_fails_if_any_fails(tmp_path, 
 
 
 def test_partial_release_enumeration_failure_exits_nonzero_with_zero_probes(tmp_path) -> None:
-    repo, pin_sha = repository(tmp_path, PROBE, with_second_app=True)
+    repo, _ = repository(tmp_path, PROBE, with_second_app=True)
     # production.json pins canary + todo, while pinned commit lacks services/todo/compose.yaml.
-    done = run_step(tmp_path, repo, "production", BAO_TOKEN="t", STUB_SHA=pin_sha)
+    done = run_step(tmp_path, repo, "production", BAO_TOKEN="t", STUB_TRAIN=TRAIN)
     assert done.returncode != 0
     assert "cannot read the release of production" in done.stderr
     assert not (tmp_path / "probe.apps").exists()
@@ -287,7 +289,7 @@ def test_partial_release_enumeration_failure_exits_nonzero_with_zero_probes(tmp_
         ("staging", {"STUB_DIGEST": "sha256:old", "BAO_TOKEN": "t"}, "does not serve v2.0.0"),
         (
             "production",
-            {"STUB_DIGEST": PINNED_DIGEST, "STUB_SHA": "the-old-pin", "BAO_TOKEN": "t"},
+            {"STUB_DIGEST": PINNED_DIGEST, "STUB_TRAIN": "train-1.2.2", "BAO_TOKEN": "t"},
             "does not serve v2.0.0",
         ),
         ("staging", {}, "no OpenBao credential"),
@@ -302,13 +304,13 @@ def test_it_fails_before_the_probe_runs(tmp_path, environment, extra, reason) ->
 
 
 def test_health_is_verified_before_reading_the_monitoring_key(tmp_path) -> None:
-    repo, pin = repository(tmp_path, PROBE)
+    repo, _ = repository(tmp_path, PROBE)
 
     bad_dir = tmp_path / "bad_health"
     bad_dir.mkdir()
     done_bad = run_step(
         bad_dir, repo, "production", BAO_TOKEN="t",
-        STUB_NO_KEY="1", STUB_DIGEST="sha256:old", STUB_SHA=pin,
+        STUB_NO_KEY="1", STUB_DIGEST="sha256:old", STUB_TRAIN=TRAIN,
     )  # fmt: skip
     assert done_bad.returncode != 0
     assert "does not serve" in done_bad.stderr
@@ -318,12 +320,11 @@ def test_health_is_verified_before_reading_the_monitoring_key(tmp_path) -> None:
     ok_dir.mkdir()
     done_ok = run_step(
         ok_dir, repo, "production", BAO_TOKEN="t",
-        STUB_NO_KEY="1", STUB_DIGEST=PINNED_DIGEST, STUB_SHA=pin,
+        STUB_NO_KEY="1", STUB_DIGEST=PINNED_DIGEST, STUB_TRAIN=TRAIN,
     )  # fmt: skip
     assert done_ok.returncode != 0
-    assert f"PASS: https://production.canary.example.test serves v2.0.0 {PINNED_DIGEST} {pin}" in (
-        done_ok.stdout
-    )
+    served = f"https://production.canary.example.test serves v2.0.0 {PINNED_DIGEST} {TRAIN}"
+    assert f"PASS: {served}" in done_ok.stdout
     assert "cannot tell: no monitoring read key at kv/ci/production/monitoring" in done_ok.stderr
     assert not (ok_dir / "probe.env").exists()
 

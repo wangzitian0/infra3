@@ -65,6 +65,7 @@ runs:
           *)
             code="$RUNNER_TEMP/pinned"
             pin="$(git -C "$code" rev-parse HEAD)"
+            train="$(jq -er .train "$code/production.json")" || fail "production.json names no train"
             ;;
         esac
         probe="$(git -C "$code" ls-files '*/probes/app_acceptance.py' | head -n 1)"
@@ -146,18 +147,19 @@ runs:
 
         # The deployment returns before the new container serves: wait for each released build
         # before reading the monitoring key so a missing key still reports health/version status.
-        # Production also names the pinned commit, so a redeploy of the same image is told apart.
+        # Production also names the train, so a new release of the same image is told apart. The commit
+        # on the health page is the one that the image was built from, not one of this repository.
         served() {
           curl -fsS --max-time 15 "${access[@]}" "$1/api/health" 2>/dev/null \
             | jq -r --arg env "$ENVIRONMENT" \
-              '[.version, .image_digest] + (if $env == "production" then [.git_sha] else [] end)
+              '[.version, .image_digest] + (if $env == "production" then [.release_id] else [] end)
                | join(" ")' 2>/dev/null
         }
         for entry in "${releases[@]}"; do
           read -r _ host version image <<< "$entry"
           app="https://$host"
           expected="$version ${image#*@}"
-          [ "$ENVIRONMENT" != production ] || expected="$expected $pin"
+          [ "$ENVIRONMENT" != production ] || expected="$expected $train"
           deadline=$((SECONDS + ${ACCEPT_WAIT_SECONDS:-300}))
           until [ "$(served "$app")" = "$expected" ]; do
             [ "$SECONDS" -lt "$deadline" ] || fail "$app does not serve $expected"
