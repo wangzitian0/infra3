@@ -71,6 +71,7 @@ locals {
           S3_ENDPOINT                 = s.sdk_env.S3_ENDPOINT
           S3_BUCKET                   = s.sdk_env.S3_BUCKET
           S3_REGION                   = s.sdk_env.S3_REGION
+          S3_PUBLIC_ENDPOINT          = s.sdk_env.S3_PUBLIC_ENDPOINT
           OTEL_EXPORTER_OTLP_ENDPOINT = s.sdk_env.OTEL_EXPORTER_OTLP_ENDPOINT
           OTEL_SERVICE_NAME           = s.sdk_env.OTEL_SERVICE_NAME
           OPENPANEL_API_URL           = s.sdk_env.OPENPANEL_API_URL
@@ -87,6 +88,8 @@ locals {
           INFRA_SERVICE_ID            = s.sdk_env.INFRA_SERVICE_ID
           FORWARDED_ALLOW_IPS         = s.sdk_env.FORWARDED_ALLOW_IPS
           GITHUB_ACTIONS              = s.sdk_env.GITHUB_ACTIONS
+
+          NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT = s.sdk_env.NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT
         } : ek => ev if ev != null
       },
       s.extra_env,

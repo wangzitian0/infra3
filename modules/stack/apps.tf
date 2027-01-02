@@ -135,6 +135,7 @@ locals {
         S3_ENDPOINT                 = cfg.inst.s3_target != null ? "http://${split("/", cfg.inst.s3_target)[0]}:9000" : null
         S3_BUCKET                   = cfg.inst.s3_target != null ? split("/", cfg.inst.s3_target)[1] : null
         S3_REGION                   = cfg.inst.s3_target != null ? "us-east-1" : null
+        S3_PUBLIC_ENDPOINT          = cfg.inst.s3_public_endpoint
         OTEL_EXPORTER_OTLP_ENDPOINT = "http://${local.otlp_shared.internal_host}:${local.otlp_shared.port}"
         OTEL_SERVICE_NAME           = "infra3-${app}-${local.app_env}"
         OPENPANEL_API_URL           = "http://${local.an_shared.internal_host}:${local.an_shared.port}"
@@ -142,8 +143,10 @@ locals {
         OPENPANEL_SCRIPT_URL        = "https://${local.an_shared.ingest_host}/op1.js"
         LLM_API_KEY                 = null
         LLM_BASE_URL                = null
-        FORWARDED_ALLOW_IPS         = "127.0.0.1,::1"
+        FORWARDED_ALLOW_IPS         = local.names.proxies
         GITHUB_ACTIONS              = "false"
+
+        NEXT_PUBLIC_OTEL_EXPORTER_OTLP_ENDPOINT = local.otlp_shared.browser_endpoint
       }
       extra_env = merge(
         {
